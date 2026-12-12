@@ -340,14 +340,21 @@ BlurProbe probe_blur(App &glass, HWND hwnd) {
                              RGB(0, 0, 255), hwnd);
     glass.sidebar_alpha = 0.0f;
     vx_window_invalidate_rect(glass.window, nullptr);
-    focus(hwnd); // acrylic turns into a solid color while the window is inactive
+    // Acrylic turns into a solid color while the window is inactive, and the
+    // red/blue windows just created can take the foreground: retry focus.
+    focus(hwnd);
     glass.pump(1000);
+    for (int attempt = 0; attempt < 3 && GetForegroundWindow() != hwnd; ++attempt) {
+        focus(hwnd);
+        glass.pump(700);
+    }
     const int y = (top + bottom) / 2;
     const Rgb far_red = screen_pixel(r.left + static_cast<int>(10.0f * s), y);
     const Rgb far_blue = screen_pixel(r.left + static_cast<int>((kSidebarWidth - 10.0f) * s), y);
     const Rgb near_edge = screen_pixel(edge - 2, y);
     BlurProbe p;
-    p.text = fmt("far red side %.0f,%.0f,%.0f", far_red.r, far_red.g, far_red.b) +
+    p.text = std::string(GetForegroundWindow() == hwnd ? "" : "window NOT active, ") +
+             fmt("far red side %.0f,%.0f,%.0f", far_red.r, far_red.g, far_red.b) +
              fmt(", far blue side %.0f,%.0f,%.0f", far_blue.r, far_blue.g, far_blue.b) +
              fmt(", 2 px left of the edge %.0f,%.0f,%.0f", near_edge.r, near_edge.g, near_edge.b);
     p.through = far_red.r > far_red.b + 40 && far_blue.b > far_blue.r + 40;
