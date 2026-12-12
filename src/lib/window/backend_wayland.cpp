@@ -3,16 +3,21 @@
 //
 // vexel-window Wayland backend.
 //
-// xdg-shell toplevels with client-side decorations (requested through
-// xdg-decoration where the compositor offers it; GNOME always expects CSD).
+// xdg-shell toplevels with client-side decorations: requested through
+// xdg-decoration where the compositor offers it (KWin, sway, Hyprland,
+// labwc, ...), assumed where it does not (GNOME, weston). A compositor that
+// answers with server-side mode anyway is reported by
+// vx_window_has_system_frame(). No desktop-specific code.
 // Custom chrome works by hit testing pointer presses: caption presses start
 // xdg_toplevel.move, edge presses start xdg_toplevel.resize, so the
 // compositor performs moves, edge tiling and resizes itself. Right-click on
 // a caption opens the compositor's window menu.
 //
 // Scale: wp_fractional_scale_v1 + wp_viewporter when available (125%, 150%
-// ...), otherwise the integer wl_output scale of the outputs the surface is
-// on (buffer scale). Surface coordinates are logical pixels.
+// ...), otherwise wl_surface.preferred_buffer_scale (wl_compositor v6), and
+// on older compositors the largest integer wl_output scale of the outputs
+// the surface is on (buffer scale). Surface coordinates are logical pixels,
+// so hit testing never depends on the scale.
 //
 // Paint pacing: a wl_surface.frame callback is requested before each paint;
 // further paints wait until the compositor shows the frame (or 250 ms), so
@@ -132,6 +137,15 @@ class WaylandWindow final : public NativeWindow {
     void on_enter_output(wl_output *output);
     void on_leave_output(wl_output *output);
     void on_preferred_scale(uint32_t scale120);
+    void on_preferred_buffer_scale(int32_t factor) {
+        preferred_buffer_scale_ = std::max(1, factor);
+        update_integer_scale();
+    }
+    void on_decoration_mode(uint32_t mode) {
+        system_frame_ = mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE &&
+                        (window_->flags & VX_WINDOW_BORDERLESS) != 0U;
+    }
+    bool has_system_frame() const override { return system_frame_; }
     void outputs_changed() { update_integer_scale(); }
 
     // Pointer handling (called by the platform).
@@ -167,6 +181,8 @@ class WaylandWindow final : public NativeWindow {
 
     std::vector<wl_output *> entered_;
     uint32_t preferred_scale120_ = 0;
+    int32_t preferred_buffer_scale_ = 0; // 0: compositor sent none
+    bool system_frame_ = false;
     int32_t buffer_scale_ = 1;
     int32_t applied_buffer_scale_ = 1;
     int32_t viewport_w_ = 0;
@@ -311,9 +327,17 @@ const wl_surface_listener kSurfaceListener = {
         static_cast<WaylandWindow *>(data)->on_leave_output(o);
     },
 #ifdef WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION
-    .preferred_buffer_scale = [](void *, wl_surface *, int32_t) { noop(); },
+    .preferred_buffer_scale = [](void *data, wl_surface *, int32_t factor) {
+        static_cast<WaylandWindow *>(data)->on_preferred_buffer_scale(factor);
+    },
     .preferred_buffer_transform = [](void *, wl_surface *, uint32_t) { noop(); },
 #endif
+};
+
+const zxdg_toplevel_decoration_v1_listener kDecorationListener = {
+    .configure = [](void *data, zxdg_toplevel_decoration_v1 *, uint32_t mode) {
+        static_cast<WaylandWindow *>(data)->on_decoration_mode(mode);
+    },
 };
 
 const wp_fractional_scale_v1_listener kFractionalListener = {
@@ -457,6 +481,7 @@ vx_result WaylandWindow::create(const vx_window_desc &desc) {
     if (platform_.decoration_manager != nullptr) {
         decoration_ =
             zxdg_decoration_manager_v1_get_toplevel_decoration(platform_.decoration_manager, toplevel_);
+        zxdg_toplevel_decoration_v1_add_listener(decoration_, &kDecorationListener, this);
     }
     apply_chrome();
     if (platform_.fractional_manager != nullptr && platform_.viewporter != nullptr) {
@@ -536,9 +561,13 @@ void WaylandWindow::update_integer_scale() {
         return; // fractional scale is authoritative
     }
     int32_t scale = 1;
-    for (wl_output *o : entered_) {
-        if (const Output *out = platform_.find_output(o)) {
-            scale = std::max(scale, out->scale);
+    if (preferred_buffer_scale_ > 0) {
+        scale = preferred_buffer_scale_; // the compositor's choice (v6)
+    } else {
+        for (wl_output *o : entered_) {
+            if (const Output *out = platform_.find_output(o)) {
+                scale = std::max(scale, out->scale);
+            }
         }
     }
     buffer_scale_ = scale;
@@ -745,7 +774,11 @@ void WaylandPlatform::on_global(wl_registry *registry, uint32_t name, const char
         return wl_registry_bind(registry, name, iface, std::min(version, max_version));
     };
     if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
+#ifdef WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION
+        compositor = static_cast<wl_compositor *>(bind(&wl_compositor_interface, 6));
+#else
         compositor = static_cast<wl_compositor *>(bind(&wl_compositor_interface, 4));
+#endif
     } else if (std::strcmp(interface, xdg_wm_base_interface.name) == 0) {
         wm_base = static_cast<xdg_wm_base *>(bind(&xdg_wm_base_interface, 2));
         xdg_wm_base_add_listener(wm_base, &kWmBaseListener, this);

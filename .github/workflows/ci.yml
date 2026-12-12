@@ -192,11 +192,11 @@ jobs:
       - name: Install backend headers, Xvfb, weston, lavapipe, validation layers
         run: >
           sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
-          libxtst-dev xvfb openbox weston mesa-vulkan-drivers vulkan-validationlayers
+          libxtst-dev xvfb openbox weston sway grim mesa-vulkan-drivers vulkan-validationlayers
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
       - name: Build
-        run: cmake --build build --parallel --target hello_window test_chrome_x11
+        run: cmake --build build --parallel --target hello_window test_chrome_x11 test_chrome_wayland
       - name: Start Xvfb and weston (headless)
         run: |
           set -euo pipefail
@@ -221,7 +221,13 @@ jobs:
       # Automated checklist: drag, double-click maximize, 8-edge resize,
       # minimum size, traffic lights, pixels and idle repaints, driven with
       # XTest under openbox (an EWMH window manager), at 100% and 150%.
-      - name: X11 chrome interaction tests (openbox + XTest)
+      # Live scale changes (Xft.dpi, then an XSETTINGS manager) with no
+      # window manager at all: the backend's own move/resize fallback.
+      - name: X11 scale changes without a window manager
+        run: DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/tests/test_chrome_x11 --scale-change
+      # Also runs the Wayland tests: each starts its own headless compositor
+      # (sway with outputs at scale 1 and 1.5; weston at 1 and 2).
+      - name: X11 and Wayland chrome interaction tests (openbox + XTest, sway, weston)
         run: |
           set -euo pipefail
           export DISPLAY=:99

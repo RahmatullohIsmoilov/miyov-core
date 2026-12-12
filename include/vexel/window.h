@@ -366,12 +366,23 @@ VX_WINDOW_API bool vx_window_has_blur_backdrop(const vx_window *window);
 
 /*
  * One line describing the backdrop and why it was chosen, for logs: on
- * Windows the tier (system acrylic on build 22621+, accent acrylic on
- * Windows 10 1803+ and Windows 11 21H2, none) with the Windows build. Writes at most `size` bytes including the
+ * Windows the tier (system acrylic on build 22621+, accent blur on Windows 11
+ * 21H2 and Windows 10 before 1803, accent acrylic on Windows 10 1803+, none)
+ * with the Windows build. Writes at most `size` bytes including the
  * terminating NUL and returns the full length (snprintf rules).
  */
 VX_WINDOW_API size_t vx_window_backdrop_description(const vx_window *window, char *buffer,
                                                     size_t size);
+
+/*
+ * True when the system draws a title bar and borders around a
+ * VX_WINDOW_BORDERLESS window anyway: a Wayland compositor that answered the
+ * client-side decoration request with server-side decorations (xdg-decoration
+ * mode). Draw no caption chrome of your own then. False everywhere else,
+ * including compositors without xdg-decoration (they expect client-side
+ * decorations) and X11 (EWMH window managers honor _MOTIF_WM_HINTS).
+ */
+VX_WINDOW_API bool vx_window_has_system_frame(const vx_window *window);
 
 /*
  * Mark a logical-pixel rectangle as needing repaint (NULL = whole window).

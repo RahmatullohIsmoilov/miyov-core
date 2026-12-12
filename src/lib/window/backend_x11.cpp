@@ -10,9 +10,15 @@
 // EWMH window manager (e.g. a bare Xvfb) moves, resizes and maximize fall
 // back to XMoveResizeWindow.
 //
-// Scale: Xft.dpi / 96 from the RESOURCE_MANAGER property (what GNOME, KDE and
-// xrdb set), re-read when it changes; VEXEL_SCALE=<float> overrides. X11 has
-// one scale for all monitors.
+// Scale: Xft/DPI from the XSETTINGS manager when one runs (gsd-xsettings,
+// xfsettingsd, LXQt/MATE/Cinnamon daemons, xsettingsd), otherwise Xft.dpi
+// from the RESOURCE_MANAGER property (KDE, xrdb, bare window managers), each
+// divided by 96 and re-read live when it changes, including a settings
+// manager starting or exiting. VEXEL_SCALE=<float> overrides. Nothing here is
+// specific to one desktop. X11 has one scale for all monitors.
+//
+// Window manager: _NET_SUPPORTING_WM_CHECK is re-read when it changes, so a
+// window manager started (or replaced) after the app is picked up.
 //
 // Idle: wait() blocks in poll() on the X connection and an eventfd that
 // vx_wake_event_loop() / cross-thread invalidation write to.
@@ -201,11 +207,19 @@ class X11Platform final : public Platform {
         net_wm_moveresize = atom("_NET_WM_MOVERESIZE");
         net_supporting_wm_check = atom("_NET_SUPPORTING_WM_CHECK");
         resource_manager = atom("RESOURCE_MANAGER");
+        char selection[32];
+        std::snprintf(selection, sizeof(selection), "_XSETTINGS_S%d", screen_);
+        xsettings_selection = atom(selection);
+        xsettings_settings = atom("_XSETTINGS_SETTINGS");
+        manager = atom("MANAGER");
 
         Bool detectable = False;
         XkbSetDetectableAutoRepeat(display_, True, &detectable);
-        XSelectInput(display_, root_, PropertyChangeMask);
+        // StructureNotifyMask: settings managers announce themselves with a
+        // MANAGER client message to the root window.
+        XSelectInput(display_, root_, PropertyChangeMask | StructureNotifyMask);
         detect_wm();
+        watch_xsettings();
         scale_ = read_scale();
 
         const unsigned int shapes[] = {XC_left_ptr,           XC_left_ptr,
@@ -247,13 +261,22 @@ class X11Platform final : public Platform {
             XNextEvent(display_, &ev);
             if (ev.xany.window == root_) {
                 if (ev.type == PropertyNotify && ev.xproperty.atom == resource_manager) {
-                    const float s = read_scale();
-                    if (std::fabs(s - scale_) > 1e-4f) {
-                        scale_ = s;
-                        for (X11Window *w : windows_) {
-                            w->rescale(s);
-                        }
-                    }
+                    rescale_all();
+                } else if (ev.type == PropertyNotify && ev.xproperty.atom == net_supporting_wm_check) {
+                    detect_wm();
+                } else if (ev.type == ClientMessage && ev.xclient.message_type == manager &&
+                           static_cast<Atom>(ev.xclient.data.l[1]) == xsettings_selection) {
+                    watch_xsettings(); // a settings manager started
+                    rescale_all();
+                }
+                continue;
+            }
+            if (xsettings_owner_ != 0 && ev.xany.window == xsettings_owner_) {
+                if (ev.type == DestroyNotify) {
+                    watch_xsettings(); // the settings manager exited
+                    rescale_all();
+                } else if (ev.type == PropertyNotify && ev.xproperty.atom == xsettings_settings) {
+                    rescale_all();
                 }
                 continue;
             }
@@ -313,20 +336,126 @@ class X11Platform final : public Platform {
     Atom net_wm_moveresize = 0;
     Atom net_supporting_wm_check = 0;
     Atom resource_manager = 0;
+    Atom xsettings_selection = 0;
+    Atom xsettings_settings = 0;
+    Atom manager = 0;
 
   private:
-    void detect_wm() {
+    void rescale_all() {
+        const float s = read_scale();
+        if (std::fabs(s - scale_) > 1e-4f) {
+            scale_ = s;
+            for (X11Window *w : windows_) {
+                w->rescale(s);
+            }
+        }
+    }
+
+    // Follow the current XSETTINGS manager window (or none).
+    void watch_xsettings() {
+        XGrabServer(display_); // owner lookup and XSelectInput without a race
+        xsettings_owner_ = XGetSelectionOwner(display_, xsettings_selection);
+        if (xsettings_owner_ != 0) {
+            XSelectInput(display_, xsettings_owner_, PropertyChangeMask | StructureNotifyMask);
+        }
+        XUngrabServer(display_);
+        XFlush(display_);
+    }
+
+    // Xft/DPI (in 1/1024 dpi) from the XSETTINGS manager; 0 when absent.
+    float xsettings_dpi() const {
+        if (xsettings_owner_ == 0) {
+            return 0.0f;
+        }
         Atom type = 0;
         int format = 0;
         unsigned long count = 0;
         unsigned long after = 0;
         unsigned char *data = nullptr;
-        has_wm_ = XGetWindowProperty(display_, root_, net_supporting_wm_check, 0, 1, False,
-                                     XA_WINDOW, &type, &format, &count, &after, &data) == Success &&
-                  data != nullptr && count == 1;
-        if (data != nullptr) {
-            XFree(data);
+        if (XGetWindowProperty(display_, xsettings_owner_, xsettings_settings, 0, 1 << 16, False, AnyPropertyType,
+                               &type, &format, &count, &after, &data) != Success ||
+            data == nullptr) {
+            return 0.0f;
         }
+        const float dpi = parse_xsettings_dpi(data, count);
+        XFree(data);
+        return dpi;
+    }
+
+    static float parse_xsettings_dpi(const unsigned char *p, unsigned long size) {
+        if (size < 12) {
+            return 0.0f;
+        }
+        const bool msb = p[0] == 1; // MSBFirst
+        auto u16 = [msb](const unsigned char *b) {
+            return msb ? static_cast<uint32_t>((b[0] << 8) | b[1]) : static_cast<uint32_t>((b[1] << 8) | b[0]);
+        };
+        auto u32 = [msb](const unsigned char *b) {
+            return msb ? (static_cast<uint32_t>(b[0]) << 24) | (static_cast<uint32_t>(b[1]) << 16) |
+                             (static_cast<uint32_t>(b[2]) << 8) | b[3]
+                       : (static_cast<uint32_t>(b[3]) << 24) | (static_cast<uint32_t>(b[2]) << 16) |
+                             (static_cast<uint32_t>(b[1]) << 8) | b[0];
+        };
+        auto pad4 = [](unsigned long n) { return (n + 3UL) & ~3UL; };
+        const uint32_t n_settings = u32(p + 8);
+        unsigned long off = 12;
+        for (uint32_t i = 0; i < n_settings; ++i) {
+            if (off + 4 > size) {
+                return 0.0f;
+            }
+            const unsigned char kind = p[off];
+            const uint32_t name_len = u16(p + off + 2);
+            const unsigned long name_at = off + 4;
+            off = name_at + pad4(name_len) + 4; // name, last-change serial
+            if (off > size) {
+                return 0.0f;
+            }
+            const bool is_dpi = name_len == 7 && std::memcmp(p + name_at, "Xft/DPI", 7) == 0;
+            if (kind == 0) { // integer
+                if (off + 4 > size) {
+                    return 0.0f;
+                }
+                const auto value = static_cast<int32_t>(u32(p + off));
+                off += 4;
+                if (is_dpi) {
+                    return value > 0 ? static_cast<float>(value) / 1024.0f : 0.0f;
+                }
+            } else if (kind == 1) { // string
+                if (off + 4 > size) {
+                    return 0.0f;
+                }
+                off += 4 + pad4(u32(p + off));
+            } else if (kind == 2) { // color
+                off += 8;
+            } else {
+                return 0.0f;
+            }
+        }
+        return 0.0f;
+    }
+
+    // EWMH: the root names a check window that names itself. A stale root
+    // property (window manager gone) fails the second read.
+    void detect_wm() {
+        auto check_of = [this](Window w) -> Window {
+            Atom type = 0;
+            int format = 0;
+            unsigned long count = 0;
+            unsigned long after = 0;
+            unsigned char *data = nullptr;
+            Window out = 0;
+            if (XGetWindowProperty(display_, w, net_supporting_wm_check, 0, 1, False, XA_WINDOW, &type, &format,
+                                   &count, &after, &data) == Success &&
+                data != nullptr && count == 1 && format == 32) {
+                out = static_cast<Window>(reinterpret_cast<const unsigned long *>(data)[0]);
+            }
+            if (data != nullptr) {
+                XFree(data);
+            }
+            return out;
+        };
+        const Window check = check_of(root_);
+        has_wm_ = check != 0 && check_of(check) == check;
     }
 
     float read_scale() const {
@@ -336,6 +465,10 @@ class X11Platform final : public Platform {
             if (s >= 0.5f && s <= 4.0f) {
                 return s;
             }
+        }
+        const float settings_dpi = xsettings_dpi();
+        if (settings_dpi >= 48.0f && settings_dpi <= 384.0f) {
+            return settings_dpi / 96.0f;
         }
         float scale = 1.0f;
         // XResourceManagerString caches the value from connection time; read
@@ -367,6 +500,7 @@ class X11Platform final : public Platform {
     int wake_fd_ = -1;
     float scale_ = 1.0f;
     bool has_wm_ = false;
+    Window xsettings_owner_ = 0;
     std::array<Cursor, 10> cursors_{};
     std::vector<X11Window *> windows_;
 };
@@ -536,6 +670,12 @@ void X11Window::describe_surface(vx_surface_desc &surface) const {
 }
 
 void X11Window::rescale(float scale) {
+    if (window_->maximized) {
+        // Still fills the screen: same pixels, fewer or more logical units.
+        post_scale(window_, scale, window_->pixel_width, window_->pixel_height);
+        apply_size_hints();
+        return;
+    }
     // Keep the logical size; the physical size follows the new scale.
     const int32_t lw = window_->width;
     const int32_t lh = window_->height;

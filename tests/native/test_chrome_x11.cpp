@@ -11,6 +11,15 @@
 // maximize/restore, 8-edge resize, minimum size, traffic lights (zoom,
 // minimize, close), sidebar/content pixels after every resize, and all of
 // it at the current scale.
+//
+// --scale-change: live scale changes the way desktops make them, with no
+// VEXEL_SCALE: Xft.dpi in RESOURCE_MANAGER (KDE, xrdb), then an XSETTINGS
+// manager's Xft/DPI (GNOME, Xfce, MATE, Cinnamon, LXQt), a change through
+// it, the manager exiting, and back to 96 dpi. After each change: the
+// logical size is kept, the X window has the new physical size, pixels are
+// right, and input lands where the chrome is drawn (title-bar drag, green
+// light, right-edge resize). Runs with or without a window manager (no
+// EWMH: the backend's own move/resize fallback).
 
 #include "native_harness.hpp"
 
@@ -22,6 +31,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <string>
+#include <vector>
 
 using namespace vx_native;
 
@@ -135,9 +146,251 @@ class X11Driver {
 
 bool near(int a, int b, int tolerance) { return std::abs(a - b) <= tolerance; }
 
+// ---- desktop settings, as a desktop would change them ------------------------
+
+std::string read_resources(Display *d) {
+    Atom type = 0;
+    int format = 0;
+    unsigned long count = 0;
+    unsigned long after = 0;
+    unsigned char *data = nullptr;
+    std::string out;
+    if (XGetWindowProperty(d, DefaultRootWindow(d), XInternAtom(d, "RESOURCE_MANAGER", False), 0, 1 << 20, False,
+                           XA_STRING, &type, &format, &count, &after, &data) == Success &&
+        data != nullptr) {
+        out.assign(reinterpret_cast<const char *>(data), count);
+        XFree(data);
+    }
+    return out;
+}
+
+void write_resources(Display *d, const std::string &text) {
+    XChangeProperty(d, DefaultRootWindow(d), XInternAtom(d, "RESOURCE_MANAGER", False), XA_STRING, 8,
+                    PropModeReplace, reinterpret_cast<const unsigned char *>(text.data()),
+                    static_cast<int>(text.size()));
+    XSync(d, False);
+}
+
+// What xrdb -merge does for one line: replace Xft.dpi, keep the rest.
+void set_xft_dpi(Display *d, int dpi) {
+    std::string text = read_resources(d);
+    std::string kept;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos) {
+            end = text.size();
+        }
+        const std::string line = text.substr(pos, end - pos);
+        if (line.rfind("Xft.dpi:", 0) != 0 && !line.empty()) {
+            kept += line + "\n";
+        }
+        pos = end + 1;
+    }
+    kept += "Xft.dpi:\t" + std::to_string(dpi) + "\n";
+    write_resources(d, kept);
+}
+
+// A minimal XSETTINGS manager (the protocol gsd-xsettings, xfsettingsd and
+// xsettingsd speak) that only publishes Xft/DPI.
+class XSettingsManager {
+  public:
+    explicit XSettingsManager(Display *d) : d_(d) {
+        const std::string sel = "_XSETTINGS_S" + std::to_string(DefaultScreen(d));
+        selection_ = XInternAtom(d, sel.c_str(), False);
+        settings_ = XInternAtom(d, "_XSETTINGS_SETTINGS", False);
+    }
+    ~XSettingsManager() { stop(); }
+
+    void start(int dpi) {
+        win_ = XCreateSimpleWindow(d_, DefaultRootWindow(d_), -10, -10, 1, 1, 0, 0, 0);
+        publish(dpi);
+        XSetSelectionOwner(d_, selection_, win_, CurrentTime);
+        XClientMessageEvent ev{};
+        ev.type = ClientMessage;
+        ev.window = DefaultRootWindow(d_);
+        ev.message_type = XInternAtom(d_, "MANAGER", False);
+        ev.format = 32;
+        ev.data.l[0] = CurrentTime;
+        ev.data.l[1] = static_cast<long>(selection_);
+        ev.data.l[2] = static_cast<long>(win_);
+        XSendEvent(d_, DefaultRootWindow(d_), False, StructureNotifyMask, reinterpret_cast<XEvent *>(&ev));
+        XSync(d_, False);
+    }
+
+    void publish(int dpi) {
+        std::vector<unsigned char> b;
+        auto u8 = [&](unsigned v) { b.push_back(static_cast<unsigned char>(v)); };
+        auto u16 = [&](unsigned v) { u8(v & 0xFFU); u8((v >> 8U) & 0xFFU); };
+        auto u32 = [&](uint32_t v) { u16(v & 0xFFFFU); u16((v >> 16U) & 0xFFFFU); };
+        u8(0); // LSBFirst
+        u8(0);
+        u8(0);
+        u8(0);
+        u32(++serial_);
+        u32(1); // one setting
+        u8(0);  // integer
+        u8(0);
+        u16(7);
+        for (char c : std::string("Xft/DPI")) {
+            u8(static_cast<unsigned char>(c));
+        }
+        u8(0); // pad the name to 4 bytes
+        u32(serial_);
+        u32(static_cast<uint32_t>(dpi * 1024));
+        XChangeProperty(d_, win_, settings_, settings_, 8, PropModeReplace, b.data(), static_cast<int>(b.size()));
+        XSync(d_, False);
+    }
+
+    void stop() {
+        if (win_ != 0) {
+            XDestroyWindow(d_, win_);
+            win_ = 0;
+            XSync(d_, False);
+        }
+    }
+
+  private:
+    Display *d_;
+    Atom selection_ = 0;
+    Atom settings_ = 0;
+    Window win_ = 0;
+    uint32_t serial_ = 0;
+};
+
+int scale_change_test() {
+    Display *ctl = XOpenDisplay(nullptr);
+    const std::string original = read_resources(ctl);
+    set_xft_dpi(ctl, 96);
+    Report report;
+    App app;
+    if (!app.open()) {
+        std::puts("FAIL  could not open window and canvas");
+        write_resources(ctl, original);
+        return 1;
+    }
+    vx_surface_desc surface{};
+    vx_window_get_surface(app.window, &surface);
+    Display *dpy = static_cast<Display *>(surface.native_display);
+    const Window win = static_cast<Window>(reinterpret_cast<uintptr_t>(surface.native_window));
+    Display *drv_dpy = XOpenDisplay(DisplayString(dpy));
+    X11Driver drv(drv_dpy, win);
+    const bool wm = XGetSelectionOwner(drv_dpy, XInternAtom(drv_dpy, "WM_S0", False)) != 0;
+    report.note(wm ? "window manager running (EWMH moves/resizes)" : "no window manager (backend's own move/resize)");
+    drv.place(40, 40);
+    app.pump(600);
+    report.check(std::fabs(app.scale() - 1.0f) < 0.01f, fmt("starts at scale 1.00 with Xft.dpi 96 (got %.2f)",
+                                                             static_cast<double>(app.scale())));
+
+    auto verify = [&](float expect, const char *when, int32_t lw, int32_t lh) {
+        app.pump(500);
+        const float sc = app.scale();
+        auto px = [sc](float logical) { return static_cast<int>(std::lround(logical * sc)); };
+        const std::string w = std::string(" (") + when + ")";
+        report.check(std::fabs(sc - expect) < 0.01f,
+                     fmt("scale %.2f", static_cast<double>(expect)) + fmt(" (got %.2f)", static_cast<double>(sc)) + w);
+        int32_t nw = 0;
+        int32_t nh = 0;
+        vx_window_get_size(app.window, &nw, &nh);
+        report.check(nw == lw && nh == lh, fmt("logical size kept at %.0fx%.0f", lw, lh) +
+                                               fmt(" (got %.0fx%.0f)", nw, nh) + w);
+        drv.place(40, 40);
+        app.pump(300);
+        Geometry g = drv.geometry();
+        int32_t pw = 0;
+        int32_t ph = 0;
+        vx_window_get_pixel_size(app.window, &pw, &ph);
+        report.check(near(g.width, px(static_cast<float>(lw)), 2) && near(g.height, px(static_cast<float>(lh)), 2) &&
+                         pw == g.width && ph == g.height,
+                     fmt("X window is %.0fx%.0f px", px(static_cast<float>(lw)), px(static_cast<float>(lh))) +
+                         fmt(" (got %.0fx%.0f)", g.width, g.height) + w);
+        const Rgb side = drv.pixel(g.x + px(kSidebarWidth / 2.0f), g.y + g.height / 2);
+        const Rgb content = drv.pixel(g.x + g.width - px(40.0f), g.y + g.height - px(40.0f));
+        report.check(near_color(side, kSidebar) && near_color(content, kContent),
+                     "sidebar and content pixels where they are drawn" + w);
+
+        // Input lands where the chrome is drawn at this scale.
+        const int sx = g.x + px(400.0f);
+        const int sy = g.y + px(kTitleBarHeight / 2.0f);
+        drv.move(sx, sy);
+        app.pump(50);
+        drv.button(true);
+        app.pump(80);
+        for (int i = 1; i <= 10; ++i) {
+            drv.move(sx + 6 * i, sy + 3 * i);
+            app.pump(25);
+        }
+        drv.button(false);
+        app.pump(300);
+        const Geometry moved = drv.geometry();
+        report.check(near(moved.x - g.x, 60, 6) && near(moved.y - g.y, 30, 6) && moved.width == g.width,
+                     fmt("title bar drag moves the window by (60,30) (got %.0f,%.0f)", moved.x - g.x,
+                         moved.y - g.y) + w);
+        const vx_rect green = App::light_rect(2);
+        drv.move(moved.x + px(green.x + green.width / 2.0f), moved.y + px(green.y + green.height / 2.0f));
+        app.pump(60);
+        drv.button(true);
+        app.pump(40);
+        drv.button(false);
+        app.pump(400);
+        report.check(vx_window_is_maximized(app.window), "green light (hit test at this scale) maximizes" + w);
+        vx_window_restore(app.window);
+        app.pump(400);
+        drv.place(40, 40);
+        app.pump(300);
+        g = drv.geometry();
+        const int ex = g.x + g.width - 1 - std::max(1, px(kResizeBorder) / 2);
+        const int ey = g.y + g.height / 2;
+        drv.move(ex, ey);
+        app.pump(50);
+        drv.button(true);
+        app.pump(80);
+        for (int i = 1; i <= 5; ++i) {
+            drv.move(ex + 8 * i, ey);
+            app.pump(30);
+        }
+        drv.button(false);
+        app.pump(350);
+        const Geometry wider = drv.geometry();
+        report.check(near(wider.width - g.width, 40, 6) && near(wider.height, g.height, 2),
+                     fmt("right edge (hit test at this scale) resizes by 40 px (got %.0f)", wider.width - g.width) + w);
+        report.check(!app.failed, "no rendering errors" + w);
+    };
+    auto logical = [&](int32_t &lw, int32_t &lh) { vx_window_get_size(app.window, &lw, &lh); };
+
+    int32_t lw = 0;
+    int32_t lh = 0;
+    logical(lw, lh);
+    set_xft_dpi(ctl, 144);
+    verify(1.5f, "RESOURCE_MANAGER Xft.dpi 144, as KDE or xrdb set it", lw, lh);
+
+    XSettingsManager xsettings(ctl);
+    logical(lw, lh);
+    xsettings.start(120);
+    verify(1.25f, "XSETTINGS manager starts with Xft/DPI 120, as GNOME/Xfce/MATE do", lw, lh);
+
+    logical(lw, lh);
+    xsettings.publish(192);
+    verify(2.0f, "XSETTINGS Xft/DPI changes to 192", lw, lh);
+
+    logical(lw, lh);
+    xsettings.stop();
+    verify(1.5f, "XSETTINGS manager exits: back to RESOURCE_MANAGER", lw, lh);
+
+    logical(lw, lh);
+    set_xft_dpi(ctl, 96);
+    verify(1.0f, "Xft.dpi back to 96", lw, lh);
+
+    XCloseDisplay(drv_dpy);
+    app.close();
+    write_resources(ctl, original);
+    XCloseDisplay(ctl);
+    return report.finish();
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     Display *probe = XOpenDisplay(nullptr);
     if (probe == nullptr) {
         std::puts("SKIP  no X display");
@@ -152,6 +405,9 @@ int main() {
     if (!xtest) {
         std::puts("SKIP  XTest extension missing");
         return 77;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "--scale-change") == 0) {
+        return scale_change_test();
     }
 
     Report report;
