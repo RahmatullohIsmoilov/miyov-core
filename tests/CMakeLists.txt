@@ -147,7 +147,7 @@ function(vexel_add_native_test name)
 endfunction()
 
 if(WIN32)
-    vexel_add_native_test(test_chrome_win32 SOURCES native/test_chrome_win32.cpp LIBS user32 gdi32 dwmapi)
+    vexel_add_native_test(test_chrome_win32 SOURCES native/test_chrome_win32.cpp LIBS user32 gdi32 dwmapi advapi32)
     add_test(NAME native.chrome.win32 COMMAND test_chrome_win32)
     set_tests_properties(native.chrome.win32 PROPERTIES
         LABELS native TIMEOUT 180 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)

@@ -227,6 +227,8 @@ struct App {
     bool failed = false;
 
     int frames = 0;
+    int input_events = 0; // mouse and keyboard, for --measure-idle
+    int trims = 0;
     int max_frames = 0;
 
     int hovered_light = -1; // 0 close, 1 minimize, 2 zoom
@@ -498,6 +500,10 @@ uint32_t hit_test(vx_window *window, vx_point p, void *) {
 
 bool on_event(const vx_event *ev, void *userdata) {
     App &app = *static_cast<App *>(userdata);
+    if (ev->type == VX_EVENT_MOUSE_MOVE || ev->type == VX_EVENT_MOUSE_BUTTON || ev->type == VX_EVENT_KEY ||
+        ev->type == VX_EVENT_MOUSE_LEAVE) {
+        ++app.input_events;
+    }
     switch (ev->type) {
     case VX_EVENT_RESIZE: {
         vx_surface_desc surface{};
@@ -647,14 +653,13 @@ int main(int argc, char **argv) {
     }
     vx_window_set_event_callback(app.window, on_event, &app);
     const bool translucent = app.want_transparency && vx_canvas_supports_transparency(app.canvas);
-    std::printf("VexelUI %s, library mode: window=%s, renderer=%s, scale=%.2f, translucent=%s%s\n",
+    char backdrop[200] = {};
+    vx_window_backdrop_description(app.window, backdrop, sizeof(backdrop));
+    std::printf("VexelUI %s, library mode: window=%s, renderer=%s, scale=%.2f, translucent=%s%s%s\n",
                 vx_api_version_string(), vx_window_backend_name(),
                 vx_canvas_backend_description(app.canvas),
                 static_cast<double>(vx_window_get_dpi_scale(app.window)), translucent ? "yes" : "no",
-                !translucent ? ""
-                : vx_window_has_blur_backdrop(app.window)
-                    ? ", backdrop=acrylic"
-                    : ", backdrop=none (Windows 10, transparency effects off, or no blur on this desktop)");
+                translucent ? ", backdrop=" : "", translucent ? backdrop : "");
 
     const auto start = Clock::now();
     if (app.animate_seconds > 0.0) {
@@ -668,6 +673,8 @@ int main(int argc, char **argv) {
     Clock::time_point exercise_next{};
     bool measuring = false;
     double idle_cpu_start = 0.0;
+    int idle_frames_start = 0;
+    int idle_input_start = 0;
     int idle_wakeups = 0;
     Clock::time_point idle_until{};
     Clock::time_point settle_until{};
@@ -708,6 +715,7 @@ int main(int argc, char **argv) {
         if (app.trim_pending && now >= app.trim_at && !app.animating()) {
             app.trim_pending = false;
             vx_canvas_trim(app.canvas);
+            ++app.trims;
         }
         if (measure_idle > 0.0 && app.frames > 0 && exercise_step < 0 && !measuring) {
             if (settle_until == Clock::time_point{}) {
@@ -716,6 +724,8 @@ int main(int argc, char **argv) {
             } else if (now >= settle_until) {
                 measuring = true;
                 idle_cpu_start = process_cpu_seconds();
+                idle_frames_start = app.frames;
+                idle_input_start = app.input_events;
                 idle_until = now + std::chrono::duration_cast<Clock::duration>(
                                        std::chrono::duration<double>(measure_idle));
             }
@@ -734,6 +744,15 @@ int main(int argc, char **argv) {
                 std::printf(" private (+%.1f MB shareable library pages)", shared);
             }
             std::printf(" -> %s (budget: < 20 MB, ~0%% cpu)\n", ok ? "PASS" : "FAIL");
+            const int idle_frames = app.frames - idle_frames_start;
+            const int idle_input = app.input_events - idle_input_start;
+            std::printf("  during the measurement: %d frames painted, %d mouse/keyboard events; "
+                        "renderer memory released %d time(s) before it\n",
+                        idle_frames, idle_input, app.trims);
+            if (idle_input > 0) {
+                std::printf("  note: the mouse or keyboard was used on the window during the measurement, so it "
+                            "was not idle. Run it again with the cursor parked on the taskbar.\n");
+            }
             vx_canvas_destroy(app.canvas);
             vx_window_destroy(app.window);
             return ok ? 0 : 3;

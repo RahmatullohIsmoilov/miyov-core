@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <new>
 
@@ -690,6 +691,20 @@ bool vx_window_is_maximized(const vx_window *window) {
 
 bool vx_window_has_blur_backdrop(const vx_window *window) {
     return window != nullptr && window->native != nullptr && window->native->has_blur_backdrop();
+}
+
+size_t vx_window_backdrop_description(const vx_window *window, char *buffer, size_t size) {
+    std::string text = "none (no window)";
+    if (window != nullptr && window->native != nullptr) {
+        text = (window->flags & VX_WINDOW_TRANSPARENT) != 0U ? window->native->backdrop_description()
+                                                              : std::string("none (opaque window)");
+    }
+    if (buffer != nullptr && size > 0) {
+        const size_t n = std::min(size - 1, text.size());
+        std::memcpy(buffer, text.data(), n);
+        buffer[n] = '\0';
+    }
+    return text.size();
 }
 
 bool vx_window_is_focused(const vx_window *window) {

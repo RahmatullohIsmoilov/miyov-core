@@ -164,10 +164,10 @@ jobs:
           # GetProcessTimes ticks in 15.6 ms steps: a 10 s window keeps one
           # stray tick (0.16%) well under the 0.5% gate.
           ./build/examples/hello_window.exe --measure-idle 10 | tee idle.txt
-          echo "| ${{ matrix.name }} | win32 + direct2d idle | $(tail -n 1 idle.txt) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ${{ matrix.name }} | win32 + direct2d idle | $(grep "^idle" idle.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
           # Same budget after maximize, animation and restore, twice.
           ./build/examples/hello_window.exe --exercise --measure-idle 10 | tee idle-used.txt
-          echo "| ${{ matrix.name }} | win32 + direct2d idle after use | $(tail -n 1 idle-used.txt) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ${{ matrix.name }} | win32 + direct2d idle after use | $(grep "^idle" idle-used.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
       # Automated checklist on a real desktop: SendInput drags, double-click,
       # Win+arrow snap, 8-edge resize, minimum size, WM_NCHITTEST at every
       # region, simulated WM_DPICHANGED 100% -> 150% -> 100%, screen pixels,
@@ -181,8 +181,8 @@ jobs:
         run: |
           ./build/examples/hello_window.exe --opaque --measure-idle 5 | tee opaque.txt || true
           VEXEL_RENDER_BACKEND=software ./build/examples/hello_window.exe --opaque --measure-idle 5 | tee sw.txt || true
-          echo "| ${{ matrix.name }} | direct2d opaque | $(tail -n 1 opaque.txt) |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| ${{ matrix.name }} | software (gdi) | $(tail -n 1 sw.txt) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ${{ matrix.name }} | direct2d opaque | $(grep "^idle" opaque.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ${{ matrix.name }} | software (gdi) | $(grep "^idle" sw.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
 
   native-linux:
     name: Native Linux windows (X11, Wayland, Vulkan)
@@ -217,7 +217,7 @@ jobs:
           ./build/examples/hello_window --animate 2 | tee x11-fps.txt
           ./build/examples/hello_window --measure-idle 5 | tee x11-idle.txt
           ./build/examples/hello_window --exercise --measure-idle 5
-          echo "| X11 (Xvfb) | $(tail -n 1 x11-idle.txt) | $(tail -n 1 x11-fps.txt) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| X11 (Xvfb) | $(grep "^idle" x11-idle.txt || true) | $(tail -n 1 x11-fps.txt) |" >> "$GITHUB_STEP_SUMMARY"
       # Automated checklist: drag, double-click maximize, 8-edge resize,
       # minimum size, traffic lights, pixels and idle repaints, driven with
       # XTest under openbox (an EWMH window manager), at 100% and 150%.
@@ -236,7 +236,7 @@ jobs:
           ./build/examples/hello_window --frames 30 --verbose
           ./build/examples/hello_window --measure-idle 5 | tee wl-idle.txt
           ./build/examples/hello_window --exercise --measure-idle 5
-          echo "| Wayland (weston headless) | $(tail -n 1 wl-idle.txt) | |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Wayland (weston headless) | $(grep "^idle" wl-idle.txt || true) | |" >> "$GITHUB_STEP_SUMMARY"
       # AUTO never picks a CPU Vulkan driver (an empty lavapipe device alone
       # holds 17-21 MB private), so lavapipe idle memory is reported, not gated.
       - name: Vulkan renderer on lavapipe with validation layers
@@ -251,7 +251,7 @@ jobs:
           grep -q "renderer=vulkan" vk-x11.txt
           unset VK_INSTANCE_LAYERS
           DISPLAY=:99 ./build/examples/hello_window --measure-idle 5 | tee vk-idle.txt || true
-          echo "| Vulkan lavapipe (reported only) | $(tail -n 1 vk-idle.txt) | |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Vulkan lavapipe (reported only) | $(grep "^idle" vk-idle.txt || true) | |" >> "$GITHUB_STEP_SUMMARY"
 
   sanitizers:
     name: Sanitizers ${{ matrix.name }}

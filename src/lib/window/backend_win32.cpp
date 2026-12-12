@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cwchar>
 #include <string>
 
@@ -241,7 +242,13 @@ class Win32Window final : public NativeWindow {
 
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
 
-    bool has_blur_backdrop() const override { return backdrop_accepted_ && transparency_effects_on(); }
+    bool has_blur_backdrop() const override { return backdrop_ != Backdrop::None && transparency_effects_on(); }
+    std::string backdrop_description() const override {
+        if (backdrop_ != Backdrop::None && !transparency_effects_on()) {
+            return "none (Transparency effects are off in Settings > Personalization > Colors)";
+        }
+        return backdrop_description_;
+    }
 
     HWND hwnd_ = nullptr;
 
@@ -257,7 +264,62 @@ class Win32Window final : public NativeWindow {
         return status != ERROR_SUCCESS || value != 0;
     }
 
-    bool backdrop_accepted_ = false;
+    enum class Backdrop { None, SystemAcrylic, AccentAcrylic, AccentBlur };
+    static constexpr int kAccentBlurBehind = 3;
+    static constexpr int kAccentAcrylic = 4;
+    Backdrop backdrop_ = Backdrop::None;
+    DWORD build_ = 0;
+    std::string backdrop_description_ = "none (opaque window)";
+
+    // The real Windows build. GetVersionEx reports what the manifest claims
+    // to support, so ask ntdll directly.
+    static DWORD windows_build() {
+        using RtlGetVersionFn = LONG(WINAPI *)(OSVERSIONINFOW *);
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        auto fn = ntdll != nullptr
+                      ? reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void *>(GetProcAddress(ntdll, "RtlGetVersion")))
+                      : nullptr;
+        OSVERSIONINFOW info{};
+        info.dwOSVersionInfoSize = sizeof(info);
+        return fn != nullptr && fn(&info) == 0 ? info.dwBuildNumber : 0;
+    }
+
+    // Undocumented but stable since Windows 10 1803: the acrylic blur used
+    // before the documented system backdrop existed (Windows 11 build 22000
+    // and Windows 10). Loaded at run time; absent means no fallback.
+    bool apply_accent(int state) {
+        struct AccentPolicy {
+            int state;
+            int flags;
+            DWORD gradient_color; // AABBGGRR tint; the app draws its own
+            int animation_id;
+        };
+        struct CompositionData {
+            int attribute;
+            void *data;
+            SIZE_T size;
+        };
+        using SetWcaFn = BOOL(WINAPI *)(HWND, CompositionData *);
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        auto fn = user32 != nullptr ? reinterpret_cast<SetWcaFn>(reinterpret_cast<void *>(
+                                          GetProcAddress(user32, "SetWindowCompositionAttribute")))
+                                    : nullptr;
+        if (fn == nullptr) {
+            return false;
+        }
+        AccentPolicy accent{state, 2, 0x01FFFFFFu, 0};
+        CompositionData data{19 /* WCA_ACCENT_POLICY */, &accent, sizeof(accent)};
+        return fn(hwnd_, &data) != FALSE;
+    }
+
+    // Backdrop tiers for VX_WINDOW_TRANSPARENT, best first:
+    //   build 22621+ (Windows 11 22H2): documented system backdrop (acrylic)
+    //   build 17134+ (Windows 10 1803, Windows 11 21H2): accent acrylic
+    //   build 10240+ (Windows 10): accent blur-behind (blur, no acrylic noise)
+    //   anything else, or a refused call: none; the app draws a dense tint.
+    // Accent acrylic lags behind the cursor while moving or resizing on
+    // Windows 10, so there it switches to blur-behind for the duration of a
+    // move/size loop (WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE).
 
     void apply_dwm_attributes() {
         const bool transparent = (window_->flags & VX_WINDOW_TRANSPARENT) != 0U;
@@ -265,15 +327,52 @@ class Win32Window final : public NativeWindow {
                                                                       : kDwmCornerDoNotRound;
         DwmSetWindowAttribute(hwnd_, kDwmaWindowCornerPreference, &corner, sizeof(corner));
         MARGINS margins{0, 0, 0, 0};
+        if (borderless_ && (window_->flags & VX_WINDOW_SHADOW) != 0U) {
+            margins = MARGINS{1, 1, 1, 1}; // keeps the DWM shadow without a frame
+        }
+        backdrop_ = Backdrop::None;
         if (transparent) {
-            margins = MARGINS{-1, -1, -1, -1};
-            const int backdrop = kDwmBackdropTransientWindow;
-            backdrop_accepted_ = SUCCEEDED(
-                DwmSetWindowAttribute(hwnd_, kDwmaSystemBackdropType, &backdrop, sizeof(backdrop)));
+            build_ = windows_build();
             const BOOL dark = FALSE;
             DwmSetWindowAttribute(hwnd_, kDwmaUseImmersiveDarkMode, &dark, sizeof(dark));
-        } else if (borderless_ && (window_->flags & VX_WINDOW_SHADOW) != 0U) {
-            margins = MARGINS{1, 1, 1, 1}; // keeps the DWM shadow without a frame
+            HRESULT hr = E_NOTIMPL;
+            if (build_ >= 22621) {
+                const int backdrop = kDwmBackdropTransientWindow;
+                hr = DwmSetWindowAttribute(hwnd_, kDwmaSystemBackdropType, &backdrop, sizeof(backdrop));
+                if (SUCCEEDED(hr)) {
+                    backdrop_ = Backdrop::SystemAcrylic;
+                    margins = MARGINS{-1, -1, -1, -1}; // the backdrop fills the extended frame
+                }
+            }
+            // The accent tiers keep a small frame: an extended frame would
+            // paint a solid color over the blur.
+            if (backdrop_ == Backdrop::None && build_ >= 17134 && apply_accent(kAccentAcrylic)) {
+                backdrop_ = Backdrop::AccentAcrylic;
+            }
+            if (backdrop_ == Backdrop::None && build_ >= 10240 && apply_accent(kAccentBlurBehind)) {
+                backdrop_ = Backdrop::AccentBlur;
+            }
+            char text[160];
+            switch (backdrop_) {
+            case Backdrop::SystemAcrylic:
+                std::snprintf(text, sizeof(text), "acrylic (system backdrop, Windows build %lu)",
+                              static_cast<unsigned long>(build_));
+                break;
+            case Backdrop::AccentAcrylic:
+                std::snprintf(text, sizeof(text), "acrylic (accent policy, Windows build %lu%s)",
+                              static_cast<unsigned long>(build_),
+                              build_ < 22000 ? "; plain blur while moving or resizing" : "");
+                break;
+            case Backdrop::AccentBlur:
+                std::snprintf(text, sizeof(text), "blur (accent policy, Windows build %lu)",
+                              static_cast<unsigned long>(build_));
+                break;
+            case Backdrop::None:
+                std::snprintf(text, sizeof(text), "none (no blur API accepted, Windows build %lu, last error 0x%08lX)",
+                              static_cast<unsigned long>(build_), static_cast<unsigned long>(hr));
+                break;
+            }
+            backdrop_description_ = text;
         }
         DwmExtendFrameIntoClientArea(hwnd_, &margins);
     }
@@ -540,9 +639,15 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_ENTERSIZEMOVE:
         in_size_move_ = true;
+        if (backdrop_ == Backdrop::AccentAcrylic && build_ < 22000) {
+            apply_accent(kAccentBlurBehind); // accent acrylic lags while moving on Windows 10
+        }
         break;
     case WM_EXITSIZEMOVE:
         in_size_move_ = false;
+        if (backdrop_ == Backdrop::AccentAcrylic && build_ < 22000) {
+            apply_accent(kAccentAcrylic);
+        }
         break;
 
     case WM_SETTINGCHANGE:

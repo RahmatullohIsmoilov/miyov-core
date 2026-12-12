@@ -365,6 +365,16 @@ VX_WINDOW_API bool vx_window_is_focused(const vx_window *window);
 VX_WINDOW_API bool vx_window_has_blur_backdrop(const vx_window *window);
 
 /*
+ * One line describing the backdrop and why it was chosen, for logs: on
+ * Windows the tier (system acrylic on build 22621+, accent acrylic on
+ * Windows 10 1803+ and Windows 11 21H2, accent blur on older Windows 10,
+ * none) with the Windows build. Writes at most `size` bytes including the
+ * terminating NUL and returns the full length (snprintf rules).
+ */
+VX_WINDOW_API size_t vx_window_backdrop_description(const vx_window *window, char *buffer,
+                                                    size_t size);
+
+/*
  * Mark a logical-pixel rectangle as needing repaint (NULL = whole window).
  * Damage is coalesced and delivered as one VX_EVENT_PAINT. Nothing is
  * repainted unless something is invalidated, which keeps idle CPU at 0%.
