@@ -349,11 +349,23 @@ BlurProbe probe_blur(App &glass, HWND hwnd) {
         glass.pump(700);
     }
     const int y = (top + bottom) / 2;
-    const Rgb far_red = screen_pixel(r.left + static_cast<int>(10.0f * s), y);
-    const Rgb far_blue = screen_pixel(r.left + static_cast<int>((kSidebarWidth - 10.0f) * s), y);
-    const Rgb near_edge = screen_pixel(edge - 2, y);
+    Rgb far_red = screen_pixel(r.left + static_cast<int>(10.0f * s), y);
+    Rgb far_blue = screen_pixel(r.left + static_cast<int>((kSidebarWidth - 10.0f) * s), y);
+    Rgb near_edge = screen_pixel(edge - 2, y);
+    std::string how;
+    if (!(far_red.r > far_red.b + 40 && far_blue.b > far_blue.r + 40)) {
+        // DWM sometimes keeps the inactive (solid) acrylic after a
+        // programmatic activation: a real click on the title bar activates
+        // the window the way a user does. Then look again.
+        click(glass, r.right - static_cast<int>(120.0f * s), r.top + static_cast<int>(kTitleBarHeight * s / 2.0f));
+        glass.pump(1000);
+        far_red = screen_pixel(r.left + static_cast<int>(10.0f * s), y);
+        far_blue = screen_pixel(r.left + static_cast<int>((kSidebarWidth - 10.0f) * s), y);
+        near_edge = screen_pixel(edge - 2, y);
+        how = "after a click on the title bar, ";
+    }
     BlurProbe p;
-    p.text = std::string(GetForegroundWindow() == hwnd ? "" : "window NOT active, ") +
+    p.text = std::string(GetForegroundWindow() == hwnd ? "" : "window NOT active, ") + how +
              fmt("far red side %.0f,%.0f,%.0f", far_red.r, far_red.g, far_red.b) +
              fmt(", far blue side %.0f,%.0f,%.0f", far_blue.r, far_blue.g, far_blue.b) +
              fmt(", 2 px left of the edge %.0f,%.0f,%.0f", near_edge.r, near_edge.g, near_edge.b);
@@ -444,18 +456,30 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
     }
 
     // The first frame after the release: drawn on the CPU, no stall.
+    // (The GPU can be back within the same pump, so read the backend's own
+    // measurement of that first frame rather than the last paint.)
     const bool drew = redraw_spot();
-    const double first_ms = app.last_paint_ms;
-    report.check(drew && released() && has(desc().c_str(), "first frame after it drawn on the CPU"),
+    const std::string after = desc();
+    const char *cpu = std::strstr(after.c_str(), "first frame after it drawn on the CPU in ");
+    const double first_ms = cpu != nullptr ? std::atof(cpu + std::strlen("first frame after it drawn on the CPU in ")) : -1.0;
+    report.check(drew && cpu != nullptr,
                  fmt("first frame after the release drawn at once on the CPU (%.1f ms)", first_ms) + w);
-    report.check(first_ms < 100.0, fmt("no stall on the first frame after the release (%.1f ms, limit 100 ms)",
-                                       first_ms) + w);
+    report.check(first_ms >= 0.0 && first_ms < 50.0,
+                 fmt("no stall on the first frame after the release (%.1f ms, limit 50 ms)", first_ms) + w);
 
     // The GPU comes back on its own (background thread, then a 1 px frame).
     for (int i = 0; i < 60 && released(); ++i) {
         app.pump(50);
     }
     report.check(!released() && has(desc().c_str(), "GPU came back"), "GPU came back: " + desc() + w);
+    {
+        const std::string back = desc();
+        const char *blocked = std::strstr(back.c_str(), "window thread blocked ");
+        const double block_ms = blocked != nullptr ? std::atof(blocked + std::strlen("window thread blocked ")) : -1.0;
+        report.check(block_ms >= 0.0 && block_ms < 50.0,
+                     fmt("switching back to the GPU blocks the window thread briefly (%.1f ms, limit 50 ms)",
+                         block_ms) + w);
+    }
     if (opaque) {
         check_pixels(report, app, hwnd, "GPU came back: pixels intact");
     }

@@ -550,6 +550,7 @@ class D2DBackend final : public Backend {
         if (!device_ready_ || drawing_) {
             return;
         }
+        retired_ = DeviceObjects{}; // the device a switch left behind
         if (parked_ && gpu_thread_.joinable()) {
             // Drawing stopped before the GPU came back: drop it again.
             finish_gpu_thread();
@@ -600,10 +601,10 @@ class D2DBackend final : public Backend {
         }
         const Clock::time_point t0 = Clock::now();
         Prebuilt warp;
-        if (failed(prebuild(factory_.Get(), true, warp))) {
+        if (failed(prebuild(factory_.Get(), true, transparent_, width(), height(), warp))) {
             return;
         }
-        if (switch_device(std::move(warp)) != VX_OK) {
+        if (switch_device(std::move(warp), true) != VX_OK) {
             return;
         }
         parked_ = true;
@@ -631,7 +632,7 @@ class D2DBackend final : public Backend {
             return; // no GPU after all: stay on WARP
         }
         const Clock::time_point t0 = Clock::now();
-        if (switch_device(std::move(device)) == VX_OK) {
+        if (switch_device(std::move(device), false) == VX_OK) {
             parked_ = false;
             ++returns_;
             switch_ms_ = ms_since(t0);
@@ -644,10 +645,13 @@ class D2DBackend final : public Backend {
         gpu_cancel_.store(false, std::memory_order_relaxed);
         HWND hwnd = hwnd_;
         ID2D1Factory1 *factory = factory_.Get();
-        gpu_thread_ = std::thread([this, hwnd, factory] {
+        const bool transparent = transparent_;
+        const UINT w = width();
+        const UINT h = height();
+        gpu_thread_ = std::thread([this, hwnd, factory, transparent, w, h] {
             const Clock::time_point t0 = Clock::now();
             Prebuilt device;
-            if (failed(prebuild(factory, false, device))) {
+            if (failed(prebuild(factory, false, transparent, w, h, device))) {
                 device = Prebuilt{};
             }
             gpu_create_ms_ = ms_since(t0);
@@ -705,17 +709,86 @@ class D2DBackend final : public Backend {
         return true;
     }
 
-    // What the background thread prepares: the D3D device plus the Direct2D
-    // device and context on it (the slow part: driver start-up and shader
-    // setup). The swap chain is made on the window thread at switch time.
+    // Everything on one D3D device that a switch needs, prepared off the
+    // window thread when the GPU comes back (driver start-up, Direct2D
+    // device, swap chain and bitmaps are the slow part). The window thread
+    // only adopts it, unless the window was resized in the meantime.
     struct Prebuilt {
         ComPtr<ID3D11Device> d3d;
         ComPtr<ID2D1Device> d2d_device;
         ComPtr<ID2D1DeviceContext> dc;
+        ComPtr<ID2D1SolidColorBrush> brush;
+        ComPtr<IDXGISwapChain1> swap_chain;
+        ComPtr<ID2D1Bitmap1> back_buffer;
+        ComPtr<ID2D1Bitmap1> offscreen;
+        UINT width = 0;
+        UINT height = 0;
         bool warp = false;
     };
 
-    static HRESULT prebuild(ID2D1Factory1 *factory, bool want_warp, Prebuilt &out) {
+    // A composition swap chain and the two bitmaps (back buffer, persistent
+    // offscreen frame) for one size.
+    static HRESULT make_chain_and_targets(ID3D11Device *d3d, ID2D1DeviceContext *dc, UINT w, UINT h,
+                                          bool transparent, ComPtr<IDXGISwapChain1> &swap,
+                                          ComPtr<ID2D1Bitmap1> &back, ComPtr<ID2D1Bitmap1> &off) {
+        ComPtr<IDXGIDevice> dxgi_device;
+        ComPtr<IDXGIAdapter> adapter;
+        ComPtr<IDXGIFactory2> dxgi_factory;
+        HRESULT hr = d3d->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void **>(dxgi_device.GetAddressOf()));
+        if (SUCCEEDED(hr)) {
+            hr = dxgi_device->GetAdapter(adapter.GetAddressOf());
+        }
+        if (SUCCEEDED(hr)) {
+            hr = adapter->GetParent(__uuidof(IDXGIFactory2), reinterpret_cast<void **>(dxgi_factory.GetAddressOf()));
+        }
+        if (failed(hr)) {
+            return hr;
+        }
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Width = w;
+        desc.Height = h;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        desc.Scaling = DXGI_SCALING_STRETCH; // required for composition swap chains
+        desc.AlphaMode = transparent ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
+        swap.Reset();
+        hr = dxgi_factory->CreateSwapChainForComposition(d3d, &desc, nullptr, swap.GetAddressOf());
+        if (failed(hr)) {
+            return hr;
+        }
+        return make_targets(dc, swap.Get(), w, h, transparent, back, off);
+    }
+
+    static HRESULT make_targets(ID2D1DeviceContext *dc, IDXGISwapChain1 *swap, UINT w, UINT h, bool transparent,
+                                ComPtr<ID2D1Bitmap1> &back, ComPtr<ID2D1Bitmap1> &off) {
+        ComPtr<IDXGISurface> surface;
+        HRESULT hr = swap->GetBuffer(0, __uuidof(IDXGISurface), reinterpret_cast<void **>(surface.GetAddressOf()));
+        if (failed(hr)) {
+            return hr;
+        }
+        D2D1_BITMAP_PROPERTIES1 props{};
+        props.pixelFormat = D2D1_PIXEL_FORMAT{DXGI_FORMAT_B8G8R8A8_UNORM,
+                                              transparent ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE};
+        props.dpiX = 96.0f;
+        props.dpiY = 96.0f;
+        props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+        back.Reset();
+        hr = dc->CreateBitmapFromDxgiSurface(surface.Get(), &props, back.GetAddressOf());
+        if (failed(hr)) {
+            return hr;
+        }
+        props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+        props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
+        off.Reset();
+        return dc->CreateBitmap(D2D1_SIZE_U{w, h}, nullptr, 0, &props, off.GetAddressOf());
+    }
+
+    // The device part of Prebuilt (no swap chain when w or h is 0).
+    static HRESULT prebuild(ID2D1Factory1 *factory, bool want_warp, bool transparent, UINT w, UINT h,
+                            Prebuilt &out) {
         HRESULT hr = create_d3d(want_warp, out.d3d, out.warp);
         if (failed(hr)) {
             return hr;
@@ -723,10 +796,25 @@ class D2DBackend final : public Backend {
         ComPtr<IDXGIDevice> dxgi_device;
         hr = out.d3d.As(&dxgi_device);
         if (SUCCEEDED(hr)) {
+            ComPtr<IDXGIDevice1> dxgi_device1;
+            if (SUCCEEDED(out.d3d.As(&dxgi_device1))) {
+                dxgi_device1->SetMaximumFrameLatency(1); // one queued frame, not three
+            }
             hr = factory->CreateDevice(dxgi_device.Get(), out.d2d_device.GetAddressOf());
         }
         if (SUCCEEDED(hr)) {
             hr = out.d2d_device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, out.dc.GetAddressOf());
+        }
+        if (SUCCEEDED(hr)) {
+            out.dc->SetDpi(96.0f, 96.0f);
+            out.dc->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+            hr = out.dc->CreateSolidColorBrush(D2D1_COLOR_F{0.0f, 0.0f, 0.0f, 1.0f}, out.brush.GetAddressOf());
+        }
+        if (SUCCEEDED(hr) && w > 0 && h > 0) {
+            hr = make_chain_and_targets(out.d3d.Get(), out.dc.Get(), w, h, transparent, out.swap_chain,
+                                        out.back_buffer, out.offscreen);
+            out.width = w;
+            out.height = h;
         }
         return hr;
     }
@@ -777,7 +865,10 @@ class D2DBackend final : public Backend {
     // Move the window onto another device without a blank frame: the new
     // swap chain shows the same pixels before DirectComposition switches
     // to it, and only then is the old device released.
-    vx_result switch_device(Prebuilt device) {
+    // wait: hold the window thread until DWM shows the new swap chain and
+    // release the old device now (going idle). Otherwise (drawing resumes)
+    // keep the old objects until the next trim instead of waiting.
+    vx_result switch_device(Prebuilt device, bool wait) {
         std::vector<uint8_t> pixels;
         UINT32 pitch = 0;
         D2D1_SIZE_U size{};
@@ -800,7 +891,7 @@ class D2DBackend final : public Backend {
         if (r == VX_OK && dcomp_visual_ && dcomp_) {
             if (failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit())) {
                 r = VX_ERROR_PLATFORM;
-            } else {
+            } else if (wait) {
                 dcomp_->WaitForCommitCompletion();
             }
         }
@@ -812,7 +903,10 @@ class D2DBackend final : public Backend {
             put_objects(std::move(old));
             return r;
         }
-        return VX_OK; // `old` (and with it the previous device) goes here
+        if (!wait) {
+            retired_ = std::move(old);
+        }
+        return VX_OK; // otherwise `old` (and with it the previous device) goes here
     }
 
     // Copy the whole persistent frame to the back buffer and present it.
@@ -886,9 +980,8 @@ class D2DBackend final : public Backend {
     vx_result create_device() {
         release_device();
         Prebuilt device;
-        const HRESULT hr = create_d3d(false, device.d3d, device.warp);
-        if (failed(hr)) {
-            return VX_ERROR_UNSUPPORTED;
+        if (failed(prebuild(factory_.Get(), false, transparent_, width(), height(), device))) {
+            return device.d3d ? VX_ERROR_PLATFORM : VX_ERROR_UNSUPPORTED;
         }
         vx_result r = build_objects(std::move(device));
         if (r == VX_OK) {
@@ -907,51 +1000,24 @@ class D2DBackend final : public Backend {
     // context, the swap chain and both bitmaps. DirectComposition is not
     // part of it (attach_dcomp), so devices can be swapped under it.
     vx_result build_objects(Prebuilt device) {
+        if (!device.dc || !device.brush) {
+            return VX_ERROR_PLATFORM;
+        }
         d3d_ = std::move(device.d3d);
         d2d_device_ = std::move(device.d2d_device);
         dc_ = std::move(device.dc);
+        brush_ = std::move(device.brush);
         warp_ = device.warp;
-        ComPtr<IDXGIDevice> dxgi_device;
-        if (failed(d3d_.As(&dxgi_device))) {
+        if (device.swap_chain && device.width == width() && device.height == height()) {
+            swap_chain_ = std::move(device.swap_chain);
+            back_buffer_ = std::move(device.back_buffer);
+            offscreen_ = std::move(device.offscreen);
+        } else if (failed(make_chain_and_targets(d3d_.Get(), dc_.Get(), width(), height(), transparent_,
+                                                 swap_chain_, back_buffer_, offscreen_))) {
             return VX_ERROR_PLATFORM;
         }
-        ComPtr<IDXGIDevice1> dxgi_device1;
-        if (SUCCEEDED(d3d_.As(&dxgi_device1))) {
-            dxgi_device1->SetMaximumFrameLatency(1); // one queued frame, not three
-        }
-        if (!d2d_device_ && failed(factory_->CreateDevice(dxgi_device.Get(), d2d_device_.GetAddressOf()))) {
-            return VX_ERROR_PLATFORM;
-        }
-        if (!dc_ && failed(d2d_device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, dc_.GetAddressOf()))) {
-            return VX_ERROR_PLATFORM;
-        }
-        dc_->SetDpi(96.0f, 96.0f);
-        dc_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
-        if (failed(dc_->CreateSolidColorBrush(D2D1_COLOR_F{0.0f, 0.0f, 0.0f, 1.0f}, brush_.GetAddressOf()))) {
-            return VX_ERROR_PLATFORM;
-        }
-        ComPtr<IDXGIAdapter> adapter;
-        ComPtr<IDXGIFactory2> dxgi_factory;
-        if (failed(dxgi_device->GetAdapter(adapter.GetAddressOf())) ||
-            failed(adapter->GetParent(__uuidof(IDXGIFactory2),
-                                      reinterpret_cast<void **>(dxgi_factory.GetAddressOf())))) {
-            return VX_ERROR_PLATFORM;
-        }
-        DXGI_SWAP_CHAIN_DESC1 desc{};
-        desc.Width = width();
-        desc.Height = height();
-        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        desc.SampleDesc.Count = 1;
-        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        desc.BufferCount = 2;
-        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        desc.Scaling = DXGI_SCALING_STRETCH; // required for composition swap chains
-        desc.AlphaMode = transparent_ ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
-        if (failed(dxgi_factory->CreateSwapChainForComposition(d3d_.Get(), &desc, nullptr,
-                                                               swap_chain_.GetAddressOf()))) {
-            return VX_ERROR_PLATFORM;
-        }
-        return create_targets();
+        full_copy_pending_ = true;
+        return VX_OK;
     }
 
     // The DirectComposition device has no rendering device of its own: its
@@ -973,27 +1039,9 @@ class D2DBackend final : public Backend {
     }
 
     vx_result create_targets() {
-        ComPtr<IDXGISurface> surface;
-        if (failed(swap_chain_->GetBuffer(0, __uuidof(IDXGISurface),
-                                          reinterpret_cast<void **>(surface.GetAddressOf())))) {
+        if (failed(make_targets(dc_.Get(), swap_chain_.Get(), width(), height(), transparent_, back_buffer_,
+                                offscreen_))) {
             return VX_ERROR_PLATFORM;
-        }
-        D2D1_BITMAP_PROPERTIES1 props{};
-        props.pixelFormat = D2D1_PIXEL_FORMAT{
-            DXGI_FORMAT_B8G8R8A8_UNORM,
-            transparent_ ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE};
-        props.dpiX = 96.0f;
-        props.dpiY = 96.0f;
-        props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
-        if (failed(dc_->CreateBitmapFromDxgiSurface(surface.Get(), &props,
-                                                    back_buffer_.GetAddressOf()))) {
-            return VX_ERROR_PLATFORM;
-        }
-        props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
-        props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
-        if (failed(dc_->CreateBitmap(D2D1_SIZE_U{width(), height()}, nullptr, 0, &props,
-                                     offscreen_.GetAddressOf()))) {
-            return VX_ERROR_OUT_OF_MEMORY;
         }
         full_copy_pending_ = true;
         return VX_OK;
@@ -1002,6 +1050,7 @@ class D2DBackend final : public Backend {
     void release_device() {
         finish_gpu_thread();
         gpu_device_ = Prebuilt{};
+        retired_ = DeviceObjects{};
         parked_ = false;
         device_ready_ = false;
         drawing_ = false;
@@ -1060,6 +1109,7 @@ class D2DBackend final : public Backend {
     std::atomic<bool> gpu_ready_{false};
     std::atomic<bool> gpu_cancel_{false};
     Prebuilt gpu_device_; // written by gpu_thread_ before gpu_ready_
+    DeviceObjects retired_; // previous device after a switch back, until trim
     double gpu_create_ms_ = 0.0;
 
     ComPtr<ID2D1Factory1> factory_;

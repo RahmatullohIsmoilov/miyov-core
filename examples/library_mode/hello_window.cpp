@@ -21,7 +21,9 @@
 //                         seconds, then print CPU time, early wakeups and
 //                         private resident memory (Windows: private working
 //                         set; Linux: Private_Dirty);
-//                         exit 3 if over budget (20 MB, 0.5% CPU)
+//                         exit 3 if over budget (< 20 MB private working
+//                         set when idle, the Task Manager "Memory" column;
+//                         0.5% CPU)
 //   --exercise            with --measure-idle: first maximize, animate the
 //                         sidebar, restore, twice, then measure (memory
 //                         must come back down after real use, not only at
@@ -912,16 +914,18 @@ int main(int argc, char **argv) {
             const bool cpu_ok = percent < 0.5;
             const bool memory_ok = rss > 0.0 && rss < 20.0;
             const bool ok = cpu_ok && (memory_ok || memory_info_only);
-            std::printf("idle %.1f s%s: cpu %.3f s (%.3f%%), %d wakeups, rss %.1f MB", measure_idle,
-                        exercise ? " after maximize/animate/restore" : "", cpu, percent, idle_wakeups, rss);
+            std::printf("idle %.1f s%s: cpu %.3f s (%.3f%%), %d wakeups, private working set %.1f MB",
+                        measure_idle, exercise ? " after maximize/animate/restore" : "", cpu, percent,
+                        idle_wakeups, rss);
             if (shared > 0.0) {
-                std::printf(" private (+%.1f MB shareable library pages)", shared);
+                std::printf(" (+%.1f MB shared library pages, not counted)", shared);
             }
             if (memory_info_only) {
                 std::printf(" -> %s (budget: ~0%% cpu; memory reported only)\n",
                             ok ? "PASS" : "FAIL");
             } else {
-                std::printf(" -> %s (budget: < 20 MB, ~0%% cpu)\n", ok ? "PASS" : "FAIL");
+                std::printf(" -> %s (budget: < 20 MB private working set when idle, ~0%% cpu)\n",
+                            ok ? "PASS" : "FAIL");
             }
             const int idle_frames = app.frames - idle_frames_start;
             const int idle_input = app.input_events - idle_input_start;

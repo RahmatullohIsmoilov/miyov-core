@@ -110,13 +110,13 @@ if(TARGET hello_window)
         TIMEOUT 30
         ENVIRONMENT "${VEXEL_TEST_ENV}")
 
-    # Gate 4: idle budget (< 20 MB RSS, ~0% CPU) after the first frame.
+    # Gate 4: idle budget (< 20 MB private working set when idle, ~0% CPU).
     # Windows always has a desktop, so there it measures the real window and
     # Direct2D on the machine's GPU driver, driver memory included.
     # budget.own_memory.* repeats it on WARP (VEXEL_D3D_DRIVER=warp), which
     # shows VexelUI's own share apart from the GPU driver's. Linux runs
     # headless here because a display is not guaranteed; CI repeats it on X11
-    # and Wayland. Sanitizer runtimes inflate RSS, so skip it there.
+    # and Wayland. Sanitizer runtimes inflate memory, so skip it there.
     if(WIN32)
         set(VEXEL_BUDGET_ENV ${VEXEL_SANITIZER_ENV})
     else()
