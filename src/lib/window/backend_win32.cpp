@@ -51,6 +51,25 @@ constexpr int kDwmCornerDoNotRound = 1;
 constexpr int kDwmCornerRound = 2;
 constexpr int kDwmBackdropTransientWindow = 3; // acrylic
 
+// Switches the calling thread to per-monitor v2 DPI awareness for its
+// lifetime. Window creation and sizing outside the window procedure must
+// run under it, or Windows virtualizes the coordinates.
+class PerMonitorDpiScope {
+  public:
+    PerMonitorDpiScope()
+        : previous_(SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {}
+    ~PerMonitorDpiScope() {
+        if (previous_ != nullptr) {
+            SetThreadDpiAwarenessContext(previous_);
+        }
+    }
+    PerMonitorDpiScope(const PerMonitorDpiScope &) = delete;
+    PerMonitorDpiScope &operator=(const PerMonitorDpiScope &) = delete;
+
+  private:
+    DPI_AWARENESS_CONTEXT previous_;
+};
+
 constexpr wchar_t kClassName[] = L"VexelUIWindow";
 constexpr int kMinLogicalWidth = 160;
 constexpr int kMinLogicalHeight = 100;
@@ -123,6 +142,15 @@ class Win32Window final : public NativeWindow {
         borderless_ = (window_->flags & VX_WINDOW_BORDERLESS) != 0U;
         const bool resizable = (window_->flags & VX_WINDOW_RESIZABLE) != 0U;
         style_ = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        if (borderless_ && (window_->flags & VX_WINDOW_TRANSPARENT) != 0U) {
+            // A transparent window extends the DWM frame over the whole
+            // client ("sheet of glass"), and DWM then draws the classic
+            // minimize/maximize/close glyphs wherever the app's pixels are
+            // translucent. Without WS_SYSMENU DWM draws no caption buttons;
+            // the window menu (Alt+Space, right-click on the title bar) and
+            // Alt+F4 are handled below instead.
+            style_ &= ~static_cast<DWORD>(WS_SYSMENU);
+        }
         if (resizable) {
             style_ |= WS_THICKFRAME | WS_MAXIMIZEBOX;
         }
@@ -131,17 +159,17 @@ class Win32Window final : public NativeWindow {
             ex_style |= WS_EX_NOREDIRECTIONBITMAP; // DirectComposition content only
         }
 
-        // Per-monitor v2 for windows created on this thread; restored after.
-        const DPI_AWARENESS_CONTEXT previous =
-            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // Per-monitor v2 for the whole setup, restored on return. Every
+        // call below must run in this context: from a DPI-unaware thread,
+        // SetWindowPos and GetClientRect are virtualized (scaled by the
+        // monitor DPI), which created windows 1.25x too large at 125%.
+        // Messages dispatched to the window later run in its own context.
+        const PerMonitorDpiScope dpi_scope;
 
         const std::wstring title = widen(window_->title);
         hwnd_ = CreateWindowExW(ex_style, kClassName, title.c_str(), style_, CW_USEDEFAULT,
                                 CW_USEDEFAULT, desc.width, desc.height, nullptr, nullptr,
                                 GetModuleHandleW(nullptr), this);
-        if (previous != nullptr) {
-            SetThreadDpiAwarenessContext(previous);
-        }
         if (hwnd_ == nullptr) {
             return VX_ERROR_PLATFORM;
         }
@@ -154,11 +182,11 @@ class Win32Window final : public NativeWindow {
             AdjustWindowRectExForDpi(&rect, style_, FALSE, ex_style, dpi);
         }
         apply_dwm_attributes();
+        window_->dpi_scale = scale; // before WM_SIZE converts to logical
         SetWindowPos(hwnd_, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         RECT client{};
         GetClientRect(hwnd_, &client);
-        window_->dpi_scale = scale;
         window_->pixel_width = std::max<int32_t>(1, client.right - client.left);
         window_->pixel_height = std::max<int32_t>(1, client.bottom - client.top);
         window_->width = to_logical(window_->pixel_width, scale);
@@ -187,6 +215,7 @@ class Win32Window final : public NativeWindow {
             }
         }
         apply_dwm_attributes();
+        const PerMonitorDpiScope dpi_scope;
         SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
@@ -319,10 +348,41 @@ class Win32Window final : public NativeWindow {
         ev.data.key.repeat = pressed && (static_cast<uint64_t>(lp) & (1ULL << 30U)) != 0U;
         ev.data.key.modifiers = current_modifiers();
         post_event(window_, ev);
+        if (msg == WM_SYSKEYDOWN && wp == VK_F4 && !has_sysmenu_style()) {
+            post_close_request(window_); // Alt+F4 without a system menu
+            return 0;
+        }
         if (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) {
             return DefWindowProcW(hwnd_, msg, wp, lp); // Alt+F4, Alt+Space
         }
         return 0;
+    }
+
+    bool has_sysmenu_style() const {
+        return (static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE)) & WS_SYSMENU) != 0U;
+    }
+
+    // The standard window menu for windows created without WS_SYSMENU.
+    void show_window_menu(int x, int y) {
+        HMENU menu = GetSystemMenu(hwnd_, FALSE);
+        if (menu == nullptr) {
+            return;
+        }
+        const bool zoomed = IsZoomed(hwnd_) != FALSE;
+        const bool resizable = (window_->flags & VX_WINDOW_RESIZABLE) != 0U;
+        auto enable = [menu](UINT item, bool on) {
+            EnableMenuItem(menu, item, static_cast<UINT>(MF_BYCOMMAND | (on ? MF_ENABLED : MF_GRAYED)));
+        };
+        enable(SC_RESTORE, zoomed);
+        enable(SC_MOVE, !zoomed);
+        enable(SC_SIZE, !zoomed && resizable);
+        enable(SC_MINIMIZE, true);
+        enable(SC_MAXIMIZE, !zoomed && resizable);
+        enable(SC_CLOSE, true);
+        const BOOL cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd_, nullptr);
+        if (cmd != 0) {
+            PostMessageW(hwnd_, WM_SYSCOMMAND, static_cast<WPARAM>(cmd), 0);
+        }
     }
 
     vx_window *window_;
@@ -410,6 +470,22 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
 
+    case WM_NCRBUTTONUP:
+        if (wp == HTCAPTION && !has_sysmenu_style()) {
+            show_window_menu(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+            return 0;
+        }
+        break;
+
+    case WM_SYSCHAR:
+        if (wp == VK_SPACE && !has_sysmenu_style()) { // Alt+Space
+            RECT wr{};
+            GetWindowRect(hwnd_, &wr);
+            show_window_menu(wr.left, wr.top + static_cast<int>(52.0f * window_->dpi_scale));
+            return 0;
+        }
+        break;
+
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) {
             SetCursor(LoadCursorW(nullptr, IDC_ARROW));
@@ -425,10 +501,10 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         BeginPaint(hwnd_, &ps);
         const RECT &r = ps.rcPaint;
         EndPaint(hwnd_, &ps);
+        // An empty update region (spurious WM_PAINT, e.g. during a modal
+        // resize pinned at the minimum size) repaints nothing.
         if (r.right > r.left && r.bottom > r.top) {
             post_damage(window_, vx_irect{r.left, r.top, r.right - r.left, r.bottom - r.top});
-        } else {
-            post_damage(window_, vx_irect{0, 0, window_->pixel_width, window_->pixel_height});
         }
         after_state_change();
         return 0;
