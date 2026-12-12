@@ -89,6 +89,9 @@ struct App {
     bool close_requested = false;
     int paints = 0;
     bool failed = false;
+    // Below 1, the sidebar is see-through (transparent windows only): the
+    // backdrop test looks through it at what is behind the window.
+    float sidebar_alpha = 1.0f;
 
     static vx_rect light_rect(int i) {
         const float cx = kLightX0 + kLightSpacing * static_cast<float>(i);
@@ -119,7 +122,13 @@ struct App {
         vx_window_get_size(window, &w, &h);
         vx_canvas_clear(canvas, kContent);
         const vx_rect sidebar{0.0f, 0.0f, kSidebarWidth, static_cast<float>(h)};
-        vx_canvas_fill_rect(canvas, &sidebar, kSidebar);
+        if (sidebar_alpha < 1.0f) {
+            vx_canvas_push_clip(canvas, &sidebar);
+            vx_canvas_clear(canvas, vx_color{0.0f, 0.0f, 0.0f, 0.0f});
+            vx_canvas_pop_clip(canvas);
+        }
+        vx_canvas_fill_rect(canvas, &sidebar,
+                            vx_color{kSidebar.r, kSidebar.g, kSidebar.b, kSidebar.a * sidebar_alpha});
         const vx_rect title{kSidebarWidth, 0.0f, static_cast<float>(w) - kSidebarWidth, kTitleBarHeight};
         vx_canvas_fill_rect(canvas, &title, kTitle);
         const vx_corner_radii round{kLightRadius, kLightRadius, kLightRadius, kLightRadius};

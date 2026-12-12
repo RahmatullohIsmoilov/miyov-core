@@ -353,6 +353,18 @@ VX_WINDOW_API bool vx_window_is_maximized(const vx_window *window);
 VX_WINDOW_API bool vx_window_is_focused(const vx_window *window);
 
 /*
+ * True when the system blurs what is behind the window's translucent pixels:
+ * a VX_WINDOW_TRANSPARENT window on Windows 11 22H2+ that got the acrylic
+ * backdrop, with "Transparency effects" on in Settings. False on Windows 10,
+ * with transparency effects off, and on Linux (no blur protocol in Phase 1):
+ * translucent pixels then show the background unblurred, so draw a more
+ * opaque fill. A change in Settings repaints the whole window, so read this
+ * in the paint handler. Windows also shows a solid color instead of the
+ * blur while the window is inactive; this stays true then.
+ */
+VX_WINDOW_API bool vx_window_has_blur_backdrop(const vx_window *window);
+
+/*
  * Mark a logical-pixel rectangle as needing repaint (NULL = whole window).
  * Damage is coalesced and delivered as one VX_EVENT_PAINT. Nothing is
  * repainted unless something is invalidated, which keeps idle CPU at 0%.

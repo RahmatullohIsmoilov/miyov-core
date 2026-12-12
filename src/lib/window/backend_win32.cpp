@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 #include <string>
 
 namespace vexel::window {
@@ -240,9 +241,24 @@ class Win32Window final : public NativeWindow {
 
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
 
+    bool has_blur_backdrop() const override { return backdrop_accepted_ && transparency_effects_on(); }
+
     HWND hwnd_ = nullptr;
 
   private:
+    // Settings > Personalization > Colors > Transparency effects. Without
+    // it DWM draws a solid color instead of the acrylic blur.
+    static bool transparency_effects_on() {
+        DWORD value = 1;
+        DWORD size = sizeof(value);
+        const LSTATUS status =
+            RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                         L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &value, &size);
+        return status != ERROR_SUCCESS || value != 0;
+    }
+
+    bool backdrop_accepted_ = false;
+
     void apply_dwm_attributes() {
         const bool transparent = (window_->flags & VX_WINDOW_TRANSPARENT) != 0U;
         const int corner = (window_->flags & VX_WINDOW_ROUNDED) != 0U ? kDwmCornerRound
@@ -252,7 +268,8 @@ class Win32Window final : public NativeWindow {
         if (transparent) {
             margins = MARGINS{-1, -1, -1, -1};
             const int backdrop = kDwmBackdropTransientWindow;
-            DwmSetWindowAttribute(hwnd_, kDwmaSystemBackdropType, &backdrop, sizeof(backdrop));
+            backdrop_accepted_ = SUCCEEDED(
+                DwmSetWindowAttribute(hwnd_, kDwmaSystemBackdropType, &backdrop, sizeof(backdrop)));
             const BOOL dark = FALSE;
             DwmSetWindowAttribute(hwnd_, kDwmaUseImmersiveDarkMode, &dark, sizeof(dark));
         } else if (borderless_ && (window_->flags & VX_WINDOW_SHADOW) != 0U) {
@@ -526,6 +543,14 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_EXITSIZEMOVE:
         in_size_move_ = false;
+        break;
+
+    case WM_SETTINGCHANGE:
+        // Transparency effects or the theme changed: repaint so the app can
+        // re-read vx_window_has_blur_backdrop().
+        if (lp != 0 && std::wcscmp(reinterpret_cast<const wchar_t *>(lp), L"ImmersiveColorSet") == 0) {
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
         break;
 
     case WM_DPICHANGED: {

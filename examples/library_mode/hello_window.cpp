@@ -346,8 +346,12 @@ void App::paint(const vx_irect &damage) {
     // Sidebar (translucent) and content (opaque).
     const vx_rect sidebar{0.0f, 0.0f, kSidebarWidth, h};
     const vx_rect content{kSidebarWidth, 0.0f, w - kSidebarWidth, h};
+    // Over a blur (Windows 11 acrylic) a light tint is enough and lets the
+    // colors behind come through; over an unblurred background (Linux
+    // compositors, Windows 10) a denser tint keeps the sidebar readable.
+    const float tint = vx_window_has_blur_backdrop(window) ? 0.35f : 0.62f;
     fill(canvas, sidebar, radii(wr, 0, 0, wr),
-                                translucent ? rgba(0.94f, 0.94f, 0.96f, 0.62f) : hex(0xE9E9EE));
+                                translucent ? rgba(0.94f, 0.94f, 0.96f, tint) : hex(0xE9E9EE));
     fill(canvas, content, radii(0, wr, wr, 0),
                                 hex(0xFFFFFF));
     const float hairline = 1.0f / vx_window_get_dpi_scale(window);
@@ -642,11 +646,15 @@ int main(int argc, char **argv) {
         return 1;
     }
     vx_window_set_event_callback(app.window, on_event, &app);
-    std::printf("VexelUI %s, library mode: window=%s, renderer=%s, scale=%.2f, translucent=%s\n",
+    const bool translucent = app.want_transparency && vx_canvas_supports_transparency(app.canvas);
+    std::printf("VexelUI %s, library mode: window=%s, renderer=%s, scale=%.2f, translucent=%s%s\n",
                 vx_api_version_string(), vx_window_backend_name(),
                 vx_canvas_backend_description(app.canvas),
-                static_cast<double>(vx_window_get_dpi_scale(app.window)),
-                app.want_transparency && vx_canvas_supports_transparency(app.canvas) ? "yes" : "no");
+                static_cast<double>(vx_window_get_dpi_scale(app.window)), translucent ? "yes" : "no",
+                !translucent ? ""
+                : vx_window_has_blur_backdrop(app.window)
+                    ? ", backdrop=acrylic"
+                    : ", backdrop=none (Windows 10, transparency effects off, or no blur on this desktop)");
 
     const auto start = Clock::now();
     if (app.animate_seconds > 0.0) {

@@ -50,6 +50,8 @@ class NativeWindow {
     // True while the compositor has not yet shown the last frame (Wayland
     // frame callbacks). Paint events are held back meanwhile.
     virtual bool paint_throttled() const { return false; }
+    // The OS blurs what is behind translucent pixels (vx_window_has_blur_backdrop).
+    virtual bool has_blur_backdrop() const { return false; }
 };
 
 // Process-wide OS connection. Selected when the first window is created.
