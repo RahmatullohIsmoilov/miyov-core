@@ -147,6 +147,8 @@ double resident_mb(double *shared_mb) {
 
 // ---- layout (logical pixels) ------------------------------------------------
 
+constexpr int32_t kInitialWidth = 880;
+constexpr int32_t kInitialHeight = 560;
 constexpr float kTitleBarHeight = 52.0f;
 constexpr float kSidebarWidth = 220.0f;
 constexpr float kLightRadius = 6.0f;
@@ -222,6 +224,7 @@ struct App {
     int hovered_light = -1; // 0 close, 1 minimize, 2 zoom
     bool lights_hover = false;
     int hovered_row = -1;
+    bool saw_first_resize = false;
     int selected_row = 0;
     double sel_from = 0.0;
     double sel_to = 0.0;
@@ -298,9 +301,14 @@ struct App {
             }
         }
         if (row != hovered_row) {
+            // Repaint only the row losing and the row gaining the hover.
+            for (int changed : {hovered_row, row}) {
+                if (changed >= 0) {
+                    const vx_rect r = row_rect(changed);
+                    vx_window_invalidate_rect(window, &r);
+                }
+            }
             hovered_row = row;
-            const vx_rect r = rows_area();
-            vx_window_invalidate_rect(window, &r);
         }
     }
 
@@ -487,6 +495,16 @@ bool on_event(const vx_event *ev, void *userdata) {
             std::printf("resize %dx%d logical, %dx%d physical\n", ev->data.resize.width,
                         ev->data.resize.height, ev->data.resize.pixel_width, ev->data.resize.pixel_height);
         }
+        // The first resize must report the requested logical size at any
+        // DPI (catches a window created at the wrong scale).
+        if (!app.saw_first_resize) {
+            app.saw_first_resize = true;
+            if (ev->data.resize.width != kInitialWidth || ev->data.resize.height != kInitialHeight) {
+                std::fprintf(stderr, "warning: window opened at %dx%d logical, expected %dx%d\n",
+                             ev->data.resize.width, ev->data.resize.height, kInitialWidth,
+                             kInitialHeight);
+            }
+        }
         break;
     }
     case VX_EVENT_DPI_CHANGED:
@@ -497,9 +515,17 @@ bool on_event(const vx_event *ev, void *userdata) {
     case VX_EVENT_PAINT:
         app.paint(ev->data.paint.damage);
         break;
-    case VX_EVENT_FOCUS:
+    case VX_EVENT_FOCUS: {
+        // Focus changes the traffic lights and the selected row's colors.
+        const vx_rect lights = lights_rect();
+        vx_window_invalidate_rect(app.window, &lights);
+        const vx_rect selected = row_rect(app.selected_row);
+        vx_window_invalidate_rect(app.window, &selected);
+        break;
+    }
     case VX_EVENT_WINDOW_STATE:
-        vx_window_invalidate_rect(app.window, nullptr);
+        // Maximize/restore arrives with a RESIZE (full repaint); minimize
+        // and un-minimize keep the presented pixels. Nothing to do.
         break;
     case VX_EVENT_MOUSE_MOVE:
         app.update_hover(ev->data.mouse.position);
@@ -574,8 +600,8 @@ int main(int argc, char **argv) {
     vx_window_desc desc{};
     desc.struct_size = sizeof(desc);
     desc.title = "Hello, VexelUI";
-    desc.width = 880;
-    desc.height = 560;
+    desc.width = kInitialWidth;
+    desc.height = kInitialHeight;
     desc.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW;
     if (app.want_transparency) {
         desc.flags |= VX_WINDOW_TRANSPARENT;
