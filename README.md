@@ -3,9 +3,27 @@
 The open-source core of **VexelUI**: a dual-mode GUI engine with a C++20
 engine behind a strict C11 ABI. Licensed under [Apache-2.0](LICENSE).
 
-This is the **Phase 0** scaffold from the master plan: modular CMake targets,
-the public C11 ABI headers with plugin hooks, a minimal `hello_window` stub,
-and the CI gates. Nothing from later phases is implemented.
+Current state: **Phase 1** of the master plan. On top of the Phase 0
+scaffold (modular CMake targets, C11 ABI headers with plugin hooks, CI
+gates), Layer 1 now has real native windows and a hardware-accelerated 2D
+canvas:
+
+- **vexel-window:** Win32 borderless windows with Windows 11 DWM rounded
+  corners, DWM drop shadow, acrylic backdrop, Aero Snap and snap layouts,
+  custom `WM_NCHITTEST` (drag regions, 8-way resize, caption buttons) and
+  per-monitor DPI v2 (`WM_DPICHANGED`). Linux: Wayland (xdg-shell,
+  client-side decorations, fractional scale) and X11 (Motif hints, EWMH
+  move/resize, Xft.dpi), falling back Wayland -> X11 -> headless.
+- **vexel-render:** rounded rects, Gaussian drop shadows, linear gradients,
+  clip stack and dirty-rect frames over Direct2D 1.1 (Windows), Blend2D
+  (Linux default, and the fallback everywhere) and Vulkan (Linux, opt-in).
+- **examples/library_mode/hello_window.cpp:** a macOS-style borderless window
+  (traffic lights, translucent sidebar, draggable title bar) on a
+  caller-owned `while (vx_poll_events())` loop, 120 Hz while animating and
+  0% CPU when idle.
+
+Nothing from Phase 2 onwards (text shaping, IME, layout solver, AccessKit,
+widget tree, chrome preset drawing) is implemented.
 
 > **Placeholders:** every entry point whose real implementation belongs to a
 > later phase is tagged `PHASE 0 PLACEHOLDER` in its header and source, with
@@ -40,11 +58,11 @@ public header for the `vexel-a11y` target. `vexel.h` includes both.
 
 ## Targets
 
-| Target | Layer | Links | Phase 0 state |
+| Target | Layer | Links | State |
 |---|---|---|---|
 | `vexel-base` | 1 | nothing | version + error strings, shared by all modules |
-| `vexel-window` | 1 | base | headless backend: caller-owned loop, dirty-rect invalidation, close, wakeups |
-| `vexel-render` | 1 | base | minimal CPU canvas (clear, solid rects), `vx_register_render_pass` |
+| `vexel-window` | 1 | base (+ user32/dwmapi, libX11, libwayland-client) | Win32, Wayland, X11 and headless backends, caller-owned loop, dirty-rect invalidation, hit testing, DPI |
+| `vexel-render` | 1 | base (+ Blend2D, d2d1/d3d11/dxgi/dcomp) | Direct2D, Blend2D and Vulkan canvases, `vx_register_render_pass` |
 | `vexel-text` | 1 | base | text context + font registry; shaping is Phase 2 |
 | `vexel-layout` | 1 | base | node tree; Flexbox/Grid solver is Phase 2 |
 | `vexel-a11y` | 1 | base | in-memory tree; AccessKit publish is Phase 2 |
@@ -52,6 +70,30 @@ public header for the `vexel-a11y` target. `vexel.h` includes both.
 
 Layer 1 modules never link each other (render consumes a `vx_surface_desc`
 instead of a window).
+
+## Backends and runtime overrides
+
+| Surface | Window backend | Default renderer | Other renderers |
+|---|---|---|---|
+| Windows | `win32` | `direct2d` (hardware, WARP fallback; DirectComposition for `VX_WINDOW_TRANSPARENT`) | `software` (Blend2D + GDI) |
+| Linux Wayland | `wayland` | `software` (Blend2D + wl_shm) | `vulkan` |
+| Linux X11 | `x11` | `software` (Blend2D + XPutImage) | `vulkan` |
+| none | `headless` | `software` | |
+
+Vulkan is opt-in on Linux (`VX_RENDER_BACKEND_VULKAN` or
+`VEXEL_RENDER_BACKEND=vulkan`): just loading a Mesa Vulkan driver stack costs
+40-90 MB of RSS, which breaks the 20 MB idle budget. Blend2D redraws only the
+damaged pixels, so idle cost is zero either way.
+
+| Environment variable | Effect |
+|---|---|
+| `VEXEL_WINDOW_BACKEND=win32\|wayland\|x11\|headless` | Force the window backend (tests use `headless`). |
+| `VEXEL_RENDER_BACKEND=software\|vulkan\|direct2d` | Force the renderer when the app asks for `AUTO`. |
+| `VEXEL_SCALE=<float>` | DPI scale for X11 (overrides `Xft.dpi`) and headless windows. |
+
+Blend2D (zlib license) is fetched at a pinned commit by CMake
+(`VEXEL_BLEND2D_COMMIT`) unless an installed `blend2d` CMake package is
+found. It is built static and without its JIT.
 
 ## Options
 
@@ -63,6 +105,8 @@ instead of a window).
 | `VEXEL_BUILD_EXAMPLES` / `VEXEL_BUILD_TESTS` | ON at top level | |
 | `VEXEL_WARNINGS_AS_ERRORS` | ON | `-Werror` / `/WX` |
 | `VEXEL_MAX_BINARY_BYTES` | 5000000 | size gate for stripped `hello_window` |
+| `VEXEL_WITH_X11` / `VEXEL_WITH_WAYLAND` / `VEXEL_WITH_VULKAN` | ON | Linux backends; each is skipped with a message if its headers are missing. |
+| `VEXEL_REQUIRE_LINUX_BACKENDS` | OFF | Fail configuration unless X11, Wayland and Vulkan are all found (CI). |
 
 ### Sanitizer split between Windows and Linux
 
@@ -73,32 +117,31 @@ with MSVC either. So `VEXEL_ENABLE_SANITIZERS=ON` gives:
 - **Windows, MSVC:** ASan only.
 
 UBSan and leak coverage for the shared code therefore comes from the Linux CI
-jobs. Platform-specific Windows code added in Phase 1 is covered by ASan only.
+jobs. Platform-specific Windows code (Win32 window, Direct2D) is covered by
+ASan only.
 
 ## CI gates (`.github/workflows/ci.yml`)
 
-All gates pass on both Windows (MSVC, windows-2022) and Linux (GCC and Clang,
-ubuntu-24.04), on the current Phase 0 commit.
-
-**What "Windows verified" means in Phase 0:** the code compiles with MSVC
-under `/W4 /WX` (including the C11 header check), the unit tests pass, they
-pass again under MSVC ASan, and `hello_window.exe` stays under the size
-ceiling. Every test runs on the headless backend. Nothing in Phase 0 opens a
-real Win32 window, so borderless DWM chrome, `WM_NCHITTEST`,
-`WM_DPICHANGED` and Direct2D rendering are unverified until Phase 1.
-
 1. Every public header compiles standalone with `-std=c11 -Wpedantic -pedantic-errors -Werror` (GCC and Clang) and as C++20. The same check runs inside every CMake build (`vexel-c11-header-check`), MSVC included.
 2. `vexel-window` builds and passes its tests in a build where `vexel-ui` doesn't exist.
-3. Linux GCC, Linux Clang and Windows MSVC builds with warnings as errors.
-4. Sanitizers: GCC and Clang ASan+UBSan, MSVC ASan (see above).
-5. Stripped `hello_window` must be under 5 MB (about 45 KB today on both platforms).
-6. `layering` test: `src/framework` may include only `<vexel/*.h>`.
-7. `VEXEL_BUILD_PYTHON` builds and imports on Windows and Linux.
+3. Linux GCC, Linux Clang and Windows MSVC builds with warnings as errors; Linux must find all three Linux backends.
+4. Sanitizers: GCC and Clang ASan+UBSan (also running `hello_window` on Xvfb and weston), MSVC ASan (see above).
+5. Stripped `hello_window` must be under 5 MB (about 2 MB with Blend2D linked in).
+6. Idle budget: `hello_window --measure-idle` must report < 20 MB RSS and ~0% CPU on headless (ctest), X11 (Xvfb), Wayland (weston headless) and a real Win32 window with Direct2D. Numbers go to the job summary.
+7. Vulkan renderer on lavapipe with `VK_LAYER_KHRONOS_validation`: any validation message fails the job.
+8. `layering` test: `src/framework` may include only `<vexel/*.h>`.
+9. `VEXEL_BUILD_PYTHON` builds and imports on Windows and Linux.
+
+**What CI cannot check:** mouse dragging, Aero Snap, double-click maximize,
+edge resizing, snap layouts and moving between monitors with different DPI.
+Those are in the manual list, [docs/checklists/phase-1.md](docs/checklists/phase-1.md),
+for a Windows 11 machine and an Ubuntu 24.04 VM.
 
 ## Build on Windows 11 (MSVC)
 
-Needs Visual Studio 2022 with "Desktop development with C++" (includes CMake
-and Ninja). Open **x64 Native Tools Command Prompt for VS 2022**:
+Needs Visual Studio 2022 or 2026 with "Desktop development with C++"
+(includes CMake, Ninja and the Windows SDK with Direct2D/DirectComposition),
+and git (CMake fetches Blend2D). Open the **x64 Native Tools Command Prompt**:
 
 ```bat
 cd path\to\vexel-core
@@ -122,7 +165,9 @@ uses `CMakePresets.json`.
 ## Build on Ubuntu 24.04
 
 ```bash
-sudo apt install build-essential cmake ninja-build clang libclang-rt-18-dev
+sudo apt install build-essential cmake ninja-build git \
+    libx11-dev libwayland-dev wayland-protocols libvulkan-dev
+# optional: clang libclang-rt-18-dev (Clang sanitizers), mesa-vulkan-drivers
 cmake --preset linux-release && cmake --build --preset linux-release && ctest --preset linux-release
 ./build/linux-release/examples/hello_window
 

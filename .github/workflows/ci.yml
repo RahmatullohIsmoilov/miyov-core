@@ -1,17 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The VexelUI Authors
 #
-# Phase 0 CI gates:
+# CI gates (Phase 0 + Phase 1):
 #   1. Public headers compile as strict ISO C11 (-std=c11 -Werror) and C++20.
 #   2. vexel-window builds and tests with the framework (vexel-ui) disabled.
 #   3. Windows (MSVC) + Linux (GCC, Clang) build and test, -Werror / /WX.
+#      Linux builds must find X11, Wayland and Vulkan
+#      (VEXEL_REQUIRE_LINUX_BACKENDS) so no backend silently drops out.
 #   4. Sanitizers: ASan + UBSan on GCC and Clang, ASan on MSVC.
 #      MSVC ships no UndefinedBehaviorSanitizer, so the split is deliberate:
 #      Windows runs ASan only, and UBSan coverage for the shared code comes
 #      from the Linux GCC and Clang jobs. LeakSanitizer also runs on Linux
-#      only (it is not available with MSVC).
+#      only (it is not available with MSVC). The Linux jobs also run
+#      hello_window on real X11 (Xvfb) and Wayland (weston headless) windows
+#      under ASan/UBSan.
 #   5. The stripped hello_window binary must stay under 5 MB.
-#   6. VEXEL_BUILD_PYTHON builds the nanobind skeleton and imports it on
+#   6. Idle budget: after the first frame hello_window must stay < 20 MB RSS
+#      and ~0% CPU (budget.idle.hello_window on headless, and the native job
+#      on Xvfb, weston and a Win32 window). Results go to the job summary.
+#   7. Vulkan renderer (opt-in on Linux) runs on lavapipe with the Khronos
+#      validation layer; any validation error fails the job.
+#   8. VEXEL_BUILD_PYTHON builds the nanobind skeleton and imports it on
 #      Windows and Linux (full bindings are Phase 4).
 
 name: CI
@@ -31,6 +40,8 @@ concurrency:
 
 env:
   VEXEL_MAX_BINARY_BYTES: "5000000"
+  # Headers for the X11, Wayland and Vulkan backends.
+  LINUX_DEV_PACKAGES: libx11-dev libwayland-dev wayland-protocols libvulkan-dev
 
 jobs:
   c11-headers:
@@ -76,8 +87,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      - name: Install backend headers
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Configure with framework disabled
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_BUILD_FRAMEWORK=OFF -DVEXEL_BUILD_EXAMPLES=OFF
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_BUILD_FRAMEWORK=OFF -DVEXEL_BUILD_EXAMPLES=OFF -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
       - name: Build only vexel-window and its test
         run: cmake --build build --target vexel-window test_window_standalone
       - name: Verify vexel-ui was neither defined nor built
@@ -89,7 +102,7 @@ jobs:
           test ! -e build/libvexel-ui.a
           ls -l build/*.a
       - name: Run standalone window test
-        run: ./build/tests/test_window_standalone
+        run: VEXEL_WINDOW_BACKEND=headless ./build/tests/test_window_standalone
 
   build:
     name: Build ${{ matrix.name }}
@@ -103,6 +116,9 @@ jobs:
           - { name: "Windows MSVC", os: windows-2022, cc: cl, cxx: cl }
     steps:
       - uses: actions/checkout@v5
+      - name: Install backend headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Set up MSVC developer environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -115,6 +131,7 @@ jobs:
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
           -DVEXEL_MAX_BINARY_BYTES=${{ env.VEXEL_MAX_BINARY_BYTES }}
+          -DVEXEL_REQUIRE_LINUX_BACKENDS=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
       - name: Build (includes strict C11 header-check targets)
         run: cmake --build build --parallel
       - name: Test
@@ -132,6 +149,74 @@ jobs:
                 -DMAX_BYTES=${{ env.VEXEL_MAX_BINARY_BYTES }} -P cmake/CheckBinarySize.cmake
           size=$(wc -c < "$bin.gate" | tr -d ' ')
           echo "| ${{ matrix.name }} | hello_window | $size bytes | limit ${{ env.VEXEL_MAX_BINARY_BYTES }} |" >> "$GITHUB_STEP_SUMMARY"
+      # A real Win32 window: borderless + DWM + Direct2D (WARP on runners
+      # without a GPU). Draws frames, then measures idle RSS and CPU.
+      - name: Win32 window, Direct2D, idle budget
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build/examples/hello_window.exe --frames 30 --verbose
+          ./build/examples/hello_window.exe --opaque --frames 30
+          ./build/examples/hello_window.exe --measure-idle 3 | tee idle.txt
+          echo "| ${{ matrix.name }} | win32 idle | $(tail -n 1 idle.txt) |" >> "$GITHUB_STEP_SUMMARY"
+
+  native-linux:
+    name: Native Linux windows (X11, Wayland, Vulkan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install backend headers, Xvfb, weston, lavapipe, validation layers
+        run: >
+          sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
+          xvfb weston mesa-vulkan-drivers vulkan-validationlayers
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
+      - name: Build
+        run: cmake --build build --parallel --target hello_window
+      - name: Start Xvfb and weston (headless)
+        run: |
+          set -euo pipefail
+          Xvfb :99 -screen 0 1280x800x24 &
+          export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          weston --backend=headless --socket=wl-ci --idle-time=0 &
+          for i in $(seq 1 50); do
+            [ -S "$XDG_RUNTIME_DIR/wl-ci" ] && [ -e /tmp/.X11-unix/X99 ] && exit 0
+            sleep 0.2
+          done
+          echo "::error::Xvfb or weston did not start"; exit 1
+      - name: X11 window (software renderer)
+        run: |
+          set -euo pipefail
+          export DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11
+          ./build/examples/hello_window --frames 30 --verbose
+          ./build/examples/hello_window --animate 2 | tee x11-fps.txt
+          ./build/examples/hello_window --measure-idle 3 | tee x11-idle.txt
+          echo "| X11 (Xvfb) | $(tail -n 1 x11-idle.txt) | $(tail -n 1 x11-fps.txt) |" >> "$GITHUB_STEP_SUMMARY"
+      - name: Wayland window (software renderer)
+        run: |
+          set -euo pipefail
+          export WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland
+          unset DISPLAY
+          ./build/examples/hello_window --frames 30 --verbose
+          ./build/examples/hello_window --measure-idle 3 | tee wl-idle.txt
+          echo "| Wayland (weston headless) | $(tail -n 1 wl-idle.txt) | |" >> "$GITHUB_STEP_SUMMARY"
+      # Vulkan is opt-in on Linux (a Mesa driver stack alone exceeds the
+      # 20 MB idle budget), so its RSS is reported, not gated.
+      - name: Vulkan renderer on lavapipe with validation layers
+        run: |
+          set -euo pipefail
+          export VEXEL_RENDER_BACKEND=vulkan VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+          DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/examples/hello_window --frames 30 --verbose 2>&1 | tee vk-x11.txt
+          WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/hello_window --frames 30 2>&1 | tee vk-wl.txt
+          if grep -iE "validation (error|warning)|VUID-" vk-x11.txt vk-wl.txt; then
+            echo "::error::Vulkan validation messages"; exit 1
+          fi
+          grep -q "renderer=vulkan" vk-x11.txt
+          unset VK_INSTANCE_LAYERS
+          DISPLAY=:99 ./build/examples/hello_window --measure-idle 3 | tee vk-idle.txt || true
+          echo "| Vulkan lavapipe (reported only) | $(tail -n 1 vk-idle.txt) | |" >> "$GITHUB_STEP_SUMMARY"
 
   sanitizers:
     name: Sanitizers ${{ matrix.name }}
@@ -146,9 +231,12 @@ jobs:
           - { name: "MSVC ASan (no UBSan on MSVC)", os: windows-2022, cc: cl, cxx: cl }
     steps:
       - uses: actions/checkout@v5
+      - name: Install backend headers, Xvfb and weston
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES xvfb weston
       - name: Install Clang sanitizer runtime
         if: matrix.cc == 'clang'
-        run: sudo apt-get update && sudo apt-get install -y libclang-rt-18-dev
+        run: sudo apt-get install -y libclang-rt-18-dev
       - name: Set up MSVC developer environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -165,6 +253,22 @@ jobs:
         run: cmake --build build --parallel
       - name: Test under sanitizers
         run: ctest --test-dir build --output-on-failure
+      - name: X11 and Wayland windows under ASan/UBSan
+        if: runner.os == 'Linux'
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          set -euo pipefail
+          Xvfb :99 -screen 0 1280x800x24 &
+          export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless --socket=wl-ci --idle-time=0 &
+          for i in $(seq 1 50); do
+            [ -S "$XDG_RUNTIME_DIR/wl-ci" ] && [ -e /tmp/.X11-unix/X99 ] && break
+            sleep 0.2
+          done
+          DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/examples/hello_window --frames 30
+          WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/hello_window --frames 30
 
   python:
     name: Python skeleton (${{ matrix.os }})
@@ -178,6 +282,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Install backend headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Install nanobind
         run: python -m pip install nanobind
       - name: Set up MSVC developer environment
