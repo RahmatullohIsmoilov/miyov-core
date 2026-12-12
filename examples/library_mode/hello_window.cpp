@@ -28,6 +28,11 @@
 //                         startup)
 //   --mem-report          with --measure-idle: list where the private memory
 //                         lives (Windows), biggest allocations first
+//   --memory-info-only    with --measure-idle: report memory without
+//                         failing on it (CPU must still be ~0%). For runs on
+//                         a GPU driver: the 20 MB budget counts VexelUI's
+//                         own memory, measured with VEXEL_D3D_DRIVER=warp
+//                         on Windows, and driver memory is reported apart
 //   --animate S           cycle the sidebar selection for S seconds, print fps
 //   --opaque              no translucency
 //
@@ -681,6 +686,7 @@ int main(int argc, char **argv) {
     double measure_idle = 0.0;
     bool exercise = false;
     bool mem_report = false;
+    bool memory_info_only = false;
     for (int i = 1; i < argc; ++i) {
         double value = 0.0;
         if (std::strcmp(argv[i], "--frames") == 0 && parse_number(argc, argv, i, value)) {
@@ -691,6 +697,8 @@ int main(int argc, char **argv) {
             app.animate_seconds = value;
         } else if (std::strcmp(argv[i], "--mem-report") == 0) {
             mem_report = true;
+        } else if (std::strcmp(argv[i], "--memory-info-only") == 0) {
+            memory_info_only = true;
         } else if (std::strcmp(argv[i], "--exercise") == 0) {
             exercise = true;
         } else if (std::strcmp(argv[i], "--opaque") == 0) {
@@ -835,13 +843,20 @@ int main(int argc, char **argv) {
             const double percent = 100.0 * cpu / measure_idle;
             double shared = 0.0;
             const double rss = resident_mb(&shared);
-            const bool ok = rss > 0.0 && rss < 20.0 && percent < 0.5;
+            const bool cpu_ok = percent < 0.5;
+            const bool memory_ok = rss > 0.0 && rss < 20.0;
+            const bool ok = cpu_ok && (memory_ok || memory_info_only);
             std::printf("idle %.1f s%s: cpu %.3f s (%.3f%%), %d wakeups, rss %.1f MB", measure_idle,
                         exercise ? " after maximize/animate/restore" : "", cpu, percent, idle_wakeups, rss);
             if (shared > 0.0) {
                 std::printf(" private (+%.1f MB shareable library pages)", shared);
             }
-            std::printf(" -> %s (budget: < 20 MB, ~0%% cpu)\n", ok ? "PASS" : "FAIL");
+            if (memory_info_only) {
+                std::printf(" -> %s (budget: ~0%% cpu; memory reported only, it includes GPU driver memory)\n",
+                            ok ? "PASS" : "FAIL");
+            } else {
+                std::printf(" -> %s (budget: < 20 MB, ~0%% cpu)\n", ok ? "PASS" : "FAIL");
+            }
             const int idle_frames = app.frames - idle_frames_start;
             const int idle_input = app.input_events - idle_input_start;
             std::printf("  during the measurement: %d frames painted, %d mouse/keyboard events; "

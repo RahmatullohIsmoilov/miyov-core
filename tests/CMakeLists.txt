@@ -111,13 +111,17 @@ if(TARGET hello_window)
         ENVIRONMENT "${VEXEL_TEST_ENV}")
 
     # Gate 4: idle budget (< 20 MB RSS, ~0% CPU) after the first frame.
-    # Windows always has a desktop, so there it measures the real window and
-    # Direct2D renderer (with the headless backend it passed on a machine
-    # where the real window used 37 MB). Linux runs headless here because a
-    # display is not guaranteed; CI repeats it on X11 and Wayland. Sanitizer
-    # runtimes inflate RSS, so skip it there.
+    # The 20 MB counts VexelUI's own memory, not the GPU driver's: an Intel
+    # iGPU driver alone holds ~13-17 MB in any D3D11 process. Windows always
+    # has a desktop, so there it measures the real window and Direct2D on
+    # WARP (VEXEL_D3D_DRIVER=warp: the same code path with a driver of known
+    # size), and budget.gpu.* reports the hardware run apart, failing only on
+    # CPU. Linux runs headless here because a display is not guaranteed; CI
+    # repeats it on X11 and Wayland. Sanitizer runtimes inflate RSS, so skip
+    # it there.
     if(WIN32)
-        set(VEXEL_BUDGET_ENV ${VEXEL_SANITIZER_ENV})
+        set(VEXEL_BUDGET_ENV ${VEXEL_SANITIZER_ENV} "VEXEL_D3D_DRIVER=warp")
+        set(VEXEL_GPU_BUDGET_ENV ${VEXEL_SANITIZER_ENV})
     else()
         set(VEXEL_BUDGET_ENV ${VEXEL_TEST_ENV})
     endif()
@@ -133,6 +137,13 @@ if(TARGET hello_window)
         set_tests_properties(budget.idle_after_use.hello_window PROPERTIES
             TIMEOUT 40
             ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        if(WIN32)
+            add_test(NAME budget.gpu.idle_after_use.hello_window
+                     COMMAND hello_window --exercise --measure-idle 2 --mem-report --memory-info-only)
+            set_tests_properties(budget.gpu.idle_after_use.hello_window PROPERTIES
+                TIMEOUT 40
+                ENVIRONMENT "${VEXEL_GPU_BUDGET_ENV}")
+        endif()
     endif()
 endif()
 
