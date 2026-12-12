@@ -26,6 +26,8 @@
 //                         sidebar, restore, twice, then measure (memory
 //                         must come back down after real use, not only at
 //                         startup)
+//   --mem-report          with --measure-idle: list where the private memory
+//                         lives (Windows), biggest allocations first
 //   --animate S           cycle the sidebar selection for S seconds, print fps
 //   --opaque              no translucency
 //
@@ -42,6 +44,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -58,6 +61,7 @@
 #include <psapi.h>
 #else
 #include <sys/resource.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -153,6 +157,81 @@ double resident_mb(double *shared_mb) {
 #endif
 }
 
+// --mem-report: where the private working set lives, biggest first, so a
+// memory regression can be traced to a heap, a driver or our own code.
+void print_memory_report() {
+#if defined(_WIN32)
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    const size_t page = info.dwPageSize;
+    std::vector<ULONG_PTR> buffer(64 * 1024);
+    bool ok = false;
+    for (int attempt = 0; attempt < 8 && !ok; ++attempt) {
+        const DWORD bytes = static_cast<DWORD>(buffer.size() * sizeof(ULONG_PTR));
+        ok = QueryWorkingSet(GetCurrentProcess(), buffer.data(), bytes) != FALSE;
+        if (!ok) {
+            buffer.resize(std::max<size_t>(buffer.size() * 2, static_cast<size_t>(buffer[0]) + 1024U));
+        }
+    }
+    if (!ok) {
+        std::printf("  memory report: QueryWorkingSet failed\n");
+        return;
+    }
+    std::vector<uintptr_t> pages;
+    const size_t count = std::min<size_t>(buffer[0], buffer.size() - 1);
+    for (size_t i = 1; i <= count; ++i) {
+        if (((buffer[i] >> 8U) & 1U) == 0U) {
+            pages.push_back(static_cast<uintptr_t>(buffer[i]) & ~static_cast<uintptr_t>(0xFFF));
+        }
+    }
+    std::sort(pages.begin(), pages.end());
+    std::vector<HANDLE> heaps(64);
+    heaps.resize(GetProcessHeaps(static_cast<DWORD>(heaps.size()), heaps.data()));
+    struct Group {
+        uintptr_t base;
+        DWORD type;
+        size_t bytes;
+    };
+    std::vector<Group> groups;
+    MEMORY_BASIC_INFORMATION mbi{};
+    uintptr_t region_end = 0;
+    for (const uintptr_t addr : pages) {
+        if (addr >= region_end) {
+            if (VirtualQuery(reinterpret_cast<const void *>(addr), &mbi, sizeof(mbi)) == 0) {
+                continue;
+            }
+            region_end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        }
+        const auto base = reinterpret_cast<uintptr_t>(mbi.AllocationBase);
+        if (groups.empty() || groups.back().base != base) {
+            groups.push_back(Group{base, mbi.Type, 0});
+        }
+        groups.back().bytes += page;
+    }
+    std::sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) { return a.bytes > b.bytes; });
+    std::printf("  memory report (private working set by allocation, biggest first):\n");
+    for (size_t i = 0; i < groups.size() && i < 15; ++i) {
+        const Group &g = groups[i];
+        char what[MAX_PATH + 32] = "private memory (VirtualAlloc: driver, D3D, DComp)";
+        if (g.type == MEM_IMAGE) {
+            char path[MAX_PATH] = {};
+            GetModuleFileNameA(reinterpret_cast<HMODULE>(g.base), path, MAX_PATH);
+            const char *name = std::strrchr(path, '\\');
+            std::snprintf(what, sizeof(what), "module data: %s", name != nullptr ? name + 1 : path);
+        } else if (g.type == MEM_MAPPED) {
+            std::snprintf(what, sizeof(what), "mapped section (shared GPU or file memory)");
+        } else if (std::find(heaps.begin(), heaps.end(), reinterpret_cast<HANDLE>(g.base)) != heaps.end()) {
+            std::snprintf(what, sizeof(what), "heap (malloc/new and system heaps)");
+        }
+        std::printf("    %7.2f MB  at %p  %s\n", static_cast<double>(g.bytes) / (1024.0 * 1024.0),
+                    reinterpret_cast<void *>(g.base), what);
+    }
+    std::printf("  (%zu allocations hold private pages in total)\n", groups.size());
+#else
+    std::printf("  memory report: see /proc/%d/smaps for a breakdown on Linux\n", static_cast<int>(getpid()));
+#endif
+}
+
 // ---- layout (logical pixels) ------------------------------------------------
 
 constexpr int32_t kInitialWidth = 880;
@@ -228,6 +307,10 @@ struct App {
 
     int frames = 0;
     int input_events = 0; // mouse and keyboard, for --measure-idle
+    int mouse_moves = 0;
+    int mouse_leaves = 0;
+    int mouse_buttons = 0;
+    int keys = 0;
     int trims = 0;
     int max_frames = 0;
 
@@ -503,6 +586,10 @@ bool on_event(const vx_event *ev, void *userdata) {
     if (ev->type == VX_EVENT_MOUSE_MOVE || ev->type == VX_EVENT_MOUSE_BUTTON || ev->type == VX_EVENT_KEY ||
         ev->type == VX_EVENT_MOUSE_LEAVE) {
         ++app.input_events;
+        app.mouse_moves += ev->type == VX_EVENT_MOUSE_MOVE ? 1 : 0;
+        app.mouse_leaves += ev->type == VX_EVENT_MOUSE_LEAVE ? 1 : 0;
+        app.mouse_buttons += ev->type == VX_EVENT_MOUSE_BUTTON ? 1 : 0;
+        app.keys += ev->type == VX_EVENT_KEY ? 1 : 0;
     }
     switch (ev->type) {
     case VX_EVENT_RESIZE: {
@@ -593,6 +680,7 @@ int main(int argc, char **argv) {
     App app;
     double measure_idle = 0.0;
     bool exercise = false;
+    bool mem_report = false;
     for (int i = 1; i < argc; ++i) {
         double value = 0.0;
         if (std::strcmp(argv[i], "--frames") == 0 && parse_number(argc, argv, i, value)) {
@@ -601,6 +689,8 @@ int main(int argc, char **argv) {
             measure_idle = value;
         } else if (std::strcmp(argv[i], "--animate") == 0 && parse_number(argc, argv, i, value)) {
             app.animate_seconds = value;
+        } else if (std::strcmp(argv[i], "--mem-report") == 0) {
+            mem_report = true;
         } else if (std::strcmp(argv[i], "--exercise") == 0) {
             exercise = true;
         } else if (std::strcmp(argv[i], "--opaque") == 0) {
@@ -609,7 +699,7 @@ int main(int argc, char **argv) {
             app.verbose = true;
         } else {
             std::fprintf(stderr,
-                         "usage: %s [--frames N] [--measure-idle SECONDS] [--exercise] [--animate SECONDS] "
+                         "usage: %s [--frames N] [--measure-idle SECONDS] [--exercise] [--mem-report] [--animate SECONDS] "
                          "[--opaque] [--verbose]\n",
                          argv[0]);
             return 2;
@@ -675,6 +765,10 @@ int main(int argc, char **argv) {
     double idle_cpu_start = 0.0;
     int idle_frames_start = 0;
     int idle_input_start = 0;
+    int idle_moves_start = 0;
+    int idle_leaves_start = 0;
+    int idle_buttons_start = 0;
+    int idle_keys_start = 0;
     int idle_wakeups = 0;
     Clock::time_point idle_until{};
     Clock::time_point settle_until{};
@@ -726,6 +820,10 @@ int main(int argc, char **argv) {
                 idle_cpu_start = process_cpu_seconds();
                 idle_frames_start = app.frames;
                 idle_input_start = app.input_events;
+                idle_moves_start = app.mouse_moves;
+                idle_leaves_start = app.mouse_leaves;
+                idle_buttons_start = app.mouse_buttons;
+                idle_keys_start = app.keys;
                 idle_until = now + std::chrono::duration_cast<Clock::duration>(
                                        std::chrono::duration<double>(measure_idle));
             }
@@ -750,8 +848,14 @@ int main(int argc, char **argv) {
                         "renderer memory released %d time(s) before it\n",
                         idle_frames, idle_input, app.trims);
             if (idle_input > 0) {
+                std::printf("  input events: %d mouse moves, %d mouse leaves, %d mouse buttons, %d keys\n",
+                            app.mouse_moves - idle_moves_start, app.mouse_leaves - idle_leaves_start,
+                            app.mouse_buttons - idle_buttons_start, app.keys - idle_keys_start);
                 std::printf("  note: the mouse or keyboard was used on the window during the measurement, so it "
                             "was not idle. Run it again with the cursor parked on the taskbar.\n");
+            }
+            if (mem_report) {
+                print_memory_report();
             }
             vx_canvas_destroy(app.canvas);
             vx_window_destroy(app.window);
