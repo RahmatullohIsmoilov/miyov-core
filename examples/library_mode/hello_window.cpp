@@ -19,7 +19,8 @@
 //   --frames N            close after N painted frames (CI smoke test)
 //   --measure-idle S      after the first frame and a 1 s settle, idle S
 //                         seconds, then print CPU time, early wakeups and
-//                         resident memory (Windows: private working set);
+//                         private resident memory (Windows: private working
+//                         set; Linux: Private_Dirty);
 //                         exit 3 if over budget (20 MB, 0.5% CPU)
 //   --animate S           cycle the sidebar selection for S seconds, print fps
 //   --opaque              no translucency
@@ -77,10 +78,11 @@ double process_cpu_seconds() {
 #endif
 }
 
-// Resident memory in MB. Linux: VmRSS. Windows: the private working set,
-// which is what Task Manager shows as "Memory"; `shared_mb` receives the
-// shareable rest of the working set (mapped DLL images such as d3d11/d2d1,
-// shared with other processes), reported but not budgeted.
+// Private resident memory in MB, measured the same way on both platforms.
+// Windows: the private working set (Task Manager's "Memory" column).
+// Linux: Private_Dirty from /proc/self/smaps_rollup. `shared_mb` receives
+// the shareable rest of the resident set (library and driver code mapped
+// from files, shared with other processes), reported but not budgeted.
 double resident_mb(double *shared_mb) {
     *shared_mb = 0.0;
 #if defined(_WIN32)
@@ -117,20 +119,29 @@ double resident_mb(double *shared_mb) {
     }
     return static_cast<double>(pmc.WorkingSetSize) / kMb;
 #else
-    std::FILE *f = std::fopen("/proc/self/status", "r");
+    // Same split as Windows: private = pages only this process uses
+    // (Private_Dirty: heap, anonymous memory, written library data);
+    // shared = clean or shared file-backed pages (library code, fonts).
+    std::FILE *f = std::fopen("/proc/self/smaps_rollup", "r");
     if (f == nullptr) {
         return -1.0;
     }
     char line[256];
-    double kb = -1.0;
+    double rss_kb = -1.0;
+    double private_kb = -1.0;
     while (std::fgets(line, sizeof(line), f) != nullptr) {
-        if (std::strncmp(line, "VmRSS:", 6) == 0) {
-            kb = std::strtod(line + 6, nullptr);
-            break;
+        if (std::strncmp(line, "Rss:", 4) == 0) {
+            rss_kb = std::strtod(line + 4, nullptr);
+        } else if (std::strncmp(line, "Private_Dirty:", 14) == 0) {
+            private_kb = std::strtod(line + 14, nullptr);
         }
     }
     std::fclose(f);
-    return kb / 1024.0;
+    if (rss_kb < 0.0 || private_kb < 0.0) {
+        return -1.0;
+    }
+    *shared_mb = (rss_kb - private_kb) / 1024.0;
+    return private_kb / 1024.0;
 #endif
 }
 
@@ -638,7 +649,7 @@ int main(int argc, char **argv) {
             std::printf("idle %.1f s: cpu %.3f s (%.3f%%), %d wakeups, rss %.1f MB",
                         measure_idle, cpu, percent, idle_wakeups, rss);
             if (shared > 0.0) {
-                std::printf(" private (+%.1f MB shareable DLL pages)", shared);
+                std::printf(" private (+%.1f MB shareable library pages)", shared);
             }
             std::printf(" -> %s (budget: < 20 MB, ~0%% cpu)\n", ok ? "PASS" : "FAIL");
             vx_canvas_destroy(app.canvas);

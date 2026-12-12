@@ -15,7 +15,7 @@
 #      hello_window on real X11 (Xvfb) and Wayland (weston headless) windows
 #      under ASan/UBSan.
 #   5. The stripped hello_window binary must stay under 5 MB.
-#   6. Idle budget: after the first frame hello_window must stay < 20 MB RSS
+#   6. Idle budget: after the first frame hello_window must stay < 20 MB private
 #      and ~0% CPU (budget.idle.hello_window on headless, and the native job
 #      on Xvfb, weston and a Win32 window). Results go to the job summary.
 #   7. Vulkan renderer (opt-in on Linux) runs on lavapipe with the Khronos
@@ -150,7 +150,7 @@ jobs:
           size=$(wc -c < "$bin.gate" | tr -d ' ')
           echo "| ${{ matrix.name }} | hello_window | $size bytes | limit ${{ env.VEXEL_MAX_BINARY_BYTES }} |" >> "$GITHUB_STEP_SUMMARY"
       # A real Win32 window: borderless + DWM + Direct2D (WARP on runners
-      # without a GPU). Draws frames, then measures idle RSS and CPU.
+      # without a GPU). Draws frames, then measures idle private memory and CPU.
       - name: Win32 window, Direct2D, idle budget
         if: runner.os == 'Windows'
         shell: bash
@@ -212,8 +212,8 @@ jobs:
           ./build/examples/hello_window --frames 30 --verbose
           ./build/examples/hello_window --measure-idle 5 | tee wl-idle.txt
           echo "| Wayland (weston headless) | $(tail -n 1 wl-idle.txt) | |" >> "$GITHUB_STEP_SUMMARY"
-      # Vulkan is opt-in on Linux (a Mesa driver stack alone exceeds the
-      # 20 MB idle budget), so its RSS is reported, not gated.
+      # Vulkan is opt-in on Linux (an empty lavapipe device alone holds
+      # 17-21 MB private), so its idle memory is reported, not gated.
       - name: Vulkan renderer on lavapipe with validation layers
         run: |
           set -euo pipefail
@@ -225,7 +225,7 @@ jobs:
           fi
           grep -q "renderer=vulkan" vk-x11.txt
           unset VK_INSTANCE_LAYERS
-          DISPLAY=:99 ./build/examples/hello_window --measure-idle 3 | tee vk-idle.txt || true
+          DISPLAY=:99 ./build/examples/hello_window --measure-idle 5 | tee vk-idle.txt || true
           echo "| Vulkan lavapipe (reported only) | $(tail -n 1 vk-idle.txt) | |" >> "$GITHUB_STEP_SUMMARY"
 
   sanitizers:

@@ -118,9 +118,9 @@ BackendResult create_backend(uint32_t requested, const vx_surface_desc &surface)
         break;
     }
     // AUTO: Direct2D on Windows (falling back to the CPU path). On Linux the
-    // CPU path is the default because merely loading a Mesa Vulkan driver
-    // stack costs 40-90 MB RSS, far over the 20 MB idle budget; Vulkan is
-    // opt-in there (see vexel/render.h).
+    // CPU path is the default: an empty Mesa lavapipe device alone holds
+    // 17-21 MB of private memory, over the 20 MB idle budget (Blend2D idles
+    // at about 4 MB). Vulkan is opt-in there (see vexel/render.h).
     if (surface.kind == VX_SURFACE_WIN32) {
         BackendResult gpu = create_d2d_backend(surface);
         if (gpu.result == VX_OK) {
