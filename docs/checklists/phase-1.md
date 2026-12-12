@@ -110,10 +110,10 @@ These are the items a program can't judge or can't reach. Run `%HW%` or
       layouts flyout. (The flyout is shell UI with no API to read it.)
 - [ ] Use the window for a while (maximize, resize, click rows), then leave
       it alone for 2 seconds. Task Manager > Details shows `hello_window.exe`
-      at 0% CPU. Memory is under 20 MB with `set VEXEL_D3D_DRIVER=warp`;
-      on the GPU it is higher by the driver's own memory (about 13-17 MB on
-      an Intel iGPU), which the budget does not count. (`ctest` runs both:
-      `budget.*` on WARP, `budget.gpu.*` reports the GPU run.)
+      at 0% CPU and under 20 MB Memory, GPU driver included.
+      (`%HW% --exercise --measure-idle 10` checks the same thing; ctest
+      `budget.own_memory.*` shows VexelUI's own share on WARP, and
+      `tools\mem_matrix.cmd` compares GPU settings if it is over.)
 - [ ] Only with two monitors at different scales: a window straddling both
       switches scale once more than half crosses over, without flickering
       between sizes.

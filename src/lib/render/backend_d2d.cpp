@@ -412,6 +412,9 @@ class D2DBackend final : public Backend {
         props.dpiX = 96.0f;
         props.dpiY = 96.0f;
         props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
+        if (!ensure_shadow_tools()) {
+            return nullptr;
+        }
         ComPtr<ID2D1Bitmap1> bitmap;
         const D2D1_SIZE_U size{static_cast<UINT32>(key.width), static_cast<UINT32>(key.height)};
         size_t bytes_per_pixel = 1;
@@ -454,6 +457,9 @@ class D2DBackend final : public Backend {
         }
         shadow_cache_.clear();
         shadow_cache_bytes_ = 0;
+        shadow_effect_.Reset();
+        aux_brush_.Reset();
+        aux_dc_.Reset();
         d2d_device_->ClearResources(0);
         // IDXGIDevice3::Trim wants the D3D pipeline unbound first.
         ComPtr<ID3D11DeviceContext> context;
@@ -470,22 +476,62 @@ class D2DBackend final : public Backend {
 
   private:
 
+    // Diagnostic switches (tools\mem_matrix.cmd): read once per device.
+    static bool env_is(const char *name, const char *value) {
+        char buffer[16] = {};
+        const DWORD len = GetEnvironmentVariableA(name, buffer, sizeof(buffer));
+        return len > 0 && len < sizeof(buffer) && std::strcmp(buffer, value) == 0;
+    }
+
+    // The second device context, its brush and the shadow effect are only
+    // needed while shadows are drawn: made on first use, dropped by trim()
+    // so an idle window does not keep their driver state.
+    bool ensure_shadow_tools() {
+        if (aux_dc_ && aux_brush_ && shadow_effect_) {
+            return true;
+        }
+        if (!aux_dc_) {
+            if (failed(d2d_device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+                                                        aux_dc_.GetAddressOf()))) {
+                return false;
+            }
+                }
+        if (!aux_brush_ && failed(aux_dc_->CreateSolidColorBrush(D2D1_COLOR_F{1.0f, 1.0f, 1.0f, 1.0f},
+                                                                 aux_brush_.GetAddressOf()))) {
+            return false;
+        }
+        if (!shadow_effect_ && failed(dc_->CreateEffect(CLSID_D2D1Shadow, shadow_effect_.GetAddressOf()))) {
+            return false;
+        }
+        return true;
+    }
+
     vx_result create_device() {
         release_device();
         // No driver worker threads: an idle window gains nothing from them,
         // and some drivers (Intel) reserve megabytes of command buffers per
         // thread.
-        const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT |
-                           D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
-        static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
-                                                   D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0,
-                                                   D3D_FEATURE_LEVEL_9_3};
-        const UINT level_count = static_cast<UINT>(sizeof(levels) / sizeof(levels[0]));
+        UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT |
+                     D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+        if (env_is("VEXEL_D3D_SINGLETHREADED", "1")) {
+            flags |= D3D11_CREATE_DEVICE_SINGLETHREADED;
+        }
+        static const D3D_FEATURE_LEVEL all_levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
+                                                       D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0,
+                                                       D3D_FEATURE_LEVEL_9_3};
+        // VEXEL_D3D_LEVEL=10 or 9 caps the feature level (Direct2D needs no
+        // more than 10_0; 9 is the lowest it supports).
+        size_t first_level = 0;
+        if (env_is("VEXEL_D3D_LEVEL", "10")) {
+            first_level = 2;
+        } else if (env_is("VEXEL_D3D_LEVEL", "9")) {
+            first_level = 4;
+        }
+        const D3D_FEATURE_LEVEL *levels = all_levels + first_level;
+        const UINT level_count = static_cast<UINT>(sizeof(all_levels) / sizeof(all_levels[0]) - first_level);
         // VEXEL_D3D_DRIVER=warp forces the CPU rasterizer (diagnostics: tells
         // GPU driver memory apart from VexelUI's own).
-        char driver[16] = {};
-        const DWORD driver_len = GetEnvironmentVariableA("VEXEL_D3D_DRIVER", driver, sizeof(driver));
-        const bool force_warp = driver_len > 0 && driver_len < sizeof(driver) && std::strcmp(driver, "warp") == 0;
+        const bool force_warp = env_is("VEXEL_D3D_DRIVER", "warp");
         HRESULT hr = force_warp ? E_FAIL
                                 : D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
                                                     level_count, D3D11_SDK_VERSION, d3d_.GetAddressOf(),
@@ -509,9 +555,7 @@ class D2DBackend final : public Backend {
         }
         if (failed(factory_->CreateDevice(dxgi_device.Get(), d2d_device_.GetAddressOf())) ||
             failed(d2d_device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-                                                    dc_.GetAddressOf())) ||
-            failed(d2d_device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-                                                    aux_dc_.GetAddressOf()))) {
+                                                    dc_.GetAddressOf()))) {
             return VX_ERROR_PLATFORM;
         }
         dc_->SetDpi(96.0f, 96.0f);
@@ -519,10 +563,7 @@ class D2DBackend final : public Backend {
         dc_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
         aux_dc_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
         if (failed(dc_->CreateSolidColorBrush(D2D1_COLOR_F{0.0f, 0.0f, 0.0f, 1.0f},
-                                              brush_.GetAddressOf())) ||
-            failed(aux_dc_->CreateSolidColorBrush(D2D1_COLOR_F{1.0f, 1.0f, 1.0f, 1.0f},
-                                                  aux_brush_.GetAddressOf())) ||
-            failed(dc_->CreateEffect(CLSID_D2D1Shadow, shadow_effect_.GetAddressOf()))) {
+                                              brush_.GetAddressOf()))) {
             return VX_ERROR_PLATFORM;
         }
 
@@ -549,7 +590,10 @@ class D2DBackend final : public Backend {
             if (failed(hr)) {
                 return VX_ERROR_PLATFORM;
             }
-            hr = DCompositionCreateDevice(dxgi_device.Get(), __uuidof(IDCompositionDevice),
+            // VEXEL_DCOMP_DEVICE=none: DirectComposition without its own
+            // link to the D3D device (the swap chain is its only content).
+            hr = DCompositionCreateDevice(env_is("VEXEL_DCOMP_DEVICE", "none") ? nullptr : dxgi_device.Get(),
+                                          __uuidof(IDCompositionDevice),
                                           reinterpret_cast<void **>(dcomp_.GetAddressOf()));
             if (failed(hr) || failed(dcomp_->CreateTargetForHwnd(hwnd_, TRUE, dcomp_target_.GetAddressOf())) ||
                 failed(dcomp_->CreateVisual(dcomp_visual_.GetAddressOf())) ||
