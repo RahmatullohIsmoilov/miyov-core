@@ -98,7 +98,9 @@ traffic lights)
 
 **Idle budget**
 
-- [ ] `%HW% --measure-idle 10` prints `PASS` (< 20 MB RSS, ~0% CPU).
+- [ ] `%HW% --measure-idle 10` prints `PASS` (< 20 MB private working set,
+      ~0% CPU, 0 wakeups). The shared system DLL pages (d3d11, d2d1, dcomp)
+      are printed separately and not budgeted.
 - [ ] With the window open and untouched, Task Manager > Details shows
       `hello_window.exe` at 0% CPU and Memory (active private working set)
       under 20 MB.
