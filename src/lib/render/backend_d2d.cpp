@@ -6,11 +6,12 @@
 // Device: D3D11 with BGRA support, hardware first and WARP as the fallback,
 // shared by a Direct2D 1.1 device context.
 //
-// Presentation: a DXGI flip-sequential swap chain. Opaque windows use
-// CreateSwapChainForHwnd; VX_SURFACE_FLAG_TRANSPARENT windows (created with
-// WS_EX_NOREDIRECTIONBITMAP by vexel-window) use CreateSwapChainForComposition
-// with premultiplied alpha, attached to the HWND through DirectComposition so
-// the DWM acrylic backdrop shows through translucent pixels.
+// Presentation: a DXGI flip-sequential swap chain made with
+// CreateSwapChainForComposition and attached to the HWND through
+// DirectComposition: premultiplied alpha for VX_SURFACE_FLAG_TRANSPARENT
+// windows (the DWM backdrop shows through translucent pixels), alpha ignored
+// for opaque ones. DirectComposition is what lets the backend swap devices
+// without a blank frame (see "GPU release" below).
 //
 // Damage: all drawing goes to a persistent offscreen target that always holds
 // the full last frame; the app only redraws the damage rect into it.
@@ -42,6 +43,18 @@
 // resize left the private working set at 30+ MB long after the window went
 // idle, against 10 MB at startup.
 //
+// GPU release: a GPU driver can hold 20+ MB in the process for as long as a
+// D3D11 device exists (Intel iGPU: ~20 MB that no device flag reduces).
+// trim() therefore moves the window onto a WARP (CPU) device when it is
+// minimized, in the background, or idle in the foreground for
+// VEXEL_GPU_IDLE_RELEASE_SECONDS (default 10; "off" disables), and never
+// sooner: the last frame is read back, shown through a new WARP swap chain,
+// swapped in by one DirectComposition commit, and then the GPU device is
+// released. When drawing resumes, the first frames draw on WARP at once (no
+// stall) while a background thread recreates the GPU device; the next frame
+// switches back, which blocks the window thread only for the switch itself.
+// The description reports the GPU restart time and that block.
+//
 // Device loss (driver update, TDR, adapter removal) recreates every resource
 // and invalidates the HWND so vexel-window posts a full repaint.
 
@@ -65,6 +78,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <thread>
+#include <utility>
+#include <vector>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -77,6 +96,69 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr bool failed(HRESULT hr) { return hr < 0; }
+
+using Clock = std::chrono::steady_clock;
+
+double ms_since(Clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+}
+
+bool env_is(const char *name, const char *value) {
+    char buffer[16] = {};
+    const DWORD len = GetEnvironmentVariableA(name, buffer, sizeof(buffer));
+    return len > 0 && len < sizeof(buffer) && std::strcmp(buffer, value) == 0;
+}
+
+// Seconds of foreground idle before trim() releases the GPU; < 0 = never.
+double gpu_release_after_seconds() {
+    char buffer[32] = {};
+    const DWORD len = GetEnvironmentVariableA("VEXEL_GPU_IDLE_RELEASE_SECONDS", buffer, sizeof(buffer));
+    if (len == 0 || len >= sizeof(buffer)) {
+        return 10.0;
+    }
+    if (std::strcmp(buffer, "off") == 0) {
+        return -1.0;
+    }
+    char *end = nullptr;
+    const double v = std::strtod(buffer, &end);
+    return end != buffer && v >= 0.0 ? v : 10.0;
+}
+
+// A D3D11 device for Direct2D: hardware unless want_warp (or forced by
+// VEXEL_D3D_DRIVER=warp), WARP as the fallback. Safe on any thread.
+HRESULT create_d3d(bool want_warp, ComPtr<ID3D11Device> &out, bool &is_warp) {
+    // No driver worker threads: an idle window gains nothing from them.
+    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+    if (env_is("VEXEL_D3D_SINGLETHREADED", "1")) {
+        flags |= D3D11_CREATE_DEVICE_SINGLETHREADED;
+    }
+    static const D3D_FEATURE_LEVEL all_levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
+                                                   D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0,
+                                                   D3D_FEATURE_LEVEL_9_3};
+    // VEXEL_D3D_LEVEL=10 or 9 caps the feature level (diagnostics).
+    size_t first_level = 0;
+    if (env_is("VEXEL_D3D_LEVEL", "10")) {
+        first_level = 2;
+    } else if (env_is("VEXEL_D3D_LEVEL", "9")) {
+        first_level = 4;
+    }
+    const D3D_FEATURE_LEVEL *levels = all_levels + first_level;
+    const UINT level_count = static_cast<UINT>(sizeof(all_levels) / sizeof(all_levels[0]) - first_level);
+    out.Reset();
+    HRESULT hr = E_FAIL;
+    is_warp = false;
+    if (!want_warp && !env_is("VEXEL_D3D_DRIVER", "warp")) {
+        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels, level_count,
+                               D3D11_SDK_VERSION, out.GetAddressOf(), nullptr, nullptr);
+    }
+    if (failed(hr)) {
+        out.Reset();
+        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels, level_count,
+                               D3D11_SDK_VERSION, out.GetAddressOf(), nullptr, nullptr);
+        is_warp = true;
+    }
+    return hr;
+}
 
 constexpr size_t kShadowCacheSize = 16;
 constexpr size_t kShadowCacheBytes = size_t{4} << 20;
@@ -145,7 +227,9 @@ class D2DBackend final : public Backend {
         }
         D2D1_FACTORY_OPTIONS options{};
         options.debugLevel = D2D1_DEBUG_LEVEL_NONE;
-        HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
+        // Multi-threaded: the GPU comes back on a background thread, which
+        // creates its Direct2D device from this factory (see GPU release).
+        HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED,
                                        __uuidof(ID2D1Factory1), &options,
                                        reinterpret_cast<void **>(factory_.GetAddressOf()));
         if (failed(hr)) {
@@ -182,6 +266,11 @@ class D2DBackend final : public Backend {
                 return r;
             }
         }
+        if (parked_) {
+            resume_step();
+        }
+        frame_on_warp_after_release_ = parked_ && !first_cpu_frame_measured_;
+        frame_start_ = Clock::now();
         dc_->SetTarget(offscreen_.Get());
         dc_->BeginDraw();
         dc_->SetTransform(D2D1_MATRIX_3X2_F{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f});
@@ -246,6 +335,12 @@ class D2DBackend final : public Backend {
             return VX_ERROR_PLATFORM;
         }
         full_copy_pending_ = false;
+        last_frame_ = Clock::now();
+        if (frame_on_warp_after_release_) {
+            first_cpu_frame_ms_ = ms_since(frame_start_);
+            first_cpu_frame_measured_ = true;
+            update_description();
+        }
         return VX_OK;
     }
 
@@ -455,6 +550,17 @@ class D2DBackend final : public Backend {
         if (!device_ready_ || drawing_) {
             return;
         }
+        if (parked_ && gpu_thread_.joinable()) {
+            // Drawing stopped before the GPU came back: drop it again.
+            finish_gpu_thread();
+            gpu_device_ = Prebuilt{};
+        }
+        trim_caches();
+        maybe_release_gpu();
+    }
+
+  private:
+    void trim_caches() {
         shadow_cache_.clear();
         shadow_cache_bytes_ = 0;
         shadow_effect_.Reset();
@@ -474,13 +580,282 @@ class D2DBackend final : public Backend {
         }
     }
 
-  private:
+    // ---- GPU release while idle (see the top of the file) ----------------
 
-    // Diagnostic switches (tools\mem_matrix.cmd): read once per device.
-    static bool env_is(const char *name, const char *value) {
-        char buffer[16] = {};
-        const DWORD len = GetEnvironmentVariableA(name, buffer, sizeof(buffer));
-        return len > 0 && len < sizeof(buffer) && std::strcmp(buffer, value) == 0;
+    void maybe_release_gpu() {
+        // VEXEL_GPU_RELEASE_ON_WARP=1 (tests): treat a WARP device as the
+        // "GPU", so machines without one exercise the same path.
+        if (parked_ || (warp_ && !env_is("VEXEL_GPU_RELEASE_ON_WARP", "1"))) {
+            return;
+        }
+        const double after = gpu_release_after_seconds();
+        if (after < 0.0) {
+            return;
+        }
+        const bool minimized = IsIconic(hwnd_) != FALSE;
+        const bool background = GetForegroundWindow() != hwnd_;
+        const double idle = ms_since(last_frame_) / 1000.0;
+        if (!minimized && !background && idle < after) {
+            return;
+        }
+        const Clock::time_point t0 = Clock::now();
+        Prebuilt warp;
+        if (failed(prebuild(factory_.Get(), true, warp))) {
+            return;
+        }
+        if (switch_device(std::move(warp)) != VX_OK) {
+            return;
+        }
+        parked_ = true;
+        ++releases_;
+        release_ms_ = ms_since(t0);
+        release_reason_ = minimized ? "minimized" : background ? "in the background" : "idle";
+        first_cpu_frame_measured_ = false;
+        trim_caches();
+        update_description();
+    }
+
+    // Called at the start of each frame while parked on WARP.
+    void resume_step() {
+        if (!gpu_thread_.joinable()) {
+            start_gpu_thread(); // this frame draws on WARP right away
+            return;
+        }
+        if (!gpu_ready_.load(std::memory_order_acquire)) {
+            return; // still coming back: keep drawing on WARP
+        }
+        finish_gpu_thread();
+        Prebuilt device = std::move(gpu_device_);
+        gpu_device_ = Prebuilt{};
+        if (!device.dc) {
+            return; // no GPU after all: stay on WARP
+        }
+        const Clock::time_point t0 = Clock::now();
+        if (switch_device(std::move(device)) == VX_OK) {
+            parked_ = false;
+            ++returns_;
+            switch_ms_ = ms_since(t0);
+            update_description();
+        }
+    }
+
+    void start_gpu_thread() {
+        gpu_ready_.store(false, std::memory_order_relaxed);
+        gpu_cancel_.store(false, std::memory_order_relaxed);
+        HWND hwnd = hwnd_;
+        ID2D1Factory1 *factory = factory_.Get();
+        gpu_thread_ = std::thread([this, hwnd, factory] {
+            const Clock::time_point t0 = Clock::now();
+            Prebuilt device;
+            if (failed(prebuild(factory, false, device))) {
+                device = Prebuilt{};
+            }
+            gpu_create_ms_ = ms_since(t0);
+            gpu_device_ = std::move(device);
+            gpu_ready_.store(true, std::memory_order_release);
+            if (!gpu_cancel_.load(std::memory_order_acquire)) {
+                // Wake the loop for a 1 px frame that switches back.
+                const RECT one{0, 0, 1, 1};
+                InvalidateRect(hwnd, &one, FALSE);
+            }
+        });
+    }
+
+    void finish_gpu_thread() {
+        if (gpu_thread_.joinable()) {
+            gpu_cancel_.store(true, std::memory_order_release);
+            gpu_thread_.join();
+        }
+        gpu_ready_.store(false, std::memory_order_relaxed);
+    }
+
+    // Read the persistent frame back to memory (premultiplied BGRA).
+    bool read_offscreen(std::vector<uint8_t> &pixels, UINT32 &pitch, D2D1_SIZE_U &size) {
+        if (!offscreen_ || !dc_) {
+            return false;
+        }
+        size = offscreen_->GetPixelSize();
+        if (size.width == 0 || size.height == 0) {
+            return false;
+        }
+        D2D1_BITMAP_PROPERTIES1 props{};
+        props.pixelFormat = D2D1_PIXEL_FORMAT{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
+        props.dpiX = 96.0f;
+        props.dpiY = 96.0f;
+        props.bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+        ComPtr<ID2D1Bitmap1> cpu;
+        if (failed(dc_->CreateBitmap(size, nullptr, 0, &props, cpu.GetAddressOf()))) {
+            return false;
+        }
+        const D2D1_POINT_2U origin{0, 0};
+        if (failed(cpu->CopyFromBitmap(&origin, offscreen_.Get(), nullptr))) {
+            return false;
+        }
+        D2D1_MAPPED_RECT mapped{};
+        if (failed(cpu->Map(D2D1_MAP_OPTIONS_READ, &mapped))) {
+            return false;
+        }
+        pitch = size.width * 4U;
+        pixels.resize(static_cast<size_t>(pitch) * size.height);
+        for (UINT32 y = 0; y < size.height; ++y) {
+            std::memcpy(pixels.data() + static_cast<size_t>(y) * pitch,
+                        mapped.bits + static_cast<size_t>(y) * mapped.pitch, pitch);
+        }
+        cpu->Unmap();
+        return true;
+    }
+
+    // What the background thread prepares: the D3D device plus the Direct2D
+    // device and context on it (the slow part: driver start-up and shader
+    // setup). The swap chain is made on the window thread at switch time.
+    struct Prebuilt {
+        ComPtr<ID3D11Device> d3d;
+        ComPtr<ID2D1Device> d2d_device;
+        ComPtr<ID2D1DeviceContext> dc;
+        bool warp = false;
+    };
+
+    static HRESULT prebuild(ID2D1Factory1 *factory, bool want_warp, Prebuilt &out) {
+        HRESULT hr = create_d3d(want_warp, out.d3d, out.warp);
+        if (failed(hr)) {
+            return hr;
+        }
+        ComPtr<IDXGIDevice> dxgi_device;
+        hr = out.d3d.As(&dxgi_device);
+        if (SUCCEEDED(hr)) {
+            hr = factory->CreateDevice(dxgi_device.Get(), out.d2d_device.GetAddressOf());
+        }
+        if (SUCCEEDED(hr)) {
+            hr = out.d2d_device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, out.dc.GetAddressOf());
+        }
+        return hr;
+    }
+
+    struct DeviceObjects {
+        ComPtr<ID3D11Device> d3d;
+        ComPtr<ID2D1Device> d2d_device;
+        ComPtr<ID2D1DeviceContext> dc;
+        ComPtr<ID2D1SolidColorBrush> brush;
+        ComPtr<IDXGISwapChain1> swap_chain;
+        ComPtr<ID2D1Bitmap1> back_buffer;
+        ComPtr<ID2D1Bitmap1> offscreen;
+        bool warp = false;
+    };
+
+    DeviceObjects take_objects() {
+        DeviceObjects o;
+        o.d3d = std::move(d3d_);
+        o.d2d_device = std::move(d2d_device_);
+        o.dc = std::move(dc_);
+        o.brush = std::move(brush_);
+        o.swap_chain = std::move(swap_chain_);
+        o.back_buffer = std::move(back_buffer_);
+        o.offscreen = std::move(offscreen_);
+        o.warp = warp_;
+        return o;
+    }
+
+    void put_objects(DeviceObjects &&o) {
+        d3d_ = std::move(o.d3d);
+        d2d_device_ = std::move(o.d2d_device);
+        dc_ = std::move(o.dc);
+        brush_ = std::move(o.brush);
+        swap_chain_ = std::move(o.swap_chain);
+        back_buffer_ = std::move(o.back_buffer);
+        offscreen_ = std::move(o.offscreen);
+        warp_ = o.warp;
+    }
+
+    void drop_shadow_tools() {
+        shadow_cache_.clear();
+        shadow_cache_bytes_ = 0;
+        shadow_effect_.Reset();
+        aux_brush_.Reset();
+        aux_dc_.Reset();
+    }
+
+    // Move the window onto another device without a blank frame: the new
+    // swap chain shows the same pixels before DirectComposition switches
+    // to it, and only then is the old device released.
+    vx_result switch_device(Prebuilt device) {
+        std::vector<uint8_t> pixels;
+        UINT32 pitch = 0;
+        D2D1_SIZE_U size{};
+        const bool have_pixels = read_offscreen(pixels, pitch, size);
+        drop_shadow_tools();
+        if (dc_) {
+            dc_->SetTarget(nullptr);
+        }
+        DeviceObjects old = take_objects();
+        vx_result r = build_objects(std::move(device));
+        if (r == VX_OK) {
+            const D2D1_SIZE_U now = offscreen_->GetPixelSize();
+            if (have_pixels && now.width == size.width && now.height == size.height) {
+                offscreen_->CopyFromMemory(nullptr, pixels.data(), pitch);
+            } else {
+                InvalidateRect(hwnd_, nullptr, FALSE); // size changed: repaint all
+            }
+            r = present_full();
+        }
+        if (r == VX_OK && dcomp_visual_ && dcomp_) {
+            if (failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit())) {
+                r = VX_ERROR_PLATFORM;
+            } else {
+                dcomp_->WaitForCommitCompletion();
+            }
+        }
+        if (r != VX_OK) {
+            if (dc_) {
+                dc_->SetTarget(nullptr);
+            }
+            DeviceObjects discard = take_objects();
+            put_objects(std::move(old));
+            return r;
+        }
+        return VX_OK; // `old` (and with it the previous device) goes here
+    }
+
+    // Copy the whole persistent frame to the back buffer and present it.
+    vx_result present_full() {
+        dc_->SetTarget(back_buffer_.Get());
+        dc_->BeginDraw();
+        dc_->SetTransform(D2D1_MATRIX_3X2_F{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f});
+        const D2D1_POINT_2F at{0.0f, 0.0f};
+        dc_->DrawImage(offscreen_.Get(), &at, nullptr, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                       D2D1_COMPOSITE_MODE_SOURCE_COPY);
+        HRESULT hr = dc_->EndDraw();
+        dc_->SetTarget(nullptr);
+        if (failed(hr)) {
+            return VX_ERROR_PLATFORM;
+        }
+        DXGI_PRESENT_PARAMETERS params{};
+        hr = swap_chain_->Present1(0, 0, &params);
+        if (failed(hr) && hr != static_cast<HRESULT>(DXGI_STATUS_OCCLUDED)) {
+            return VX_ERROR_PLATFORM;
+        }
+        full_copy_pending_ = false;
+        return VX_OK;
+    }
+
+    void update_description() {
+        const char *mode = parked_ ? "warp, GPU released while idle" : warp_ ? "warp" : "hardware";
+        int n = std::snprintf(description_, sizeof(description_), "direct2d (%s%s)", mode,
+                              transparent_ ? ", composition" : "");
+        if (releases_ > 0 && n > 0 && static_cast<size_t>(n) < sizeof(description_)) {
+            n += std::snprintf(description_ + n, sizeof(description_) - static_cast<size_t>(n),
+                               "; GPU released %d time(s), last when %s, in %.1f ms", releases_,
+                               release_reason_, release_ms_);
+        }
+        if (first_cpu_frame_measured_ && n > 0 && static_cast<size_t>(n) < sizeof(description_)) {
+            n += std::snprintf(description_ + n, sizeof(description_) - static_cast<size_t>(n),
+                               "; first frame after it drawn on the CPU in %.1f ms", first_cpu_frame_ms_);
+        }
+        if (returns_ > 0 && n > 0 && static_cast<size_t>(n) < sizeof(description_)) {
+            std::snprintf(description_ + n, sizeof(description_) - static_cast<size_t>(n),
+                          "; GPU came back %d time(s), last restart %.1f ms on a background thread, "
+                          "window thread blocked %.1f ms by the switch",
+                          returns_, gpu_create_ms_, switch_ms_);
+        }
     }
 
     // The second device context, its brush and the shadow effect are only
@@ -510,43 +885,32 @@ class D2DBackend final : public Backend {
 
     vx_result create_device() {
         release_device();
-        // No driver worker threads: an idle window gains nothing from them,
-        // and some drivers (Intel) reserve megabytes of command buffers per
-        // thread.
-        UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT |
-                     D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
-        if (env_is("VEXEL_D3D_SINGLETHREADED", "1")) {
-            flags |= D3D11_CREATE_DEVICE_SINGLETHREADED;
-        }
-        static const D3D_FEATURE_LEVEL all_levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
-                                                       D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0,
-                                                       D3D_FEATURE_LEVEL_9_3};
-        // VEXEL_D3D_LEVEL=10 or 9 caps the feature level (Direct2D needs no
-        // more than 10_0; 9 is the lowest it supports).
-        size_t first_level = 0;
-        if (env_is("VEXEL_D3D_LEVEL", "10")) {
-            first_level = 2;
-        } else if (env_is("VEXEL_D3D_LEVEL", "9")) {
-            first_level = 4;
-        }
-        const D3D_FEATURE_LEVEL *levels = all_levels + first_level;
-        const UINT level_count = static_cast<UINT>(sizeof(all_levels) / sizeof(all_levels[0]) - first_level);
-        // VEXEL_D3D_DRIVER=warp forces the CPU rasterizer (diagnostics: tells
-        // GPU driver memory apart from VexelUI's own).
-        const bool force_warp = env_is("VEXEL_D3D_DRIVER", "warp");
-        HRESULT hr = force_warp ? E_FAIL
-                                : D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
-                                                    level_count, D3D11_SDK_VERSION, d3d_.GetAddressOf(),
-                                                    nullptr, nullptr);
-        bool warp = false;
-        if (failed(hr)) {
-            hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels, level_count,
-                                   D3D11_SDK_VERSION, d3d_.GetAddressOf(), nullptr, nullptr);
-            warp = true;
-        }
+        Prebuilt device;
+        const HRESULT hr = create_d3d(false, device.d3d, device.warp);
         if (failed(hr)) {
             return VX_ERROR_UNSUPPORTED;
         }
+        vx_result r = build_objects(std::move(device));
+        if (r == VX_OK) {
+            r = attach_dcomp();
+        }
+        if (r != VX_OK) {
+            return r;
+        }
+        last_frame_ = Clock::now();
+        device_ready_ = true;
+        update_description();
+        return VX_OK;
+    }
+
+    // Everything that belongs to one D3D device: Direct2D device and
+    // context, the swap chain and both bitmaps. DirectComposition is not
+    // part of it (attach_dcomp), so devices can be swapped under it.
+    vx_result build_objects(Prebuilt device) {
+        d3d_ = std::move(device.d3d);
+        d2d_device_ = std::move(device.d2d_device);
+        dc_ = std::move(device.dc);
+        warp_ = device.warp;
         ComPtr<IDXGIDevice> dxgi_device;
         if (failed(d3d_.As(&dxgi_device))) {
             return VX_ERROR_PLATFORM;
@@ -555,18 +919,17 @@ class D2DBackend final : public Backend {
         if (SUCCEEDED(d3d_.As(&dxgi_device1))) {
             dxgi_device1->SetMaximumFrameLatency(1); // one queued frame, not three
         }
-        if (failed(factory_->CreateDevice(dxgi_device.Get(), d2d_device_.GetAddressOf())) ||
-            failed(d2d_device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-                                                    dc_.GetAddressOf()))) {
+        if (!d2d_device_ && failed(factory_->CreateDevice(dxgi_device.Get(), d2d_device_.GetAddressOf()))) {
+            return VX_ERROR_PLATFORM;
+        }
+        if (!dc_ && failed(d2d_device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, dc_.GetAddressOf()))) {
             return VX_ERROR_PLATFORM;
         }
         dc_->SetDpi(96.0f, 96.0f);
         dc_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
-        if (failed(dc_->CreateSolidColorBrush(D2D1_COLOR_F{0.0f, 0.0f, 0.0f, 1.0f},
-                                              brush_.GetAddressOf()))) {
+        if (failed(dc_->CreateSolidColorBrush(D2D1_COLOR_F{0.0f, 0.0f, 0.0f, 1.0f}, brush_.GetAddressOf()))) {
             return VX_ERROR_PLATFORM;
         }
-
         ComPtr<IDXGIAdapter> adapter;
         ComPtr<IDXGIFactory2> dxgi_factory;
         if (failed(dxgi_device->GetAdapter(adapter.GetAddressOf())) ||
@@ -582,42 +945,31 @@ class D2DBackend final : public Backend {
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         desc.BufferCount = 2;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        if (transparent_) {
-            desc.Scaling = DXGI_SCALING_STRETCH; // required for composition swap chains
-            desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-            hr = dxgi_factory->CreateSwapChainForComposition(d3d_.Get(), &desc, nullptr,
-                                                             swap_chain_.GetAddressOf());
-            if (failed(hr)) {
-                return VX_ERROR_PLATFORM;
-            }
-            // VEXEL_DCOMP_DEVICE=none: DirectComposition without its own
-            // link to the D3D device (the swap chain is its only content).
-            hr = DCompositionCreateDevice(env_is("VEXEL_DCOMP_DEVICE", "none") ? nullptr : dxgi_device.Get(),
-                                          __uuidof(IDCompositionDevice),
-                                          reinterpret_cast<void **>(dcomp_.GetAddressOf()));
-            if (failed(hr) || failed(dcomp_->CreateTargetForHwnd(hwnd_, TRUE, dcomp_target_.GetAddressOf())) ||
+        desc.Scaling = DXGI_SCALING_STRETCH; // required for composition swap chains
+        desc.AlphaMode = transparent_ ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
+        if (failed(dxgi_factory->CreateSwapChainForComposition(d3d_.Get(), &desc, nullptr,
+                                                               swap_chain_.GetAddressOf()))) {
+            return VX_ERROR_PLATFORM;
+        }
+        return create_targets();
+    }
+
+    // The DirectComposition device has no rendering device of its own: its
+    // only content is the swap chain, whichever device made it.
+    vx_result attach_dcomp() {
+        if (!dcomp_) {
+            if (failed(DCompositionCreateDevice(nullptr, __uuidof(IDCompositionDevice),
+                                                reinterpret_cast<void **>(dcomp_.GetAddressOf()))) ||
+                failed(dcomp_->CreateTargetForHwnd(hwnd_, TRUE, dcomp_target_.GetAddressOf())) ||
                 failed(dcomp_->CreateVisual(dcomp_visual_.GetAddressOf())) ||
-                failed(dcomp_visual_->SetContent(swap_chain_.Get())) ||
-                failed(dcomp_target_->SetRoot(dcomp_visual_.Get())) || failed(dcomp_->Commit())) {
-                return VX_ERROR_PLATFORM;
-            }
-        } else {
-            desc.Scaling = DXGI_SCALING_NONE; // no stretched frames while resizing
-            desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-            hr = dxgi_factory->CreateSwapChainForHwnd(d3d_.Get(), hwnd_, &desc, nullptr, nullptr,
-                                                      swap_chain_.GetAddressOf());
-            if (failed(hr)) {
+                failed(dcomp_target_->SetRoot(dcomp_visual_.Get()))) {
                 return VX_ERROR_PLATFORM;
             }
         }
-        dxgi_factory->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER);
-        std::snprintf(description_, sizeof(description_), "direct2d (%s%s)",
-                      warp ? "warp" : "hardware", transparent_ ? ", composition" : "");
-        const vx_result r = create_targets();
-        if (r == VX_OK) {
-            device_ready_ = true;
+        if (failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit())) {
+            return VX_ERROR_PLATFORM;
         }
-        return r;
+        return VX_OK;
     }
 
     vx_result create_targets() {
@@ -648,6 +1000,9 @@ class D2DBackend final : public Backend {
     }
 
     void release_device() {
+        finish_gpu_thread();
+        gpu_device_ = Prebuilt{};
+        parked_ = false;
         device_ready_ = false;
         drawing_ = false;
         clip_pushed_ = false;
@@ -686,7 +1041,26 @@ class D2DBackend final : public Backend {
     bool drawing_ = false;
     bool clip_pushed_ = false;
     bool full_copy_pending_ = true;
-    char description_[64] = "direct2d";
+    bool warp_ = false;
+    char description_[320] = "direct2d";
+
+    // GPU release while idle.
+    bool parked_ = false; // on WARP because the GPU was released
+    Clock::time_point last_frame_ = Clock::now();
+    Clock::time_point frame_start_{};
+    bool frame_on_warp_after_release_ = false;
+    bool first_cpu_frame_measured_ = false;
+    double first_cpu_frame_ms_ = 0.0;
+    int releases_ = 0;
+    int returns_ = 0;
+    double release_ms_ = 0.0;
+    double switch_ms_ = 0.0;
+    const char *release_reason_ = "idle";
+    std::thread gpu_thread_;
+    std::atomic<bool> gpu_ready_{false};
+    std::atomic<bool> gpu_cancel_{false};
+    Prebuilt gpu_device_; // written by gpu_thread_ before gpu_ready_
+    double gpu_create_ms_ = 0.0;
 
     ComPtr<ID2D1Factory1> factory_;
     ComPtr<ID3D11Device> d3d_;

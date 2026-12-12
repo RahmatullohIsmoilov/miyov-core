@@ -112,7 +112,10 @@ struct App {
         return vx_window_default_hit_test(w, p);
     }
 
+    double last_paint_ms = 0.0; // begin_frame to end_frame, window thread
+
     void paint(const vx_irect &damage) {
+        const auto paint_start = std::chrono::steady_clock::now();
         if (vx_canvas_begin_frame(canvas, &damage) != VX_OK) {
             failed = true;
             return;
@@ -139,6 +142,7 @@ struct App {
         if (vx_canvas_end_frame(canvas) != VX_OK) {
             failed = true;
         }
+        last_paint_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paint_start).count();
         ++paints;
     }
 
