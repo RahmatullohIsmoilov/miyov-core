@@ -27,7 +27,9 @@
 #include <dwmapi.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 using namespace vx_native;
@@ -111,8 +113,14 @@ void win_plus(const App &app, WORD vk) {
 
 // Bring our window to the foreground so input reaches it.
 void focus(HWND hwnd) {
-    // Pressing Alt lets a background process take the foreground.
-    send({key(VK_MENU, false), key(VK_MENU, true)});
+    // The process that sent the last input may take the foreground. A mouse
+    // move of zero pixels counts as input and has no side effects. (An Alt
+    // tap would also work, but when our window already has focus it starts
+    // the modal system menu loop and the test hangs.)
+    INPUT nudge{};
+    nudge.type = INPUT_MOUSE;
+    nudge.mi.dwFlags = MOUSEEVENTF_MOVE;
+    send({nudge});
     SetForegroundWindow(hwnd);
     BringWindowToTop(hwnd);
 }
@@ -211,6 +219,15 @@ void check_pixels(Report &report, const App &app, HWND hwnd, const char *when) {
 } // namespace
 
 int main() {
+    // A test that waits forever (a modal loop nobody ends) should fail with
+    // a reason, before ctest's timeout kills it without one.
+    std::thread([] {
+        std::this_thread::sleep_for(std::chrono::seconds(150));
+        std::puts("FAIL  watchdog: no finish after 150 s; the last line above is the last step that completed");
+        std::fflush(stdout);
+        ExitProcess(1);
+    }).detach();
+
     // Same awareness as the window, so all coordinates here are physical.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Report report;
