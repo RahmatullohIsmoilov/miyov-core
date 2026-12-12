@@ -28,7 +28,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <thread>
 #include <vector>
 
@@ -277,6 +279,72 @@ void check_partial_redraws(Report &report, App &app, HWND hwnd, const char *when
         report.check(wrong == 0, std::string("undamaged pixels survive partial redraws (") + when +
                                      fmt(", %.0f frames)", frames_done));
     }
+}
+
+// A plain colored popup that never takes focus, placed right below `above`
+// in the z-order: something known for the acrylic backdrop to blur.
+HWND color_window(const RECT &r, COLORREF color, HWND above) {
+    wchar_t name[48];
+    std::swprintf(name, 48, L"VexelBackdropProbe%06lX", static_cast<unsigned long>(color));
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hbrBackground = CreateSolidBrush(color);
+    wc.lpszClassName = name;
+    RegisterClassExW(&wc); // fails harmlessly if already registered
+    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, L"", WS_POPUP, r.left, r.top,
+                                width(r), height(r), nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SetWindowPos(hwnd, above, r.left, r.top, width(r), height(r), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    return hwnd;
+}
+
+// Windows 11 acrylic: make the sidebar fully transparent, put a red|blue
+// edge behind it and capture. The colors must show through (translucency
+// works) and the edge must be smeared (it is a blur, not plain glass).
+void check_acrylic(Report &report, App &glass, HWND hwnd) {
+    int backdrop = 0;
+    const bool dwm_backdrop =
+        SUCCEEDED(DwmGetWindowAttribute(hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop))) &&
+        backdrop == 3 /* DWMSBT_TRANSIENTWINDOW */;
+    const bool blur = vx_window_has_blur_backdrop(glass.window);
+    if (!dwm_backdrop) {
+        report.check(!blur, "no blur reported where DWM has no acrylic backdrop");
+        report.note("acrylic backdrop needs Windows 11 22H2 or later; blur check skipped on this build");
+        return;
+    }
+    if (!blur) {
+        report.note("acrylic is set but Transparency effects are off in Settings; blur check skipped");
+        return;
+    }
+    const RECT r = window_rect(hwnd);
+    const float s = glass.scale();
+    const int edge = r.left + static_cast<int>(kSidebarWidth * s / 2.0f);
+    const int top = r.top + static_cast<int>(80.0f * s);
+    const int bottom = r.bottom - static_cast<int>(20.0f * s);
+    HWND red = color_window(RECT{r.left - 60, top, edge, bottom}, RGB(255, 0, 0), hwnd);
+    HWND blue = color_window(RECT{edge, top, r.left + static_cast<int>(kSidebarWidth * s) + 60, bottom},
+                             RGB(0, 0, 255), hwnd);
+    glass.sidebar_alpha = 0.0f;
+    vx_window_invalidate_rect(glass.window, nullptr);
+    focus(hwnd); // acrylic turns into a solid color while the window is inactive
+    glass.pump(1000);
+    const int y = (top + bottom) / 2;
+    const Rgb far_red = screen_pixel(r.left + static_cast<int>(10.0f * s), y);
+    const Rgb far_blue = screen_pixel(r.left + static_cast<int>((kSidebarWidth - 10.0f) * s), y);
+    const Rgb near_edge = screen_pixel(edge - 2, y);
+    report.note(fmt("acrylic: far red side %.0f,%.0f,%.0f", far_red.r, far_red.g, far_red.b) +
+                fmt(", far blue side %.0f,%.0f,%.0f", far_blue.r, far_blue.g, far_blue.b) +
+                fmt(", 2 px left of the edge %.0f,%.0f,%.0f", near_edge.r, near_edge.g, near_edge.b));
+    report.check(far_red.r > far_red.b + 40 && far_blue.b > far_blue.r + 40,
+                 "acrylic: colors behind the window show through a transparent sidebar");
+    report.check(near_edge.b > far_red.b + 20 && near_edge.r > far_blue.r + 20,
+                 "acrylic: a sharp red|blue edge behind the window comes out blurred");
+    DestroyWindow(red);
+    DestroyWindow(blue);
+    glass.sidebar_alpha = 1.0f;
+    vx_window_invalidate_rect(glass.window, nullptr);
+    glass.pump(300);
 }
 
 } // namespace
@@ -570,6 +638,7 @@ int main() {
         SetWindowPos(ghwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         glass.pump(300);
         check_partial_redraws(report, glass, ghwnd, "transparent window");
+        check_acrylic(report, glass, ghwnd);
         const LONG_PTR style = GetWindowLongPtrW(ghwnd, GWL_STYLE);
         report.check((style & WS_SYSMENU) == 0,
                      "transparent window has no WS_SYSMENU, so DWM draws no caption glyphs");
