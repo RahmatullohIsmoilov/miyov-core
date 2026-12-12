@@ -13,25 +13,41 @@ machines:
 
 Tick each box, and note anything odd next to it with the build commit.
 
-## Build
+## Get the code and build
 
-Windows (x64 Native Tools Command Prompt):
+Until the Phase 1 PR is merged, the code is on the branch
+`claude/project-thread-8lr44g`. After the merge, use `main`.
+
+**Windows 11.** Open **x64 Native Tools Command Prompt for VS 2026** from
+the Start menu. It puts MSVC, CMake and Ninja on PATH. Then run:
 
 ```bat
+git clone https://github.com/RahmatullohIsmoilov/vexel-core.git
+cd vexel-core
+git checkout claude/project-thread-8lr44g
 cmake --preset windows-release
 cmake --build --preset windows-release
 ctest --preset windows-release
 set HW=build\windows-release\examples\hello_window.exe
+%HW% --verbose
 ```
 
-Ubuntu:
+**Ubuntu 24.04 VM:**
 
 ```bash
-sudo apt install build-essential cmake ninja-build \
-    libx11-dev libwayland-dev wayland-protocols libvulkan-dev
+sudo apt update
+sudo apt install build-essential cmake ninja-build git \
+    libx11-dev libwayland-dev wayland-protocols libvulkan-dev mesa-vulkan-drivers
+git clone https://github.com/RahmatullohIsmoilov/vexel-core.git
+cd vexel-core
+git checkout claude/project-thread-8lr44g
 cmake --preset linux-release && cmake --build --preset linux-release && ctest --preset linux-release
 HW=./build/linux-release/examples/hello_window
+$HW --verbose
 ```
+
+Every ctest should pass on both machines. They run without a window, so
+they pass even over SSH.
 
 `hello_window` prints the backends it picked on its first line, for example
 `window=win32, renderer=direct2d (hardware, composition), scale=1.50`.
@@ -82,7 +98,9 @@ traffic lights)
 - [ ] Window cannot be made smaller than about 160 x 100.
 
 **Mixed DPI (100% + 150%)**: Settings > System > Display, give one monitor
-100% and the other 150%.
+100% and the other 150%. With only one monitor, change its scale between
+100% and 150% while the app runs. That sends the same `WM_DPICHANGED`
+message, so it covers everything below except moving between monitors.
 
 - [ ] Start on the 100% monitor (`scale=1.00`), drag to the 150% monitor:
       `--verbose` prints `dpi scale 1.50`, the window keeps the same
@@ -164,10 +182,14 @@ or `window=x11, renderer=software (blend2d, x11)`.
 
 - [ ] `$HW --measure-idle 10` prints `PASS`.
 - [ ] Untouched window: `top -p $(pgrep hello_window)` shows 0.0% CPU, and
-      `grep VmRSS /proc/$(pgrep hello_window)/status` is under 20 MB.
+      `grep Private_Dirty /proc/$(pgrep hello_window)/smaps_rollup` is
+      under 20 MB (20480 kB). This is the same measure as Task Manager's
+      Memory column on Windows. VmRSS also counts shared library code.
 - [ ] `$HW --animate 5` runs smoothly (fps depends on the VM; note the
       number).
 
-Note: the Vulkan renderer is opt-in on Linux because loading a Mesa Vulkan
-driver alone costs 40-90 MB of RSS, which is over the 20 MB idle budget.
-Its idle RSS is reported, not gated.
+Note: the Vulkan renderer is opt-in on Linux. On lavapipe, which is the
+Vulkan driver a VirtualBox VM gets, an empty Vulkan device already holds
+17-21 MB of private memory, so it cannot meet the 20 MB budget. Run
+`VEXEL_RENDER_BACKEND=vulkan $HW --measure-idle 10` and note the result.
+It is reported, not gated.

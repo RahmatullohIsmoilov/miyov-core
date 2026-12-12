@@ -12,9 +12,10 @@
  *              Transparent windows use a DirectComposition swap chain.
  *   VULKAN   : Linux (X11 and Wayland surfaces). Analytic SDF shapes in one
  *              instanced pipeline. Opt-in: request VX_RENDER_BACKEND_VULKAN
- *              or set VEXEL_RENDER_BACKEND=vulkan. Loading a Vulkan driver
- *              stack alone costs 40-90 MB RSS on Mesa, which breaks the
- *              20 MB idle budget, so AUTO does not pick it.
+ *              or set VEXEL_RENDER_BACKEND=vulkan. AUTO does not pick it:
+ *              on Mesa lavapipe an empty Vulkan device already holds
+ *              17-21 MB of private memory, so the 20 MB idle budget
+ *              cannot be met (Blend2D idles at about 4 MB).
  *   SOFTWARE : Blend2D CPU rasterizer. AUTO on Linux (presenting through
  *              X11 XPutImage or Wayland wl_shm) and for headless surfaces,
  *              and the Windows fallback when Direct2D cannot start (GDI
