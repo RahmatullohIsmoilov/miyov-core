@@ -76,20 +76,84 @@ if(UNIX AND NOT APPLE)
     endif()
 
     if(VEXEL_WITH_WAYLAND)
+        # pkg-config is preferred, but Ubuntu does not install it by default,
+        # so every piece also has a plain file lookup. Each missing piece is
+        # named on its own in the status message.
         find_package(PkgConfig QUIET)
         if(PkgConfig_FOUND)
             pkg_check_modules(VEXEL_WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client)
-            pkg_check_modules(VEXEL_WAYLAND_PROTOCOLS QUIET wayland-protocols>=1.32)
-            pkg_get_variable(VEXEL_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+            pkg_check_modules(VEXEL_WAYLAND_PROTOCOLS QUIET wayland-protocols)
+            if(VEXEL_WAYLAND_PROTOCOLS_FOUND)
+                pkg_get_variable(VEXEL_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+            endif()
             pkg_get_variable(VEXEL_WAYLAND_SCANNER_BIN wayland-scanner wayland_scanner)
         endif()
+
+        if(TARGET PkgConfig::VEXEL_WAYLAND_CLIENT)
+            add_library(vexel_wayland_client INTERFACE IMPORTED GLOBAL)
+            target_link_libraries(vexel_wayland_client INTERFACE PkgConfig::VEXEL_WAYLAND_CLIENT)
+        else()
+            find_path(VEXEL_WAYLAND_CLIENT_INCLUDE_DIR wayland-client.h)
+            find_library(VEXEL_WAYLAND_CLIENT_LIBRARY wayland-client)
+            if(VEXEL_WAYLAND_CLIENT_INCLUDE_DIR AND VEXEL_WAYLAND_CLIENT_LIBRARY)
+                add_library(vexel_wayland_client INTERFACE IMPORTED GLOBAL)
+                set_target_properties(vexel_wayland_client PROPERTIES
+                    INTERFACE_INCLUDE_DIRECTORIES "${VEXEL_WAYLAND_CLIENT_INCLUDE_DIR}"
+                    INTERFACE_LINK_LIBRARIES "${VEXEL_WAYLAND_CLIENT_LIBRARY}")
+            endif()
+        endif()
+
+        if(NOT VEXEL_WAYLAND_PROTOCOLS_DIR OR NOT EXISTS "${VEXEL_WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml")
+            unset(VEXEL_WAYLAND_PROTOCOLS_DIR)
+            unset(VEXEL_WAYLAND_PROTOCOLS_DIR CACHE)
+            find_path(VEXEL_WAYLAND_PROTOCOLS_DIR stable/xdg-shell/xdg-shell.xml
+                PATHS /usr/share/wayland-protocols /usr/local/share/wayland-protocols
+                PATH_SUFFIXES share/wayland-protocols)
+        endif()
+
         if(NOT VEXEL_WAYLAND_SCANNER_BIN)
             find_program(VEXEL_WAYLAND_SCANNER_BIN wayland-scanner)
         endif()
-        if(VEXEL_WAYLAND_CLIENT_FOUND AND VEXEL_WAYLAND_PROTOCOLS_FOUND AND VEXEL_WAYLAND_SCANNER_BIN)
-            set(VEXEL_HAVE_WAYLAND ON)
+
+        # Every protocol file the backend needs. cursor-shape-v1 is the
+        # newest one (wayland-protocols 1.32). tablet-v2 may be in stable/ or
+        # unstable/ depending on the release.
+        set(missing "")
+        if(NOT TARGET vexel_wayland_client)
+            list(APPEND missing "wayland-client library and headers (apt install libwayland-dev)")
+        endif()
+        if(NOT VEXEL_WAYLAND_SCANNER_BIN)
+            list(APPEND missing "wayland-scanner program (apt install libwayland-bin)")
+        endif()
+        if(NOT VEXEL_WAYLAND_PROTOCOLS_DIR)
+            list(APPEND missing "wayland-protocols XML files (apt install wayland-protocols)")
         else()
-            message(STATUS "VexelUI: Wayland disabled (need libwayland-dev, wayland-protocols>=1.32, wayland-scanner)")
+            foreach(xml IN ITEMS
+                    "stable/viewporter/viewporter.xml"
+                    "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+                    "staging/fractional-scale/fractional-scale-v1.xml"
+                    "staging/cursor-shape/cursor-shape-v1.xml"
+                    "unstable/tablet/tablet-unstable-v2.xml|stable/tablet/tablet-v2.xml")
+                string(REPLACE "|" ";" choices "${xml}")
+                set(found OFF)
+                foreach(choice IN LISTS choices)
+                    if(EXISTS "${VEXEL_WAYLAND_PROTOCOLS_DIR}/${choice}")
+                        set(found ON)
+                    endif()
+                endforeach()
+                if(NOT found)
+                    list(GET choices 0 first)
+                    list(APPEND missing "${first} in ${VEXEL_WAYLAND_PROTOCOLS_DIR} (wayland-protocols 1.32 or newer)")
+                endif()
+            endforeach()
+        endif()
+
+        if(missing STREQUAL "")
+            set(VEXEL_HAVE_WAYLAND ON)
+            message(STATUS "VexelUI: Wayland protocols from ${VEXEL_WAYLAND_PROTOCOLS_DIR}, scanner ${VEXEL_WAYLAND_SCANNER_BIN}")
+        else()
+            string(REPLACE ";" "; " missing "${missing}")
+            message(STATUS "VexelUI: Wayland disabled, missing: ${missing}")
         endif()
     endif()
 
@@ -114,18 +178,24 @@ function(vexel_wayland_protocols out_sources out_include)
     set(dir "${VEXEL_WAYLAND_PROTOCOLS_DIR}")
     set(gen "${CMAKE_BINARY_DIR}/wayland-protocols")
     file(MAKE_DIRECTORY "${gen}")
-    if(EXISTS "${dir}/stable/tablet/tablet-v2.xml")
-        set(tablet "${dir}/stable/tablet/tablet-v2.xml")
-    else()
-        set(tablet "${dir}/unstable/tablet/tablet-unstable-v2.xml")
-    endif()
-    set(xmls
-        "${dir}/stable/xdg-shell/xdg-shell.xml"
-        "${dir}/stable/viewporter/viewporter.xml"
-        "${dir}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
-        "${dir}/staging/fractional-scale/fractional-scale-v1.xml"
-        "${dir}/staging/cursor-shape/cursor-shape-v1.xml"
-        "${tablet}") # cursor-shape references zwp_tablet_tool_v2
+    # First existing location of each protocol file (tablet-v2 is in stable/
+    # since wayland-protocols 1.36, and only in unstable/ before).
+    set(xmls "")
+    foreach(xml IN ITEMS
+            "stable/xdg-shell/xdg-shell.xml"
+            "stable/viewporter/viewporter.xml"
+            "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+            "staging/fractional-scale/fractional-scale-v1.xml"
+            "staging/cursor-shape/cursor-shape-v1.xml"
+            "unstable/tablet/tablet-unstable-v2.xml|stable/tablet/tablet-v2.xml") # cursor-shape references zwp_tablet_tool_v2
+        string(REPLACE "|" ";" choices "${xml}")
+        foreach(choice IN LISTS choices)
+            if(EXISTS "${dir}/${choice}")
+                list(APPEND xmls "${dir}/${choice}")
+                break()
+            endif()
+        endforeach()
+    endforeach()
     set(sources "")
     foreach(xml IN LISTS xmls)
         get_filename_component(name "${xml}" NAME_WE)

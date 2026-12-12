@@ -413,6 +413,12 @@ int weston_test(float expect) {
 } // namespace
 
 int main() {
+    if (env("VEXEL_TEST_PRIVATE_DISPLAY") != "1" && env("VEXEL_TEST_ALLOW_LIVE_DISPLAY") != "1") {
+        std::puts("SKIP  this test drives its own compositor: ctest --preset linux-native\n"
+                  "      (or: sh tests/native/wayland_session.sh sway <this test>).\n"
+                  "      Set VEXEL_TEST_ALLOW_LIVE_DISPLAY=1 to run it on $WAYLAND_DISPLAY anyway.");
+        return 77;
+    }
     if (env("WAYLAND_DISPLAY").empty()) {
         std::puts("SKIP  no Wayland display");
         return 77;

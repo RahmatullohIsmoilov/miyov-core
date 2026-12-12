@@ -192,9 +192,15 @@ jobs:
       - name: Install backend headers, Xvfb, weston, lavapipe, validation layers
         run: >
           sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
-          libxtst-dev xvfb openbox weston sway grim mesa-vulkan-drivers vulkan-validationlayers
+          libxtst-dev xvfb openbox mutter dbus-daemon weston sway grim mesa-vulkan-drivers vulkan-validationlayers
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
+      # Ubuntu does not install pkg-config by default: every backend must
+      # still be found without it.
+      - name: Configure without pkg-config
+        run: >
+          cmake -S . -B build-nopc -G Ninja -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+          -DVEXEL_REQUIRE_LINUX_BACKENDS=ON -DFETCHCONTENT_BASE_DIR="$PWD/build/_deps" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
       - name: Build
         run: cmake --build build --parallel --target hello_window test_chrome_x11 test_chrome_wayland
       - name: Start Xvfb and weston (headless)
@@ -220,20 +226,17 @@ jobs:
           echo "| X11 (Xvfb) | $(grep "^idle" x11-idle.txt || true) | $(tail -n 1 x11-fps.txt) |" >> "$GITHUB_STEP_SUMMARY"
       # Automated checklist: drag, double-click maximize, 8-edge resize,
       # minimum size, traffic lights, pixels and idle repaints, driven with
-      # XTest under openbox (an EWMH window manager), at 100% and 150%.
-      # Live scale changes (Xft.dpi, then an XSETTINGS manager) with no
-      # window manager at all: the backend's own move/resize fallback.
-      - name: X11 scale changes without a window manager
-        run: DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/tests/test_chrome_x11 --scale-change
-      # Also runs the Wayland tests: each starts its own headless compositor
-      # (sway with outputs at scale 1 and 1.5; weston at 1 and 2).
-      - name: X11 and Wayland chrome interaction tests (openbox + XTest, sway, weston)
-        run: |
-          set -euo pipefail
-          export DISPLAY=:99
-          openbox &
-          sleep 2
-          ctest --test-dir build -L native --output-on-failure -V
+      # XTest at 100% and 150%, plus live scale changes (Xft.dpi, then an
+      # XSETTINGS manager) with and without a window manager. Every test
+      # starts its own private server (Xvfb + openbox; headless sway and
+      # weston for Wayland), as it does on a developer's desktop.
+      - name: X11 and Wayland chrome interaction tests (private Xvfb + openbox, sway, weston)
+        run: env -u DISPLAY -u WAYLAND_DISPLAY ctest --test-dir build -L native --output-on-failure -V
+      # The same X11 tests under mutter, GNOME's window manager.
+      - name: X11 chrome interaction tests under mutter (GNOME's window manager)
+        run: >
+          env -u DISPLAY -u WAYLAND_DISPLAY VEXEL_TEST_X11_WM="mutter --x11 --replace"
+          ctest --test-dir build -L native -R "native[.]chrome[.]x11" --output-on-failure -V
       - name: Wayland window (software renderer)
         run: |
           set -euo pipefail

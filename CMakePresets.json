@@ -259,7 +259,7 @@
     },
     {
       "name": "linux-native",
-      "displayName": "Linux native chrome tests (X11 + EWMH window manager)",
+      "displayName": "Linux native chrome tests (each in its own Xvfb or headless Wayland compositor)",
       "configurePreset": "linux-release",
       "output": {
         "outputOnFailure": true,

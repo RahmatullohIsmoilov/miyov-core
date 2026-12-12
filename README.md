@@ -16,7 +16,7 @@ canvas:
   custom `WM_NCHITTEST` (drag regions, 8-way resize, caption buttons) and
   per-monitor DPI v2 (`WM_DPICHANGED`). Linux: Wayland (xdg-shell,
   client-side decorations, fractional scale) and X11 (Motif hints, EWMH
-  move/resize, live scale from XSETTINGS Xft/DPI or Xft.dpi), falling back Wayland -> X11 -> headless. No desktop-specific code: tested headless on Xvfb with and without a window manager, sway and weston.
+  move/resize, live scale from XSETTINGS Xft/DPI or Xft.dpi), falling back Wayland -> X11 -> headless. No desktop-specific code: tested on Xvfb with openbox, mutter (GNOME's window manager) and no window manager, and on headless sway and weston.
 - **vexel-render:** rounded rects, Gaussian drop shadows, linear gradients,
   clip stack and dirty-rect frames over Direct2D 1.1 (Windows), Blend2D
   (Linux without a GPU, and the fallback everywhere) and Vulkan (Linux with a

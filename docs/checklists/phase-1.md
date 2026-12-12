@@ -32,10 +32,10 @@ set HW=build\windows-release\examples\hello_window.exe
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake ninja-build git libx11-dev libxtst-dev \
-    libwayland-dev wayland-protocols libvulkan-dev mesa-vulkan-drivers
-# Optional, for the Wayland native tests (headless compositors):
-sudo apt install sway grim weston
+sudo apt install build-essential cmake ninja-build git pkg-config libx11-dev libxtst-dev \
+    libwayland-dev libwayland-bin wayland-protocols libvulkan-dev mesa-vulkan-drivers
+# For the native interaction tests (each runs in its own private server):
+sudo apt install xvfb openbox sway grim weston
 git clone https://github.com/RahmatullohIsmoilov/vexel-core.git
 cd vexel-core
 git checkout claude/project-thread-8lr44g
@@ -64,10 +64,23 @@ ctest --preset windows-native
 ```
 
 ```bash
-# Ubuntu, inside a GNOME/X11 or XWayland session (the X11 tests need $DISPLAY;
-# the Wayland tests start their own headless sway and weston, so they run
-# anywhere). About 2 minutes. Don't touch the mouse or keyboard while it runs.
+# Ubuntu, from any session (GNOME, KDE, X11 or Wayland, or over SSH). About
+# 2 minutes. Nothing appears on your desktop and you can keep using it.
 ctest --preset linux-native
+```
+
+On Linux every test starts its own private display server and runs there:
+the X11 tests in an Xvfb with openbox (or with no window manager), the
+Wayland tests in a headless sway or weston. Their synthetic clicks and their
+Xft.dpi/XSETTINGS changes never reach your desktop, and each test also refuses
+to press the mouse anywhere but on its own window. Run directly, outside
+ctest, the test programs skip with a note. To try the X11 tests under
+another window manager, install it and name it, for example:
+
+```bash
+sudo apt install mutter
+VEXEL_TEST_X11_WM="mutter --x11 --replace" ctest --preset linux-native -R x11   # GNOME's WM
+VEXEL_TEST_X11_WM="kwin_x11 --replace" ctest --preset linux-native -R x11       # KDE's WM
 ```
 
 What they check:
@@ -95,11 +108,13 @@ Not covered by these tests:
   same `WM_DPICHANGED` message as a move to another monitor, so the logic is
   the same; only the straddle behaviour below is different. On Wayland the
   sway test does move the window between two outputs at different scales.
-- GNOME (mutter) and KDE (KWin) themselves. The backends use no
-  desktop-specific code: X11 reads XSETTINGS (what GNOME, Xfce, MATE,
-  Cinnamon and LXQt run) or Xft.dpi (KDE, xrdb), and Wayland uses only
-  standard protocols, so the tests stand in for them with a minimal
-  XSETTINGS manager, sway and weston. A compositor that forces server-side
+- The full GNOME and KDE desktops (panels, docks, gsd-xsettings). CI runs the
+  X11 tests under openbox and under mutter, GNOME's window manager, and the
+  tests measure maximize against the work area, so docks and panels don't
+  matter. The backends use no desktop-specific code: X11 reads XSETTINGS
+  (what GNOME, Xfce, MATE, Cinnamon and LXQt run) or Xft.dpi (KDE, xrdb),
+  and Wayland uses only standard protocols, so the tests stand in for them
+  with a minimal XSETTINGS manager, sway and weston. A compositor that forces server-side
   decorations is reported by `vx_window_has_system_frame()`, but none in CI
   does that.
 - Fractional scale on weston (weston 13 has no fractional-scale-v1; sway

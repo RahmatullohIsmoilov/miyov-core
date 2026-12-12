@@ -203,6 +203,7 @@ class X11Platform final : public Platform {
         net_wm_state = atom("_NET_WM_STATE");
         net_wm_state_max_vert = atom("_NET_WM_STATE_MAXIMIZED_VERT");
         net_wm_state_max_horz = atom("_NET_WM_STATE_MAXIMIZED_HORZ");
+        net_active_window = atom("_NET_ACTIVE_WINDOW");
         net_wm_state_hidden = atom("_NET_WM_STATE_HIDDEN");
         net_wm_moveresize = atom("_NET_WM_MOVERESIZE");
         net_supporting_wm_check = atom("_NET_SUPPORTING_WM_CHECK");
@@ -332,6 +333,7 @@ class X11Platform final : public Platform {
     Atom net_wm_state = 0;
     Atom net_wm_state_max_vert = 0;
     Atom net_wm_state_max_horz = 0;
+    Atom net_active_window = 0;
     Atom net_wm_state_hidden = 0;
     Atom net_wm_moveresize = 0;
     Atom net_supporting_wm_check = 0;
@@ -658,7 +660,24 @@ void X11Window::maximize() { set_wm_state(true); }
 
 void X11Window::restore() {
     if (window_->minimized) {
-        XMapWindow(platform_.display(), xid_);
+        Display *d = platform_.display();
+        // ICCCM: mapping an iconic window asks the WM to show it again. Some
+        // WMs (mutter, kwin) only de-iconify on an EWMH activation request,
+        // so send that as well (source 1: application).
+        XMapRaised(d, xid_);
+        if (platform_.has_wm()) {
+            XEvent ev{};
+            ev.xclient.type = ClientMessage;
+            ev.xclient.window = xid_;
+            ev.xclient.message_type = platform_.net_active_window;
+            ev.xclient.format = 32;
+            ev.xclient.data.l[0] = 1;
+            ev.xclient.data.l[1] = CurrentTime;
+            XSendEvent(d, platform_.root(), False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+        }
+        XFlush(d);
+        // A window minimized while maximized comes back maximized.
+        return;
     }
     set_wm_state(false);
 }
