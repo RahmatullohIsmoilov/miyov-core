@@ -4,7 +4,7 @@
  *
  * vexel/text.h -- Layer 1 text shaping, fonts and IME (vexel-text).
  *
- * Phase 0 defines the ABI and a working text context. Font loading, HarfBuzz
+ * PHASE 0 PLACEHOLDER: Phase 0 defines the ABI and a working text context. Font loading, HarfBuzz
  * shaping and FreeType atlases land in Phase 2 and currently return
  * VX_ERROR_NOT_IMPLEMENTED.
  */
@@ -96,23 +96,28 @@ VX_TEXT_API vx_result vx_font_register_file(vx_text_context *context,
                                            const char *family,
                                            const char *path_utf8);
 
+/* PHASE 0 PLACEHOLDER: returns VX_ERROR_NOT_IMPLEMENTED until Phase 2. */
 VX_TEXT_API vx_result vx_font_create(vx_text_context *context,
                                     const vx_font_desc *desc,
                                     vx_font **out_font);
 VX_TEXT_API void vx_font_destroy(vx_font *font);
 
+/* PHASE 0 PLACEHOLDER: returns VX_ERROR_NOT_IMPLEMENTED until Phase 2. */
 VX_TEXT_API vx_result vx_text_layout_create(vx_text_context *context,
                                            const vx_text_layout_desc *desc,
                                            vx_text_layout **out_layout);
 VX_TEXT_API void vx_text_layout_destroy(vx_text_layout *layout);
+/* PHASE 0 PLACEHOLDER: returns VX_ERROR_NOT_IMPLEMENTED until Phase 2. */
 VX_TEXT_API vx_result vx_text_layout_get_metrics(const vx_text_layout *layout,
                                                 vx_text_metrics *out_metrics);
 
-/* Caret hit testing: logical point -> UTF-8 byte offset. */
+/* Caret hit testing: logical point -> UTF-8 byte offset.
+ * PHASE 0 PLACEHOLDER: returns VX_ERROR_NOT_IMPLEMENTED until Phase 2. */
 VX_TEXT_API vx_result vx_text_layout_hit_test(const vx_text_layout *layout,
                                              vx_point point,
                                              size_t *out_byte_offset);
-/* UTF-8 byte offset -> caret rectangle. */
+/* UTF-8 byte offset -> caret rectangle.
+ * PHASE 0 PLACEHOLDER: returns VX_ERROR_NOT_IMPLEMENTED until Phase 2. */
 VX_TEXT_API vx_result vx_text_layout_caret_rect(const vx_text_layout *layout,
                                                size_t byte_offset,
                                                vx_rect *out_rect);

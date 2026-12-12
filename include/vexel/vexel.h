@@ -56,6 +56,9 @@ VX_UI_API vx_result vx_app_create(const vx_app_desc *desc, vx_app **out_app);
 VX_UI_API void vx_app_destroy(vx_app *app);
 
 /*
+ * PHASE 0 PLACEHOLDER: Phase 0 runs only the event loop. The retained widget tree,
+ * signals, focus router and dirty-rect scheduler are Phase 3.
+ *
  * Run the framework loop until vx_app_quit() is called or every window is
  * closed. Blocks in vx_wait_events() between frames (0% idle CPU).
  * Returns the exit code passed to vx_app_quit(), or 0.
@@ -73,6 +76,10 @@ VX_EXTERN_C_END
 /* ========================================================================= */
 /* Plugin hook: widget classes                                               */
 /* ========================================================================= */
+
+/* PHASE 0 PLACEHOLDER: registration, lookup and ABI checks work in Phase 0, but no
+ * widget instances exist until the Phase 3 widget tree, so create/paint/...
+ * are never called yet. */
 
 /* Non-zero handle for a registered widget class. */
 typedef uint32_t vx_widget_class_id;
@@ -126,6 +133,8 @@ typedef struct vx_render_pass_vtable {
 /* Plugin hook: themes                                                       */
 /* ========================================================================= */
 
+/* PHASE 0 PLACEHOLDER: themes register and resolve tokens in Phase 0; the Phase 3
+ * chrome presets and widgets are what consume them. */
 typedef uint32_t vx_theme_id;
 
 enum vx_theme_value_kind {
@@ -157,7 +166,7 @@ typedef struct vx_theme_vtable {
 } vx_theme_vtable;
 
 /* ========================================================================= */
-/* Plugin entry point (dynamic loading, Phase 5)                             */
+/* Plugin entry point (PHASE 0 PLACEHOLDER: the loader is Phase 5)                             */
 /* ========================================================================= */
 
 typedef struct vx_plugin_info {

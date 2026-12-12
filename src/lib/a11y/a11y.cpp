@@ -188,14 +188,14 @@ vx_result vx_a11y_tree_attach(vx_a11y_tree *tree, const vx_surface_desc *surface
     if (tree == nullptr || surface == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 2: AccessKit platform adapter
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 2 (AccessKit platform adapter)
 }
 
 vx_result vx_a11y_tree_publish(vx_a11y_tree *tree) {
     if (tree == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 2: accesskit_tree_update
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 2 (accesskit_tree_update)
 }
 
 } // extern "C"
