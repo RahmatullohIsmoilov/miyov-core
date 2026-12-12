@@ -157,8 +157,19 @@ class Win32Window final : public NativeWindow {
             style_ |= WS_THICKFRAME | WS_MAXIMIZEBOX;
         }
         DWORD ex_style = WS_EX_APPWINDOW;
-        if ((window_->flags & VX_WINDOW_TRANSPARENT) != 0U && get_env("VEXEL_WIN32_REDIRECTION") != "1") {
-            ex_style |= WS_EX_NOREDIRECTIONBITMAP; // DirectComposition content only
+        if ((window_->flags & VX_WINDOW_TRANSPARENT) != 0U) {
+            // DirectComposition draws the content either way. The system
+            // backdrop (build 22621+) works without a redirection bitmap and
+            // saves its memory; the accent-policy blur of older builds only
+            // shows through where the redirection bitmap is transparent, so
+            // keep it there (measured on Windows 11 22000 and Server 2022 by
+            // the backdrop matrix in tests/native/test_chrome_win32.cpp).
+            // VEXEL_WIN32_REDIRECTION=1/0 overrides, for diagnostics.
+            const std::string force = get_env("VEXEL_WIN32_REDIRECTION");
+            keep_redirection_ = force == "1" || (force != "0" && windows_build() < 22621);
+            if (!keep_redirection_) {
+                ex_style |= WS_EX_NOREDIRECTIONBITMAP;
+            }
         }
 
         // Per-monitor v2 for the whole setup, restored on return. Every
@@ -268,6 +279,7 @@ class Win32Window final : public NativeWindow {
     static constexpr int kAccentBlurBehind = 3;
     static constexpr int kAccentAcrylic = 4;
     Backdrop backdrop_ = Backdrop::None;
+    bool keep_redirection_ = false;
     DWORD build_ = 0;
     std::string backdrop_description_ = "none (opaque window)";
 
@@ -400,8 +412,8 @@ class Win32Window final : public NativeWindow {
             if (!any) {
                 backdrop_description_ += " [forced by VEXEL_BACKDROP=" + force + "]";
             }
-            if (get_env("VEXEL_WIN32_REDIRECTION") == "1") {
-                backdrop_description_ += " [redirection bitmap kept]";
+            if (keep_redirection_) {
+                backdrop_description_ += ", with redirection bitmap";
             }
         }
         DwmExtendFrameIntoClientArea(hwnd_, &margins);
