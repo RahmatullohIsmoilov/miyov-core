@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The VexelUI Authors
+#
+# nanobind bindings: one native module `vexel._vexel`, surfaced as
+#   import vexel.core   (Library mode, Layer 1, caller-owned loop)
+#   import vexel        (Framework mode, Layer 2, vx_app_run)
+# Every call that can block or do heavy work releases the GIL.
+
+find_package(Python 3.9 REQUIRED COMPONENTS Interpreter Development.Module)
+
+if(NOT nanobind_DIR AND NOT nanobind_ROOT)
+    execute_process(
+        COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+        OUTPUT_VARIABLE nanobind_ROOT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        RESULT_VARIABLE nb_result)
+    if(NOT nb_result EQUAL 0)
+        message(FATAL_ERROR "nanobind not found. Install it with: ${Python_EXECUTABLE} -m pip install nanobind")
+    endif()
+endif()
+find_package(nanobind CONFIG REQUIRED)
+
+set(VEXEL_PY_PACKAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/vexel")
+
+nanobind_add_module(_vexel NB_STATIC src/vexel_module.cpp)
+target_link_libraries(_vexel PRIVATE vexel-ui)
+# Strict warnings apply to our binding code; CPython and nanobind headers are
+# third-party and are included as SYSTEM so they cannot fail -Werror.
+target_include_directories(_vexel SYSTEM PRIVATE ${Python_INCLUDE_DIRS})
+foreach(nb_target nanobind-static nanobind-static-abi3)
+    if(TARGET ${nb_target})
+        get_target_property(nb_includes ${nb_target} INTERFACE_INCLUDE_DIRECTORIES)
+        if(nb_includes)
+            set_property(TARGET ${nb_target} APPEND PROPERTY
+                INTERFACE_SYSTEM_INCLUDE_DIRECTORIES ${nb_includes})
+        endif()
+    endif()
+endforeach()
+vexel_configure_target(_vexel)
+set_target_properties(_vexel PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${VEXEL_PY_PACKAGE_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY_DEBUG "${VEXEL_PY_PACKAGE_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY_RELEASE "${VEXEL_PY_PACKAGE_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY_RELWITHDEBINFO "${VEXEL_PY_PACKAGE_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY_MINSIZEREL "${VEXEL_PY_PACKAGE_DIR}")
+
+# Pure-Python package files next to the native module, so
+# PYTHONPATH=<build>/bindings/python works without installing.
+foreach(py __init__.py core.py)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/vexel/${py}" "${VEXEL_PY_PACKAGE_DIR}/${py}" COPYONLY)
+endforeach()
+
+if(VEXEL_BUILD_TESTS)
+    add_test(NAME python.bindings
+        COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bindings.py"
+                "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(python.bindings PROPERTIES TIMEOUT 60)
+endif()

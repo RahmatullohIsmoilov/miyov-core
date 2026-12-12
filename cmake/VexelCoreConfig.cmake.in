@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+set(VEXEL_CORE_SHARED @BUILD_SHARED_LIBS@)
+
+# Static VexelUI libraries are C++20 inside. A pure-C consumer must link with
+# the C++ driver so the C++ runtime is pulled in; CMake does that only when
+# CXX is enabled in the consuming project.
+if(NOT VEXEL_CORE_SHARED)
+    get_property(_vexel_langs GLOBAL PROPERTY ENABLED_LANGUAGES)
+    if(NOT "CXX" IN_LIST _vexel_langs)
+        enable_language(CXX)
+    endif()
+    unset(_vexel_langs)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/VexelCoreTargets.cmake")
+
+check_required_components(VexelCore)
