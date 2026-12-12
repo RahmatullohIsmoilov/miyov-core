@@ -375,16 +375,24 @@ class Win32Window final : public NativeWindow {
                 }
             }
             // The accent tiers keep a small frame: an extended frame would
-            // paint a solid color over the blur.
-            if ((any || force == "accent-acrylic") && backdrop_ == Backdrop::None && build_ >= 17134 &&
-                apply_accent(kAccentAcrylic)) {
+            // paint a solid color over the blur. Which accent state shows
+            // through depends on the build (backdrop matrix runs):
+            //   10240..17133  blur-behind (acrylic does not exist yet)
+            //   17134..21999  acrylic (blur-behind reads black on 20348)
+            //   22000..22620  blur-behind (acrylic reads solid grey on 22000)
+            const bool blur_build = (build_ >= 10240 && build_ < 17134) || (build_ >= 22000 && build_ < 22621);
+            const bool acrylic_build = build_ >= 17134 && build_ < 22000;
+            if (((any && blur_build) || force == "accent-blur") && backdrop_ == Backdrop::None &&
+                build_ >= 10240 && apply_accent(kAccentBlurBehind)) {
+                backdrop_ = Backdrop::AccentBlur;
+            }
+            if (((any && acrylic_build) || force == "accent-acrylic") && backdrop_ == Backdrop::None &&
+                build_ >= 17134 && apply_accent(kAccentAcrylic)) {
                 backdrop_ = Backdrop::AccentAcrylic;
             }
-            // Accent blur-behind came out black in the backdrop matrix, so
-            // only a forced run uses it.
-            if (force == "accent-blur" && backdrop_ == Backdrop::None && build_ >= 10240 &&
-                apply_accent(kAccentBlurBehind)) {
-                backdrop_ = Backdrop::AccentBlur;
+            // Last resort when the preferred state was refused.
+            if (any && backdrop_ == Backdrop::None && build_ >= 17134 && apply_accent(kAccentAcrylic)) {
+                backdrop_ = Backdrop::AccentAcrylic;
             }
             char text[160];
             switch (backdrop_) {

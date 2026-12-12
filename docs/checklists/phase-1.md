@@ -102,8 +102,8 @@ These are the items a program can't judge or can't reach. Run `%HW%` or
 - [ ] Dragging and resizing feel smooth, without lag, flicker or black
       frames. (A test can check where the window ended up, not how it felt
       on the way.)
-- [ ] The first line of `%HW% --verbose` says `backdrop=acrylic (...)` (or
-      `none (...)` on Windows 10 before 1803). With the window active, the sidebar
+- [ ] The first line of `%HW% --verbose` says `backdrop=acrylic (...)` or
+      `backdrop=blur (...)` (blur on Windows 11 21H2 and Windows 10 before 1803). With the window active, the sidebar
       shows the blur of what's behind it, and
       the DWM drop shadow and rounded corners look right.
 - [ ] Hovering the green light for a moment shows the Windows 11 snap

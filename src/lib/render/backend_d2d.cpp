@@ -67,6 +67,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <list>
 #include <new>
 
@@ -471,14 +472,24 @@ class D2DBackend final : public Backend {
 
     vx_result create_device() {
         release_device();
-        const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        // No driver worker threads: an idle window gains nothing from them,
+        // and some drivers (Intel) reserve megabytes of command buffers per
+        // thread.
+        const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT |
+                           D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
         static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
                                                    D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0,
                                                    D3D_FEATURE_LEVEL_9_3};
         const UINT level_count = static_cast<UINT>(sizeof(levels) / sizeof(levels[0]));
-        HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
-                                       level_count, D3D11_SDK_VERSION, d3d_.GetAddressOf(), nullptr,
-                                       nullptr);
+        // VEXEL_D3D_DRIVER=warp forces the CPU rasterizer (diagnostics: tells
+        // GPU driver memory apart from VexelUI's own).
+        char driver[16] = {};
+        const DWORD driver_len = GetEnvironmentVariableA("VEXEL_D3D_DRIVER", driver, sizeof(driver));
+        const bool force_warp = driver_len > 0 && driver_len < sizeof(driver) && std::strcmp(driver, "warp") == 0;
+        HRESULT hr = force_warp ? E_FAIL
+                                : D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
+                                                    level_count, D3D11_SDK_VERSION, d3d_.GetAddressOf(),
+                                                    nullptr, nullptr);
         bool warp = false;
         if (failed(hr)) {
             hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels, level_count,
@@ -491,6 +502,10 @@ class D2DBackend final : public Backend {
         ComPtr<IDXGIDevice> dxgi_device;
         if (failed(d3d_.As(&dxgi_device))) {
             return VX_ERROR_PLATFORM;
+        }
+        ComPtr<IDXGIDevice1> dxgi_device1;
+        if (SUCCEEDED(d3d_.As(&dxgi_device1))) {
+            dxgi_device1->SetMaximumFrameLatency(1); // one queued frame, not three
         }
         if (failed(factory_->CreateDevice(dxgi_device.Get(), d2d_device_.GetAddressOf())) ||
             failed(d2d_device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
