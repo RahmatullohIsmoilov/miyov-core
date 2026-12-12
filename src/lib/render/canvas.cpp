@@ -117,12 +117,16 @@ BackendResult create_backend(uint32_t requested, const vx_surface_desc &surface)
     default:
         break;
     }
-    // AUTO: Direct2D on Windows (falling back to the CPU path). On Linux the
-    // CPU path is the default: an empty Mesa lavapipe device alone holds
-    // 17-21 MB of private memory, over the 20 MB idle budget (Blend2D idles
-    // at about 4 MB). Vulkan is opt-in there (see vexel/render.h).
+    // AUTO: Direct2D on Windows. On Linux, Vulkan when a real GPU is
+    // present (render node check, then CPU devices such as lavapipe are
+    // rejected); Blend2D otherwise. Both fall back to the CPU path.
     if (surface.kind == VX_SURFACE_WIN32) {
         BackendResult gpu = create_d2d_backend(surface);
+        if (gpu.result == VX_OK) {
+            return gpu;
+        }
+    } else if (surface.kind == VX_SURFACE_X11 || surface.kind == VX_SURFACE_WAYLAND) {
+        BackendResult gpu = create_vulkan_backend(surface, false);
         if (gpu.result == VX_OK) {
             return gpu;
         }

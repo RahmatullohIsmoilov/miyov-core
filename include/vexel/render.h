@@ -11,13 +11,13 @@
  *              fallback), DXGI flip-model swap chain, Present1 dirty rects.
  *              Transparent windows use a DirectComposition swap chain.
  *   VULKAN   : Linux (X11 and Wayland surfaces). Analytic SDF shapes in one
- *              instanced pipeline. Opt-in: request VX_RENDER_BACKEND_VULKAN
- *              or set VEXEL_RENDER_BACKEND=vulkan. AUTO does not pick it:
- *              on Mesa lavapipe an empty Vulkan device already holds
- *              17-21 MB of private memory, so the 20 MB idle budget
- *              cannot be met (Blend2D idles at about 4 MB).
- *   SOFTWARE : Blend2D CPU rasterizer. AUTO on Linux (presenting through
- *              X11 XPutImage or Wayland wl_shm) and for headless surfaces,
+ *              instanced pipeline. AUTO picks it when a hardware GPU with
+ *              a Vulkan driver is present; it never picks a CPU driver
+ *              (lavapipe, llvmpipe, SwiftShader), which holds 17-21 MB of
+ *              private memory before drawing and is slower than Blend2D.
+ *   SOFTWARE : Blend2D CPU rasterizer. AUTO on Linux without a hardware
+ *              GPU, e.g. VMs (presenting through X11 XPutImage or Wayland
+ *              wl_shm), and for headless surfaces,
  *              and the Windows fallback when Direct2D cannot start (GDI
  *              present). Only damaged pixels are rasterized and uploaded.
  *

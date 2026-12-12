@@ -14,8 +14,13 @@
 //   previous frame. The image is then copied to the acquired swap chain image
 //   and presented with FIFO (vsync), which paces animation to the display
 //   refresh (120 Hz on a 120 Hz monitor).
-// * AUTO skips CPU implementations (lavapipe, llvmpipe, SwiftShader): on
-//   VMs without a GPU, Blend2D is faster and uses far less memory.
+// * AUTO uses Vulkan only on a real GPU. Before touching the loader it
+//   checks /dev/dri for a render node bound to a kernel GPU driver that has
+//   a Vulkan driver (see hardware_gpu_present), so VMs such as VirtualBox
+//   (vmwgfx) and containers never load the Vulkan driver stack at all. Then
+//   it rejects CPU implementations (lavapipe, llvmpipe, SwiftShader): with
+//   them, Blend2D is faster and uses far less memory (an empty lavapipe
+//   device alone holds 17-21 MB of private memory).
 
 #include "render_impl.hpp"
 
@@ -34,13 +39,16 @@
 
 #include "shaders/shapes_spv.h"
 
+#include <dirent.h>
 #include <dlfcn.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <iterator>
 #include <string>
 
 namespace vexel::render {
@@ -1281,9 +1289,53 @@ vx_result VulkanBackend::end_frame(const vx_irect &) {
     return VX_OK;
 }
 
+// Kernel DRM drivers of GPUs that have a hardware Vulkan driver (Mesa
+// ANV/RADV/NVK/Turnip/PanVK/v3dv/Honeykrisp/Venus, or NVIDIA's).
+bool is_vulkan_capable_drm_driver(const std::string &name) {
+    static const char *const kDrivers[] = {"i915",  "xe",     "amdgpu",  "nouveau",
+                                           "nvidia", "nvidia-drm", "msm", "panfrost",
+                                           "panthor", "v3d",  "asahi",   "virtio_gpu",
+                                           "virtio-gpu"};
+    return std::any_of(std::begin(kDrivers), std::end(kDrivers),
+                       [&name](const char *d) { return name == d; });
+}
+
+// True when /dev/dri has a render node driven by a Vulkan-capable GPU
+// driver. Reads only sysfs, so it costs nothing compared with loading the
+// Vulkan loader and every installed driver.
+bool hardware_gpu_present() {
+    DIR *dir = opendir("/sys/class/drm");
+    if (dir == nullptr) {
+        return false;
+    }
+    bool found = false;
+    while (const dirent *entry = readdir(dir)) {
+        if (std::strncmp(entry->d_name, "renderD", 7) != 0) {
+            continue;
+        }
+        const std::string link = std::string("/sys/class/drm/") + entry->d_name + "/device/driver";
+        char target[512];
+        const ssize_t n = readlink(link.c_str(), target, sizeof(target) - 1);
+        if (n <= 0) {
+            continue;
+        }
+        target[n] = '\0';
+        const char *slash = std::strrchr(target, '/');
+        if (is_vulkan_capable_drm_driver(slash != nullptr ? slash + 1 : target)) {
+            found = true;
+            break;
+        }
+    }
+    closedir(dir);
+    return found;
+}
+
 } // namespace
 
 BackendResult create_vulkan_backend(const vx_surface_desc &surface, bool allow_cpu_device) {
+    if (!allow_cpu_device && !hardware_gpu_present()) {
+        return BackendResult{nullptr, VX_ERROR_UNSUPPORTED}; // AUTO: no GPU, no probe
+    }
     auto backend = std::make_unique<VulkanBackend>(surface, allow_cpu_device);
     const vx_result r = backend->init();
     if (r != VX_OK) {
