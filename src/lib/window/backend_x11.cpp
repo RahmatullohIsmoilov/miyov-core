@@ -20,6 +20,15 @@
 // Window manager: _NET_SUPPORTING_WM_CHECK is re-read when it changes, so a
 // window manager started (or replaced) after the app is picked up.
 //
+// Idle wakeups: the root window's properties change whenever the desktop
+// does anything (focus, stacking, panels), and each change would wake the
+// loop. They are only watched while the scale comes from RESOURCE_MANAGER;
+// with an XSETTINGS manager that publishes Xft/DPI (GNOME, Xfce, MATE,
+// Cinnamon, KDE's xsettingsd) the root is not watched for properties, and the
+// window manager check is re-read when it is needed (a maximize, move or
+// resize) instead. VEXEL_TRACE_EVENTS=1 prints every X event to stderr, to
+// find what wakes an idle window.
+//
 // Idle: wait() blocks in poll() on the X connection and an eventfd that
 // vx_wake_event_loop() / cross-thread invalidation write to.
 
@@ -218,9 +227,9 @@ class X11Platform final : public Platform {
         XkbSetDetectableAutoRepeat(display_, True, &detectable);
         // StructureNotifyMask: settings managers announce themselves with a
         // MANAGER client message to the root window.
-        XSelectInput(display_, root_, PropertyChangeMask | StructureNotifyMask);
+        trace_ = get_env("VEXEL_TRACE_EVENTS") == "1";
         detect_wm();
-        watch_xsettings();
+        watch_xsettings(); // also selects the root window's events
         scale_ = read_scale();
 
         const unsigned int shapes[] = {XC_left_ptr,           XC_left_ptr,
@@ -260,6 +269,9 @@ class X11Platform final : public Platform {
         while (XPending(display_) > 0) {
             XEvent ev;
             XNextEvent(display_, &ev);
+            if (trace_) {
+                trace(ev);
+            }
             if (ev.xany.window == root_) {
                 if (ev.type == PropertyNotify && ev.xproperty.atom == resource_manager) {
                     rescale_all();
@@ -320,7 +332,14 @@ class X11Platform final : public Platform {
     int screen() const { return screen_; }
     Window root() const { return root_; }
     float scale() const { return scale_; }
-    bool has_wm() const { return has_wm_; }
+    // Re-read on use while the root's properties are not watched (it costs
+    // two round trips, on a maximize, move or resize only).
+    bool has_wm() {
+        if (!root_props_) {
+            detect_wm();
+        }
+        return has_wm_;
+    }
     Cursor cursor(uint32_t region) const {
         return region < cursors_.size() ? cursors_[region] : cursors_[0];
     }
@@ -344,6 +363,7 @@ class X11Platform final : public Platform {
 
   private:
     void rescale_all() {
+        update_root_selection();
         const float s = read_scale();
         if (std::fabs(s - scale_) > 1e-4f) {
             scale_ = s;
@@ -361,7 +381,49 @@ class X11Platform final : public Platform {
             XSelectInput(display_, xsettings_owner_, PropertyChangeMask | StructureNotifyMask);
         }
         XUngrabServer(display_);
+        update_root_selection();
         XFlush(display_);
+    }
+
+    // Root properties (RESOURCE_MANAGER, _NET_SUPPORTING_WM_CHECK) are only
+    // watched while the scale does not come from XSETTINGS; StructureNotify
+    // (a settings manager's MANAGER announcement) always is.
+    void update_root_selection() {
+        const float settings_dpi = xsettings_owner_ != 0 ? xsettings_dpi() : 0.0f;
+        const bool want = !(settings_dpi >= 48.0f && settings_dpi <= 384.0f);
+        if (root_selected_ && want == root_props_) {
+            return;
+        }
+        XSelectInput(display_, root_, StructureNotifyMask | (want ? PropertyChangeMask : 0L));
+        root_selected_ = true;
+        root_props_ = want;
+        if (want) {
+            detect_wm(); // may have changed while unwatched
+        }
+    }
+
+    void trace(const XEvent &ev) {
+        static const char *const names[] = {
+            "", "", "KeyPress", "KeyRelease", "ButtonPress", "ButtonRelease", "MotionNotify", "EnterNotify",
+            "LeaveNotify", "FocusIn", "FocusOut", "KeymapNotify", "Expose", "GraphicsExpose", "NoExpose",
+            "VisibilityNotify", "CreateNotify", "DestroyNotify", "UnmapNotify", "MapNotify", "MapRequest",
+            "ReparentNotify", "ConfigureNotify", "ConfigureRequest", "GravityNotify", "ResizeRequest",
+            "CirculateNotify", "CirculateRequest", "PropertyNotify", "SelectionClear", "SelectionRequest",
+            "SelectionNotify", "ColormapNotify", "ClientMessage", "MappingNotify", "GenericEvent"};
+        const char *type = ev.type >= 0 && ev.type < static_cast<int>(std::size(names)) ? names[ev.type] : "?";
+        const char *where = ev.xany.window == root_ ? "root" : (ev.xany.window == xsettings_owner_ ? "xsettings" : "window");
+        char *atom = nullptr;
+        if (ev.type == PropertyNotify) {
+            atom = XGetAtomName(display_, ev.xproperty.atom);
+        } else if (ev.type == ClientMessage) {
+            atom = XGetAtomName(display_, ev.xclient.message_type);
+        }
+        std::fprintf(stderr, "vexel x11 event: %s on %s 0x%lx%s%s\n", type, where,
+                     static_cast<unsigned long>(ev.xany.window), atom != nullptr ? " " : "",
+                     atom != nullptr ? atom : "");
+        if (atom != nullptr) {
+            XFree(atom);
+        }
     }
 
     // Xft/DPI (in 1/1024 dpi) from the XSETTINGS manager; 0 when absent.
@@ -502,6 +564,9 @@ class X11Platform final : public Platform {
     int wake_fd_ = -1;
     float scale_ = 1.0f;
     bool has_wm_ = false;
+    bool root_selected_ = false;
+    bool root_props_ = false;
+    bool trace_ = false;
     Window xsettings_owner_ = 0;
     std::array<Cursor, 10> cursors_{};
     std::vector<X11Window *> windows_;

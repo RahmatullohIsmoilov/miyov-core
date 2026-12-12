@@ -18,12 +18,12 @@
 //                     [--animate SECONDS] [--opaque] [--verbose]
 //   --frames N            close after N painted frames (CI smoke test)
 //   --measure-idle S      after the first frame and a 2 s settle, idle S
-//                         seconds, then print CPU time, early wakeups and
-//                         private resident memory (Windows: private working
-//                         set; Linux: Private_Dirty);
+//                         seconds, then print CPU time, wakeups of all
+//                         threads and private resident memory (Windows:
+//                         private working set; Linux: Private_Dirty);
 //                         exit 3 if over budget (< 20 MB private working
 //                         set when idle, the Task Manager "Memory" column;
-//                         0.5% CPU)
+//                         0.5% CPU; at most 1 wakeup per second)
 //   --exercise            with --measure-idle: first maximize, animate the
 //                         sidebar, restore, twice, then measure (memory
 //                         must come back down after real use, not only at
@@ -70,6 +70,7 @@
 #include <windows.h>
 #include <psapi.h>
 #else
+#include <dirent.h>
 #include <sys/resource.h>
 #include <unistd.h>
 #endif
@@ -97,6 +98,177 @@ double process_cpu_seconds() {
     getrusage(RUSAGE_SELF, &u);
     return static_cast<double>(u.ru_utime.tv_sec + u.ru_stime.tv_sec) +
            static_cast<double>(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1.0e6;
+#endif
+}
+
+// Wakeups of every thread in the process (window thread, GPU restart
+// thread, driver and compositor threads, timers): each time a thread that
+// was blocked runs again. Frequent wakeups keep the CPU out of its deep
+// sleep states even when the CPU time stays near 0%, so the budget counts
+// them. Windows: per-thread context switches (NtQuerySystemInformation);
+// Linux: voluntary context switches (a thread blocked, then woke), from
+// getrusage for the total (exited threads included) and /proc per thread.
+struct ThreadSample {
+    unsigned long id = 0;
+    std::string name;
+    uint64_t switches = 0;
+};
+struct WakeupSnapshot {
+    bool ok = false;
+    uint64_t total = 0;
+    std::vector<ThreadSample> threads;
+};
+
+#if defined(_WIN32)
+// Documented layout of SYSTEM_THREAD_INFORMATION (winternl.h hides the
+// context switch count in a reserved field).
+struct NtThreadInfo {
+    LARGE_INTEGER kernel_time;
+    LARGE_INTEGER user_time;
+    LARGE_INTEGER create_time;
+    ULONG wait_time;
+    PVOID start_address;
+    HANDLE process_id;
+    HANDLE thread_id;
+    LONG priority;
+    LONG base_priority;
+    ULONG context_switches;
+    ULONG thread_state;
+    ULONG wait_reason;
+};
+static_assert(sizeof(NtThreadInfo) == (sizeof(void *) == 8 ? 0x50 : 0x40), "SYSTEM_THREAD_INFORMATION layout");
+
+std::string thread_name(unsigned long id) {
+    using GetDescription = HRESULT(WINAPI *)(HANDLE, PWSTR *);
+    static const auto get = reinterpret_cast<GetDescription>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription")));
+    std::string out;
+    HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (h == nullptr) {
+        return out;
+    }
+    PWSTR desc = nullptr;
+    if (get != nullptr && SUCCEEDED(get(h, &desc)) && desc != nullptr) {
+        for (const wchar_t *c = desc; *c != 0; ++c) {
+            out.push_back(*c < 128 ? static_cast<char>(*c) : '?');
+        }
+        LocalFree(desc);
+    }
+    CloseHandle(h);
+    return out;
+}
+#endif
+
+WakeupSnapshot wakeup_snapshot(bool with_names) {
+    WakeupSnapshot snap;
+#if defined(_WIN32)
+    using Query = LONG(WINAPI *)(int, PVOID, ULONG, PULONG);
+    static const auto query = reinterpret_cast<Query>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation")));
+    if (query == nullptr) {
+        return snap;
+    }
+    constexpr int kSystemProcessInformation = 5;
+    constexpr LONG kInfoLengthMismatch = static_cast<LONG>(0xC0000004L);
+    // Offsets in SYSTEM_PROCESS_INFORMATION (documented layout).
+    constexpr size_t kPidOffset = sizeof(void *) == 8 ? 0x50 : 0x44;
+    constexpr size_t kThreadsOffset = sizeof(void *) == 8 ? 0x100 : 0xB8;
+    std::vector<unsigned char> buffer(512 * 1024);
+    LONG status = kInfoLengthMismatch;
+    for (int attempt = 0; attempt < 8 && status == kInfoLengthMismatch; ++attempt) {
+        ULONG needed = 0;
+        status = query(kSystemProcessInformation, buffer.data(), static_cast<ULONG>(buffer.size()), &needed);
+        if (status == kInfoLengthMismatch) {
+            buffer.resize(std::max<size_t>(buffer.size() * 2, static_cast<size_t>(needed) + 64U * 1024U));
+        }
+    }
+    if (status < 0) {
+        return snap;
+    }
+    const auto self = static_cast<uintptr_t>(GetCurrentProcessId());
+    size_t offset = 0;
+    for (;;) {
+        const unsigned char *entry = buffer.data() + offset;
+        ULONG next = 0;
+        ULONG count = 0;
+        HANDLE pid = nullptr;
+        std::memcpy(&next, entry, sizeof(next));
+        std::memcpy(&count, entry + 4, sizeof(count));
+        std::memcpy(&pid, entry + kPidOffset, sizeof(pid));
+        if (reinterpret_cast<uintptr_t>(pid) == self) {
+            for (ULONG i = 0; i < count; ++i) {
+                NtThreadInfo t{};
+                std::memcpy(&t, entry + kThreadsOffset + i * sizeof(NtThreadInfo), sizeof(t));
+                ThreadSample sample;
+                sample.id = static_cast<unsigned long>(reinterpret_cast<uintptr_t>(t.thread_id));
+                sample.switches = t.context_switches;
+                snap.total += sample.switches;
+                snap.threads.push_back(std::move(sample));
+            }
+            snap.ok = true;
+            break;
+        }
+        if (next == 0) {
+            break;
+        }
+        offset += next;
+    }
+    if (with_names) {
+        for (ThreadSample &t : snap.threads) {
+            t.name = thread_name(t.id);
+        }
+    }
+#else
+    rusage u{};
+    if (getrusage(RUSAGE_SELF, &u) != 0) {
+        return snap;
+    }
+    snap.total = static_cast<uint64_t>(u.ru_nvcsw);
+    snap.ok = true;
+    DIR *dir = opendir("/proc/self/task");
+    if (dir == nullptr) {
+        return snap;
+    }
+    while (const dirent *e = readdir(dir)) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') {
+            continue;
+        }
+        ThreadSample sample;
+        sample.id = std::strtoul(e->d_name, nullptr, 10);
+        const std::string base = std::string("/proc/self/task/") + e->d_name;
+        if (std::FILE *f = std::fopen((base + "/status").c_str(), "r")) {
+            char line[256];
+            while (std::fgets(line, sizeof(line), f) != nullptr) {
+                if (std::strncmp(line, "voluntary_ctxt_switches:", 24) == 0) {
+                    sample.switches = std::strtoull(line + 24, nullptr, 10);
+                }
+            }
+            std::fclose(f);
+        }
+        if (with_names) {
+            if (std::FILE *f = std::fopen((base + "/comm").c_str(), "r")) {
+                char line[64] = {};
+                if (std::fgets(line, sizeof(line), f) != nullptr) {
+                    sample.name = line;
+                    while (!sample.name.empty() && (sample.name.back() == '\n' || sample.name.back() == '\r')) {
+                        sample.name.pop_back();
+                    }
+                }
+                std::fclose(f);
+            }
+        }
+        snap.threads.push_back(std::move(sample));
+    }
+    closedir(dir);
+#endif
+    return snap;
+}
+
+unsigned long current_thread_id() {
+#if defined(_WIN32)
+    return GetCurrentThreadId();
+#else
+    return static_cast<unsigned long>(gettid());
 #endif
 }
 
@@ -836,6 +1008,7 @@ int main(int argc, char **argv) {
     int idle_buttons_start = 0;
     int idle_keys_start = 0;
     int idle_wakeups = 0;
+    WakeupSnapshot idle_threads_start;
     Clock::time_point idle_until{};
     Clock::time_point settle_until{};
     Clock::time_point next_frame = start;
@@ -893,6 +1066,7 @@ int main(int argc, char **argv) {
                                          std::chrono::duration<double>(settle));
             } else if (now >= settle_until) {
                 measuring = true;
+                idle_threads_start = wakeup_snapshot(false);
                 idle_cpu_start = process_cpu_seconds();
                 idle_frames_start = app.frames;
                 idle_input_start = app.input_events;
@@ -907,25 +1081,77 @@ int main(int argc, char **argv) {
             ++idle_wakeups; // woken before the deadline: something did work
         }
         if (measuring && now >= idle_until) {
+            // Read the thread counters first, before printing does any work.
+            const WakeupSnapshot idle_threads_end = wakeup_snapshot(true);
             const double cpu = process_cpu_seconds() - idle_cpu_start;
             const double percent = 100.0 * cpu / measure_idle;
             double shared = 0.0;
             const double rss = resident_mb(&shared);
+            // The window thread's own wakeup that ends the measurement is
+            // not counted.
+            const bool wakeups_known = idle_threads_start.ok && idle_threads_end.ok;
+            const uint64_t raw_wakeups =
+                wakeups_known && idle_threads_end.total > idle_threads_start.total
+                    ? idle_threads_end.total - idle_threads_start.total
+                    : 0U;
+            const uint64_t all_wakeups = raw_wakeups > 0U ? raw_wakeups - 1U : 0U;
+            const double wakeups_per_s = static_cast<double>(all_wakeups) / measure_idle;
             const bool cpu_ok = percent < 0.5;
+            const bool wakeups_ok = !wakeups_known || wakeups_per_s <= 1.0;
             const bool memory_ok = rss > 0.0 && rss < 20.0;
-            const bool ok = cpu_ok && (memory_ok || memory_info_only);
-            std::printf("idle %.1f s%s: cpu %.3f s (%.3f%%), %d wakeups, private working set %.1f MB",
-                        measure_idle, exercise ? " after maximize/animate/restore" : "", cpu, percent,
-                        idle_wakeups, rss);
+            const bool ok = cpu_ok && wakeups_ok && (memory_ok || memory_info_only);
+            std::printf("idle %.1f s%s: cpu %.3f s (%.3f%%), ", measure_idle,
+                        exercise ? " after maximize/animate/restore" : "", cpu, percent);
+            if (wakeups_known) {
+                std::printf("%llu wakeups in all threads (%.1f/s; window loop %d), ",
+                            static_cast<unsigned long long>(all_wakeups), wakeups_per_s, idle_wakeups);
+            } else {
+                std::printf("%d window loop wakeups, ", idle_wakeups);
+            }
+            std::printf("private working set %.1f MB", rss);
             if (shared > 0.0) {
                 std::printf(" (+%.1f MB shared library pages, not counted)", shared);
             }
             if (memory_info_only) {
-                std::printf(" -> %s (budget: ~0%% cpu; memory reported only)\n",
+                std::printf(" -> %s (budget: ~0%% cpu, at most 1 wakeup/s; memory reported only)\n",
                             ok ? "PASS" : "FAIL");
             } else {
-                std::printf(" -> %s (budget: < 20 MB private working set when idle, ~0%% cpu)\n",
+                std::printf(" -> %s (budget: < 20 MB private working set when idle, ~0%% cpu, at most 1 "
+                            "wakeup/s)\n",
                             ok ? "PASS" : "FAIL");
+            }
+            if (wakeups_known && all_wakeups > 0U) {
+                // Which threads woke: threads that started or ended during
+                // the measurement show up as new or gone.
+                const unsigned long self_id = current_thread_id();
+                for (const ThreadSample &t : idle_threads_end.threads) {
+                    uint64_t before = 0;
+                    bool existed = false;
+                    for (const ThreadSample &b : idle_threads_start.threads) {
+                        if (b.id == t.id) {
+                            before = b.switches;
+                            existed = true;
+                        }
+                    }
+                    uint64_t delta = t.switches > before ? t.switches - before : 0U;
+                    if (t.id == self_id && delta > 0U) {
+                        --delta; // the measurement's own end
+                    }
+                    if (delta > 0U || !existed) {
+                        std::printf("  thread %lu%s%s%s: %llu wakeup(s)%s\n", t.id, t.name.empty() ? "" : " (",
+                                    t.name.c_str(), t.name.empty() ? "" : ")", static_cast<unsigned long long>(delta),
+                                    t.id == self_id ? ", window thread" : (existed ? "" : ", started meanwhile"));
+                    }
+                }
+                for (const ThreadSample &b : idle_threads_start.threads) {
+                    bool alive = false;
+                    for (const ThreadSample &t : idle_threads_end.threads) {
+                        alive = alive || t.id == b.id;
+                    }
+                    if (!alive) {
+                        std::printf("  thread %lu: ended during the measurement\n", b.id);
+                    }
+                }
             }
             const int idle_frames = app.frames - idle_frames_start;
             const int idle_input = app.input_events - idle_input_start;
