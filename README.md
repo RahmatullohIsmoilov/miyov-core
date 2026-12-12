@@ -11,7 +11,7 @@ canvas:
 - **vexel-window:** Win32 borderless windows with Windows 11 DWM rounded
   corners, DWM drop shadow, a blurred backdrop for translucent windows
   (system acrylic on Windows 11 22H2+, accent acrylic on Windows 10 1803+
-  and Windows 11 21H2, accent blur on older Windows 10, none otherwise;
+  and Windows 11 21H2, none otherwise;
   `vx_window_backdrop_description()` says which), Aero Snap and snap layouts,
   custom `WM_NCHITTEST` (drag regions, 8-way resize, caption buttons) and
   per-monitor DPI v2 (`WM_DPICHANGED`). Linux: Wayland (xdg-shell,

@@ -327,11 +327,11 @@ class Win32Window final : public NativeWindow {
     // Backdrop tiers for VX_WINDOW_TRANSPARENT, best first:
     //   build 22621+ (Windows 11 22H2): documented system backdrop (acrylic)
     //   build 17134+ (Windows 10 1803, Windows 11 21H2): accent acrylic
-    //   build 10240+ (Windows 10): accent blur-behind (blur, no acrylic noise)
     //   anything else, or a refused call: none; the app draws a dense tint.
-    // Accent acrylic lags behind the cursor while moving or resizing on
-    // Windows 10, so there it switches to blur-behind for the duration of a
-    // move/size loop (WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE).
+    // Accent blur-behind (Windows 10 before 1803) showed black instead of a
+    // blur in the backdrop matrix, so it is only used when forced. Accent
+    // acrylic can lag behind the window while dragging on Windows 10; a
+    // plain-blur switch during moves was dropped for the same reason.
 
     void apply_dwm_attributes() {
         const bool transparent = (window_->flags & VX_WINDOW_TRANSPARENT) != 0U;
@@ -380,7 +380,9 @@ class Win32Window final : public NativeWindow {
                 apply_accent(kAccentAcrylic)) {
                 backdrop_ = Backdrop::AccentAcrylic;
             }
-            if ((any || force == "accent-blur") && backdrop_ == Backdrop::None && build_ >= 10240 &&
+            // Accent blur-behind came out black in the backdrop matrix, so
+            // only a forced run uses it.
+            if (force == "accent-blur" && backdrop_ == Backdrop::None && build_ >= 10240 &&
                 apply_accent(kAccentBlurBehind)) {
                 backdrop_ = Backdrop::AccentBlur;
             }
@@ -393,7 +395,7 @@ class Win32Window final : public NativeWindow {
             case Backdrop::AccentAcrylic:
                 std::snprintf(text, sizeof(text), "acrylic (accent policy, Windows build %lu%s)",
                               static_cast<unsigned long>(build_),
-                              build_ < 22000 ? "; plain blur while moving or resizing" : "");
+                              build_ < 22000 ? "; may lag behind the window while dragging" : "");
                 break;
             case Backdrop::AccentBlur:
                 std::snprintf(text, sizeof(text), "blur (accent policy, Windows build %lu)",
@@ -681,15 +683,9 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_ENTERSIZEMOVE:
         in_size_move_ = true;
-        if (backdrop_ == Backdrop::AccentAcrylic && build_ < 22000) {
-            apply_accent(kAccentBlurBehind); // accent acrylic lags while moving on Windows 10
-        }
         break;
     case WM_EXITSIZEMOVE:
         in_size_move_ = false;
-        if (backdrop_ == Backdrop::AccentAcrylic && build_ < 22000) {
-            apply_accent(kAccentAcrylic);
-        }
         break;
 
     case WM_SETTINGCHANGE:
