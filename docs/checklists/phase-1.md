@@ -103,7 +103,7 @@ These are the items a program can't judge or can't reach. Run `%HW%` or
       frames. (A test can check where the window ended up, not how it felt
       on the way.)
 - [ ] The first line of `%HW% --verbose` says `backdrop=acrylic (...)` (or
-      `blur (...)` on old Windows 10). With the window active, the sidebar
+      `none (...)` on Windows 10 before 1803). With the window active, the sidebar
       shows the blur of what's behind it, and
       the DWM drop shadow and rounded corners look right.
 - [ ] Hovering the green light for a moment shows the Windows 11 snap
