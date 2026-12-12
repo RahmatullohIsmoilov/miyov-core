@@ -52,6 +52,8 @@ class NativeWindow {
     virtual bool paint_throttled() const { return false; }
     // The OS blurs what is behind translucent pixels (vx_window_has_blur_backdrop).
     virtual bool has_blur_backdrop() const { return false; }
+    // What the backdrop is and why, for diagnostics (--verbose).
+    virtual std::string backdrop_description() const { return "none (no blur on this platform in Phase 1)"; }
 };
 
 // Process-wide OS connection. Selected when the first window is created.

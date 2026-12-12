@@ -302,19 +302,40 @@ HWND color_window(const RECT &r, COLORREF color, HWND above) {
 // Windows 11 acrylic: make the sidebar fully transparent, put a red|blue
 // edge behind it and capture. The colors must show through (translucency
 // works) and the edge must be smeared (it is a blur, not plain glass).
+DWORD windows_build() {
+    using RtlGetVersionFn = LONG(WINAPI *)(OSVERSIONINFOW *);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto fn = ntdll != nullptr
+                  ? reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void *>(GetProcAddress(ntdll, "RtlGetVersion")))
+                  : nullptr;
+    OSVERSIONINFOW info{};
+    info.dwOSVersionInfoSize = sizeof(info);
+    return fn != nullptr && fn(&info) == 0 ? info.dwBuildNumber : 0;
+}
+
+bool transparency_effects_on() {
+    DWORD value = 1;
+    DWORD size = sizeof(value);
+    const LSTATUS status =
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &value, &size);
+    return status != ERROR_SUCCESS || value != 0;
+}
+
 void check_acrylic(Report &report, App &glass, HWND hwnd) {
-    int backdrop = 0;
-    const bool dwm_backdrop =
-        SUCCEEDED(DwmGetWindowAttribute(hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop))) &&
-        backdrop == 3 /* DWMSBT_TRANSIENTWINDOW */;
+    char description[200] = {};
+    vx_window_backdrop_description(glass.window, description, sizeof(description));
+    report.note(std::string("backdrop: ") + description);
+    const DWORD build = windows_build();
     const bool blur = vx_window_has_blur_backdrop(glass.window);
-    if (!dwm_backdrop) {
-        report.check(!blur, "no blur reported where DWM has no acrylic backdrop");
-        report.note("acrylic backdrop needs Windows 11 22H2 or later; blur check skipped on this build");
-        return;
-    }
     if (!blur) {
-        report.note("acrylic is set but Transparency effects are off in Settings; blur check skipped");
+        // Every Windows 10 and 11 build has at least the accent blur.
+        const bool expected = build >= 10240 && transparency_effects_on();
+        report.check(!expected, fmt("a blur backdrop on Windows build %.0f with Transparency effects on",
+                                    static_cast<double>(build)));
+        if (!expected) {
+            report.note("Transparency effects are off in Settings; blur pixel check skipped");
+        }
         return;
     }
     const RECT r = window_rect(hwnd);
