@@ -51,6 +51,10 @@ class Backend {
     virtual vx_result draw_shadow(const vx_rect &rect, const vx_corner_radii &radii, float sigma,
                                   vx_point offset, const vx_color &color) = 0;
 
+    // Drop memory kept only to speed up later frames (caches, driver staging
+    // memory). The presented image and the frame contents stay valid.
+    virtual void trim() {}
+
     virtual vx_result read_pixels(const uint8_t **out_rgba, int32_t *out_width, int32_t *out_height) {
         (void)out_rgba;
         (void)out_width;

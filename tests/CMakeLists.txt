@@ -118,6 +118,13 @@ if(TARGET hello_window)
         set_tests_properties(budget.idle.hello_window PROPERTIES
             TIMEOUT 30
             ENVIRONMENT "${VEXEL_TEST_ENV}")
+        # Same budget after maximize, sidebar animation and restore (twice):
+        # memory must come back down after real use, not only at startup.
+        add_test(NAME budget.idle_after_use.hello_window
+                 COMMAND hello_window --exercise --measure-idle 2)
+        set_tests_properties(budget.idle_after_use.hello_window PROPERTIES
+            TIMEOUT 40
+            ENVIRONMENT "${VEXEL_TEST_ENV}")
     endif()
 endif()
 

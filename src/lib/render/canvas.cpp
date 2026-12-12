@@ -6,6 +6,9 @@
 // pixels and intersected with the frame's damage rect) and forwards drawing
 // to the active Backend.
 
+#if defined(__linux__)
+#include <malloc.h>
+#endif
 #include "render_impl.hpp"
 
 #include <algorithm>
@@ -201,6 +204,22 @@ const char *vx_canvas_backend_description(const vx_canvas *canvas) {
 
 bool vx_canvas_supports_transparency(const vx_canvas *canvas) {
     return canvas != nullptr && canvas->backend->transparent();
+}
+
+vx_result vx_canvas_trim(vx_canvas *canvas) {
+    if (canvas == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    if (canvas->in_frame) {
+        return VX_ERROR_INVALID_STATE;
+    }
+    canvas->backend->trim();
+#if defined(__GLIBC__)
+    // Freed frame buffers from a maximize stay in the malloc heap (glibc
+    // raises its mmap threshold after the first large free); hand them back.
+    malloc_trim(0);
+#endif
+    return VX_OK;
 }
 
 vx_result vx_canvas_begin_frame(vx_canvas *canvas, const vx_irect *damage) {

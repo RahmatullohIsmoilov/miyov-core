@@ -14,16 +14,24 @@
 // selection slides) and otherwise blocks in vx_wait_events(VX_WAIT_FOREVER):
 // 0% CPU when idle. Every change invalidates only the rect it affects.
 //
-// Usage: hello_window [--frames N] [--measure-idle SECONDS] [--animate SECONDS]
-//                     [--opaque] [--verbose]
+// Usage: hello_window [--frames N] [--measure-idle SECONDS] [--exercise]
+//                     [--animate SECONDS] [--opaque] [--verbose]
 //   --frames N            close after N painted frames (CI smoke test)
-//   --measure-idle S      after the first frame and a 1 s settle, idle S
+//   --measure-idle S      after the first frame and a 2 s settle, idle S
 //                         seconds, then print CPU time, early wakeups and
 //                         private resident memory (Windows: private working
 //                         set; Linux: Private_Dirty);
 //                         exit 3 if over budget (20 MB, 0.5% CPU)
+//   --exercise            with --measure-idle: first maximize, animate the
+//                         sidebar, restore, twice, then measure (memory
+//                         must come back down after real use, not only at
+//                         startup)
 //   --animate S           cycle the sidebar selection for S seconds, print fps
 //   --opaque              no translucency
+//
+// Memory: one second after the last painted frame the loop calls
+// vx_canvas_trim(), which releases renderer caches and GPU driver staging
+// memory that a maximize, resize or animation left behind.
 //
 // Text rendering arrives in Phase 2 (vexel-text), so labels are drawn as
 // placeholder bars.
@@ -225,6 +233,8 @@ struct App {
     bool lights_hover = false;
     int hovered_row = -1;
     bool saw_first_resize = false;
+    bool trim_pending = false;
+    Clock::time_point trim_at{};
     int selected_row = 0;
     double sel_from = 0.0;
     double sel_to = 0.0;
@@ -448,6 +458,8 @@ void App::paint(const vx_irect &damage) {
         failed = true;
     }
     ++frames;
+    trim_pending = true;
+    trim_at = Clock::now() + std::chrono::seconds(1);
     if (animate_seconds > 0.0) {
         ++animated_frames;
     }
@@ -570,6 +582,7 @@ int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     App app;
     double measure_idle = 0.0;
+    bool exercise = false;
     for (int i = 1; i < argc; ++i) {
         double value = 0.0;
         if (std::strcmp(argv[i], "--frames") == 0 && parse_number(argc, argv, i, value)) {
@@ -578,13 +591,15 @@ int main(int argc, char **argv) {
             measure_idle = value;
         } else if (std::strcmp(argv[i], "--animate") == 0 && parse_number(argc, argv, i, value)) {
             app.animate_seconds = value;
+        } else if (std::strcmp(argv[i], "--exercise") == 0) {
+            exercise = true;
         } else if (std::strcmp(argv[i], "--opaque") == 0) {
             app.want_transparency = false;
         } else if (std::strcmp(argv[i], "--verbose") == 0) {
             app.verbose = true;
         } else {
             std::fprintf(stderr,
-                         "usage: %s [--frames N] [--measure-idle SECONDS] [--animate SECONDS] "
+                         "usage: %s [--frames N] [--measure-idle SECONDS] [--exercise] [--animate SECONDS] "
                          "[--opaque] [--verbose]\n",
                          argv[0]);
             return 2;
@@ -640,6 +655,9 @@ int main(int argc, char **argv) {
                                         std::chrono::duration<double>(app.animate_seconds));
         app.next_auto_step = start;
     }
+    // --exercise: one step every 500 ms after the first frame.
+    int exercise_step = exercise ? 0 : -1;
+    Clock::time_point exercise_next{};
     bool measuring = false;
     double idle_cpu_start = 0.0;
     int idle_wakeups = 0;
@@ -654,9 +672,39 @@ int main(int argc, char **argv) {
         // Idle measurement: after the first frame, let one-off startup work
         // (compositor handshakes, driver threads) settle for 1 s, then
         // count CPU time and loop wakeups over the idle window.
-        if (measure_idle > 0.0 && app.frames > 0 && !measuring) {
+        if (exercise_step >= 0 && app.frames > 0) {
+            if (exercise_next == Clock::time_point{}) {
+                exercise_next = now;
+            }
+            if (now >= exercise_next) {
+                switch (exercise_step) {
+                case 0:
+                case 3:
+                    vx_window_maximize(app.window);
+                    break;
+                case 1:
+                case 4:
+                    app.select((app.selected_row + 2) % kRowCount, now);
+                    break;
+                case 2:
+                case 5:
+                    vx_window_restore(app.window);
+                    break;
+                default:
+                    break;
+                }
+                exercise_step = exercise_step >= 5 ? -1 : exercise_step + 1;
+                exercise_next = now + std::chrono::milliseconds(500);
+            }
+        }
+        if (app.trim_pending && now >= app.trim_at && !app.animating()) {
+            app.trim_pending = false;
+            vx_canvas_trim(app.canvas);
+        }
+        if (measure_idle > 0.0 && app.frames > 0 && exercise_step < 0 && !measuring) {
             if (settle_until == Clock::time_point{}) {
-                settle_until = now + std::chrono::seconds(1);
+                // Long enough for the trim one second after the last frame.
+                settle_until = now + std::chrono::seconds(2);
             } else if (now >= settle_until) {
                 measuring = true;
                 idle_cpu_start = process_cpu_seconds();
@@ -672,8 +720,8 @@ int main(int argc, char **argv) {
             double shared = 0.0;
             const double rss = resident_mb(&shared);
             const bool ok = rss > 0.0 && rss < 20.0 && percent < 0.5;
-            std::printf("idle %.1f s: cpu %.3f s (%.3f%%), %d wakeups, rss %.1f MB",
-                        measure_idle, cpu, percent, idle_wakeups, rss);
+            std::printf("idle %.1f s%s: cpu %.3f s (%.3f%%), %d wakeups, rss %.1f MB", measure_idle,
+                        exercise ? " after maximize/animate/restore" : "", cpu, percent, idle_wakeups, rss);
             if (shared > 0.0) {
                 std::printf(" private (+%.1f MB shareable library pages)", shared);
             }
@@ -694,10 +742,20 @@ int main(int argc, char **argv) {
                 0, std::chrono::duration_cast<std::chrono::milliseconds>(next_frame - Clock::now()).count()));
         } else {
             next_frame = now;
-            if (measuring || settle_until != Clock::time_point{}) {
-                const Clock::time_point deadline = measuring ? idle_until : settle_until;
-                timeout = static_cast<uint32_t>(std::max<int64_t>(
+            // Sleep until the earliest pending deadline, or until an event.
+            const auto wake_by = [&](Clock::time_point deadline) {
+                const auto ms = static_cast<uint32_t>(std::max<int64_t>(
                     1, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count() + 1));
+                timeout = std::min(timeout, ms);
+            };
+            if (measuring || settle_until != Clock::time_point{}) {
+                wake_by(measuring ? idle_until : settle_until);
+            }
+            if (app.trim_pending) {
+                wake_by(app.trim_at);
+            }
+            if (exercise_step >= 0 && exercise_next != Clock::time_point{}) {
+                wake_by(exercise_next);
             }
         }
         vx_wait_events(timeout); // blocks: 0% CPU while idle

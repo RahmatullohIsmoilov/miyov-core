@@ -33,6 +33,14 @@
 // Shadows: the shape is rasterized once into a small cached alpha bitmap on
 // a second device context and blurred on the GPU by the built-in
 // CLSID_D2D1Shadow effect (standard deviation = sigma in physical pixels).
+// Masks are A8 (1 byte per pixel) where the driver allows it, and the cache
+// is capped at kShadowCacheSize entries and kShadowCacheBytes.
+//
+// Memory: trim() (vx_canvas_trim, called by the app once it goes idle)
+// drops the shadow cache, Direct2D's internal caches and the driver's
+// staging memory (IDXGIDevice3::Trim). Without it, a maximize or a live
+// resize left the private working set at 30+ MB long after the window went
+// idle, against 10 MB at startup.
 //
 // Device loss (driver update, TDR, adapter removal) recreates every resource
 // and invalidates the HWND so vexel-window posts a full repaint.
@@ -52,7 +60,7 @@
 #include <d2d1effects.h>
 #include <d3d11.h>
 #include <dcomp.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -70,6 +78,7 @@ using Microsoft::WRL::ComPtr;
 constexpr bool failed(HRESULT hr) { return hr < 0; }
 
 constexpr size_t kShadowCacheSize = 16;
+constexpr size_t kShadowCacheBytes = size_t{4} << 20;
 
 D2D1_COLOR_F to_d2d(const vx_color &c) { return D2D1_COLOR_F{c.r, c.g, c.b, c.a}; }
 
@@ -114,6 +123,7 @@ struct ShadowKey {
 struct ShadowEntry {
     ShadowKey key;
     ComPtr<ID2D1Bitmap1> bitmap;
+    size_t bytes = 0;
 };
 
 class D2DBackend final : public Backend {
@@ -397,17 +407,23 @@ class D2DBackend final : public Backend {
             }
         }
         D2D1_BITMAP_PROPERTIES1 props{};
-        props.pixelFormat = D2D1_PIXEL_FORMAT{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
+        props.pixelFormat = D2D1_PIXEL_FORMAT{DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
         props.dpiX = 96.0f;
         props.dpiY = 96.0f;
         props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
         ComPtr<ID2D1Bitmap1> bitmap;
-        HRESULT hr = aux_dc_->CreateBitmap(
-            D2D1_SIZE_U{static_cast<UINT32>(key.width), static_cast<UINT32>(key.height)}, nullptr, 0,
-            &props, bitmap.GetAddressOf());
+        const D2D1_SIZE_U size{static_cast<UINT32>(key.width), static_cast<UINT32>(key.height)};
+        size_t bytes_per_pixel = 1;
+        HRESULT hr = aux_dc_->CreateBitmap(size, nullptr, 0, &props, bitmap.GetAddressOf());
+        if (failed(hr)) { // no A8 render targets on this driver: 4 bytes per pixel
+            props.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            bytes_per_pixel = 4;
+            hr = aux_dc_->CreateBitmap(size, nullptr, 0, &props, bitmap.GetAddressOf());
+        }
         if (failed(hr)) {
             return nullptr;
         }
+        const size_t bytes = static_cast<size_t>(size.width) * size.height * bytes_per_pixel;
         aux_dc_->SetTarget(bitmap.Get());
         aux_dc_->BeginDraw();
         aux_dc_->Clear(D2D1_COLOR_F{0.0f, 0.0f, 0.0f, 0.0f});
@@ -420,12 +436,38 @@ class D2DBackend final : public Backend {
         if (r != VX_OK || failed(hr)) {
             return nullptr;
         }
-        if (shadow_cache_.size() >= kShadowCacheSize) {
+        while (!shadow_cache_.empty() &&
+               (shadow_cache_.size() >= kShadowCacheSize || shadow_cache_bytes_ + bytes > kShadowCacheBytes)) {
+            shadow_cache_bytes_ -= shadow_cache_.back().bytes;
             shadow_cache_.pop_back();
         }
-        shadow_cache_.push_front(ShadowEntry{key, std::move(bitmap)});
+        shadow_cache_.push_front(ShadowEntry{key, std::move(bitmap), bytes});
+        shadow_cache_bytes_ += bytes;
         return shadow_cache_.front().bitmap.Get();
     }
+
+  public:
+    void trim() override {
+        if (!device_ready_ || drawing_) {
+            return;
+        }
+        shadow_cache_.clear();
+        shadow_cache_bytes_ = 0;
+        d2d_device_->ClearResources(0);
+        // IDXGIDevice3::Trim wants the D3D pipeline unbound first.
+        ComPtr<ID3D11DeviceContext> context;
+        d3d_->GetImmediateContext(context.GetAddressOf());
+        if (context) {
+            context->ClearState();
+            context->Flush();
+        }
+        ComPtr<IDXGIDevice3> dxgi3;
+        if (SUCCEEDED(d3d_.As(&dxgi3))) {
+            dxgi3->Trim();
+        }
+    }
+
+  private:
 
     vx_result create_device() {
         release_device();
@@ -551,6 +593,7 @@ class D2DBackend final : public Backend {
         drawing_ = false;
         clip_pushed_ = false;
         shadow_cache_.clear();
+        shadow_cache_bytes_ = 0;
         if (dc_) {
             dc_->SetTarget(nullptr);
         }
@@ -601,6 +644,7 @@ class D2DBackend final : public Backend {
     ComPtr<ID2D1SolidColorBrush> aux_brush_;
     ComPtr<ID2D1Effect> shadow_effect_;
     std::list<ShadowEntry> shadow_cache_;
+    size_t shadow_cache_bytes_ = 0;
 };
 
 } // namespace
