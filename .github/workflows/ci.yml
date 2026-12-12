@@ -158,8 +158,18 @@ jobs:
           set -euo pipefail
           ./build/examples/hello_window.exe --frames 30 --verbose
           ./build/examples/hello_window.exe --opaque --frames 30
-          ./build/examples/hello_window.exe --measure-idle 3 | tee idle.txt
-          echo "| ${{ matrix.name }} | win32 idle | $(tail -n 1 idle.txt) |" >> "$GITHUB_STEP_SUMMARY"
+          # GetProcessTimes ticks in 15.6 ms steps: a 10 s window keeps one
+          # stray tick (0.16%) well under the 0.5% gate.
+          ./build/examples/hello_window.exe --measure-idle 10 | tee idle.txt
+          echo "| ${{ matrix.name }} | win32 + direct2d idle | $(tail -n 1 idle.txt) |" >> "$GITHUB_STEP_SUMMARY"
+      - name: Win32 idle, other renderer setups (reported only)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          ./build/examples/hello_window.exe --opaque --measure-idle 5 | tee opaque.txt || true
+          VEXEL_RENDER_BACKEND=software ./build/examples/hello_window.exe --opaque --measure-idle 5 | tee sw.txt || true
+          echo "| ${{ matrix.name }} | direct2d opaque | $(tail -n 1 opaque.txt) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ${{ matrix.name }} | software (gdi) | $(tail -n 1 sw.txt) |" >> "$GITHUB_STEP_SUMMARY"
 
   native-linux:
     name: Native Linux windows (X11, Wayland, Vulkan)
@@ -192,7 +202,7 @@ jobs:
           export DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11
           ./build/examples/hello_window --frames 30 --verbose
           ./build/examples/hello_window --animate 2 | tee x11-fps.txt
-          ./build/examples/hello_window --measure-idle 3 | tee x11-idle.txt
+          ./build/examples/hello_window --measure-idle 5 | tee x11-idle.txt
           echo "| X11 (Xvfb) | $(tail -n 1 x11-idle.txt) | $(tail -n 1 x11-fps.txt) |" >> "$GITHUB_STEP_SUMMARY"
       - name: Wayland window (software renderer)
         run: |
@@ -200,7 +210,7 @@ jobs:
           export WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland
           unset DISPLAY
           ./build/examples/hello_window --frames 30 --verbose
-          ./build/examples/hello_window --measure-idle 3 | tee wl-idle.txt
+          ./build/examples/hello_window --measure-idle 5 | tee wl-idle.txt
           echo "| Wayland (weston headless) | $(tail -n 1 wl-idle.txt) | |" >> "$GITHUB_STEP_SUMMARY"
       # Vulkan is opt-in on Linux (a Mesa driver stack alone exceeds the
       # 20 MB idle budget), so its RSS is reported, not gated.

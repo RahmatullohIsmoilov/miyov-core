@@ -17,8 +17,10 @@
 // Usage: hello_window [--frames N] [--measure-idle SECONDS] [--animate SECONDS]
 //                     [--opaque] [--verbose]
 //   --frames N            close after N painted frames (CI smoke test)
-//   --measure-idle S      after the first frame, idle S seconds, then print CPU
-//                         time and RSS; exit 3 if over budget (20 MB RSS, 0.5%)
+//   --measure-idle S      after the first frame and a 1 s settle, idle S
+//                         seconds, then print CPU time, early wakeups and
+//                         resident memory (Windows: private working set);
+//                         exit 3 if over budget (20 MB, 0.5% CPU)
 //   --animate S           cycle the sidebar selection for S seconds, print fps
 //   --opaque              no translucency
 //
@@ -74,14 +76,44 @@ double process_cpu_seconds() {
 #endif
 }
 
-double resident_mb() {
+// Resident memory in MB. Linux: VmRSS. Windows: the private working set,
+// which is what Task Manager shows as "Memory"; `shared_mb` receives the
+// rest of the working set (system DLLs such as d3d11/d2d1 shared with every
+// other process), reported but not budgeted.
+double resident_mb(double *shared_mb) {
+    *shared_mb = 0.0;
 #if defined(_WIN32)
-    PROCESS_MEMORY_COUNTERS pmc{};
+    // PROCESS_MEMORY_COUNTERS_EX2 (Windows 10 1809+), declared locally
+    // because older SDK and MinGW headers lack it.
+    struct MemoryCountersEx2 {
+        DWORD cb;
+        DWORD PageFaultCount;
+        SIZE_T PeakWorkingSetSize;
+        SIZE_T WorkingSetSize;
+        SIZE_T QuotaPeakPagedPoolUsage;
+        SIZE_T QuotaPagedPoolUsage;
+        SIZE_T QuotaPeakNonPagedPoolUsage;
+        SIZE_T QuotaNonPagedPoolUsage;
+        SIZE_T PagefileUsage;
+        SIZE_T PeakPagefileUsage;
+        SIZE_T PrivateUsage;
+        SIZE_T PrivateWorkingSetSize;
+        ULONG64 SharedCommitUsage;
+    };
+    constexpr double kMb = 1024.0 * 1024.0;
+    MemoryCountersEx2 ex2{};
+    ex2.cb = sizeof(ex2);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&ex2),
+                             sizeof(ex2)) != FALSE) {
+        *shared_mb = static_cast<double>(ex2.WorkingSetSize - ex2.PrivateWorkingSetSize) / kMb;
+        return static_cast<double>(ex2.PrivateWorkingSetSize) / kMb;
+    }
+    PROCESS_MEMORY_COUNTERS pmc{}; // older Windows: whole working set
     pmc.cb = sizeof(pmc);
     if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)) == FALSE) {
         return -1.0;
     }
-    return static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
+    return static_cast<double>(pmc.WorkingSetSize) / kMb;
 #else
     std::FILE *f = std::fopen("/proc/self/status", "r");
     if (f == nullptr) {
@@ -571,25 +603,42 @@ int main(int argc, char **argv) {
     }
     bool measuring = false;
     double idle_cpu_start = 0.0;
+    int idle_wakeups = 0;
     Clock::time_point idle_until{};
+    Clock::time_point settle_until{};
     Clock::time_point next_frame = start;
     const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(kFramePeriod));
 
     // The caller-owned loop.
     while (vx_poll_events()) {
         const auto now = Clock::now();
+        // Idle measurement: after the first frame, let one-off startup work
+        // (compositor handshakes, driver threads) settle for 1 s, then
+        // count CPU time and loop wakeups over the idle window.
         if (measure_idle > 0.0 && app.frames > 0 && !measuring) {
-            measuring = true;
-            idle_cpu_start = process_cpu_seconds();
-            idle_until = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(measure_idle));
+            if (settle_until == Clock::time_point{}) {
+                settle_until = now + std::chrono::seconds(1);
+            } else if (now >= settle_until) {
+                measuring = true;
+                idle_cpu_start = process_cpu_seconds();
+                idle_until = now + std::chrono::duration_cast<Clock::duration>(
+                                       std::chrono::duration<double>(measure_idle));
+            }
+        } else if (measuring && now < idle_until) {
+            ++idle_wakeups; // woken before the deadline: something did work
         }
         if (measuring && now >= idle_until) {
             const double cpu = process_cpu_seconds() - idle_cpu_start;
             const double percent = 100.0 * cpu / measure_idle;
-            const double rss = resident_mb();
+            double shared = 0.0;
+            const double rss = resident_mb(&shared);
             const bool ok = rss >= 0.0 && rss < 20.0 && percent < 0.5;
-            std::printf("idle %.1f s: cpu %.3f s (%.3f%%), rss %.1f MB -> %s (budget: < 20 MB, ~0%% cpu)\n",
-                        measure_idle, cpu, percent, rss, ok ? "PASS" : "FAIL");
+            std::printf("idle %.1f s: cpu %.3f s (%.3f%%), %d wakeups, rss %.1f MB",
+                        measure_idle, cpu, percent, idle_wakeups, rss);
+            if (shared > 0.0) {
+                std::printf(" private (+%.1f MB shared system DLLs)", shared);
+            }
+            std::printf(" -> %s (budget: < 20 MB, ~0%% cpu)\n", ok ? "PASS" : "FAIL");
             vx_canvas_destroy(app.canvas);
             vx_window_destroy(app.window);
             return ok ? 0 : 3;
@@ -606,9 +655,10 @@ int main(int argc, char **argv) {
                 0, std::chrono::duration_cast<std::chrono::milliseconds>(next_frame - Clock::now()).count()));
         } else {
             next_frame = now;
-            if (measuring) {
+            if (measuring || settle_until != Clock::time_point{}) {
+                const Clock::time_point deadline = measuring ? idle_until : settle_until;
                 timeout = static_cast<uint32_t>(std::max<int64_t>(
-                    1, std::chrono::duration_cast<std::chrono::milliseconds>(idle_until - now).count() + 1));
+                    1, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count() + 1));
             }
         }
         vx_wait_events(timeout); // blocks: 0% CPU while idle
