@@ -389,6 +389,129 @@ void check_acrylic(Report &report, App &glass, HWND hwnd) {
     report.check(p.blurred, "acrylic: a sharp red|blue edge behind the window comes out blurred");
 }
 
+// GPU release while idle (backend_d2d.cpp, "GPU release"). The policy and
+// the user-visible behavior:
+//   - not released right after drawing stops in the foreground;
+//   - released after the idle time, when minimized, or in the background;
+//   - the window keeps showing its last frame through the release;
+//   - the first frame after it draws on the CPU at once (no stall), and the
+//     GPU comes back from a background thread without a blank frame.
+// VEXEL_GPU_RELEASE_ON_WARP=1 lets machines without a GPU (CI) run it too.
+bool has(const char *text, const char *part) { return std::strstr(text, part) != nullptr; }
+
+void check_gpu_release(Report &report, uint32_t flags, const char *which) {
+    _putenv_s("VEXEL_GPU_IDLE_RELEASE_SECONDS", "3");
+    _putenv_s("VEXEL_GPU_RELEASE_ON_WARP", "1");
+    App app;
+    if (!app.open(flags)) {
+        report.check(false, std::string("could not open the window for the GPU release test (") + which + ")");
+        return;
+    }
+    vx_surface_desc surface{};
+    vx_window_get_surface(app.window, &surface);
+    HWND hwnd = static_cast<HWND>(surface.native_window);
+    SetWindowPos(hwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    const bool opaque = (flags & VX_WINDOW_TRANSPARENT) == 0U;
+    const std::string w = std::string(" (") + which + ")";
+    auto desc = [&] { return std::string(vx_canvas_backend_description(app.canvas)); };
+    auto released = [&] { return has(vx_canvas_backend_description(app.canvas), "GPU released while idle"); };
+    auto redraw_spot = [&] {
+        const vx_rect spot{400.0f, 250.0f, 30.0f, 30.0f};
+        const int before = app.paints;
+        vx_window_invalidate_rect(app.window, &spot);
+        for (int i = 0; i < 50 && app.paints == before; ++i) {
+            app.pump(10);
+        }
+        return app.paints > before;
+    };
+
+    focus(hwnd);
+    app.pump(600);
+    redraw_spot();
+    focus(hwnd);
+    vx_canvas_trim(app.canvas);
+    report.check(!released(), "GPU kept right after drawing stops, window in the foreground" + w);
+
+    // Idle in the foreground past VEXEL_GPU_IDLE_RELEASE_SECONDS.
+    focus(hwnd);
+    app.pump(3300);
+    focus(hwnd);
+    vx_canvas_trim(app.canvas);
+    report.check(released() && has(desc().c_str(), "last when idle"),
+                 "GPU released after the idle time: " + desc() + w);
+    if (opaque) {
+        check_pixels(report, app, hwnd, "GPU released: last frame still shown");
+    }
+
+    // The first frame after the release: drawn on the CPU, no stall.
+    const bool drew = redraw_spot();
+    const double first_ms = app.last_paint_ms;
+    report.check(drew && released() && has(desc().c_str(), "first frame after it drawn on the CPU"),
+                 fmt("first frame after the release drawn at once on the CPU (%.1f ms)", first_ms) + w);
+    report.check(first_ms < 100.0, fmt("no stall on the first frame after the release (%.1f ms, limit 100 ms)",
+                                       first_ms) + w);
+
+    // The GPU comes back on its own (background thread, then a 1 px frame).
+    for (int i = 0; i < 60 && released(); ++i) {
+        app.pump(50);
+    }
+    report.check(!released() && has(desc().c_str(), "GPU came back"), "GPU came back: " + desc() + w);
+    if (opaque) {
+        check_pixels(report, app, hwnd, "GPU came back: pixels intact");
+    }
+    report.check(redraw_spot() && !released(), "drawing continues on the GPU after it came back" + w);
+
+    // Minimized: released at the next trim, without the idle time.
+    ShowWindow(hwnd, SW_MINIMIZE);
+    app.pump(400);
+    vx_canvas_trim(app.canvas);
+    report.check(released() && has(desc().c_str(), "last when minimized"), "GPU released when minimized" + w);
+    ShowWindow(hwnd, SW_RESTORE);
+    app.pump(600);
+    redraw_spot();
+    for (int i = 0; i < 60 && released(); ++i) {
+        app.pump(50);
+    }
+    report.check(!released(), "GPU back after restoring from minimized" + w);
+    if (opaque) {
+        check_pixels(report, app, hwnd, "restored after a GPU release");
+    }
+
+    // In the background: released at the next trim, without the idle time.
+    redraw_spot();
+    const RECT r = window_rect(hwnd);
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(GRAY_BRUSH));
+    wc.lpszClassName = L"VexelForegroundProbe";
+    RegisterClassExW(&wc); // fails harmlessly if already registered
+    HWND other = CreateWindowExW(0, wc.lpszClassName, L"other app", WS_POPUP | WS_VISIBLE, r.right + 10, r.top,
+                                 200, 200, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    for (int i = 0; i < 3 && GetForegroundWindow() != other; ++i) {
+        focus(other);
+        app.pump(200);
+    }
+    app.pump(400);
+    vx_canvas_trim(app.canvas);
+    report.check(GetForegroundWindow() != hwnd && released() && has(desc().c_str(), "last when in the background"),
+                 "GPU released when the window is in the background" + w);
+    DestroyWindow(other);
+    focus(hwnd);
+    app.pump(300);
+    redraw_spot();
+    for (int i = 0; i < 60 && released(); ++i) {
+        app.pump(50);
+    }
+    report.check(!released(), "GPU back when the window is used again" + w);
+    report.note("renderer after the GPU release test" + w + ": " + desc());
+    report.check(!app.failed, "no rendering errors through GPU release and return" + w);
+    app.close();
+    _putenv_s("VEXEL_GPU_IDLE_RELEASE_SECONDS", "");
+    _putenv_s("VEXEL_GPU_RELEASE_ON_WARP", "");
+}
+
 // Which backdrop works on this machine: every tier, with and without the
 // redirection bitmap, through the same pixel probe. Reported, not gated;
 // it tells which tier the default selection should use on this build.
@@ -742,6 +865,8 @@ int main() {
         report.check(false, "could not open the transparent window");
     }
 
+    check_gpu_release(report, 0U, "opaque window");
+    check_gpu_release(report, VX_WINDOW_TRANSPARENT, "transparent window");
     backdrop_matrix(report);
     return report.finish();
 }

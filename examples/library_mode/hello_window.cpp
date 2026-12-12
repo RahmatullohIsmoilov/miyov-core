@@ -36,7 +36,12 @@
 //
 // Memory: one second after the last painted frame the loop calls
 // vx_canvas_trim(), which releases renderer caches and GPU driver staging
-// memory that a maximize, resize or animation left behind.
+// memory that a maximize, resize or animation left behind. It calls it
+// again after VEXEL_GPU_IDLE_RELEASE_SECONDS (default 10) of idle, and one
+// second after the window is minimized or loses focus: then the Direct2D
+// backend also releases the GPU device (the next frame draws on the CPU at
+// once while the GPU comes back in the background). --verbose prints the
+// renderer line whenever that changes, with the measured times.
 //
 // Text rendering arrives in Phase 2 (vexel-text), so labels are drawn as
 // placeholder bars.
@@ -323,6 +328,27 @@ struct App {
     bool saw_first_resize = false;
     bool trim_pending = false;
     Clock::time_point trim_at{};
+    bool long_trim_pending = false; // the idle trim that may release the GPU
+    Clock::time_point long_trim_at{};
+    double gpu_release_after = 10.0; // VEXEL_GPU_IDLE_RELEASE_SECONDS, < 0 = off
+    std::string renderer_line;
+
+    void print_renderer_if_changed() {
+        const char *now = vx_canvas_backend_description(canvas);
+        if (verbose && now != nullptr && renderer_line != now) {
+            renderer_line = now;
+            std::printf("renderer: %s\n", now);
+        }
+    }
+
+    // Trim soon (window minimized or in the background).
+    void trim_soon() {
+        const Clock::time_point at = Clock::now() + std::chrono::seconds(1);
+        if (!trim_pending || at < trim_at) {
+            trim_pending = true;
+            trim_at = at;
+        }
+    }
     int selected_row = 0;
     double sel_from = 0.0;
     double sel_to = 0.0;
@@ -552,6 +578,12 @@ void App::paint(const vx_irect &damage) {
     ++frames;
     trim_pending = true;
     trim_at = Clock::now() + std::chrono::seconds(1);
+    if (gpu_release_after >= 0.0) {
+        long_trim_pending = true;
+        long_trim_at = Clock::now() + std::chrono::duration_cast<Clock::duration>(
+                                          std::chrono::duration<double>(gpu_release_after + 0.5));
+    }
+    print_renderer_if_changed();
     if (animate_seconds > 0.0) {
         ++animated_frames;
     }
@@ -633,11 +665,17 @@ bool on_event(const vx_event *ev, void *userdata) {
         vx_window_invalidate_rect(app.window, &lights);
         const vx_rect selected = row_rect(app.selected_row);
         vx_window_invalidate_rect(app.window, &selected);
+        if (!ev->data.focus.focused) {
+            app.trim_soon(); // in the background: the GPU may go
+        }
         break;
     }
     case VX_EVENT_WINDOW_STATE:
         // Maximize/restore arrives with a RESIZE (full repaint); minimize
-        // and un-minimize keep the presented pixels. Nothing to do.
+        // and un-minimize keep the presented pixels.
+        if (ev->data.state.minimized) {
+            app.trim_soon(); // minimized: the GPU may go
+        }
         break;
     case VX_EVENT_MOUSE_MOVE:
         app.update_hover(ev->data.mouse.position);
@@ -757,6 +795,26 @@ int main(int argc, char **argv) {
                 static_cast<double>(vx_window_get_dpi_scale(app.window)), translucent ? "yes" : "no",
                 translucent ? ", backdrop=" : "", translucent ? backdrop : "");
 
+    app.renderer_line = vx_canvas_backend_description(app.canvas);
+    // Only the Direct2D backend releases the GPU on an idle trim.
+    app.gpu_release_after = -1.0;
+#if defined(_WIN32)
+    if (vx_canvas_backend(app.canvas) == VX_RENDER_BACKEND_DIRECT2D) {
+        app.gpu_release_after = 10.0;
+        char env[32] = {};
+        const DWORD len = GetEnvironmentVariableA("VEXEL_GPU_IDLE_RELEASE_SECONDS", env, sizeof(env));
+        if (len > 0 && len < sizeof(env)) {
+            char *end = nullptr;
+            const double v = std::strtod(env, &end);
+            if (std::strcmp(env, "off") == 0) {
+                app.gpu_release_after = -1.0;
+            } else if (end != env && v >= 0.0) {
+                app.gpu_release_after = v;
+            }
+        }
+    }
+#endif
+
     const auto start = Clock::now();
     if (app.animate_seconds > 0.0) {
         app.animate_started = start;
@@ -816,11 +874,21 @@ int main(int argc, char **argv) {
             app.trim_pending = false;
             vx_canvas_trim(app.canvas);
             ++app.trims;
+            app.print_renderer_if_changed();
+        }
+        if (app.long_trim_pending && now >= app.long_trim_at && !app.animating()) {
+            app.long_trim_pending = false;
+            vx_canvas_trim(app.canvas);
+            ++app.trims;
+            app.print_renderer_if_changed();
         }
         if (measure_idle > 0.0 && app.frames > 0 && exercise_step < 0 && !measuring) {
             if (settle_until == Clock::time_point{}) {
-                // Long enough for the trim one second after the last frame.
-                settle_until = now + std::chrono::seconds(2);
+                // Long enough for both trims: one second after the last
+                // frame, and the idle one that may release the GPU.
+                const double settle = std::max(2.0, app.gpu_release_after + 1.5);
+                settle_until = now + std::chrono::duration_cast<Clock::duration>(
+                                         std::chrono::duration<double>(settle));
             } else if (now >= settle_until) {
                 measuring = true;
                 idle_cpu_start = process_cpu_seconds();
@@ -897,6 +965,9 @@ int main(int argc, char **argv) {
             }
             if (app.trim_pending) {
                 wake_by(app.trim_at);
+            }
+            if (app.long_trim_pending) {
+                wake_by(app.long_trim_at);
             }
             if (exercise_step >= 0 && exercise_next != Clock::time_point{}) {
                 wake_by(exercise_next);

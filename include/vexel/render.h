@@ -101,7 +101,16 @@ VX_RENDER_API bool vx_canvas_supports_transparency(const vx_canvas *canvas);
  * window keeps showing its last frame, and later frames recreate what they
  * need. Call it when the loop goes idle, e.g. one second after the last
  * painted frame, so memory after maximizing, resizing or animating drops
- * back to the idle budget. Not allowed between begin_frame and end_frame. */
+ * back to the idle budget. Not allowed between begin_frame and end_frame.
+ *
+ * Direct2D (Windows) also releases the GPU device here when the window is
+ * minimized, not the foreground window, or has not drawn for
+ * VEXEL_GPU_IDLE_RELEASE_SECONDS (default 10, "off" disables): a GPU driver
+ * can hold 20+ MB for as long as a device exists. The window keeps its last
+ * frame; the next frame draws on the CPU at once while the GPU comes back
+ * on a background thread. So also call this ~10 s after the last frame and
+ * when the window is minimized or loses focus. The backend description
+ * reports the measured times. */
 VX_RENDER_API vx_result vx_canvas_trim(vx_canvas *canvas);
 
 /*
