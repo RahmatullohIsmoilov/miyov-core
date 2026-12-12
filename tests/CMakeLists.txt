@@ -111,20 +111,28 @@ if(TARGET hello_window)
         ENVIRONMENT "${VEXEL_TEST_ENV}")
 
     # Gate 4: idle budget (< 20 MB RSS, ~0% CPU) after the first frame.
-    # Headless here so it runs everywhere; CI repeats it on X11, Wayland and
-    # Win32 windows. Sanitizer runtimes inflate RSS, so skip it there.
+    # Windows always has a desktop, so there it measures the real window and
+    # Direct2D renderer (with the headless backend it passed on a machine
+    # where the real window used 37 MB). Linux runs headless here because a
+    # display is not guaranteed; CI repeats it on X11 and Wayland. Sanitizer
+    # runtimes inflate RSS, so skip it there.
+    if(WIN32)
+        set(VEXEL_BUDGET_ENV ${VEXEL_SANITIZER_ENV})
+    else()
+        set(VEXEL_BUDGET_ENV ${VEXEL_TEST_ENV})
+    endif()
     if(NOT VEXEL_ENABLE_SANITIZERS)
         add_test(NAME budget.idle.hello_window COMMAND hello_window --measure-idle 2)
         set_tests_properties(budget.idle.hello_window PROPERTIES
             TIMEOUT 30
-            ENVIRONMENT "${VEXEL_TEST_ENV}")
+            ENVIRONMENT "${VEXEL_BUDGET_ENV}")
         # Same budget after maximize, sidebar animation and restore (twice):
         # memory must come back down after real use, not only at startup.
         add_test(NAME budget.idle_after_use.hello_window
-                 COMMAND hello_window --exercise --measure-idle 2)
+                 COMMAND hello_window --exercise --measure-idle 2 --mem-report)
         set_tests_properties(budget.idle_after_use.hello_window PROPERTIES
             TIMEOUT 40
-            ENVIRONMENT "${VEXEL_TEST_ENV}")
+            ENVIRONMENT "${VEXEL_BUDGET_ENV}")
     endif()
 endif()
 
@@ -150,7 +158,7 @@ if(WIN32)
     vexel_add_native_test(test_chrome_win32 SOURCES native/test_chrome_win32.cpp LIBS user32 gdi32 dwmapi advapi32)
     add_test(NAME native.chrome.win32 COMMAND test_chrome_win32)
     set_tests_properties(native.chrome.win32 PROPERTIES
-        LABELS native TIMEOUT 180 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+        LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
     vexel_add_native_test(test_chrome_x11 SOURCES native/test_chrome_x11.cpp)
     target_compile_definitions(test_chrome_x11 PRIVATE VEXEL_HAVE_X11)
@@ -159,7 +167,7 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
     foreach(scale 1.0 1.5)
         add_test(NAME native.chrome.x11.scale${scale} COMMAND test_chrome_x11)
         set_tests_properties(native.chrome.x11.scale${scale} PROPERTIES
-            LABELS native TIMEOUT 180 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
             ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11;VEXEL_SCALE=${scale}")
     endforeach()
 endif()

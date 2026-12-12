@@ -166,7 +166,7 @@ jobs:
           ./build/examples/hello_window.exe --measure-idle 10 | tee idle.txt
           echo "| ${{ matrix.name }} | win32 + direct2d idle | $(grep "^idle" idle.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
           # Same budget after maximize, animation and restore, twice.
-          ./build/examples/hello_window.exe --exercise --measure-idle 10 | tee idle-used.txt
+          ./build/examples/hello_window.exe --exercise --measure-idle 10 --mem-report | tee idle-used.txt
           echo "| ${{ matrix.name }} | win32 + direct2d idle after use | $(grep "^idle" idle-used.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
       # Automated checklist on a real desktop: SendInput drags, double-click,
       # Win+arrow snap, 8-edge resize, minimum size, WM_NCHITTEST at every

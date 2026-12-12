@@ -322,22 +322,14 @@ bool transparency_effects_on() {
     return status != ERROR_SUCCESS || value != 0;
 }
 
-void check_acrylic(Report &report, App &glass, HWND hwnd) {
-    char description[200] = {};
-    vx_window_backdrop_description(glass.window, description, sizeof(description));
-    report.note(std::string("backdrop: ") + description);
-    const DWORD build = windows_build();
-    const bool blur = vx_window_has_blur_backdrop(glass.window);
-    if (!blur) {
-        // Every Windows 10 and 11 build has at least the accent blur.
-        const bool expected = build >= 10240 && transparency_effects_on();
-        report.check(!expected, fmt("a blur backdrop on Windows build %.0f with Transparency effects on",
-                                    static_cast<double>(build)));
-        if (!expected) {
-            report.note("Transparency effects are off in Settings; blur pixel check skipped");
-        }
-        return;
-    }
+struct BlurProbe {
+    bool through = false;
+    bool blurred = false;
+    std::string text;
+};
+
+// Make the sidebar fully transparent over a red|blue edge, capture.
+BlurProbe probe_blur(App &glass, HWND hwnd) {
     const RECT r = window_rect(hwnd);
     const float s = glass.scale();
     const int edge = r.left + static_cast<int>(kSidebarWidth * s / 2.0f);
@@ -354,18 +346,78 @@ void check_acrylic(Report &report, App &glass, HWND hwnd) {
     const Rgb far_red = screen_pixel(r.left + static_cast<int>(10.0f * s), y);
     const Rgb far_blue = screen_pixel(r.left + static_cast<int>((kSidebarWidth - 10.0f) * s), y);
     const Rgb near_edge = screen_pixel(edge - 2, y);
-    report.note(fmt("acrylic: far red side %.0f,%.0f,%.0f", far_red.r, far_red.g, far_red.b) +
-                fmt(", far blue side %.0f,%.0f,%.0f", far_blue.r, far_blue.g, far_blue.b) +
-                fmt(", 2 px left of the edge %.0f,%.0f,%.0f", near_edge.r, near_edge.g, near_edge.b));
-    report.check(far_red.r > far_red.b + 40 && far_blue.b > far_blue.r + 40,
-                 "acrylic: colors behind the window show through a transparent sidebar");
-    report.check(near_edge.b > far_red.b + 20 && near_edge.r > far_blue.r + 20,
-                 "acrylic: a sharp red|blue edge behind the window comes out blurred");
+    BlurProbe p;
+    p.text = fmt("far red side %.0f,%.0f,%.0f", far_red.r, far_red.g, far_red.b) +
+             fmt(", far blue side %.0f,%.0f,%.0f", far_blue.r, far_blue.g, far_blue.b) +
+             fmt(", 2 px left of the edge %.0f,%.0f,%.0f", near_edge.r, near_edge.g, near_edge.b);
+    p.through = far_red.r > far_red.b + 40 && far_blue.b > far_blue.r + 40;
+    p.blurred = near_edge.b > far_red.b + 20 && near_edge.r > far_blue.r + 20;
     DestroyWindow(red);
     DestroyWindow(blue);
     glass.sidebar_alpha = 1.0f;
     vx_window_invalidate_rect(glass.window, nullptr);
     glass.pump(300);
+    return p;
+}
+
+void check_acrylic(Report &report, App &glass, HWND hwnd) {
+    char description[200] = {};
+    vx_window_backdrop_description(glass.window, description, sizeof(description));
+    report.note(std::string("backdrop: ") + description);
+    const DWORD build = windows_build();
+    const bool blur = vx_window_has_blur_backdrop(glass.window);
+    if (!blur) {
+        // Every Windows 10 and 11 build has at least the accent blur.
+        const bool expected = build >= 10240 && transparency_effects_on();
+        report.check(!expected, fmt("a blur backdrop on Windows build %.0f with Transparency effects on",
+                                    static_cast<double>(build)));
+        if (!expected) {
+            report.note("Transparency effects are off in Settings; blur pixel check skipped");
+        }
+        return;
+    }
+    const BlurProbe p = probe_blur(glass, hwnd);
+    report.note(p.text);
+    report.check(p.through, "acrylic: colors behind the window show through a transparent sidebar");
+    report.check(p.blurred, "acrylic: a sharp red|blue edge behind the window comes out blurred");
+}
+
+// Which backdrop works on this machine: every tier, with and without the
+// redirection bitmap, through the same pixel probe. Reported, not gated;
+// it tells which tier the default selection should use on this build.
+void backdrop_matrix(Report &report) {
+    static const char *const kTiers[] = {"system", "accent-acrylic", "accent-blur", "mica"};
+    for (const char *tier : kTiers) {
+        for (int redirection = 0; redirection < 2; ++redirection) {
+            _putenv_s("VEXEL_BACKDROP", tier);
+            _putenv_s("VEXEL_WIN32_REDIRECTION", redirection != 0 ? "1" : "0");
+            App glass;
+            if (!glass.open(VX_WINDOW_TRANSPARENT)) {
+                report.note(std::string("matrix ") + tier + ": could not open the window");
+                continue;
+            }
+            vx_surface_desc surface{};
+            vx_window_get_surface(glass.window, &surface);
+            HWND hwnd = static_cast<HWND>(surface.native_window);
+            SetWindowPos(hwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+            glass.pump(300);
+            char description[200] = {};
+            vx_window_backdrop_description(glass.window, description, sizeof(description));
+            std::string line = std::string("matrix ") + tier + (redirection != 0 ? " +redirection" : "") + ": " +
+                               description;
+            if (vx_window_has_blur_backdrop(glass.window)) {
+                const BlurProbe p = probe_blur(glass, hwnd);
+                line += std::string(" -> shows through: ") + (p.through ? "yes" : "no") +
+                        ", blurred: " + (p.blurred ? "yes" : "no") + " (" + p.text + ")";
+            } else {
+                line += " -> not applied";
+            }
+            report.note(line);
+            glass.close();
+        }
+    }
+    _putenv_s("VEXEL_BACKDROP", "");
+    _putenv_s("VEXEL_WIN32_REDIRECTION", "");
 }
 
 } // namespace
@@ -374,8 +426,8 @@ int main() {
     // A test that waits forever (a modal loop nobody ends) should fail with
     // a reason, before ctest's timeout kills it without one.
     std::thread([] {
-        std::this_thread::sleep_for(std::chrono::seconds(150));
-        std::puts("FAIL  watchdog: no finish after 150 s; the last line above is the last step that completed");
+        std::this_thread::sleep_for(std::chrono::seconds(240));
+        std::puts("FAIL  watchdog: no finish after 240 s; the last line above is the last step that completed");
         std::fflush(stdout);
         ExitProcess(1);
     }).detach();
@@ -683,5 +735,6 @@ int main() {
         report.check(false, "could not open the transparent window");
     }
 
+    backdrop_matrix(report);
     return report.finish();
 }

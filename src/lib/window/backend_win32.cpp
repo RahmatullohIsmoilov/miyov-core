@@ -157,7 +157,7 @@ class Win32Window final : public NativeWindow {
             style_ |= WS_THICKFRAME | WS_MAXIMIZEBOX;
         }
         DWORD ex_style = WS_EX_APPWINDOW;
-        if ((window_->flags & VX_WINDOW_TRANSPARENT) != 0U) {
+        if ((window_->flags & VX_WINDOW_TRANSPARENT) != 0U && get_env("VEXEL_WIN32_REDIRECTION") != "1") {
             ex_style |= WS_EX_NOREDIRECTIONBITMAP; // DirectComposition content only
         }
 
@@ -264,7 +264,7 @@ class Win32Window final : public NativeWindow {
         return status != ERROR_SUCCESS || value != 0;
     }
 
-    enum class Backdrop { None, SystemAcrylic, AccentAcrylic, AccentBlur };
+    enum class Backdrop { None, SystemAcrylic, AccentAcrylic, AccentBlur, Mica };
     static constexpr int kAccentBlurBehind = 3;
     static constexpr int kAccentAcrylic = 4;
     Backdrop backdrop_ = Backdrop::None;
@@ -335,8 +335,26 @@ class Win32Window final : public NativeWindow {
             build_ = windows_build();
             const BOOL dark = FALSE;
             DwmSetWindowAttribute(hwnd_, kDwmaUseImmersiveDarkMode, &dark, sizeof(dark));
+            // VEXEL_BACKDROP forces one tier (diagnostics): system,
+            // accent-acrylic, accent-blur, mica or none.
+            const std::string force = get_env("VEXEL_BACKDROP");
+            const bool any = force.empty() || force == "auto";
             HRESULT hr = E_NOTIMPL;
-            if (build_ >= 22621) {
+            if (force == "mica" && build_ >= 22000) {
+                // Mica: the blurred wallpaper (not the windows behind).
+                const BOOL on = TRUE;
+                hr = build_ >= 22621
+                         ? [&] {
+                               const int mica = 2; // DWMSBT_MAINWINDOW
+                               return DwmSetWindowAttribute(hwnd_, kDwmaSystemBackdropType, &mica, sizeof(mica));
+                           }()
+                         : DwmSetWindowAttribute(hwnd_, 1029 /* DWMWA_MICA_EFFECT, build 22000 */, &on, sizeof(on));
+                if (SUCCEEDED(hr)) {
+                    backdrop_ = Backdrop::Mica;
+                    margins = MARGINS{-1, -1, -1, -1};
+                }
+            }
+            if ((any || force == "system") && backdrop_ == Backdrop::None && build_ >= 22621) {
                 const int backdrop = kDwmBackdropTransientWindow;
                 hr = DwmSetWindowAttribute(hwnd_, kDwmaSystemBackdropType, &backdrop, sizeof(backdrop));
                 if (SUCCEEDED(hr)) {
@@ -346,10 +364,12 @@ class Win32Window final : public NativeWindow {
             }
             // The accent tiers keep a small frame: an extended frame would
             // paint a solid color over the blur.
-            if (backdrop_ == Backdrop::None && build_ >= 17134 && apply_accent(kAccentAcrylic)) {
+            if ((any || force == "accent-acrylic") && backdrop_ == Backdrop::None && build_ >= 17134 &&
+                apply_accent(kAccentAcrylic)) {
                 backdrop_ = Backdrop::AccentAcrylic;
             }
-            if (backdrop_ == Backdrop::None && build_ >= 10240 && apply_accent(kAccentBlurBehind)) {
+            if ((any || force == "accent-blur") && backdrop_ == Backdrop::None && build_ >= 10240 &&
+                apply_accent(kAccentBlurBehind)) {
                 backdrop_ = Backdrop::AccentBlur;
             }
             char text[160];
@@ -367,12 +387,22 @@ class Win32Window final : public NativeWindow {
                 std::snprintf(text, sizeof(text), "blur (accent policy, Windows build %lu)",
                               static_cast<unsigned long>(build_));
                 break;
+            case Backdrop::Mica:
+                std::snprintf(text, sizeof(text), "mica (wallpaper blur, Windows build %lu)",
+                              static_cast<unsigned long>(build_));
+                break;
             case Backdrop::None:
                 std::snprintf(text, sizeof(text), "none (no blur API accepted, Windows build %lu, last error 0x%08lX)",
                               static_cast<unsigned long>(build_), static_cast<unsigned long>(hr));
                 break;
             }
             backdrop_description_ = text;
+            if (!any) {
+                backdrop_description_ += " [forced by VEXEL_BACKDROP=" + force + "]";
+            }
+            if (get_env("VEXEL_WIN32_REDIRECTION") == "1") {
+                backdrop_description_ += " [redirection bitmap kept]";
+            }
         }
         DwmExtendFrameIntoClientArea(hwnd_, &margins);
     }
