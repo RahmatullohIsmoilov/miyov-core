@@ -1,32 +1,431 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 The VexelUI Authors
 //
-// Phase 0 stub of the Library-mode example (Layer 1 only): the caller owns
-// the event loop.
+// Library mode (Layer 1 only): a borderless macOS-style window driven by a
+// caller-owned `while (vx_poll_events())` loop.
 //
-// Phase 0 runs on the headless backend, so the window has no OS surface. The
-// program paints a few frames into the CPU canvas using dirty-rect
-// invalidation, then closes itself. Phase 1 replaces this with the borderless
-// macOS-style window (traffic lights, translucent sidebar, draggable title
-// bar) on the real Win32 / Wayland / X11 backends.
+//   * traffic lights top-left (close / minimize / zoom through the window's
+//     hit test, so Windows 11 shows snap layouts on the green button),
+//   * translucent sidebar (acrylic on Windows 11, compositor alpha on Linux),
+//   * draggable unified title bar (double-click toggles maximize, Aero Snap),
+//   * 8-edge resizing, per-monitor DPI.
 //
-// Usage: hello_window [--frames N]
+// The loop animates at up to 120 Hz while something moves (the sidebar
+// selection slides) and otherwise blocks in vx_wait_events(VX_WAIT_FOREVER):
+// 0% CPU when idle. Every change invalidates only the rect it affects.
+//
+// Usage: hello_window [--frames N] [--measure-idle SECONDS] [--animate SECONDS]
+//                     [--opaque] [--verbose]
+//   --frames N            close after N painted frames (CI smoke test)
+//   --measure-idle S      after the first frame, idle S seconds, then print CPU
+//                         time and RSS; exit 3 if over budget (20 MB RSS, 0.5%)
+//   --animate S           cycle the sidebar selection for S seconds, print fps
+//   --opaque              no translucency
+//
+// Text rendering arrives in Phase 2 (vexel-text), so labels are drawn as
+// placeholder bars.
 
 #include <vexel/vexel.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
+#endif
 
 namespace {
+
+using Clock = std::chrono::steady_clock;
+
+// ---- process statistics (budget checks) -----------------------------------
+
+double process_cpu_seconds() {
+#if defined(_WIN32)
+    FILETIME create{};
+    FILETIME exit{};
+    FILETIME kernel{};
+    FILETIME user{};
+    GetProcessTimes(GetCurrentProcess(), &create, &exit, &kernel, &user);
+    auto to_s = [](const FILETIME &t) {
+        const ULONGLONG v = (static_cast<ULONGLONG>(t.dwHighDateTime) << 32U) | t.dwLowDateTime;
+        return static_cast<double>(v) / 1.0e7;
+    };
+    return to_s(kernel) + to_s(user);
+#else
+    rusage u{};
+    getrusage(RUSAGE_SELF, &u);
+    return static_cast<double>(u.ru_utime.tv_sec + u.ru_stime.tv_sec) +
+           static_cast<double>(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1.0e6;
+#endif
+}
+
+double resident_mb() {
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS pmc{};
+    pmc.cb = sizeof(pmc);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)) == FALSE) {
+        return -1.0;
+    }
+    return static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
+#else
+    std::FILE *f = std::fopen("/proc/self/status", "r");
+    if (f == nullptr) {
+        return -1.0;
+    }
+    char line[256];
+    double kb = -1.0;
+    while (std::fgets(line, sizeof(line), f) != nullptr) {
+        if (std::strncmp(line, "VmRSS:", 6) == 0) {
+            kb = std::strtod(line + 6, nullptr);
+            break;
+        }
+    }
+    std::fclose(f);
+    return kb / 1024.0;
+#endif
+}
+
+// ---- layout (logical pixels) ------------------------------------------------
+
+constexpr float kTitleBarHeight = 52.0f;
+constexpr float kSidebarWidth = 220.0f;
+constexpr float kLightRadius = 6.0f;
+constexpr float kLightX0 = 20.0f;
+constexpr float kLightSpacing = 20.0f;
+constexpr float kLightY = 26.0f;
+constexpr float kRowTop = 60.0f;
+constexpr float kRowHeight = 30.0f;
+constexpr int kRowCount = 7;
+constexpr float kWindowRadius = 10.0f;
+constexpr double kFramePeriod = 1.0 / 120.0;
+constexpr double kSlideSeconds = 0.18;
+
+vx_color rgba(float r, float g, float b, float a = 1.0f) { return vx_color{r, g, b, a}; }
+vx_color hex(uint32_t v, float a = 1.0f) {
+    return vx_color{static_cast<float>((v >> 16U) & 0xFFU) / 255.0f,
+                    static_cast<float>((v >> 8U) & 0xFFU) / 255.0f,
+                    static_cast<float>(v & 0xFFU) / 255.0f, a};
+}
+vx_corner_radii radii(float tl, float tr, float br, float bl) { return vx_corner_radii{tl, tr, br, bl}; }
+vx_corner_radii radii(float r) { return vx_corner_radii{r, r, r, r}; }
+
+void fill(vx_canvas *c, const vx_rect &r, const vx_corner_radii &k, vx_color color) {
+    vx_canvas_fill_rounded_rect(c, &r, &k, color);
+}
+
+void shadow(vx_canvas *c, const vx_rect &r, const vx_corner_radii &k, float blur, vx_point offset,
+            vx_color color) {
+    vx_canvas_draw_rounded_shadow(c, &r, &k, blur, offset, color);
+}
+
+bool contains(const vx_rect &r, vx_point p) {
+    return p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
+}
+
+vx_rect lights_rect() {
+    return vx_rect{kLightX0 - kLightRadius - 4.0f, kLightY - kLightRadius - 4.0f,
+                   2.0f * kLightSpacing + 2.0f * kLightRadius + 8.0f, 2.0f * kLightRadius + 8.0f};
+}
+
+vx_rect light_rect(int i) {
+    const float cx = kLightX0 + static_cast<float>(i) * kLightSpacing;
+    return vx_rect{cx - kLightRadius, kLightY - kLightRadius, 2.0f * kLightRadius, 2.0f * kLightRadius};
+}
+
+vx_rect row_rect(int i) {
+    return vx_rect{10.0f, kRowTop + static_cast<float>(i) * kRowHeight, kSidebarWidth - 20.0f,
+                   kRowHeight - 4.0f};
+}
+
+vx_rect rows_area() {
+    return vx_rect{0.0f, kRowTop - 2.0f, kSidebarWidth, static_cast<float>(kRowCount) * kRowHeight + 4.0f};
+}
+
+double ease_out(double t) {
+    const double u = 1.0 - std::clamp(t, 0.0, 1.0);
+    return 1.0 - u * u * u;
+}
+
+// ---- application -------------------------------------------------------------
 
 struct App {
     vx_window *window = nullptr;
     vx_canvas *canvas = nullptr;
-    int frames = 0;
-    int max_frames = 3;
+    bool want_transparency = true;
+    bool os_rounds_corners = false; // Windows 11 DWM rounds the frame for us
+    bool verbose = false;
     bool failed = false;
+
+    int frames = 0;
+    int max_frames = 0;
+
+    int hovered_light = -1; // 0 close, 1 minimize, 2 zoom
+    bool lights_hover = false;
+    int hovered_row = -1;
+    int selected_row = 0;
+    double sel_from = 0.0;
+    double sel_to = 0.0;
+    double sel_y = 0.0;
+    Clock::time_point sel_start{};
+    bool sliding = false;
+
+    // --animate
+    double animate_seconds = 0.0;
+    Clock::time_point animate_until{};
+    Clock::time_point next_auto_step{};
+    int animated_frames = 0;
+    Clock::time_point animate_started{};
+
+    bool animating() const { return sliding || animate_seconds > 0.0; }
+
+    void select(int row, Clock::time_point now) {
+        if (row == selected_row && !sliding) {
+            return;
+        }
+        selected_row = row;
+        sel_from = sel_y;
+        sel_to = static_cast<double>(row);
+        sel_start = now;
+        sliding = true;
+    }
+
+    // Advance animations; invalidate only what moved.
+    void tick(Clock::time_point now) {
+        if (animate_seconds > 0.0) {
+            if (now >= animate_until) {
+                const double secs = std::chrono::duration<double>(now - animate_started).count();
+                std::printf("animated %d frames in %.2f s: %.1f fps\n", animated_frames, secs,
+                            static_cast<double>(animated_frames) / secs);
+                animate_seconds = 0.0;
+                vx_window_request_close(window);
+                return;
+            }
+            if (now >= next_auto_step) {
+                select((selected_row + 1) % kRowCount, now);
+                next_auto_step = now + std::chrono::milliseconds(static_cast<int>(kSlideSeconds * 1000.0));
+            }
+        }
+        if (sliding) {
+            const double t = std::chrono::duration<double>(now - sel_start).count() / kSlideSeconds;
+            sel_y = sel_from + (sel_to - sel_from) * ease_out(t);
+            if (t >= 1.0) {
+                sel_y = sel_to;
+                sliding = false;
+            }
+            const vx_rect area = rows_area();
+            vx_window_invalidate_rect(window, &area);
+        }
+    }
+
+    void update_hover(vx_point p) {
+        int light = -1;
+        for (int i = 0; i < 3; ++i) {
+            if (contains(light_rect(i), p)) {
+                light = i;
+            }
+        }
+        const bool group = contains(lights_rect(), p);
+        if (light != hovered_light || group != lights_hover) {
+            hovered_light = light;
+            lights_hover = group;
+            const vx_rect r = lights_rect();
+            vx_window_invalidate_rect(window, &r);
+        }
+        int row = -1;
+        for (int i = 0; i < kRowCount; ++i) {
+            if (contains(row_rect(i), p)) {
+                row = i;
+            }
+        }
+        if (row != hovered_row) {
+            hovered_row = row;
+            const vx_rect r = rows_area();
+            vx_window_invalidate_rect(window, &r);
+        }
+    }
+
+    void paint(const vx_irect &damage);
 };
+
+void App::paint(const vx_irect &damage) {
+    int32_t w_i = 0;
+    int32_t h_i = 0;
+    vx_window_get_size(window, &w_i, &h_i);
+    const auto w = static_cast<float>(w_i);
+    const auto h = static_cast<float>(h_i);
+    const bool translucent = want_transparency && vx_canvas_supports_transparency(canvas);
+    const bool maximized = vx_window_is_maximized(window);
+    const bool focused = vx_window_is_focused(window);
+    // Round the window ourselves only where the OS does not.
+    const float wr = (translucent && !os_rounds_corners && !maximized) ? kWindowRadius : 0.0f;
+
+    if (vx_canvas_begin_frame(canvas, &damage) != VX_OK) {
+        failed = true;
+        return;
+    }
+    vx_canvas_clear(canvas, translucent ? rgba(0, 0, 0, 0) : hex(0xECECEF));
+
+    // Sidebar (translucent) and content (opaque).
+    const vx_rect sidebar{0.0f, 0.0f, kSidebarWidth, h};
+    const vx_rect content{kSidebarWidth, 0.0f, w - kSidebarWidth, h};
+    fill(canvas, sidebar, radii(wr, 0, 0, wr),
+                                translucent ? rgba(0.94f, 0.94f, 0.96f, 0.62f) : hex(0xE9E9EE));
+    fill(canvas, content, radii(0, wr, wr, 0),
+                                hex(0xFFFFFF));
+    const float hairline = 1.0f / vx_window_get_dpi_scale(window);
+    const vx_rect divider{kSidebarWidth - hairline, 0.0f, hairline, h};
+    vx_canvas_fill_rect(canvas, &divider, rgba(0, 0, 0, 0.10f));
+    const vx_rect title_line{kSidebarWidth, kTitleBarHeight - hairline, w - kSidebarWidth, hairline};
+    vx_canvas_fill_rect(canvas, &title_line, rgba(0, 0, 0, 0.08f));
+
+    // Traffic lights.
+    const vx_color colors[3] = {hex(0xFF5F57), hex(0xFEBC2E), hex(0x28C840)};
+    const vx_color rims[3] = {hex(0xE0443E), hex(0xDEA123), hex(0x1AAB29)};
+    for (int i = 0; i < 3; ++i) {
+        const vx_rect outer = light_rect(i);
+        const vx_rect inner{outer.x + 0.5f, outer.y + 0.5f, outer.width - 1.0f, outer.height - 1.0f};
+        const bool active = focused || lights_hover;
+        fill(canvas, outer, radii(kLightRadius),
+                                    active ? rims[i] : hex(0xD0D0D3));
+        fill(canvas, inner, radii(kLightRadius - 0.5f),
+                                    active ? colors[i] : hex(0xDCDCDF));
+        if (lights_hover) {
+            const float cx = outer.x + kLightRadius;
+            const float cy = outer.y + kLightRadius;
+            const vx_color glyph = rgba(0.0f, 0.0f, 0.0f, i == hovered_light ? 0.75f : 0.5f);
+            if (i == 0) { // x: dots along both diagonals
+                for (int k = -2; k <= 2; ++k) {
+                    const float d = static_cast<float>(k) * 1.2f;
+                    const vx_rect a{cx + d - 0.75f, cy + d - 0.75f, 1.5f, 1.5f};
+                    const vx_rect b{cx + d - 0.75f, cy - d - 0.75f, 1.5f, 1.5f};
+                    vx_canvas_fill_rect(canvas, &a, glyph);
+                    vx_canvas_fill_rect(canvas, &b, glyph);
+                }
+            } else {
+                const vx_rect bar{cx - 3.5f, cy - 0.75f, 7.0f, 1.5f};
+                vx_canvas_fill_rect(canvas, &bar, glyph);
+                if (i == 2) {
+                    const vx_rect stem{cx - 0.75f, cy - 3.5f, 1.5f, 7.0f};
+                    vx_canvas_fill_rect(canvas, &stem, glyph);
+                }
+            }
+        }
+    }
+
+    // Sidebar rows: hover, sliding selection, placeholder icon + label.
+    if (hovered_row >= 0 && hovered_row != selected_row) {
+        const vx_rect r = row_rect(hovered_row);
+        fill(canvas, r, radii(6), rgba(0, 0, 0, 0.06f));
+    }
+    {
+        vx_rect sel = row_rect(0);
+        sel.y = kRowTop + static_cast<float>(sel_y) * kRowHeight;
+        fill(canvas, sel, radii(6),
+                                    focused ? hex(0x0A84FF) : rgba(0, 0, 0, 0.12f));
+    }
+    for (int i = 0; i < kRowCount; ++i) {
+        const vx_rect r = row_rect(i);
+        const float cy = r.y + r.height * 0.5f;
+        const bool on_selection = std::fabs(static_cast<double>(i) - sel_y) < 0.5;
+        const vx_rect icon{r.x + 8.0f, cy - 8.0f, 16.0f, 16.0f};
+        fill(canvas, icon, radii(4),
+                                    on_selection && focused ? rgba(1, 1, 1, 0.9f) : hex(0x0A84FF, 0.85f));
+        const vx_rect label{r.x + 32.0f, cy - 3.5f, 60.0f + static_cast<float>((i * 37) % 70), 7.0f};
+        fill(canvas, label, radii(3.5f),
+                                    on_selection && focused ? rgba(1, 1, 1, 0.85f) : rgba(0, 0, 0, 0.45f));
+    }
+
+    // Content, clipped to its own area.
+    vx_canvas_push_clip(canvas, &content);
+    {
+        const float x0 = kSidebarWidth + 28.0f;
+        const vx_rect title{x0, kTitleBarHeight * 0.5f - 5.0f, 140.0f, 10.0f};
+        fill(canvas, title, radii(5), rgba(0, 0, 0, 0.7f));
+
+        const float cw = std::max(120.0f, w - kSidebarWidth - 56.0f);
+        const vx_rect banner{x0, kTitleBarHeight + 24.0f, cw, 132.0f};
+        shadow(canvas, banner, radii(14), 28.0f,
+                                      vx_point{0.0f, 10.0f}, rgba(0.04f, 0.1f, 0.3f, 0.28f));
+        vx_canvas_push_clip(canvas, &banner);
+        const vx_gradient_stop stops[3] = {{0.0f, hex(0x5E5CE6)}, {0.55f, hex(0x0A84FF)}, {1.0f, hex(0x64D2FF)}};
+        vx_canvas_fill_linear_gradient(canvas, &banner, vx_point{banner.x, banner.y},
+                                       vx_point{banner.x + banner.width, banner.y + banner.height}, stops, 3);
+        vx_canvas_pop_clip(canvas);
+        const vx_rect headline{banner.x + 24.0f, banner.y + 34.0f, 180.0f, 14.0f};
+        fill(canvas, headline, radii(7), rgba(1, 1, 1, 0.92f));
+        const vx_rect sub{banner.x + 24.0f, banner.y + 62.0f, 260.0f, 8.0f};
+        fill(canvas, sub, radii(4), rgba(1, 1, 1, 0.6f));
+
+        const float gap = 20.0f;
+        const float card_w = (cw - 2.0f * gap) / 3.0f;
+        const float card_y = banner.y + banner.height + 28.0f;
+        for (int i = 0; i < 3; ++i) {
+            const vx_rect card{x0 + static_cast<float>(i) * (card_w + gap), card_y, card_w, 150.0f};
+            shadow(canvas, card, radii(12), 18.0f,
+                                          vx_point{0.0f, 4.0f}, rgba(0, 0, 0, 0.14f));
+            fill(canvas, card, radii(12), hex(0xFFFFFF));
+            const vx_rect dot{card.x + 18.0f, card.y + 18.0f, 28.0f, 28.0f};
+            fill(canvas, dot, radii(8), colors[i]);
+            for (int line = 0; line < 3; ++line) {
+                const vx_rect bar{card.x + 18.0f, card.y + 66.0f + static_cast<float>(line) * 20.0f,
+                                  (card.width - 36.0f) * (line == 2 ? 0.55f : 0.9f), 7.0f};
+                fill(canvas, bar, radii(3.5f),
+                                            rgba(0, 0, 0, line == 0 ? 0.55f : 0.22f));
+            }
+        }
+    }
+    vx_canvas_pop_clip(canvas);
+
+    if (vx_canvas_end_frame(canvas) != VX_OK) {
+        failed = true;
+    }
+    ++frames;
+    if (animate_seconds > 0.0) {
+        ++animated_frames;
+    }
+    if (verbose) {
+        std::printf("frame %d  damage %dx%d @ (%d,%d)\n", frames, damage.width, damage.height, damage.x,
+                    damage.y);
+    }
+    if (max_frames > 0) {
+        if (frames >= max_frames) {
+            vx_window_request_close(window);
+        } else {
+            vx_window_invalidate_rect(window, nullptr); // keep painting until N frames
+        }
+    }
+}
+
+uint32_t hit_test(vx_window *window, vx_point p, void *) {
+    static const uint32_t buttons[3] = {VX_HIT_CLOSE, VX_HIT_MINIMIZE, VX_HIT_MAXIMIZE};
+    for (int i = 0; i < 3; ++i) {
+        vx_rect r = light_rect(i);
+        r.x -= 2.0f; // a slightly larger target than the visible circle
+        r.y -= 2.0f;
+        r.width += 4.0f;
+        r.height += 4.0f;
+        if (contains(r, p)) {
+            return buttons[i];
+        }
+    }
+    // Resize edges first, then the title-bar drag region.
+    return vx_window_default_hit_test(window, p);
+}
 
 bool on_event(const vx_event *ev, void *userdata) {
     App &app = *static_cast<App *>(userdata);
@@ -37,46 +436,86 @@ bool on_event(const vx_event *ev, void *userdata) {
         if (vx_canvas_resize(app.canvas, &surface) != VX_OK) {
             app.failed = true;
         }
+        const vx_rect title_bar{0.0f, 0.0f, static_cast<float>(ev->data.resize.width), kTitleBarHeight};
+        vx_window_set_drag_regions(app.window, &title_bar, 1);
+        if (app.verbose) {
+            std::printf("resize %dx%d logical, %dx%d physical\n", ev->data.resize.width,
+                        ev->data.resize.height, ev->data.resize.pixel_width, ev->data.resize.pixel_height);
+        }
         break;
     }
-    case VX_EVENT_PAINT: {
-        const vx_irect &d = ev->data.paint.damage;
-        std::printf("frame %d  damage %dx%d @ (%d,%d)\n", app.frames, d.width, d.height, d.x, d.y);
-        const vx_rect box{16.0f + static_cast<float>(app.frames) * 8.0f, 16.0f, 64.0f, 64.0f};
-        if (vx_canvas_begin_frame(app.canvas, &d) != VX_OK ||
-            vx_canvas_clear(app.canvas, vx_color{0.97f, 0.97f, 0.98f, 1.0f}) != VX_OK ||
-            vx_canvas_fill_rect(app.canvas, &box, vx_color{0.0f, 0.48f, 1.0f, 1.0f}) != VX_OK ||
-            vx_canvas_end_frame(app.canvas) != VX_OK) {
-            app.failed = true;
+    case VX_EVENT_DPI_CHANGED:
+        if (app.verbose) {
+            std::printf("dpi scale %.2f\n", static_cast<double>(ev->data.dpi.scale));
         }
-
-        if (++app.frames >= app.max_frames) {
+        break;
+    case VX_EVENT_PAINT:
+        app.paint(ev->data.paint.damage);
+        break;
+    case VX_EVENT_FOCUS:
+    case VX_EVENT_WINDOW_STATE:
+        vx_window_invalidate_rect(app.window, nullptr);
+        break;
+    case VX_EVENT_MOUSE_MOVE:
+        app.update_hover(ev->data.mouse.position);
+        break;
+    case VX_EVENT_MOUSE_LEAVE:
+        app.update_hover(vx_point{-1.0f, -1.0f});
+        break;
+    case VX_EVENT_MOUSE_BUTTON:
+        if (ev->data.mouse.pressed && ev->data.mouse.button == VX_MOUSE_LEFT) {
+            for (int i = 0; i < kRowCount; ++i) {
+                if (contains(row_rect(i), ev->data.mouse.position)) {
+                    app.select(i, Clock::now());
+                }
+            }
+        }
+        break;
+    case VX_EVENT_KEY:
+        if (ev->data.key.pressed && ev->data.key.keycode == VX_KEY_ESCAPE) {
             vx_window_request_close(app.window);
-        } else {
-            // Only the strip the box moves through is dirty.
-            const vx_rect strip{16.0f, 16.0f, 256.0f, 64.0f};
-            vx_window_invalidate_rect(app.window, &strip);
+        } else if (ev->data.key.pressed && (ev->data.key.keycode == VX_KEY_DOWN || ev->data.key.keycode == VX_KEY_UP)) {
+            const int step = ev->data.key.keycode == VX_KEY_DOWN ? 1 : kRowCount - 1;
+            app.select((app.selected_row + step) % kRowCount, Clock::now());
         }
         break;
-    }
     default:
         break;
     }
     return true;
 }
 
+bool parse_number(int argc, char **argv, int &i, double &out) {
+    if (i + 1 >= argc) {
+        return false;
+    }
+    out = std::strtod(argv[++i], nullptr);
+    return out > 0.0;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     App app;
+    double measure_idle = 0.0;
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-            app.max_frames = std::atoi(argv[++i]);
-            if (app.max_frames < 1) {
-                app.max_frames = 1;
-            }
+        double value = 0.0;
+        if (std::strcmp(argv[i], "--frames") == 0 && parse_number(argc, argv, i, value)) {
+            app.max_frames = static_cast<int>(value);
+        } else if (std::strcmp(argv[i], "--measure-idle") == 0 && parse_number(argc, argv, i, value)) {
+            measure_idle = value;
+        } else if (std::strcmp(argv[i], "--animate") == 0 && parse_number(argc, argv, i, value)) {
+            app.animate_seconds = value;
+        } else if (std::strcmp(argv[i], "--opaque") == 0) {
+            app.want_transparency = false;
+        } else if (std::strcmp(argv[i], "--verbose") == 0) {
+            app.verbose = true;
         } else {
-            std::fprintf(stderr, "usage: %s [--frames N]\n", argv[0]);
+            std::fprintf(stderr,
+                         "usage: %s [--frames N] [--measure-idle SECONDS] [--animate SECONDS] "
+                         "[--opaque] [--verbose]\n",
+                         argv[0]);
             return 2;
         }
     }
@@ -90,9 +529,12 @@ int main(int argc, char **argv) {
     vx_window_desc desc{};
     desc.struct_size = sizeof(desc);
     desc.title = "Hello, VexelUI";
-    desc.width = 640;
-    desc.height = 400;
-    desc.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE;
+    desc.width = 880;
+    desc.height = 560;
+    desc.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW;
+    if (app.want_transparency) {
+        desc.flags |= VX_WINDOW_TRANSPARENT;
+    }
     desc.chrome = VX_CHROME_MACOS;
 
     vx_result r = vx_window_create(&desc, &app.window);
@@ -100,6 +542,8 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "vx_window_create: %s\n", vx_result_string(r));
         return 1;
     }
+    app.os_rounds_corners = std::strcmp(vx_window_backend_name(), "win32") == 0;
+    vx_window_set_hit_test_callback(app.window, hit_test, &app);
 
     vx_canvas_desc cdesc{};
     cdesc.struct_size = sizeof(cdesc);
@@ -111,17 +555,74 @@ int main(int argc, char **argv) {
         vx_window_destroy(app.window);
         return 1;
     }
-
     vx_window_set_event_callback(app.window, on_event, &app);
-    std::printf("VexelUI %s, library mode (Phase 0 headless backend)\n", vx_api_version_string());
+    std::printf("VexelUI %s, library mode: window=%s, renderer=%s, scale=%.2f, translucent=%s\n",
+                vx_api_version_string(), vx_window_backend_name(),
+                vx_canvas_backend_description(app.canvas),
+                static_cast<double>(vx_window_get_dpi_scale(app.window)),
+                app.want_transparency && vx_canvas_supports_transparency(app.canvas) ? "yes" : "no");
 
-    // Caller-owned loop. Blocks while idle: nothing runs until something is
-    // invalidated or input arrives.
-    while (vx_wait_events(VX_WAIT_FOREVER)) {
+    const auto start = Clock::now();
+    if (app.animate_seconds > 0.0) {
+        app.animate_started = start;
+        app.animate_until = start + std::chrono::duration_cast<Clock::duration>(
+                                        std::chrono::duration<double>(app.animate_seconds));
+        app.next_auto_step = start;
+    }
+    bool measuring = false;
+    double idle_cpu_start = 0.0;
+    Clock::time_point idle_until{};
+    Clock::time_point next_frame = start;
+    const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(kFramePeriod));
+
+    // The caller-owned loop.
+    while (vx_poll_events()) {
+        const auto now = Clock::now();
+        if (measure_idle > 0.0 && app.frames > 0 && !measuring) {
+            measuring = true;
+            idle_cpu_start = process_cpu_seconds();
+            idle_until = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(measure_idle));
+        }
+        if (measuring && now >= idle_until) {
+            const double cpu = process_cpu_seconds() - idle_cpu_start;
+            const double percent = 100.0 * cpu / measure_idle;
+            const double rss = resident_mb();
+            const bool ok = rss >= 0.0 && rss < 20.0 && percent < 0.5;
+            std::printf("idle %.1f s: cpu %.3f s (%.3f%%), rss %.1f MB -> %s (budget: < 20 MB, ~0%% cpu)\n",
+                        measure_idle, cpu, percent, rss, ok ? "PASS" : "FAIL");
+            vx_canvas_destroy(app.canvas);
+            vx_window_destroy(app.window);
+            return ok ? 0 : 3;
+        }
+        uint32_t timeout = VX_WAIT_FOREVER;
+        if (app.animating()) {
+            // 120 Hz frame clock: advance animations, then sleep until the
+            // next frame is due. Present() additionally syncs to vblank.
+            if (now >= next_frame) {
+                app.tick(now);
+                next_frame = std::max(next_frame + period, now);
+            }
+            timeout = static_cast<uint32_t>(std::max<int64_t>(
+                0, std::chrono::duration_cast<std::chrono::milliseconds>(next_frame - Clock::now()).count()));
+        } else {
+            next_frame = now;
+            if (measuring) {
+                timeout = static_cast<uint32_t>(std::max<int64_t>(
+                    1, std::chrono::duration_cast<std::chrono::milliseconds>(idle_until - now).count() + 1));
+            }
+        }
+        vx_wait_events(timeout); // blocks: 0% CPU while idle
+        if (app.failed) {
+            break;
+        }
     }
 
-    std::printf("closed after %d frames\n", app.frames);
     vx_canvas_destroy(app.canvas);
     vx_window_destroy(app.window);
-    return app.failed ? 1 : 0;
+    if (app.failed) {
+        std::fprintf(stderr, "rendering failed\n");
+        return 1;
+    }
+    std::printf("closed after %d frames\n", app.frames);
+    return 0;
 }

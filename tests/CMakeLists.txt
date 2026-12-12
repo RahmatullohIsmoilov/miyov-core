@@ -47,6 +47,11 @@ else()
         "ASAN_OPTIONS=detect_leaks=1:abort_on_error=1:strict_string_checks=1"
         "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
 endif()
+# Unit tests run on the headless window backend and the CPU renderer so they
+# are deterministic and need no display. Native backends are exercised by the
+# native_* tests below.
+set(VEXEL_TEST_ENV ${VEXEL_SANITIZER_ENV}
+    "VEXEL_WINDOW_BACKEND=headless" "VEXEL_RENDER_BACKEND=software")
 
 function(vexel_add_test name)
     cmake_parse_arguments(ARG "" "" "SOURCES;LIBS" ${ARGN})
@@ -57,10 +62,15 @@ function(vexel_add_test name)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES
         TIMEOUT 60
-        ENVIRONMENT "${VEXEL_SANITIZER_ENV}")
+        ENVIRONMENT "${VEXEL_TEST_ENV}")
 endfunction()
 
 vexel_add_test(test_window_standalone SOURCES test_window_standalone.cpp LIBS vexel-window)
+# Same test at 150%: logical vs physical sizes, damage and hitboxes.
+add_test(NAME test_window_standalone.scale150 COMMAND test_window_standalone)
+set_tests_properties(test_window_standalone.scale150 PROPERTIES
+    TIMEOUT 60
+    ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
 vexel_add_test(test_render SOURCES test_render.cpp LIBS vexel-render)
 vexel_add_test(test_layout SOURCES test_layout.cpp LIBS vexel-layout)
 vexel_add_test(test_text_a11y SOURCES test_text_a11y.cpp LIBS vexel-text vexel-a11y)
@@ -83,17 +93,30 @@ if(VEXEL_BUILD_FRAMEWORK)
             -P ${PROJECT_SOURCE_DIR}/cmake/CheckLayering.cmake)
 endif()
 
-# Gate 3: stripped hello_window must stay under the size ceiling.
+# Gate 3: stripped hello_window must stay under the size ceiling. The
+# budget is for optimized builds: Debug and sanitizer builds skip it.
 if(TARGET hello_window)
-    add_test(NAME binary_size.hello_window
-        COMMAND ${CMAKE_COMMAND}
-            -DBINARY=$<TARGET_FILE:hello_window>
-            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hello_window.stripped$<TARGET_FILE_SUFFIX:hello_window>
-            -DSTRIP=${CMAKE_STRIP}
-            -DMAX_BYTES=${VEXEL_MAX_BINARY_BYTES}
-            -P ${PROJECT_SOURCE_DIR}/cmake/CheckBinarySize.cmake)
+    if(NOT VEXEL_ENABLE_SANITIZERS AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        add_test(NAME binary_size.hello_window
+            COMMAND ${CMAKE_COMMAND}
+                -DBINARY=$<TARGET_FILE:hello_window>
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hello_window.stripped$<TARGET_FILE_SUFFIX:hello_window>
+                -DSTRIP=${CMAKE_STRIP}
+                -DMAX_BYTES=${VEXEL_MAX_BINARY_BYTES}
+                -P ${PROJECT_SOURCE_DIR}/cmake/CheckBinarySize.cmake)
+    endif()
     add_test(NAME run.hello_window COMMAND hello_window --frames 5)
     set_tests_properties(run.hello_window PROPERTIES
         TIMEOUT 30
-        ENVIRONMENT "${VEXEL_SANITIZER_ENV}")
+        ENVIRONMENT "${VEXEL_TEST_ENV}")
+
+    # Gate 4: idle budget (< 20 MB RSS, ~0% CPU) after the first frame.
+    # Headless here so it runs everywhere; CI repeats it on X11, Wayland and
+    # Win32 windows. Sanitizer runtimes inflate RSS, so skip it there.
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        add_test(NAME budget.idle.hello_window COMMAND hello_window --measure-idle 2)
+        set_tests_properties(budget.idle.hello_window PROPERTIES
+            TIMEOUT 30
+            ENVIRONMENT "${VEXEL_TEST_ENV}")
+    endif()
 endif()
