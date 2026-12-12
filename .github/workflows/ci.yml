@@ -6,8 +6,13 @@
 #   2. vexel-window builds and tests with the framework (vexel-ui) disabled.
 #   3. Windows (MSVC) + Linux (GCC, Clang) build and test, -Werror / /WX.
 #   4. Sanitizers: ASan + UBSan on GCC and Clang, ASan on MSVC.
+#      MSVC ships no UndefinedBehaviorSanitizer, so the split is deliberate:
+#      Windows runs ASan only, and UBSan coverage for the shared code comes
+#      from the Linux GCC and Clang jobs. LeakSanitizer also runs on Linux
+#      only (it is not available with MSVC).
 #   5. The stripped hello_window binary must stay under 5 MB.
-#   6. Python bindings (nanobind) build and import on Windows and Linux.
+#   6. VEXEL_BUILD_PYTHON builds the nanobind skeleton and imports it on
+#      Windows and Linux (full bindings are Phase 4).
 
 name: CI
 
@@ -137,7 +142,8 @@ jobs:
         include:
           - { name: "GCC ASan+UBSan", os: ubuntu-24.04, cc: gcc, cxx: g++ }
           - { name: "Clang ASan+UBSan", os: ubuntu-24.04, cc: clang, cxx: clang++ }
-          - { name: "MSVC ASan", os: windows-2022, cc: cl, cxx: cl }
+          # ASan only: MSVC has no UBSan. UBSan runs in the two Linux jobs.
+          - { name: "MSVC ASan (no UBSan on MSVC)", os: windows-2022, cc: cl, cxx: cl }
     steps:
       - uses: actions/checkout@v5
       - name: Install Clang sanitizer runtime
@@ -161,7 +167,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   python:
-    name: Python bindings (${{ matrix.os }})
+    name: Python skeleton (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -187,5 +193,5 @@ jobs:
           -DPython_EXECUTABLE=${{ runner.os == 'Windows' && 'python' || 'python3' }}
       - name: Build
         run: cmake --build build --parallel
-      - name: Test (includes python.bindings)
+      - name: Test (includes python.bindings import smoke test)
         run: ctest --test-dir build --output-on-failure

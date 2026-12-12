@@ -50,7 +50,22 @@ void test_a11y() {
     VX_CHECK(std::strcmp(buf, "Save") == 0); // truncated, NUL-terminated
     VX_CHECK(vx_a11y_node_get_id(button) != vx_a11y_node_get_id(root));
     VX_CHECK_EQ(vx_a11y_tree_node_count(tree), 2U);
-    VX_CHECK_EQ(vx_a11y_tree_publish(tree), VX_ERROR_NOT_IMPLEMENTED); // Phase 2
+
+    VX_CHECK_EQ(vx_a11y_node_add_action(button, VX_A11Y_ACTION_CLICK), VX_OK);
+    VX_CHECK(vx_a11y_node_supports_action(button, VX_A11Y_ACTION_CLICK));
+    VX_CHECK(!vx_a11y_node_supports_action(button, VX_A11Y_ACTION_INCREMENT));
+    VX_CHECK_EQ(vx_a11y_node_add_action(button, 99U), VX_ERROR_INVALID_ARGUMENT);
+
+    VX_CHECK_EQ(vx_a11y_tree_set_focus(tree, vx_a11y_node_get_id(button)), VX_OK);
+    VX_CHECK_EQ(vx_a11y_tree_get_focus(tree), vx_a11y_node_get_id(button));
+    VX_CHECK_EQ(vx_a11y_tree_set_focus(tree, 12345U), VX_ERROR_NOT_FOUND);
+    VX_CHECK_EQ(vx_a11y_tree_set_focus(tree, 0U), VX_OK);
+
+    VX_CHECK_EQ(vx_a11y_tree_set_action_handler(tree, nullptr, nullptr), VX_OK);
+    vx_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
+    VX_CHECK_EQ(vx_a11y_tree_attach(tree, &surface), VX_ERROR_NOT_IMPLEMENTED); // Phase 2
+    VX_CHECK_EQ(vx_a11y_tree_publish(tree), VX_ERROR_NOT_IMPLEMENTED);         // Phase 2
     vx_a11y_tree_destroy(tree);
 }
 

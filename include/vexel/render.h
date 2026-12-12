@@ -5,9 +5,10 @@
  * vexel/render.h -- Layer 1 2D canvas (vexel-render).
  *
  * The canvas draws onto a vx_surface_desc, so vexel-render never links
- * vexel-window. Phase 0 ships a CPU (headless) backend that supports clear
- * and solid rectangles. Direct2D and Vulkan/Blend2D backends arrive in
- * Phase 1 behind this same interface.
+ * vexel-window. Phase 0 ships a minimal CPU (headless) backend that supports
+ * clear and solid rectangles only. Direct2D and Vulkan/Blend2D backends with
+ * rounded rects, gradients, shadows and clip stacks arrive in Phase 1 behind
+ * this same interface; until then those calls return VX_ERROR_NOT_IMPLEMENTED.
  */
 #ifndef VEXEL_RENDER_H
 #define VEXEL_RENDER_H
