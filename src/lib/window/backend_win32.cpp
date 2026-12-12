@@ -1,0 +1,639 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 The VexelUI Authors
+//
+// vexel-window Win32 backend.
+//
+// Borderless windows keep WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
+// WS_MAXIMIZEBOX so the shell still treats them as normal top-level windows:
+// Aero Snap (drag to edges, Win+arrows, snap layouts on the maximize button),
+// minimize/maximize animations and the system menu all keep working.
+// WM_NCCALCSIZE returning 0 removes the visible frame so the whole window is
+// client area, and WM_NCHITTEST maps the app's hit regions (drag regions,
+// 8 resize edges, caption buttons) back to HT* codes.
+//
+// DWM: DWMWA_WINDOW_CORNER_PREFERENCE gives Windows 11 rounded corners;
+// DwmExtendFrameIntoClientArea with a 1px margin keeps the DWM drop shadow on
+// a frameless window; transparent windows extend the frame over the whole
+// client and request an acrylic system backdrop (Windows 11 22H2+). On
+// Windows 10 the unsupported attributes are ignored (square corners).
+//
+// DPI: each window runs with per-monitor v2 awareness (set on the creating
+// thread only). WM_DPICHANGED applies the suggested rect, updates the
+// physical/logical scale and repaints, so hit regions stay accurate when the
+// window moves between 100% and 150% monitors.
+
+#if defined(_WIN32)
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <windowsx.h>
+#include <dwmapi.h>
+
+#include "window_impl.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+namespace vexel::window {
+namespace {
+
+// Defined locally so older SDK / MinGW headers still build.
+constexpr DWORD kDwmaUseImmersiveDarkMode = 20;
+constexpr DWORD kDwmaWindowCornerPreference = 33;
+constexpr DWORD kDwmaSystemBackdropType = 38;
+constexpr int kDwmCornerDoNotRound = 1;
+constexpr int kDwmCornerRound = 2;
+constexpr int kDwmBackdropTransientWindow = 3; // acrylic
+
+constexpr wchar_t kClassName[] = L"VexelUIWindow";
+constexpr int kMinLogicalWidth = 160;
+constexpr int kMinLogicalHeight = 100;
+
+std::wstring widen(const std::string &utf8) {
+    if (utf8.empty()) {
+        return std::wstring();
+    }
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                                      nullptr, 0);
+    if (n <= 0) {
+        return std::wstring();
+    }
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), n);
+    return out;
+}
+
+uint32_t current_modifiers() {
+    uint32_t m = 0;
+    if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+        m |= VX_MOD_SHIFT;
+    }
+    if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+        m |= VX_MOD_CTRL;
+    }
+    if ((GetKeyState(VK_MENU) & 0x8000) != 0) {
+        m |= VX_MOD_ALT;
+    }
+    if (((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0) {
+        m |= VX_MOD_SUPER;
+    }
+    return m;
+}
+
+LRESULT to_ht(uint32_t region) {
+    switch (region) {
+    case VX_HIT_CAPTION: return HTCAPTION;
+    case VX_HIT_LEFT: return HTLEFT;
+    case VX_HIT_RIGHT: return HTRIGHT;
+    case VX_HIT_TOP: return HTTOP;
+    case VX_HIT_BOTTOM: return HTBOTTOM;
+    case VX_HIT_TOP_LEFT: return HTTOPLEFT;
+    case VX_HIT_TOP_RIGHT: return HTTOPRIGHT;
+    case VX_HIT_BOTTOM_LEFT: return HTBOTTOMLEFT;
+    case VX_HIT_BOTTOM_RIGHT: return HTBOTTOMRIGHT;
+    case VX_HIT_MINIMIZE: return HTMINBUTTON;
+    case VX_HIT_MAXIMIZE: return HTMAXBUTTON;
+    case VX_HIT_CLOSE: return HTCLOSE;
+    default: return HTCLIENT;
+    }
+}
+
+bool is_caption_button(WPARAM ht) { return ht == HTMINBUTTON || ht == HTMAXBUTTON || ht == HTCLOSE; }
+
+LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+
+class Win32Window final : public NativeWindow {
+  public:
+    explicit Win32Window(vx_window *w) : window_(w) {}
+
+    ~Win32Window() override {
+        if (hwnd_ != nullptr) {
+            SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+            DestroyWindow(hwnd_);
+        }
+    }
+
+    vx_result create(const vx_window_desc &desc) {
+        borderless_ = (window_->flags & VX_WINDOW_BORDERLESS) != 0U;
+        const bool resizable = (window_->flags & VX_WINDOW_RESIZABLE) != 0U;
+        style_ = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        if (resizable) {
+            style_ |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+        }
+        DWORD ex_style = WS_EX_APPWINDOW;
+        if ((window_->flags & VX_WINDOW_TRANSPARENT) != 0U) {
+            ex_style |= WS_EX_NOREDIRECTIONBITMAP; // DirectComposition content only
+        }
+
+        // Per-monitor v2 for windows created on this thread; restored after.
+        const DPI_AWARENESS_CONTEXT previous =
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+        const std::wstring title = widen(window_->title);
+        hwnd_ = CreateWindowExW(ex_style, kClassName, title.c_str(), style_, CW_USEDEFAULT,
+                                CW_USEDEFAULT, desc.width, desc.height, nullptr, nullptr,
+                                GetModuleHandleW(nullptr), this);
+        if (previous != nullptr) {
+            SetThreadDpiAwarenessContext(previous);
+        }
+        if (hwnd_ == nullptr) {
+            return VX_ERROR_PLATFORM;
+        }
+
+        // Size the window for the monitor it landed on.
+        const UINT dpi = GetDpiForWindow(hwnd_);
+        const float scale = static_cast<float>(dpi) / 96.0f;
+        RECT rect{0, 0, to_physical(desc.width, scale), to_physical(desc.height, scale)};
+        if (!borderless_) {
+            AdjustWindowRectExForDpi(&rect, style_, FALSE, ex_style, dpi);
+        }
+        apply_dwm_attributes();
+        SetWindowPos(hwnd_, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        RECT client{};
+        GetClientRect(hwnd_, &client);
+        window_->dpi_scale = scale;
+        window_->pixel_width = std::max<int32_t>(1, client.right - client.left);
+        window_->pixel_height = std::max<int32_t>(1, client.bottom - client.top);
+        window_->width = to_logical(window_->pixel_width, scale);
+        window_->height = to_logical(window_->pixel_height, scale);
+
+        if ((window_->flags & VX_WINDOW_HIDDEN) == 0U) {
+            ShowWindow(hwnd_, SW_SHOWNORMAL);
+            UpdateWindow(hwnd_);
+        }
+        return VX_OK;
+    }
+
+    void set_title(const std::string &title) override {
+        SetWindowTextW(hwnd_, widen(title).c_str());
+    }
+
+    void apply_chrome() override {
+        const bool borderless =
+            window_->chrome != VX_CHROME_NATIVE || (window_->flags & VX_WINDOW_BORDERLESS) != 0U;
+        if (borderless != borderless_) {
+            borderless_ = borderless;
+            if (borderless) {
+                window_->flags |= VX_WINDOW_BORDERLESS;
+            } else {
+                window_->flags &= ~static_cast<uint32_t>(VX_WINDOW_BORDERLESS);
+            }
+        }
+        apply_dwm_attributes();
+        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+
+    void show() override { ShowWindow(hwnd_, SW_SHOW); }
+    void minimize() override { ShowWindow(hwnd_, SW_MINIMIZE); }
+    void maximize() override { ShowWindow(hwnd_, SW_MAXIMIZE); }
+    void restore() override { ShowWindow(hwnd_, SW_RESTORE); }
+
+    void describe_surface(vx_surface_desc &surface) const override {
+        surface.kind = VX_SURFACE_WIN32;
+        surface.native_display = nullptr;
+        surface.native_window = hwnd_;
+    }
+
+    float default_resize_border() const override {
+        const UINT dpi = GetDpiForWindow(hwnd_);
+        const int px = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) +
+                       GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        return static_cast<float>(px) * 96.0f / static_cast<float>(dpi);
+    }
+
+    LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
+
+    HWND hwnd_ = nullptr;
+
+  private:
+    void apply_dwm_attributes() {
+        const bool transparent = (window_->flags & VX_WINDOW_TRANSPARENT) != 0U;
+        const int corner = (window_->flags & VX_WINDOW_ROUNDED) != 0U ? kDwmCornerRound
+                                                                      : kDwmCornerDoNotRound;
+        DwmSetWindowAttribute(hwnd_, kDwmaWindowCornerPreference, &corner, sizeof(corner));
+        MARGINS margins{0, 0, 0, 0};
+        if (transparent) {
+            margins = MARGINS{-1, -1, -1, -1};
+            const int backdrop = kDwmBackdropTransientWindow;
+            DwmSetWindowAttribute(hwnd_, kDwmaSystemBackdropType, &backdrop, sizeof(backdrop));
+            const BOOL dark = FALSE;
+            DwmSetWindowAttribute(hwnd_, kDwmaUseImmersiveDarkMode, &dark, sizeof(dark));
+        } else if (borderless_ && (window_->flags & VX_WINDOW_SHADOW) != 0U) {
+            margins = MARGINS{1, 1, 1, 1}; // keeps the DWM shadow without a frame
+        }
+        DwmExtendFrameIntoClientArea(hwnd_, &margins);
+    }
+
+    vx_point client_logical(POINT pt) const {
+        const float s = window_->dpi_scale;
+        return vx_point{static_cast<float>(pt.x) / s, static_cast<float>(pt.y) / s};
+    }
+
+    vx_point screen_to_logical(LPARAM lp) const {
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(hwnd_, &pt);
+        return client_logical(pt);
+    }
+
+    void post_mouse_move(vx_point p) {
+        vx_event ev = make_event(window_, VX_EVENT_MOUSE_MOVE);
+        ev.data.mouse.position = p;
+        ev.data.mouse.modifiers = current_modifiers();
+        post_event(window_, ev);
+    }
+
+    void post_button(vx_point p, uint32_t button, bool pressed, uint32_t clicks) {
+        vx_event ev = make_event(window_, VX_EVENT_MOUSE_BUTTON);
+        ev.data.mouse.position = p;
+        ev.data.mouse.button = button;
+        ev.data.mouse.pressed = pressed;
+        ev.data.mouse.clicks = clicks;
+        ev.data.mouse.modifiers = current_modifiers();
+        post_event(window_, ev);
+    }
+
+    void post_leave() { post_event(window_, make_event(window_, VX_EVENT_MOUSE_LEAVE)); }
+
+    void track_leave(bool nonclient) {
+        bool &tracking = nonclient ? tracking_nc_leave_ : tracking_leave_;
+        if (tracking) {
+            return;
+        }
+        TRACKMOUSEEVENT tme{};
+        tme.cbSize = sizeof(tme);
+        tme.dwFlags = TME_LEAVE | (nonclient ? TME_NONCLIENT : 0U);
+        tme.hwndTrack = hwnd_;
+        tracking = TrackMouseEvent(&tme) != FALSE;
+    }
+
+    void after_state_change() {
+        if (in_size_move_) {
+            dispatch_now();
+        }
+    }
+
+    LRESULT on_button(UINT msg, LPARAM lp) {
+        uint32_t button = VX_MOUSE_LEFT;
+        bool pressed = true;
+        uint32_t clicks = 1;
+        switch (msg) {
+        case WM_LBUTTONDBLCLK: clicks = 2; [[fallthrough]];
+        case WM_LBUTTONDOWN: button = VX_MOUSE_LEFT; break;
+        case WM_LBUTTONUP: button = VX_MOUSE_LEFT; pressed = false; break;
+        case WM_RBUTTONDBLCLK: clicks = 2; [[fallthrough]];
+        case WM_RBUTTONDOWN: button = VX_MOUSE_RIGHT; break;
+        case WM_RBUTTONUP: button = VX_MOUSE_RIGHT; pressed = false; break;
+        case WM_MBUTTONDBLCLK: clicks = 2; [[fallthrough]];
+        case WM_MBUTTONDOWN: button = VX_MOUSE_MIDDLE; break;
+        case WM_MBUTTONUP: button = VX_MOUSE_MIDDLE; pressed = false; break;
+        default: break;
+        }
+        if (pressed) {
+            if (buttons_down_++ == 0) {
+                SetCapture(hwnd_);
+            }
+        } else if (buttons_down_ > 0 && --buttons_down_ == 0) {
+            ReleaseCapture();
+        }
+        const POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        post_button(client_logical(pt), button, pressed, pressed ? clicks : 0U);
+        return 0;
+    }
+
+    LRESULT on_key(UINT msg, WPARAM wp, LPARAM lp) {
+        const bool pressed = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        const auto scancode = static_cast<uint32_t>((static_cast<uint64_t>(lp) >> 16U) & 0xFFU);
+        const bool extended = (static_cast<uint64_t>(lp) & (1ULL << 24U)) != 0U;
+        vx_event ev = make_event(window_, VX_EVENT_KEY);
+        ev.data.key.keycode = key_from_win32(scancode, extended, static_cast<uint32_t>(wp));
+        ev.data.key.scancode = scancode | (extended ? 0xE000U : 0U);
+        ev.data.key.pressed = pressed;
+        ev.data.key.repeat = pressed && (static_cast<uint64_t>(lp) & (1ULL << 30U)) != 0U;
+        ev.data.key.modifiers = current_modifiers();
+        post_event(window_, ev);
+        if (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) {
+            return DefWindowProcW(hwnd_, msg, wp, lp); // Alt+F4, Alt+Space
+        }
+        return 0;
+    }
+
+    vx_window *window_;
+    DWORD style_ = 0;
+    bool borderless_ = true;
+    bool tracking_leave_ = false;
+    bool tracking_nc_leave_ = false;
+    bool in_size_move_ = false;
+    int buttons_down_ = 0;
+    WPARAM pressed_caption_button_ = HTNOWHERE;
+};
+
+LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_NCCALCSIZE:
+        if (borderless_ && wp == TRUE) {
+            auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(lp);
+            if (IsZoomed(hwnd_)) {
+                // A maximized window extends past the monitor by its frame;
+                // pull the client back inside the work area.
+                const UINT dpi = GetDpiForWindow(hwnd_);
+                const int fx = GetSystemMetricsForDpi(SM_CXFRAME, dpi) +
+                               GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                const int fy = GetSystemMetricsForDpi(SM_CYFRAME, dpi) +
+                               GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                params->rgrc[0].left += fx;
+                params->rgrc[0].right -= fx;
+                params->rgrc[0].top += fy;
+                params->rgrc[0].bottom -= fy;
+            }
+            return 0;
+        }
+        break;
+
+    case WM_NCHITTEST:
+        if (borderless_) {
+            return to_ht(hit_test(window_, screen_to_logical(lp)));
+        }
+        break;
+
+    case WM_NCACTIVATE:
+        if (borderless_) {
+            // lParam -1: update activation state without repainting a frame
+            // that does not exist.
+            return DefWindowProcW(hwnd_, msg, wp, -1);
+        }
+        break;
+
+    case WM_NCMOUSEMOVE:
+        if (borderless_) {
+            track_leave(true);
+            post_mouse_move(screen_to_logical(lp));
+        }
+        break;
+
+    case WM_NCMOUSELEAVE:
+        tracking_nc_leave_ = false;
+        post_leave();
+        break;
+
+    case WM_NCLBUTTONDOWN:
+    case WM_NCLBUTTONDBLCLK:
+        if (borderless_ && is_caption_button(wp)) {
+            pressed_caption_button_ = wp;
+            post_button(screen_to_logical(lp), VX_MOUSE_LEFT, true, 1);
+            return 0; // no classic caption-button tracking
+        }
+        break;
+
+    case WM_NCLBUTTONUP:
+        if (borderless_ && is_caption_button(wp)) {
+            const WPARAM pressed = pressed_caption_button_;
+            pressed_caption_button_ = HTNOWHERE;
+            post_button(screen_to_logical(lp), VX_MOUSE_LEFT, false, 0);
+            if (pressed == wp) {
+                if (wp == HTMINBUTTON) {
+                    ShowWindow(hwnd_, SW_MINIMIZE);
+                } else if (wp == HTMAXBUTTON) {
+                    ShowWindow(hwnd_, IsZoomed(hwnd_) ? SW_RESTORE : SW_MAXIMIZE);
+                } else {
+                    post_close_request(window_);
+                }
+            }
+            return 0;
+        }
+        break;
+
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+            return TRUE;
+        }
+        break;
+
+    case WM_ERASEBKGND:
+        return 1;
+
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        BeginPaint(hwnd_, &ps);
+        const RECT &r = ps.rcPaint;
+        EndPaint(hwnd_, &ps);
+        if (r.right > r.left && r.bottom > r.top) {
+            post_damage(window_, vx_irect{r.left, r.top, r.right - r.left, r.bottom - r.top});
+        } else {
+            post_damage(window_, vx_irect{0, 0, window_->pixel_width, window_->pixel_height});
+        }
+        after_state_change();
+        return 0;
+    }
+
+    case WM_SIZE: {
+        const bool minimized = wp == SIZE_MINIMIZED;
+        const bool maximized = wp == SIZE_MAXIMIZED;
+        post_window_state(window_, maximized, minimized);
+        if (!minimized) {
+            post_resize(window_, static_cast<int32_t>(LOWORD(lp)), static_cast<int32_t>(HIWORD(lp)));
+        }
+        after_state_change();
+        return 0;
+    }
+
+    case WM_ENTERSIZEMOVE:
+        in_size_move_ = true;
+        break;
+    case WM_EXITSIZEMOVE:
+        in_size_move_ = false;
+        break;
+
+    case WM_DPICHANGED: {
+        const float scale = static_cast<float>(HIWORD(wp)) / 96.0f;
+        const auto *suggested = reinterpret_cast<const RECT *>(lp);
+        // Update the scale before the resize so logical sizes stay stable.
+        post_scale(window_, scale, suggested->right - suggested->left,
+                   suggested->bottom - suggested->top);
+        SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
+                     suggested->right - suggested->left, suggested->bottom - suggested->top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        RECT client{};
+        GetClientRect(hwnd_, &client);
+        post_resize(window_, client.right - client.left, client.bottom - client.top);
+        after_state_change();
+        return 0;
+    }
+
+    case WM_GETMINMAXINFO: {
+        auto *info = reinterpret_cast<MINMAXINFO *>(lp);
+        const float s = window_->dpi_scale;
+        info->ptMinTrackSize.x = to_physical(kMinLogicalWidth, s);
+        info->ptMinTrackSize.y = to_physical(kMinLogicalHeight, s);
+        return 0;
+    }
+
+    case WM_ACTIVATE:
+        post_focus(window_, LOWORD(wp) != WA_INACTIVE);
+        break;
+
+    case WM_CLOSE:
+        post_close_request(window_);
+        return 0;
+
+    case WM_MOUSEMOVE: {
+        track_leave(false);
+        const POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        post_mouse_move(client_logical(pt));
+        return 0;
+    }
+
+    case WM_MOUSELEAVE:
+        tracking_leave_ = false;
+        post_leave();
+        return 0;
+
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_RBUTTONDBLCLK:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+    case WM_MBUTTONDBLCLK:
+        return on_button(msg, lp);
+
+    case WM_CAPTURECHANGED:
+        buttons_down_ = 0;
+        break;
+
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL: {
+        const float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA;
+        vx_event ev = make_event(window_, VX_EVENT_MOUSE_WHEEL);
+        if (msg == WM_MOUSEWHEEL) {
+            ev.data.wheel.delta_y = delta;
+        } else {
+            ev.data.wheel.delta_x = delta;
+        }
+        ev.data.wheel.modifiers = current_modifiers();
+        post_event(window_, ev);
+        return 0;
+    }
+
+    case WM_KEYDOWN:
+    case WM_KEYUP:
+    case WM_SYSKEYDOWN:
+    case WM_SYSKEYUP:
+        return on_key(msg, wp, lp);
+
+    default:
+        break;
+    }
+    return DefWindowProcW(hwnd_, msg, wp, lp);
+}
+
+LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) {
+        const auto *cs = reinterpret_cast<const CREATESTRUCTW *>(lp);
+        auto *self = static_cast<Win32Window *>(cs->lpCreateParams);
+        self->hwnd_ = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    }
+    auto *self = reinterpret_cast<Win32Window *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self == nullptr) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    return self->handle(msg, wp, lp);
+}
+
+class Win32Platform final : public Platform {
+  public:
+    Win32Platform() = default;
+    ~Win32Platform() override {
+        if (wake_event_ != nullptr) {
+            CloseHandle(wake_event_);
+        }
+        if (class_registered_) {
+            UnregisterClassW(kClassName, GetModuleHandleW(nullptr));
+        }
+    }
+
+    bool init() {
+        wake_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (wake_event_ == nullptr) {
+            return false;
+        }
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.style = CS_DBLCLKS;
+        wc.lpfnWndProc = window_proc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        wc.lpszClassName = kClassName;
+        class_registered_ = RegisterClassExW(&wc) != 0;
+        return class_registered_ || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+    }
+
+    const char *name() const override { return "win32"; }
+
+    vx_result create_window(vx_window &window, const vx_window_desc &desc) override {
+        auto native = std::make_unique<Win32Window>(&window);
+        Win32Window *raw = native.get();
+        window.native = std::move(native);
+        const vx_result r = raw->create(desc);
+        if (r != VX_OK) {
+            window.native.reset();
+        }
+        return r;
+    }
+
+    void pump() override {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+            if (msg.message == WM_QUIT) {
+                continue; // the caller owns the loop; WM_QUIT has no meaning here
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    void wait(uint32_t timeout_ms) override {
+        const DWORD timeout = timeout_ms == VX_WAIT_FOREVER ? INFINITE : static_cast<DWORD>(timeout_ms);
+        MsgWaitForMultipleObjectsEx(1, &wake_event_, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+
+    void wake() override { SetEvent(wake_event_); }
+
+  private:
+    HANDLE wake_event_ = nullptr;
+    bool class_registered_ = false;
+};
+
+} // namespace
+
+std::unique_ptr<Platform> create_win32_platform() {
+    auto platform = std::make_unique<Win32Platform>();
+    if (!platform->init()) {
+        return nullptr;
+    }
+    return platform;
+}
+
+} // namespace vexel::window
+
+#else // !_WIN32
+
+#include "window_impl.hpp"
+
+namespace vexel::window {
+std::unique_ptr<Platform> create_win32_platform() { return nullptr; }
+} // namespace vexel::window
+
+#endif
