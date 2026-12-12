@@ -93,6 +93,10 @@ enum vx_result_code {
     VX_ERROR_UNKNOWN = -1,
     VX_ERROR_INVALID_ARGUMENT = -2,
     VX_ERROR_OUT_OF_MEMORY = -3,
+    /* PHASE 0 PLACEHOLDER marker: the entry point is part of the ABI
+     * skeleton but its real implementation belongs to a later phase. Every
+     * such function is tagged "PHASE 0 PLACEHOLDER" in its header and source.
+     * Never treat this code as finished behavior. */
     VX_ERROR_NOT_IMPLEMENTED = -4,
     VX_ERROR_UNSUPPORTED = -5,
     VX_ERROR_PLATFORM = -6,
@@ -144,7 +148,9 @@ typedef struct vx_color {
     float a;
 } vx_color;
 
-/* Native platform handle kinds carried by vx_surface_desc. */
+/* Native platform handle kinds carried by vx_surface_desc.
+ * PHASE 0 PLACEHOLDER: only VX_SURFACE_HEADLESS is produced in Phase 0; the
+ * native kinds are filled in by the Phase 1 window backends. */
 enum vx_surface_kind {
     VX_SURFACE_HEADLESS = 0, /* CPU framebuffer, no OS window. */
     VX_SURFACE_WIN32 = 1,    /* native_window = HWND */

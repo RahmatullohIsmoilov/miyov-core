@@ -93,7 +93,7 @@ vx_result vx_font_create(vx_text_context *context, const vx_font_desc *desc, vx_
         out_font == nullptr || desc->size <= 0.0f) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 2: FreeType faces
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 2 (FreeType faces)
 }
 
 void vx_font_destroy(vx_font *font) { std::unique_ptr<vx_font> owner(font); }
@@ -108,7 +108,7 @@ vx_result vx_text_layout_create(vx_text_context *context, const vx_text_layout_d
         desc->font == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 2: HarfBuzz shaping
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 2 (HarfBuzz shaping)
 }
 
 void vx_text_layout_destroy(vx_text_layout *layout) {
@@ -119,7 +119,7 @@ vx_result vx_text_layout_get_metrics(const vx_text_layout *layout, vx_text_metri
     if (layout == nullptr || out_metrics == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED;
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 2 (HarfBuzz)
 }
 
 vx_result vx_text_layout_hit_test(const vx_text_layout *layout, vx_point point,
@@ -128,7 +128,7 @@ vx_result vx_text_layout_hit_test(const vx_text_layout *layout, vx_point point,
     if (layout == nullptr || out_byte_offset == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED;
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 2 (HarfBuzz)
 }
 
 vx_result vx_text_layout_caret_rect(const vx_text_layout *layout, size_t byte_offset,
@@ -137,7 +137,7 @@ vx_result vx_text_layout_caret_rect(const vx_text_layout *layout, size_t byte_of
     if (layout == nullptr || out_rect == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED;
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 2 (HarfBuzz)
 }
 
 } // extern "C"

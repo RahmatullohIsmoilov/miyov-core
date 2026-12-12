@@ -5,8 +5,14 @@ engine behind a strict C11 ABI. Licensed under [Apache-2.0](LICENSE).
 
 This is the **Phase 0** scaffold from the master plan: modular CMake targets,
 the public C11 ABI headers with plugin hooks, a minimal `hello_window` stub,
-and the CI gates. Nothing from later phases is implemented; those entry
-points exist in the headers and return `VX_ERROR_NOT_IMPLEMENTED`.
+and the CI gates. Nothing from later phases is implemented.
+
+> **Placeholders:** every entry point whose real implementation belongs to a
+> later phase is tagged `PHASE 0 PLACEHOLDER` in its header and source, with
+> the phase that implements it. Most return `VX_ERROR_NOT_IMPLEMENTED`; a few
+> (headless window backend, CPU canvas, stored-but-unused callbacks) are
+> stand-ins. Search for that tag before relying on any behavior:
+> `grep -rn "PHASE 0 PLACEHOLDER" include src`.
 
 > **ABI status: unfrozen.** The C11 ABI (`VX_API_VERSION` 0.0.x) may change
 > in any way until the v0.1 freeze in Phase 4.
@@ -72,7 +78,14 @@ jobs. Platform-specific Windows code added in Phase 1 is covered by ASan only.
 ## CI gates (`.github/workflows/ci.yml`)
 
 All gates pass on both Windows (MSVC, windows-2022) and Linux (GCC and Clang,
-ubuntu-24.04).
+ubuntu-24.04), on the current Phase 0 commit.
+
+**What "Windows verified" means in Phase 0:** the code compiles with MSVC
+under `/W4 /WX` (including the C11 header check), the unit tests pass, they
+pass again under MSVC ASan, and `hello_window.exe` stays under the size
+ceiling. Every test runs on the headless backend. Nothing in Phase 0 opens a
+real Win32 window, so borderless DWM chrome, `WM_NCHITTEST`,
+`WM_DPICHANGED` and Direct2D rendering are unverified until Phase 1.
 
 1. Every public header compiles standalone with `-std=c11 -Wpedantic -pedantic-errors -Werror` (GCC and Clang) and as C++20. The same check runs inside every CMake build (`vexel-c11-header-check`), MSVC included.
 2. `vexel-window` builds and passes its tests in a build where `vexel-ui` doesn't exist.

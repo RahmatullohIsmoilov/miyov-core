@@ -5,7 +5,7 @@
  * vexel/render.h -- Layer 1 2D canvas (vexel-render).
  *
  * The canvas draws onto a vx_surface_desc, so vexel-render never links
- * vexel-window. Phase 0 ships a minimal CPU (headless) backend that supports
+ * vexel-window. PHASE 0 PLACEHOLDER: Phase 0 ships a minimal CPU (headless) backend that supports
  * clear and solid rectangles only. Direct2D and Vulkan/Blend2D backends with
  * rounded rects, gradients, shadows and clip stacks arrive in Phase 1 behind
  * this same interface; until then those calls return VX_ERROR_NOT_IMPLEMENTED.
@@ -26,6 +26,8 @@
 /* Opaque canvas handle bound to one surface. */
 typedef struct vx_canvas vx_canvas;
 
+/* PHASE 0 PLACEHOLDER: only AUTO/SOFTWARE work in Phase 0; the GPU backends
+ * return VX_ERROR_UNSUPPORTED until Phase 1. */
 enum vx_render_backend {
     VX_RENDER_BACKEND_AUTO = 0,
     VX_RENDER_BACKEND_SOFTWARE = 1,
@@ -78,18 +80,22 @@ VX_RENDER_API vx_result vx_canvas_clear(vx_canvas *canvas, vx_color color);
 VX_RENDER_API vx_result vx_canvas_fill_rect(vx_canvas *canvas,
                                             const vx_rect *rect,
                                             vx_color color);
+/* PHASE 0 PLACEHOLDER: returns VX_ERROR_NOT_IMPLEMENTED until Phase 1. */
 VX_RENDER_API vx_result vx_canvas_fill_rounded_rect(
     vx_canvas *canvas, const vx_rect *rect, const vx_corner_radii *radii,
     vx_color color);
+/* PHASE 0 PLACEHOLDER: returns VX_ERROR_NOT_IMPLEMENTED until Phase 1. */
 VX_RENDER_API vx_result vx_canvas_fill_linear_gradient(
     vx_canvas *canvas, const vx_rect *rect, vx_point start, vx_point end,
     const vx_gradient_stop *stops, size_t stop_count);
+/* PHASE 0 PLACEHOLDER: returns VX_ERROR_NOT_IMPLEMENTED until Phase 1. */
 VX_RENDER_API vx_result vx_canvas_draw_shadow(vx_canvas *canvas,
                                               const vx_rect *rect,
                                               float blur_radius,
                                               vx_point offset, vx_color color);
 
-/* Clip stack, logical pixels. */
+/* Clip stack, logical pixels.
+ * PHASE 0 PLACEHOLDER: returns VX_ERROR_NOT_IMPLEMENTED until Phase 1. */
 VX_RENDER_API vx_result vx_canvas_push_clip(vx_canvas *canvas,
                                             const vx_rect *rect);
 VX_RENDER_API vx_result vx_canvas_pop_clip(vx_canvas *canvas);

@@ -164,7 +164,7 @@ vx_result vx_layout_compute(vx_layout_node *root, vx_size available) {
         available.width < 0.0f || available.height < 0.0f) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 2: Flexbox/Grid solver
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 2 (Flexbox/Grid solver)
 }
 
 vx_result vx_layout_node_get_frame(const vx_layout_node *node, vx_rect *out_frame) {

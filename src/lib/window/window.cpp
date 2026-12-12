@@ -3,6 +3,9 @@
 //
 // vexel-window: window objects and the caller-owned event loop.
 //
+// PHASE 0 PLACEHOLDER: the headless backend below is a stand-in until the Phase 1
+// Win32 (DWM, WM_NCHITTEST, WM_DPICHANGED) and Wayland/X11 backends.
+//
 // Phase 0 backend is headless: windows have no OS surface, but the full event
 // model (resize, coalesced paint damage, close requests, blocking waits and
 // cross-thread wakeups) behaves exactly as the Phase 1 Win32 and

@@ -8,7 +8,7 @@
  *
  *     while (vx_wait_events(VX_WAIT_FOREVER)) { ... }
  *
- * Phase 0 ships a headless backend only. Win32 (DWM chrome, WM_NCHITTEST,
+ * PHASE 0 PLACEHOLDER: Phase 0 ships a headless backend only (no OS window). Win32 (DWM chrome, WM_NCHITTEST,
  * WM_DPICHANGED) and Wayland/X11 backends arrive in Phase 1 behind this same
  * interface.
  */
@@ -173,6 +173,7 @@ VX_WINDOW_API void vx_window_destroy(vx_window *window);
 VX_WINDOW_API vx_result vx_window_set_event_callback(vx_window *window,
                                                      vx_event_fn callback,
                                                      void *userdata);
+/* PHASE 0 PLACEHOLDER: stored but never called until the Phase 1 backends. */
 VX_WINDOW_API vx_result vx_window_set_hit_test_callback(vx_window *window,
                                                         vx_hit_test_fn callback,
                                                         void *userdata);

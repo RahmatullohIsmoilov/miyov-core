@@ -4,7 +4,8 @@
  *
  * vexel/layout.h -- Layer 1 standalone layout solver (vexel-layout).
  *
- * Zero dependencies on windows, widgets or rendering. Phase 0 provides the
+ * Zero dependencies on windows, widgets or rendering. PHASE 0 PLACEHOLDER:
+ * Phase 0 provides the
  * node tree (ownership, styles, dirty tracking). The Flexbox/Grid solver
  * arrives in Phase 2; until then vx_layout_compute() returns
  * VX_ERROR_NOT_IMPLEMENTED.
@@ -121,11 +122,13 @@ VX_LAYOUT_API vx_layout_node *vx_layout_node_child_at(
 VX_LAYOUT_API void vx_layout_node_mark_dirty(vx_layout_node *node);
 VX_LAYOUT_API bool vx_layout_node_is_dirty(const vx_layout_node *node);
 
-/* Solve the subtree rooted at `root` within `available` logical pixels. */
+/* Solve the subtree rooted at `root` within `available` logical pixels.
+ * PHASE 0 PLACEHOLDER: returns VX_ERROR_NOT_IMPLEMENTED until Phase 2. */
 VX_LAYOUT_API vx_result vx_layout_compute(vx_layout_node *root,
                                           vx_size available);
 
-/* Final frame relative to the parent's content box origin. */
+/* Final frame relative to the parent's content box origin.
+ * PHASE 0 PLACEHOLDER: stays zero until the Phase 2 solver runs. */
 VX_LAYOUT_API vx_result vx_layout_node_get_frame(const vx_layout_node *node,
                                                  vx_rect *out_frame);
 

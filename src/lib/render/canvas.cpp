@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 The VexelUI Authors
 //
+// PHASE 0 PLACEHOLDER: the CPU canvas below is a stand-in until the Phase 1 GPU renderer.
+//
 // vexel-render: canvas lifecycle and a minimal Phase 0 CPU backend (clear and
 // solid rectangles inside the frame's damage rect) so hello_window and the
 // tests can run headless. Rounded rects, gradients, shadows and the clip
@@ -207,7 +209,7 @@ vx_result vx_canvas_fill_rounded_rect(vx_canvas *canvas, const vx_rect *rect,
     if (canvas == nullptr || !valid_rect(rect) || radii == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 1
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 1
 }
 
 vx_result vx_canvas_fill_linear_gradient(vx_canvas *canvas, const vx_rect *rect, vx_point start,
@@ -218,7 +220,7 @@ vx_result vx_canvas_fill_linear_gradient(vx_canvas *canvas, const vx_rect *rect,
     if (canvas == nullptr || !valid_rect(rect) || stops == nullptr || stop_count < 2) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 1
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 1
 }
 
 vx_result vx_canvas_draw_shadow(vx_canvas *canvas, const vx_rect *rect, float blur_radius,
@@ -228,21 +230,21 @@ vx_result vx_canvas_draw_shadow(vx_canvas *canvas, const vx_rect *rect, float bl
     if (canvas == nullptr || !valid_rect(rect) || blur_radius < 0.0f) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 1
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 1
 }
 
 vx_result vx_canvas_push_clip(vx_canvas *canvas, const vx_rect *rect) {
     if (canvas == nullptr || !valid_rect(rect)) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 1
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 1
 }
 
 vx_result vx_canvas_pop_clip(vx_canvas *canvas) {
     if (canvas == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 1
+    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 1
 }
 
 vx_result vx_canvas_read_pixels(const vx_canvas *canvas, const uint8_t **out_rgba,

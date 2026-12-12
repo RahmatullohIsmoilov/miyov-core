@@ -19,7 +19,7 @@
  *   vx_a11y_tree_attach        -> Windows subclassing adapter (HWND) or the
  *                                 Unix AT-SPI adapter
  *
- * Phase 0 keeps the tree in memory; attach/publish return
+ * PHASE 0 PLACEHOLDER: Phase 0 keeps the tree in memory only; attach/publish return
  * VX_ERROR_NOT_IMPLEMENTED until Phase 2.
  */
 #ifndef VEXEL_A11Y_H
@@ -91,7 +91,8 @@ typedef struct vx_a11y_action_request {
     const char *value_utf8; /* VX_A11Y_ACTION_SET_VALUE only, else NULL */
 } vx_a11y_action_request;
 
-/* Called (Phase 2: by the platform adapter) when assistive technology
+/* PHASE 0 PLACEHOLDER: stored but never called until Phase 2.
+ * Called (Phase 2: by the platform adapter) when assistive technology
  * requests an action. May be called from a non-UI thread. */
 typedef void (*vx_a11y_action_fn)(const vx_a11y_action_request *request,
                                   void *userdata);
@@ -139,12 +140,12 @@ VX_A11Y_API vx_result vx_a11y_tree_set_action_handler(vx_a11y_tree *tree,
                                                       vx_a11y_action_fn handler,
                                                       void *userdata);
 
-/* Phase 2: bind the tree to a native window through the AccessKit platform
+/* PHASE 0 PLACEHOLDER. Phase 2: bind the tree to a native window through the AccessKit platform
  * adapter. Returns VX_ERROR_NOT_IMPLEMENTED in Phase 0. */
 VX_A11Y_API vx_result vx_a11y_tree_attach(vx_a11y_tree *tree,
                                           const vx_surface_desc *surface);
 
-/* Phase 2: push pending changes as an AccessKit tree update. Returns
+/* PHASE 0 PLACEHOLDER. Phase 2: push pending changes as an AccessKit tree update. Returns
  * VX_ERROR_NOT_IMPLEMENTED in Phase 0. */
 VX_A11Y_API vx_result vx_a11y_tree_publish(vx_a11y_tree *tree);
 
