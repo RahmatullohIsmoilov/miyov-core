@@ -106,9 +106,11 @@ These are the items a program can't judge or can't reach. Run `%HW%` or
       the DWM drop shadow and rounded corners look right.
 - [ ] Hovering the green light for a moment shows the Windows 11 snap
       layouts flyout. (The flyout is shell UI with no API to read it.)
-- [ ] Task Manager > Details shows `hello_window.exe` at 0% CPU and under
-      20 MB Memory while untouched. (`%HW% --measure-idle 10` checks the
-      same numbers automatically; this is the visual cross-check.)
+- [ ] Use the window for a while (maximize, resize, click rows), then leave
+      it alone for 2 seconds. Task Manager > Details shows `hello_window.exe`
+      at 0% CPU and under 20 MB Memory. (`%HW% --exercise --measure-idle 10`
+      checks the same thing automatically; this is the cross-check on your
+      GPU driver.)
 - [ ] Only with two monitors at different scales: a window straddling both
       switches scale once more than half crosses over, without flickering
       between sizes.

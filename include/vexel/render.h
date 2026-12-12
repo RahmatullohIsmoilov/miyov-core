@@ -96,6 +96,14 @@ VX_RENDER_API const char *vx_canvas_backend_description(const vx_canvas *canvas)
  * is ignored on screen: draw an opaque background. */
 VX_RENDER_API bool vx_canvas_supports_transparency(const vx_canvas *canvas);
 
+/* Release memory the renderer keeps only to make the next frames faster:
+ * cached shadow masks, GPU driver staging memory and Direct2D caches. The
+ * window keeps showing its last frame, and later frames recreate what they
+ * need. Call it when the loop goes idle, e.g. one second after the last
+ * painted frame, so memory after maximizing, resizing or animating drops
+ * back to the idle budget. Not allowed between begin_frame and end_frame. */
+VX_RENDER_API vx_result vx_canvas_trim(vx_canvas *canvas);
+
 /*
  * Begin a frame. Drawing is clipped to `damage` (physical pixels; NULL means
  * the whole surface). Must be paired with vx_canvas_end_frame().

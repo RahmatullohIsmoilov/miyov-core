@@ -142,7 +142,7 @@ ASan only.
 3. Linux GCC, Linux Clang and Windows MSVC builds with warnings as errors; Linux must find all three Linux backends.
 4. Sanitizers: GCC and Clang ASan+UBSan (also running `hello_window` on Xvfb and weston), MSVC ASan (see above).
 5. Stripped `hello_window` must be under 5 MB (about 2 MB with Blend2D linked in).
-6. Idle budget: `hello_window --measure-idle` must report < 20 MB of private resident memory (Windows private working set, the Task Manager "Memory" figure; Linux Private_Dirty) and ~0% CPU on headless (ctest), X11 (Xvfb), Wayland (weston headless) and a real Win32 window with Direct2D. Numbers go to the job summary.
+6. Idle budget: `hello_window --measure-idle` (at startup) and `hello_window --exercise --measure-idle` (after maximize, sidebar animation and restore, twice) must report < 20 MB of private resident memory (Windows private working set, the Task Manager "Memory" figure; Linux Private_Dirty) and ~0% CPU on headless (ctest), X11 (Xvfb), Wayland (weston headless) and a real Win32 window with Direct2D. Numbers go to the job summary.
 7. Vulkan renderer on lavapipe with `VK_LAYER_KHRONOS_validation`: any validation message fails the job.
 8. `layering` test: `src/framework` may include only `<vexel/*.h>`.
 9. `VEXEL_BUILD_PYTHON` builds and imports on Windows and Linux.
