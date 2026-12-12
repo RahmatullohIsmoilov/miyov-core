@@ -111,8 +111,9 @@ These are the items a program can't judge or can't reach. Run `%HW%` or
 - [ ] Use the window for a while (maximize, resize, click rows), then leave
       it alone for 12 seconds (the GPU is released after 10 s of idle, or
       at once when minimized or in the background). Task Manager > Details
-      shows `hello_window.exe` at 0% CPU and under 20 MB Memory, GPU driver
-      included. Hovering a row afterwards must feel instant; `--verbose`
+      shows `hello_window.exe` at 0% CPU and under 20 MB in the Memory
+      column (the budget: < 20 MB private working set when idle, GPU
+      driver included, shared library pages not counted). Hovering a row afterwards must feel instant; `--verbose`
       prints `renderer: ...` lines with the measured release and return times.
       (`%HW% --exercise --measure-idle 10` checks the same thing; ctest
       `budget.own_memory.*` shows VexelUI's own share on WARP, and
