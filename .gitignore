@@ -1,0 +1,10 @@
+/build/
+/out/
+/.vs/
+/.vscode/
+/.idea/
+CMakeUserPresets.json
+compile_commands.json
+__pycache__/
+*.pyc
+*.ppm
