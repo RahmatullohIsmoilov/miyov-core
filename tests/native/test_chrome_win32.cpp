@@ -1,0 +1,488 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 The VexelUI Authors
+//
+// Automated version of the Windows part of docs/checklists/phase-1.md.
+// Opens real borderless windows, drives them with SendInput (mouse and
+// keyboard) and checks the result through Win32/DWM: window rects, window
+// state, WM_NCHITTEST answers at computed points, DWM caption button bounds
+// and screen pixels captured from the desktop.
+//
+// Mixed DPI without a second monitor: the test sends the window the same
+// WM_DPICHANGED message Windows sends when it moves to a 150% monitor (with
+// the suggested rect), checks logical size and hitboxes, then goes back to
+// the original DPI.
+//
+// Run: ctest --preset windows-native  (or run test_chrome_win32.exe). Keep
+// the mouse and keyboard still while it runs; it moves the real cursor.
+
+#include "native_harness.hpp"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dwmapi.h>
+
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+using namespace vx_native;
+
+namespace {
+
+bool within(long a, long b, long tolerance) { return std::labs(a - b) <= tolerance; }
+
+RECT window_rect(HWND hwnd) {
+    RECT r{};
+    GetWindowRect(hwnd, &r);
+    return r;
+}
+
+long width(const RECT &r) { return r.right - r.left; }
+long height(const RECT &r) { return r.bottom - r.top; }
+
+// ---- synthetic input --------------------------------------------------------
+
+INPUT mouse_input(int x, int y, DWORD flags) {
+    const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const int vw = std::max(2, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+    const int vh = std::max(2, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.dx = static_cast<LONG>((static_cast<long long>(x - vx) * 65535LL + (vw - 1) / 2) / (vw - 1));
+    in.mi.dy = static_cast<LONG>((static_cast<long long>(y - vy) * 65535LL + (vh - 1) / 2) / (vh - 1));
+    in.mi.dwFlags = flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE;
+    return in;
+}
+
+void send(std::vector<INPUT> inputs) {
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
+void mouse_to(int x, int y) { send({mouse_input(x, y, 0)}); }
+
+// Press at (x0,y0), move in steps to (x1,y1), release. Sent as one batch: the
+// modal move/size loop that starts on the press consumes the rest.
+void drag(const App &app, int x0, int y0, int x1, int y1) {
+    mouse_to(x0, y0);
+    app.pump(80);
+    std::vector<INPUT> seq;
+    seq.push_back(mouse_input(x0, y0, MOUSEEVENTF_LEFTDOWN));
+    for (int i = 1; i <= 10; ++i) {
+        seq.push_back(mouse_input(x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0));
+    }
+    seq.push_back(mouse_input(x1, y1, MOUSEEVENTF_LEFTUP));
+    send(seq);
+    app.pump(500);
+}
+
+void click(const App &app, int x, int y, int count = 1) {
+    mouse_to(x, y);
+    app.pump(80);
+    std::vector<INPUT> seq;
+    for (int i = 0; i < count; ++i) {
+        seq.push_back(mouse_input(x, y, MOUSEEVENTF_LEFTDOWN));
+        seq.push_back(mouse_input(x, y, MOUSEEVENTF_LEFTUP));
+    }
+    send(seq);
+    app.pump(500);
+}
+
+INPUT key(WORD vk, bool up) {
+    INPUT in{};
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = vk;
+    in.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0U;
+    if (vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_LWIN) {
+        in.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    return in;
+}
+
+void win_plus(const App &app, WORD vk) {
+    send({key(VK_LWIN, false), key(vk, false), key(vk, true), key(VK_LWIN, true)});
+    app.pump(700);
+}
+
+// Bring our window to the foreground so input reaches it.
+void focus(HWND hwnd) {
+    // Pressing Alt lets a background process take the foreground.
+    send({key(VK_MENU, false), key(VK_MENU, true)});
+    SetForegroundWindow(hwnd);
+    BringWindowToTop(hwnd);
+}
+
+// ---- screen capture -----------------------------------------------------------
+
+Rgb screen_pixel(int x, int y) {
+    HDC screen = GetDC(nullptr);
+    const COLORREF c = GetPixel(screen, x, y);
+    ReleaseDC(nullptr, screen);
+    return Rgb{GetRValue(c), GetGValue(c), GetBValue(c)};
+}
+
+UINT nc_hit(HWND hwnd, int x, int y) {
+    return static_cast<UINT>(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(x, y)));
+}
+
+const char *ht_name(UINT ht) {
+    switch (ht) {
+    case HTCLIENT: return "HTCLIENT";
+    case HTCAPTION: return "HTCAPTION";
+    case HTLEFT: return "HTLEFT";
+    case HTRIGHT: return "HTRIGHT";
+    case HTTOP: return "HTTOP";
+    case HTBOTTOM: return "HTBOTTOM";
+    case HTTOPLEFT: return "HTTOPLEFT";
+    case HTTOPRIGHT: return "HTTOPRIGHT";
+    case HTBOTTOMLEFT: return "HTBOTTOMLEFT";
+    case HTBOTTOMRIGHT: return "HTBOTTOMRIGHT";
+    case HTMINBUTTON: return "HTMINBUTTON";
+    case HTMAXBUTTON: return "HTMAXBUTTON";
+    case HTCLOSE: return "HTCLOSE";
+    default: return "other";
+    }
+}
+
+// Hit test every region at the window's current scale.
+void check_hitboxes(Report &report, const App &app, HWND hwnd, const char *when) {
+    const RECT r = window_rect(hwnd);
+    const float s = app.scale();
+    auto px = [s](float v) { return static_cast<int>(std::lround(v * s)); };
+    const int b = std::max(1, px(kResizeBorder) / 2);
+    const int mx = (r.left + r.right) / 2;
+    const int my = (r.top + r.bottom) / 2;
+    struct Probe {
+        const char *what;
+        int x;
+        int y;
+        UINT expect;
+    };
+    std::vector<Probe> probes = {
+        {"left edge", r.left + b, my, HTLEFT},
+        {"right edge", r.right - 1 - b, my, HTRIGHT},
+        {"top edge", mx, r.top + b, HTTOP},
+        {"bottom edge", mx, r.bottom - 1 - b, HTBOTTOM},
+        {"top-left corner", r.left + b, r.top + b, HTTOPLEFT},
+        {"top-right corner", r.right - 1 - b, r.top + b, HTTOPRIGHT},
+        {"bottom-left corner", r.left + b, r.bottom - 1 - b, HTBOTTOMLEFT},
+        {"bottom-right corner", r.right - 1 - b, r.bottom - 1 - b, HTBOTTOMRIGHT},
+        {"title bar", mx, r.top + px(kTitleBarHeight / 2.0f), HTCAPTION},
+        {"content", mx, my, HTCLIENT},
+        {"just inside the resize band", r.left + px(kResizeBorder) + 2, my, HTCLIENT},
+    };
+    static const UINT kLights[3] = {HTCLOSE, HTMINBUTTON, HTMAXBUTTON};
+    static const char *const kLightNames[3] = {"red light", "yellow light", "green light"};
+    for (int i = 0; i < 3; ++i) {
+        const vx_rect l = App::light_rect(i);
+        probes.push_back({kLightNames[i], r.left + px(l.x + l.width / 2.0f), r.top + px(l.y + l.height / 2.0f),
+                          kLights[i]});
+    }
+    int wrong = 0;
+    for (const Probe &p : probes) {
+        const UINT got = nc_hit(hwnd, p.x, p.y);
+        if (got != p.expect) {
+            ++wrong;
+            report.note(std::string(when) + ": " + p.what + " -> " + ht_name(got) + ", expected " +
+                        ht_name(p.expect));
+        }
+    }
+    report.check(wrong == 0, std::string("WM_NCHITTEST matches the drawing for all 8 edges, title bar, "
+                                         "traffic lights and content (") +
+                                 when + fmt(", scale %.2f)", static_cast<double>(s)));
+}
+
+void check_pixels(Report &report, const App &app, HWND hwnd, const char *when) {
+    focus(hwnd);
+    app.pump(250);
+    const RECT r = window_rect(hwnd);
+    const float s = app.scale();
+    const Rgb side = screen_pixel(r.left + static_cast<int>(kSidebarWidth * s / 2.0f), (r.top + r.bottom) / 2);
+    const Rgb content = screen_pixel(r.right - static_cast<int>(40.0f * s), r.bottom - static_cast<int>(40.0f * s));
+    report.check(near_color(side, kSidebar) && near_color(content, kContent),
+                 std::string("captured sidebar and content pixels correct, no black areas (") + when + ")");
+}
+
+} // namespace
+
+int main() {
+    // Same awareness as the window, so all coordinates here are physical.
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    Report report;
+
+    // ===== opaque window: geometry, input, DPI ===============================
+    App app;
+    if (!app.open()) {
+        std::puts("FAIL  could not open window and canvas");
+        return 1;
+    }
+    report.check(std::strcmp(vx_window_backend_name(), "win32") == 0, "window backend is win32");
+    report.check(vx_canvas_backend(app.canvas) == VX_RENDER_BACKEND_DIRECT2D,
+                 std::string("renderer is Direct2D: ") + vx_canvas_backend_description(app.canvas));
+    vx_surface_desc surface{};
+    vx_window_get_surface(app.window, &surface);
+    HWND hwnd = static_cast<HWND>(surface.native_window);
+    SetWindowPos(hwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    focus(hwnd);
+    app.pump(600);
+    const float s0 = app.scale();
+    auto px = [&app](float v) { return static_cast<int>(std::lround(v * app.scale())); };
+    report.note(fmt("monitor scale %.2f", static_cast<double>(s0)));
+
+    // Size: requested logical size at any scale (this caught a 1.25x bug).
+    {
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        int32_t lw = 0;
+        int32_t lh = 0;
+        vx_window_get_size(app.window, &lw, &lh);
+        report.check(lw == kWidth && lh == kHeight && within(width(client), px(kWidth), 1) &&
+                         within(height(client), px(kHeight), 1),
+                     fmt("opens at logical 800x500 = %.0fx%.0f px (client %.0fx%.0f)", px(kWidth),
+                         px(kHeight), width(client), height(client)));
+        report.check(width(client) == width(window_rect(hwnd)), "borderless: no visible OS frame");
+    }
+
+    // DWM: Windows 11 rounded corners (attribute accepted on build 22000+).
+    {
+        const int round = 2; // DWMWCP_ROUND
+        const HRESULT hr = DwmSetWindowAttribute(hwnd, 33, &round, sizeof(round));
+        if (SUCCEEDED(hr)) {
+            report.check(true, "DWM accepts rounded corners (Windows 11)");
+        } else {
+            report.note("rounded corners not supported by this Windows build (Windows 10 / Server 2022)");
+        }
+        BOOL composition = FALSE;
+        DwmIsCompositionEnabled(&composition);
+        report.check(composition != FALSE, "DWM composition on (drop shadow, snap previews)");
+    }
+
+    check_hitboxes(report, app, hwnd, "initial");
+    check_pixels(report, app, hwnd, "initial");
+
+    // Title bar drag.
+    {
+        const RECT before = window_rect(hwnd);
+        const int sx = before.left + px(400.0f);
+        const int sy = before.top + px(kTitleBarHeight / 2.0f);
+        drag(app, sx, sy, sx + 120, sy + 60);
+        const RECT after = window_rect(hwnd);
+        report.check(within(after.left - before.left, 120, 4) && within(after.top - before.top, 60, 4) &&
+                         width(after) == width(before),
+                     fmt("title bar drag moves window by (120,60) (got %.0f,%.0f)", after.left - before.left,
+                         after.top - before.top));
+    }
+
+    // Double-click maximize / restore.
+    {
+        const RECT before = window_rect(hwnd);
+        click(app, before.left + px(400.0f), before.top + px(kTitleBarHeight / 2.0f), 2);
+        HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        GetMonitorInfoW(mon, &mi);
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        POINT origin{0, 0};
+        ClientToScreen(hwnd, &origin);
+        const bool fills = origin.x == mi.rcWork.left && origin.y == mi.rcWork.top &&
+                           width(client) == width(mi.rcWork) && height(client) == height(mi.rcWork);
+        report.check(IsZoomed(hwnd) != FALSE && vx_window_is_maximized(app.window),
+                     "double-click on title bar maximizes");
+        report.check(fills, "maximized client fills the work area exactly (taskbar not covered)");
+        check_pixels(report, app, hwnd, "maximized");
+        report.check(nc_hit(hwnd, mi.rcWork.left + 1, (mi.rcWork.top + mi.rcWork.bottom) / 2) == HTCLIENT,
+                     "no resize edges while maximized");
+        const RECT max = window_rect(hwnd);
+        click(app, max.left + px(400.0f), max.top + px(kTitleBarHeight / 2.0f), 2);
+        const RECT restored = window_rect(hwnd);
+        report.check(IsZoomed(hwnd) == FALSE && width(restored) == width(before) &&
+                         height(restored) == height(before),
+                     "second double-click restores the previous size");
+    }
+
+    // Aero Snap with the keyboard.
+    {
+        focus(hwnd);
+        app.pump(200);
+        const RECT before = window_rect(hwnd);
+        win_plus(app, VK_LEFT);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+        const RECT snapped = window_rect(hwnd);
+        report.check(within(snapped.left, mi.rcWork.left, 16) && within(width(snapped), width(mi.rcWork) / 2, 24) &&
+                         within(height(snapped), height(mi.rcWork), 24),
+                     fmt("Win+Left snaps to the left half (%.0fx%.0f of work area %.0fx%.0f)", width(snapped),
+                         height(snapped), width(mi.rcWork), height(mi.rcWork)));
+        win_plus(app, VK_UP);
+        report.check(IsZoomed(hwnd) != FALSE, "Win+Up maximizes");
+        win_plus(app, VK_DOWN);
+        report.check(IsZoomed(hwnd) == FALSE, "Win+Down restores");
+        ShowWindow(hwnd, SW_RESTORE);
+        SetWindowPos(hwnd, nullptr, before.left, before.top, width(before), height(before),
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        app.pump(400);
+    }
+
+    // 8-edge resize with the real mouse.
+    struct Edge {
+        const char *name;
+        float fx;
+        float fy;
+        int dx;
+        int dy;
+        long dw;
+        long dh;
+        bool moves_x;
+        bool moves_y;
+    };
+    const Edge edges[] = {
+        {"right", 1.0f, 0.5f, 40, 0, 40, 0, false, false},
+        {"bottom", 0.5f, 1.0f, 0, 40, 0, 40, false, false},
+        {"left", 0.0f, 0.5f, -40, 0, 40, 0, true, false},
+        {"top", 0.5f, 0.0f, 0, -40, 0, 40, false, true},
+        {"bottom-right", 1.0f, 1.0f, -30, -30, -30, -30, false, false},
+        {"top-left", 0.0f, 0.0f, 30, 30, -30, -30, true, true},
+        {"top-right", 1.0f, 0.0f, 30, -30, 30, 30, false, true},
+        {"bottom-left", 0.0f, 1.0f, -30, 30, 30, 30, true, false},
+    };
+    for (const Edge &e : edges) {
+        const RECT g = window_rect(hwnd);
+        const int inset = std::max(1, px(kResizeBorder) / 2);
+        const int sx = e.fx == 0.0f ? g.left + inset : (e.fx == 1.0f ? g.right - 1 - inset : (g.left + g.right) / 2);
+        const int sy = e.fy == 0.0f ? g.top + inset : (e.fy == 1.0f ? g.bottom - 1 - inset : (g.top + g.bottom) / 2);
+        drag(app, sx, sy, sx + e.dx, sy + e.dy);
+        const RECT a = window_rect(hwnd);
+        const bool size_ok = within(width(a) - width(g), e.dw, 3) && within(height(a) - height(g), e.dh, 3);
+        const bool pos_ok = (e.moves_x ? within(a.left - g.left, -e.dw, 3) : a.left == g.left) &&
+                            (e.moves_y ? within(a.top - g.top, -e.dh, 3) : a.top == g.top);
+        report.check(size_ok && pos_ok,
+                     std::string("resize from ") + e.name +
+                         fmt(" edge (size change %.0fx%.0f, move %.0f,%.0f)", width(a) - width(g),
+                             height(a) - height(g), a.left - g.left, a.top - g.top));
+    }
+    check_pixels(report, app, hwnd, "after 8 resizes");
+
+    // Minimum size: drag the corner far inwards.
+    {
+        const RECT g = window_rect(hwnd);
+        const int inset = std::max(1, px(kResizeBorder) / 2);
+        drag(app, g.right - 1 - inset, g.bottom - 1 - inset, g.left + 20, g.top + 20);
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        report.check(within(width(client), px(static_cast<float>(kMinWidth)), 1) &&
+                         within(height(client), px(static_cast<float>(kMinHeight)), 1),
+                     fmt("minimum size is 160x100 logical (client %.0fx%.0f)", width(client), height(client)));
+        // Paints stop as soon as input stops, even pinned at the minimum.
+        app.pump(300);
+        const int before = app.paints;
+        app.pump(1500);
+        report.check(app.paints == before,
+                     fmt("no repaints while idle at minimum size (%.0f frames in 1.5 s)", app.paints - before));
+        SetWindowPos(hwnd, nullptr, 0, 0, px(kWidth), px(kHeight), SWP_NOMOVE | SWP_NOZORDER);
+        app.pump(400);
+    }
+
+    // Mixed DPI: the message Windows sends when moving to a 150% monitor.
+    {
+        const float base = app.scale();
+        const UINT base_dpi = static_cast<UINT>(std::lround(base * 96.0f));
+        const UINT high_dpi = static_cast<UINT>(std::lround(base * 96.0f * 1.5f));
+        const float high = static_cast<float>(high_dpi) / 96.0f;
+        RECT g = window_rect(hwnd);
+        RECT suggested{g.left, g.top, g.left + static_cast<LONG>(std::lround(kWidth * high)),
+                       g.top + static_cast<LONG>(std::lround(kHeight * high))};
+        SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(high_dpi, high_dpi), reinterpret_cast<LPARAM>(&suggested));
+        app.pump(500);
+        int32_t lw = 0;
+        int32_t lh = 0;
+        int32_t pw = 0;
+        int32_t ph = 0;
+        vx_window_get_size(app.window, &lw, &lh);
+        vx_window_get_pixel_size(app.window, &pw, &ph);
+        report.check(std::fabs(app.scale() - high) < 0.01f && lw == kWidth && lh == kHeight &&
+                         within(pw, width(suggested), 1) && within(ph, height(suggested), 1),
+                     fmt("WM_DPICHANGED to %.2fx: logical size kept, %.0fx%.0f px", static_cast<double>(high),
+                         pw, ph));
+        check_hitboxes(report, app, hwnd, "after DPI change up");
+        check_pixels(report, app, hwnd, "after DPI change up");
+        g = window_rect(hwnd);
+        suggested = RECT{g.left, g.top, g.left + static_cast<LONG>(std::lround(kWidth * base)),
+                         g.top + static_cast<LONG>(std::lround(kHeight * base))};
+        SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(base_dpi, base_dpi), reinterpret_cast<LPARAM>(&suggested));
+        app.pump(500);
+        vx_window_get_size(app.window, &lw, &lh);
+        report.check(std::fabs(app.scale() - base) < 0.01f && lw == kWidth && lh == kHeight,
+                     "WM_DPICHANGED back: original scale and logical size");
+        check_hitboxes(report, app, hwnd, "after DPI change back");
+    }
+
+    // Traffic lights.
+    auto click_light = [&](int index) {
+        const RECT g = window_rect(hwnd);
+        const vx_rect l = App::light_rect(index);
+        click(app, g.left + px(l.x + l.width / 2.0f), g.top + px(l.y + l.height / 2.0f));
+    };
+    focus(hwnd);
+    click_light(2);
+    report.check(IsZoomed(hwnd) != FALSE, "green traffic light maximizes");
+    click_light(2);
+    report.check(IsZoomed(hwnd) == FALSE, "green traffic light restores");
+    click_light(1);
+    report.check(IsIconic(hwnd) != FALSE, "yellow traffic light minimizes");
+    ShowWindow(hwnd, SW_RESTORE);
+    app.pump(600);
+    report.check(IsIconic(hwnd) == FALSE, "window restores from minimized");
+
+    app.pump(300);
+    const int paints_before = app.paints;
+    app.pump(1500);
+    report.check(app.paints == paints_before,
+                 fmt("no repaints while idle after interaction (%.0f frames in 1.5 s)", app.paints - paints_before));
+
+    focus(hwnd);
+    click_light(0);
+    report.check(app.close_requested, "red traffic light requests close");
+    report.check(!app.failed, "no rendering errors (opaque window)");
+    app.close();
+
+    // ===== transparent (acrylic) window: no DWM caption glyphs ===============
+    App glass;
+    if (glass.open(VX_WINDOW_TRANSPARENT)) {
+        vx_window_get_surface(glass.window, &surface);
+        HWND ghwnd = static_cast<HWND>(surface.native_window);
+        glass.pump(500);
+        report.check(vx_canvas_supports_transparency(glass.canvas),
+                     std::string("transparent window composes with alpha: ") +
+                         vx_canvas_backend_description(glass.canvas));
+        const LONG_PTR style = GetWindowLongPtrW(ghwnd, GWL_STYLE);
+        report.check((style & WS_SYSMENU) == 0,
+                     "transparent window has no WS_SYSMENU, so DWM draws no caption glyphs");
+        RECT bounds{};
+        const HRESULT hr = DwmGetWindowAttribute(ghwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &bounds, sizeof(bounds));
+        report.check(FAILED(hr) || width(bounds) <= 0,
+                     fmt("DWM caption button bounds are empty (width %.0f)", width(bounds)));
+        // Also at the minimum size, where the user first saw them.
+        SetWindowPos(ghwnd, nullptr, 0, 0, 1, 1, SWP_NOMOVE | SWP_NOZORDER);
+        glass.pump(400);
+        RECT small_bounds{};
+        const HRESULT hr2 =
+            DwmGetWindowAttribute(ghwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &small_bounds, sizeof(small_bounds));
+        report.check(FAILED(hr2) || width(small_bounds) <= 0, "no DWM caption glyphs at the minimum size either");
+        report.check((style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME | WS_CAPTION)) ==
+                         (WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME | WS_CAPTION),
+                     "transparent window keeps the styles Aero Snap and minimize animations need");
+        report.check(!glass.failed, "no rendering errors (transparent window)");
+        glass.close();
+    } else {
+        report.check(false, "could not open the transparent window");
+    }
+
+    return report.finish();
+}

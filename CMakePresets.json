@@ -1,63 +1,275 @@
 {
   "version": 3,
-  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "base",
       "hidden": true,
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
-      "cacheVariables": { "CMAKE_EXPORT_COMPILE_COMMANDS": "ON" }
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
     },
     {
       "name": "linux-base",
       "hidden": true,
       "inherits": "base",
-      "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+      "condition": {
+        "type": "notEquals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
     },
     {
       "name": "windows-base",
       "hidden": true,
       "inherits": "base",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
-      "architecture": { "value": "x64", "strategy": "external" },
-      "cacheVariables": { "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl" }
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl"
+      }
     },
-    { "name": "linux-debug", "displayName": "Linux Debug", "inherits": "linux-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
-    { "name": "linux-release", "displayName": "Linux Release", "inherits": "linux-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
-    { "name": "linux-asan", "displayName": "Linux ASan + UBSan", "inherits": "linux-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "VEXEL_ENABLE_SANITIZERS": "ON" } },
-    { "name": "linux-python", "displayName": "Linux Release + Python bindings", "inherits": "linux-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "VEXEL_BUILD_PYTHON": "ON" } },
-    { "name": "windows-debug", "displayName": "Windows MSVC Debug", "inherits": "windows-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
-    { "name": "windows-release", "displayName": "Windows MSVC Release", "inherits": "windows-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
-    { "name": "windows-asan", "displayName": "Windows MSVC ASan", "inherits": "windows-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "VEXEL_ENABLE_SANITIZERS": "ON" } },
-    { "name": "windows-python", "displayName": "Windows MSVC Release + Python bindings", "inherits": "windows-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "VEXEL_BUILD_PYTHON": "ON" } }
+    {
+      "name": "linux-debug",
+      "displayName": "Linux Debug",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux Release",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "linux-asan",
+      "displayName": "Linux ASan + UBSan",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "VEXEL_ENABLE_SANITIZERS": "ON"
+      }
+    },
+    {
+      "name": "linux-python",
+      "displayName": "Linux Release + Python bindings",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "VEXEL_BUILD_PYTHON": "ON"
+      }
+    },
+    {
+      "name": "windows-debug",
+      "displayName": "Windows MSVC Debug",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "windows-release",
+      "displayName": "Windows MSVC Release",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "windows-asan",
+      "displayName": "Windows MSVC ASan",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "VEXEL_ENABLE_SANITIZERS": "ON"
+      }
+    },
+    {
+      "name": "windows-python",
+      "displayName": "Windows MSVC Release + Python bindings",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "VEXEL_BUILD_PYTHON": "ON"
+      }
+    }
   ],
   "buildPresets": [
-    { "name": "linux-debug", "configurePreset": "linux-debug" },
-    { "name": "linux-release", "configurePreset": "linux-release" },
-    { "name": "linux-asan", "configurePreset": "linux-asan" },
-    { "name": "linux-python", "configurePreset": "linux-python" },
-    { "name": "windows-debug", "configurePreset": "windows-debug" },
-    { "name": "windows-release", "configurePreset": "windows-release" },
-    { "name": "windows-asan", "configurePreset": "windows-asan" },
-    { "name": "windows-python", "configurePreset": "windows-python" }
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug"
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release"
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan"
+    },
+    {
+      "name": "linux-python",
+      "configurePreset": "linux-python"
+    },
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug"
+    },
+    {
+      "name": "windows-release",
+      "configurePreset": "windows-release"
+    },
+    {
+      "name": "windows-asan",
+      "configurePreset": "windows-asan"
+    },
+    {
+      "name": "windows-python",
+      "configurePreset": "windows-python"
+    }
   ],
   "testPresets": [
-    { "name": "linux-debug", "configurePreset": "linux-debug", "output": { "outputOnFailure": true } },
-    { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } },
-    { "name": "linux-asan", "configurePreset": "linux-asan", "output": { "outputOnFailure": true } },
-    { "name": "linux-python", "configurePreset": "linux-python", "output": { "outputOnFailure": true } },
-    { "name": "windows-debug", "configurePreset": "windows-debug", "output": { "outputOnFailure": true } },
-    { "name": "windows-release", "configurePreset": "windows-release", "output": { "outputOnFailure": true } },
-    { "name": "windows-asan", "configurePreset": "windows-asan", "output": { "outputOnFailure": true } },
-    { "name": "windows-python", "configurePreset": "windows-python", "output": { "outputOnFailure": true } }
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "native"
+        }
+      }
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "native"
+        }
+      }
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "native"
+        }
+      }
+    },
+    {
+      "name": "linux-python",
+      "configurePreset": "linux-python",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "native"
+        }
+      }
+    },
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "native"
+        }
+      }
+    },
+    {
+      "name": "windows-release",
+      "configurePreset": "windows-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "native"
+        }
+      }
+    },
+    {
+      "name": "windows-asan",
+      "configurePreset": "windows-asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "native"
+        }
+      }
+    },
+    {
+      "name": "windows-python",
+      "configurePreset": "windows-python",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "native"
+        }
+      }
+    },
+    {
+      "name": "windows-native",
+      "displayName": "Windows native chrome tests (moves real windows and the mouse)",
+      "configurePreset": "windows-release",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      },
+      "filter": {
+        "include": {
+          "label": "native"
+        }
+      }
+    },
+    {
+      "name": "linux-native",
+      "displayName": "Linux native chrome tests (X11 + EWMH window manager)",
+      "configurePreset": "linux-release",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      },
+      "filter": {
+        "include": {
+          "label": "native"
+        }
+      }
+    }
   ]
 }
