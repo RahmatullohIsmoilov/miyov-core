@@ -495,7 +495,9 @@ class D2DBackend final : public Backend {
                                                         aux_dc_.GetAddressOf()))) {
                 return false;
             }
-                }
+            aux_dc_->SetDpi(96.0f, 96.0f);
+            aux_dc_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+        }
         if (!aux_brush_ && failed(aux_dc_->CreateSolidColorBrush(D2D1_COLOR_F{1.0f, 1.0f, 1.0f, 1.0f},
                                                                  aux_brush_.GetAddressOf()))) {
             return false;
@@ -559,9 +561,7 @@ class D2DBackend final : public Backend {
             return VX_ERROR_PLATFORM;
         }
         dc_->SetDpi(96.0f, 96.0f);
-        aux_dc_->SetDpi(96.0f, 96.0f);
         dc_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
-        aux_dc_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
         if (failed(dc_->CreateSolidColorBrush(D2D1_COLOR_F{0.0f, 0.0f, 0.0f, 1.0f},
                                               brush_.GetAddressOf()))) {
             return VX_ERROR_PLATFORM;
