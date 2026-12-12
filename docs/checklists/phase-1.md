@@ -34,6 +34,8 @@ set HW=build\windows-release\examples\hello_window.exe
 sudo apt update
 sudo apt install build-essential cmake ninja-build git libx11-dev libxtst-dev \
     libwayland-dev wayland-protocols libvulkan-dev mesa-vulkan-drivers
+# Optional, for the Wayland native tests (headless compositors):
+sudo apt install sway grim weston
 git clone https://github.com/RahmatullohIsmoilov/vexel-core.git
 cd vexel-core
 git checkout claude/project-thread-8lr44g
@@ -62,35 +64,46 @@ ctest --preset windows-native
 ```
 
 ```bash
-# Ubuntu, inside a GNOME/X11 or XWayland session. Takes about 30 s per scale.
-# Don't touch the mouse or keyboard while it runs.
+# Ubuntu, inside a GNOME/X11 or XWayland session (the X11 tests need $DISPLAY;
+# the Wayland tests start their own headless sway and weston, so they run
+# anywhere). About 2 minutes. Don't touch the mouse or keyboard while it runs.
 ctest --preset linux-native
 ```
 
 What they check:
 
-| Area | Windows (SendInput, DWM) | Linux X11 (XTest, at scale 1.0 and 1.5) |
-|---|---|---|
-| Opens at the requested logical size, no OS frame | yes | yes |
-| Renderer picked, rounded-corner and composition attributes | yes | n/a |
-| Pixels of title bar, sidebar, content match what was drawn | yes | yes |
-| Title bar drag moves the window by the mouse delta | yes | yes |
-| Double-click maximize fills the work area, double-click restores | yes | yes |
-| No resize edges while maximized | yes | yes |
-| Win+Left half snap, Win+Up maximize, Win+Down restore | yes | n/a |
-| All 8 edges and corners resize in the right direction | yes | yes |
-| Minimum size 160 x 100 holds | yes | yes |
-| Hit-test result for every edge, the title bar and each traffic light | yes | yes |
-| `WM_DPICHANGED` to 150% and back: logical size kept, hitboxes and pixels exact | yes | n/a (scale set at start) |
-| Traffic lights: green maximize/restore, yellow minimize, red close | yes | yes |
-| Translucent window has no Windows caption buttons, at any size | yes | n/a |
-| 0 repaints while idle after interaction and at minimum size | yes | yes |
+| Area | Windows (SendInput, DWM) | Linux X11 (XTest, at scale 1.0 and 1.5) | Linux Wayland (sway / weston headless) |
+|---|---|---|---|
+| Opens at the requested logical size, no OS frame | yes | yes | yes (both) |
+| Renderer picked, rounded-corner and composition attributes | yes | n/a | n/a |
+| Pixels of title bar, sidebar, content match what was drawn | yes | yes | yes (sway, screenshots per output) |
+| Title bar drag moves the window by the mouse delta | yes | yes | yes (sway) |
+| Double-click maximize fills the work area, double-click restores | yes | yes | no (sway tiles; no maximize for floating windows) |
+| No resize edges while maximized | yes | yes | no |
+| Win+Left half snap, Win+Up maximize, Win+Down restore | yes | n/a | n/a |
+| All 8 edges and corners resize in the right direction | yes | yes | right edge (sway) |
+| Minimum size 160 x 100 holds | yes | yes | no |
+| Hit-test result for every edge, the title bar and each traffic light | yes | yes | title bar, right edge, red light (sway) |
+| Scale change: logical size kept, input and pixels right at the new scale, and back | yes (`WM_DPICHANGED` 150% and back) | yes (Xft.dpi 144, XSETTINGS 120 and 192, manager exit, back to 96; with and without a window manager) | yes (sway: moved between outputs at 1 and 1.5, live change to 2, back; weston: integer scale 1 and 2) |
+| Traffic lights: green maximize/restore, yellow minimize, red close | yes | yes | red close (sway) |
+| Server-side decorations not forced on the borderless window | n/a | n/a (Motif hints) | yes (sway with xdg-decoration, weston without) |
+| Translucent window has no Windows caption buttons, at any size | yes | n/a | n/a |
+| 0 repaints while idle after interaction and at minimum size | yes | yes | no |
 
-Not covered by these tests: Wayland interaction (weston headless has no
-input injection; Wayland runs the idle budget test only), and a real
-second monitor. A DPI change on one monitor sends the same `WM_DPICHANGED`
-message as a move to another monitor, so the logic is the same; only the
-straddle behaviour below is different.
+Not covered by these tests:
+- A real second monitor. On Windows a DPI change on one monitor sends the
+  same `WM_DPICHANGED` message as a move to another monitor, so the logic is
+  the same; only the straddle behaviour below is different. On Wayland the
+  sway test does move the window between two outputs at different scales.
+- GNOME (mutter) and KDE (KWin) themselves. The backends use no
+  desktop-specific code: X11 reads XSETTINGS (what GNOME, Xfce, MATE,
+  Cinnamon and LXQt run) or Xft.dpi (KDE, xrdb), and Wayland uses only
+  standard protocols, so the tests stand in for them with a minimal
+  XSETTINGS manager, sway and weston. A compositor that forces server-side
+  decorations is reported by `vx_window_has_system_frame()`, but none in CI
+  does that.
+- Fractional scale on weston (weston 13 has no fractional-scale-v1; sway
+  covers it at 1.5).
 
 ## What still needs a person
 
@@ -130,7 +143,11 @@ These are the items a program can't judge or can't reach. Run `%HW%` or
       double-click maximize, the 8 edges and the traffic lights work there
       too.
 - [ ] Wayland with Settings > Displays > Scale 150%: the window re-renders
-      sharp and `--verbose` prints `dpi scale 1.50`.
+      sharp and `--verbose` prints `dpi scale 1.50`. Changing the scale while
+      it runs keeps the window's size on screen.
+- [ ] X11 session: Settings > Displays > Scale (or Fractional scaling) while
+      `$HW --verbose` runs prints the new `dpi scale` and the window keeps
+      its size on screen.
 
 ## Linux renderer choice
 

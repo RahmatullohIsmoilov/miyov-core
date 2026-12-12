@@ -179,4 +179,42 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
             ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11;VEXEL_SCALE=${scale}")
     endforeach()
+    # Live scale changes through Xft.dpi and XSETTINGS (no VEXEL_SCALE).
+    add_test(NAME native.chrome.x11.scale_change COMMAND test_chrome_x11 --scale-change)
+    set_tests_properties(native.chrome.x11.scale_change PROPERTIES
+        LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+        ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11")
+endif()
+
+# Wayland: test_chrome_wayland under a headless compositor started by
+# native/wayland_session.sh (sway: two outputs at 1 and 1.5, live scale
+# change, input, screenshots; weston: no xdg-decoration, integer scales).
+# Skipped (77) when sway/grim or weston are not installed.
+if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
+    set(vp_xml "${CMAKE_CURRENT_SOURCE_DIR}/native/protocols/wlr-virtual-pointer-unstable-v1.xml")
+    set(vp_gen "${CMAKE_CURRENT_BINARY_DIR}/native-protocols")
+    file(MAKE_DIRECTORY "${vp_gen}")
+    add_custom_command(OUTPUT "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
+        COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" client-header "${vp_xml}"
+                "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
+        DEPENDS "${vp_xml}" VERBATIM)
+    add_custom_command(OUTPUT "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c"
+        COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" private-code "${vp_xml}"
+                "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c"
+        DEPENDS "${vp_xml}" VERBATIM)
+    set_source_files_properties("${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c" PROPERTIES COMPILE_OPTIONS "-w")
+    vexel_add_native_test(test_chrome_wayland SOURCES native/test_chrome_wayland.cpp
+        "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
+        "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c")
+    target_include_directories(test_chrome_wayland SYSTEM PRIVATE "${vp_gen}")
+    vexel_link_system(test_chrome_wayland PkgConfig::VEXEL_WAYLAND_CLIENT)
+    set(wl_session "${CMAKE_CURRENT_SOURCE_DIR}/native/wayland_session.sh")
+    add_test(NAME native.chrome.wayland.sway COMMAND sh "${wl_session}" sway $<TARGET_FILE:test_chrome_wayland>)
+    foreach(scale 1 2)
+        add_test(NAME native.chrome.wayland.weston.scale${scale}
+                 COMMAND sh "${wl_session}" weston ${scale} $<TARGET_FILE:test_chrome_wayland>)
+    endforeach()
+    set_tests_properties(native.chrome.wayland.sway native.chrome.wayland.weston.scale1
+                         native.chrome.wayland.weston.scale2 PROPERTIES
+        LABELS native TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 endif()

@@ -689,6 +689,10 @@ bool vx_window_is_maximized(const vx_window *window) {
     return window->maximized;
 }
 
+bool vx_window_has_system_frame(const vx_window *window) {
+    return window != nullptr && window->native != nullptr && window->native->has_system_frame();
+}
+
 bool vx_window_has_blur_backdrop(const vx_window *window) {
     return window != nullptr && window->native != nullptr && window->native->has_blur_backdrop();
 }
