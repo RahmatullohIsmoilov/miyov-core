@@ -36,6 +36,10 @@ using namespace vx_native;
 
 namespace {
 
+// Logical size for the DPI change test: 1.5x of it fits a 1024x768 screen.
+constexpr int32_t kDpiWidth = 560;
+constexpr int32_t kDpiHeight = 400;
+
 bool within(long a, long b, long tolerance) { return std::labs(a - b) <= tolerance; }
 
 RECT window_rect(HWND hwnd) {
@@ -328,6 +332,17 @@ int main() {
         focus(hwnd);
         app.pump(200);
         const RECT before = window_rect(hwnd);
+        // Win+Up and Win+Down from the normal state. (From a half snap,
+        // Win+Up makes a quarter snap instead, so this goes first.)
+        win_plus(app, VK_UP);
+        report.check(IsZoomed(hwnd) != FALSE, "Win+Up maximizes");
+        focus(hwnd);
+        win_plus(app, VK_DOWN);
+        const RECT back = window_rect(hwnd);
+        report.check(IsZoomed(hwnd) == FALSE && IsIconic(hwnd) == FALSE && width(back) == width(before) &&
+                         height(back) == height(before),
+                     "Win+Down restores the previous size");
+        focus(hwnd);
         win_plus(app, VK_LEFT);
         MONITORINFO mi{};
         mi.cbSize = sizeof(mi);
@@ -337,13 +352,15 @@ int main() {
                          within(height(snapped), height(mi.rcWork), 24),
                      fmt("Win+Left snaps to the left half (%.0fx%.0f of work area %.0fx%.0f)", width(snapped),
                          height(snapped), width(mi.rcWork), height(mi.rcWork)));
-        win_plus(app, VK_UP);
-        report.check(IsZoomed(hwnd) != FALSE, "Win+Up maximizes");
-        win_plus(app, VK_DOWN);
-        report.check(IsZoomed(hwnd) == FALSE, "Win+Down restores");
+        // After a half snap Windows may show Snap Assist (thumbnails of other
+        // windows for the other half). Escape closes it; otherwise it eats
+        // the next mouse clicks.
+        send({key(VK_ESCAPE, false), key(VK_ESCAPE, true)});
+        app.pump(300);
         ShowWindow(hwnd, SW_RESTORE);
         SetWindowPos(hwnd, nullptr, before.left, before.top, width(before), height(before),
                      SWP_NOZORDER | SWP_NOACTIVATE);
+        focus(hwnd);
         app.pump(400);
     }
 
@@ -402,7 +419,10 @@ int main() {
         app.pump(1500);
         report.check(app.paints == before,
                      fmt("no repaints while idle at minimum size (%.0f frames in 1.5 s)", app.paints - before));
-        SetWindowPos(hwnd, nullptr, 0, 0, px(kWidth), px(kHeight), SWP_NOMOVE | SWP_NOZORDER);
+        // Small enough that 1.5x still fits on a 1024x768 CI screen
+        // (Windows clamps a window to about the screen size).
+        SetWindowPos(hwnd, nullptr, 20, 20, px(static_cast<float>(kDpiWidth)), px(static_cast<float>(kDpiHeight)),
+                     SWP_NOZORDER);
         app.pump(400);
     }
 
@@ -413,8 +433,8 @@ int main() {
         const UINT high_dpi = static_cast<UINT>(std::lround(base * 96.0f * 1.5f));
         const float high = static_cast<float>(high_dpi) / 96.0f;
         RECT g = window_rect(hwnd);
-        RECT suggested{g.left, g.top, g.left + static_cast<LONG>(std::lround(kWidth * high)),
-                       g.top + static_cast<LONG>(std::lround(kHeight * high))};
+        RECT suggested{g.left, g.top, g.left + static_cast<LONG>(std::lround(kDpiWidth * high)),
+                       g.top + static_cast<LONG>(std::lround(kDpiHeight * high))};
         SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(high_dpi, high_dpi), reinterpret_cast<LPARAM>(&suggested));
         app.pump(500);
         int32_t lw = 0;
@@ -423,32 +443,36 @@ int main() {
         int32_t ph = 0;
         vx_window_get_size(app.window, &lw, &lh);
         vx_window_get_pixel_size(app.window, &pw, &ph);
-        report.check(std::fabs(app.scale() - high) < 0.01f && lw == kWidth && lh == kHeight &&
+        report.check(std::fabs(app.scale() - high) < 0.01f && lw == kDpiWidth && lh == kDpiHeight &&
                          within(pw, width(suggested), 1) && within(ph, height(suggested), 1),
                      fmt("WM_DPICHANGED to %.2fx: logical size kept, %.0fx%.0f px", static_cast<double>(high),
                          pw, ph));
         check_hitboxes(report, app, hwnd, "after DPI change up");
         check_pixels(report, app, hwnd, "after DPI change up");
         g = window_rect(hwnd);
-        suggested = RECT{g.left, g.top, g.left + static_cast<LONG>(std::lround(kWidth * base)),
-                         g.top + static_cast<LONG>(std::lround(kHeight * base))};
+        suggested = RECT{g.left, g.top, g.left + static_cast<LONG>(std::lround(kDpiWidth * base)),
+                         g.top + static_cast<LONG>(std::lround(kDpiHeight * base))};
         SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(base_dpi, base_dpi), reinterpret_cast<LPARAM>(&suggested));
         app.pump(500);
         vx_window_get_size(app.window, &lw, &lh);
-        report.check(std::fabs(app.scale() - base) < 0.01f && lw == kWidth && lh == kHeight,
+        report.check(std::fabs(app.scale() - base) < 0.01f && lw == kDpiWidth && lh == kDpiHeight,
                      "WM_DPICHANGED back: original scale and logical size");
         check_hitboxes(report, app, hwnd, "after DPI change back");
     }
 
     // Traffic lights.
     auto click_light = [&](int index) {
-        const RECT g = window_rect(hwnd);
+        // From the client origin: a maximized window's rect extends past the
+        // screen by the hidden frame, the client area does not.
+        POINT o{0, 0};
+        ClientToScreen(hwnd, &o);
         const vx_rect l = App::light_rect(index);
-        click(app, g.left + px(l.x + l.width / 2.0f), g.top + px(l.y + l.height / 2.0f));
+        click(app, o.x + px(l.x + l.width / 2.0f), o.y + px(l.y + l.height / 2.0f));
     };
     focus(hwnd);
     click_light(2);
     report.check(IsZoomed(hwnd) != FALSE, "green traffic light maximizes");
+    focus(hwnd);
     click_light(2);
     report.check(IsZoomed(hwnd) == FALSE, "green traffic light restores");
     click_light(1);
