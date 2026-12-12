@@ -13,11 +13,18 @@
 // the DWM acrylic backdrop shows through translucent pixels.
 //
 // Damage: all drawing goes to a persistent offscreen target that always holds
-// the full last frame. end_frame() copies the damage (plus the previous
-// frame's damage, because a 2-buffer flip chain hands back the buffer from
-// two frames ago) to the back buffer and calls Present1 with the damage as
-// the dirty rect, so DWM recomposes only what changed and nothing runs while
-// the window is idle.
+// the full last frame; the app only redraws the damage rect into it.
+// end_frame() copies the whole offscreen target to the back buffer (one GPU
+// copy, only on frames that change something) and calls Present1 with the
+// damage as the dirty rect, so DWM recomposes only what changed and nothing
+// runs while the window is idle.
+//
+// The whole copy matters: Present1 requires everything outside the dirty
+// rect to match the previous frame, and the back buffer DXGI hands out did
+// not hold the frame from two presents ago on Windows 11 or Server 2022
+// (opaque and DirectComposition swap chains alike). Copying only the damage
+// of the last two frames relied on that, and the window lost everything but
+// the recent damage (tests/native/test_chrome_win32.cpp checks this).
 //
 // Coordinates: the context keeps 96 DPI (1 DIP = 1 physical pixel); the
 // backend multiplies logical geometry by dpi_scale itself so clips, which
@@ -79,20 +86,6 @@ vx_irect intersect(const vx_irect &a, const vx_irect &b) {
     if (x1 <= x0 || y1 <= y0) {
         return vx_irect{0, 0, 0, 0};
     }
-    return vx_irect{x0, y0, x1 - x0, y1 - y0};
-}
-
-vx_irect unite(const vx_irect &a, const vx_irect &b) {
-    if (a.width <= 0 || a.height <= 0) {
-        return b;
-    }
-    if (b.width <= 0 || b.height <= 0) {
-        return a;
-    }
-    const int32_t x0 = std::min(a.x, b.x);
-    const int32_t y0 = std::min(a.y, b.y);
-    const int32_t x1 = std::max(a.x + a.width, b.x + b.width);
-    const int32_t y1 = std::max(a.y + a.height, b.y + b.height);
     return vx_irect{x0, y0, x1 - x0, y1 - y0};
 }
 
@@ -206,9 +199,8 @@ class D2DBackend final : public Backend {
 
         const vx_irect full{0, 0, static_cast<int32_t>(width()), static_cast<int32_t>(height())};
         const vx_irect dirty = intersect(damage, full);
-        // The back buffer we get is two presents old: refresh what changed
-        // in the previous frame too, or everything after a resize/creation.
-        const vx_irect copy = intersect(full_copy_pending_ ? full : unite(dirty, last_dirty_), full);
+        // Refresh the whole back buffer: see "Damage" at the top.
+        const vx_irect copy = full;
         if (copy.width > 0 && copy.height > 0) {
             dc_->SetTarget(back_buffer_.Get());
             dc_->BeginDraw();
@@ -243,7 +235,6 @@ class D2DBackend final : public Backend {
             return VX_ERROR_PLATFORM;
         }
         full_copy_pending_ = false;
-        last_dirty_ = dirty;
         return VX_OK;
     }
 
@@ -552,7 +543,6 @@ class D2DBackend final : public Backend {
             return VX_ERROR_OUT_OF_MEMORY;
         }
         full_copy_pending_ = true;
-        last_dirty_ = vx_irect{0, 0, 0, 0};
         return VX_OK;
     }
 
@@ -594,7 +584,6 @@ class D2DBackend final : public Backend {
     bool drawing_ = false;
     bool clip_pushed_ = false;
     bool full_copy_pending_ = true;
-    vx_irect last_dirty_{0, 0, 0, 0};
     char description_[64] = "direct2d";
 
     ComPtr<ID2D1Factory1> factory_;
