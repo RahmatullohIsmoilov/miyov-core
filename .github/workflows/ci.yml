@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The VexelUI Authors
+#
+# Phase 0 CI gates:
+#   1. Public headers compile as strict ISO C11 (-std=c11 -Werror) and C++20.
+#   2. vexel-window builds and tests with the framework (vexel-ui) disabled.
+#   3. Windows (MSVC) + Linux (GCC, Clang) build and test, -Werror / /WX.
+#   4. Sanitizers: ASan + UBSan on GCC and Clang, ASan on MSVC.
+#      MSVC ships no UndefinedBehaviorSanitizer, so the split is deliberate:
+#      Windows runs ASan only, and UBSan coverage for the shared code comes
+#      from the Linux GCC and Clang jobs. LeakSanitizer also runs on Linux
+#      only (it is not available with MSVC).
+#   5. The stripped hello_window binary must stay under 5 MB.
+#   6. VEXEL_BUILD_PYTHON builds the nanobind skeleton and imports it on
+#      Windows and Linux (full bindings are Phase 4).
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VEXEL_MAX_BINARY_BYTES: "5000000"
+
+jobs:
+  c11-headers:
+    name: Strict C11 headers (${{ matrix.cc }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cc: gcc, cxx: g++ }
+          - { cc: clang, cxx: clang++ }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile each public header standalone as C11 and C++20
+        run: |
+          set -euo pipefail
+          for header in include/vexel/*.h; do
+            name="vexel/$(basename "$header")"
+            echo "::group::$name"
+            printf '#include <%s>\n#include <%s>\n' "$name" "$name" | \
+              ${{ matrix.cc }} -std=c11 -Wall -Wextra -Wpedantic -pedantic-errors \
+                -Wstrict-prototypes -Wmissing-prototypes -Werror \
+                -Iinclude -x c -fsyntax-only -
+            printf '#include <%s>\n' "$name" | \
+              ${{ matrix.cc }} -std=c11 -DVX_STATIC -Wall -Wextra -Wpedantic -pedantic-errors -Werror \
+                -Iinclude -x c -fsyntax-only -
+            printf '#include <%s>\n' "$name" | \
+              ${{ matrix.cxx }} -std=c++20 -Wall -Wextra -Wpedantic -Wold-style-cast -Wshadow -Werror \
+                -Iinclude -x c++ -fsyntax-only -
+            echo "::endgroup::"
+          done
+      # The C11 compile above already rejects class/namespace/template. This
+      # also catches C++ hidden behind `#ifdef __cplusplus`.
+      - name: Public headers expose no C++ standard library
+        run: |
+          if grep -nE '#[[:space:]]*include[[:space:]]*<(c[a-z]+|string|vector|memory|map|optional|span|functional)>|std::' include/vexel/*.h; then
+            echo "::error::C++ constructs found in the C11 public ABI"
+            exit 1
+          fi
+
+  window-standalone:
+    name: vexel-window without vexel-ui
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure with framework disabled
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_BUILD_FRAMEWORK=OFF -DVEXEL_BUILD_EXAMPLES=OFF
+      - name: Build only vexel-window and its test
+        run: cmake --build build --target vexel-window test_window_standalone
+      - name: Verify vexel-ui was neither defined nor built
+        run: |
+          set -euo pipefail
+          if ninja -C build -t targets all | grep -q 'vexel-ui'; then
+            echo "::error::vexel-ui target exists in a framework-disabled build"; exit 1
+          fi
+          test ! -e build/libvexel-ui.a
+          ls -l build/*.a
+      - name: Run standalone window test
+        run: ./build/tests/test_window_standalone
+
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux GCC", os: ubuntu-24.04, cc: gcc, cxx: g++ }
+          - { name: "Linux Clang", os: ubuntu-24.04, cc: clang, cxx: clang++ }
+          - { name: "Windows MSVC", os: windows-2022, cc: cl, cxx: cl }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DVEXEL_MAX_BINARY_BYTES=${{ env.VEXEL_MAX_BINARY_BYTES }}
+      - name: Build (includes strict C11 header-check targets)
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Binary size gate (stripped hello_window < 5 MB)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            bin=build/examples/hello_window.exe; strip_arg=""
+          else
+            bin=build/examples/hello_window; strip_arg="-DSTRIP=$(command -v strip)"
+          fi
+          cmake -DBINARY="$bin" -DOUT="$bin.gate" $strip_arg \
+                -DMAX_BYTES=${{ env.VEXEL_MAX_BINARY_BYTES }} -P cmake/CheckBinarySize.cmake
+          size=$(wc -c < "$bin.gate" | tr -d ' ')
+          echo "| ${{ matrix.name }} | hello_window | $size bytes | limit ${{ env.VEXEL_MAX_BINARY_BYTES }} |" >> "$GITHUB_STEP_SUMMARY"
+
+  sanitizers:
+    name: Sanitizers ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "GCC ASan+UBSan", os: ubuntu-24.04, cc: gcc, cxx: g++ }
+          - { name: "Clang ASan+UBSan", os: ubuntu-24.04, cc: clang, cxx: clang++ }
+          # ASan only: MSVC has no UBSan. UBSan runs in the two Linux jobs.
+          - { name: "MSVC ASan (no UBSan on MSVC)", os: windows-2022, cc: cl, cxx: cl }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Clang sanitizer runtime
+        if: matrix.cc == 'clang'
+        run: sudo apt-get update && sudo apt-get install -y libclang-rt-18-dev
+      - name: Set up MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DVEXEL_ENABLE_SANITIZERS=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test under sanitizers
+        run: ctest --test-dir build --output-on-failure
+
+  python:
+    name: Python skeleton (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install nanobind
+        run: python -m pip install nanobind
+      - name: Set up MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DVEXEL_BUILD_PYTHON=ON
+          -DPython_EXECUTABLE=${{ runner.os == 'Windows' && 'python' || 'python3' }}
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test (includes python.bindings import smoke test)
+        run: ctest --test-dir build --output-on-failure
