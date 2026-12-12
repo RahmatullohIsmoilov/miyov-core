@@ -220,6 +220,65 @@ void check_pixels(Report &report, const App &app, HWND hwnd, const char *when) {
                  std::string("captured sidebar and content pixels correct, no black areas (") + when + ")");
 }
 
+// Partial redraws keep the rest of the window. Repaints small rects one
+// frame at a time (each a separate present, so both swap chain buffers are
+// used) and then captures points that were not repainted since the last
+// full frame. Checks after an odd and an even number of frames, because a
+// two-buffer flip chain alternates between two back buffers.
+void check_partial_redraws(Report &report, App &app, HWND hwnd, const char *when) {
+    focus(hwnd);
+    app.pump(300);
+    const RECT r = window_rect(hwnd);
+    const float s = app.scale();
+    auto at = [&](float lx, float ly) {
+        return screen_pixel(r.left + static_cast<int>(lx * s), r.top + static_cast<int>(ly * s));
+    };
+    struct Probe {
+        float x;
+        float y;
+        vx_color expect;
+    };
+    const Probe probes[] = {
+        {kSidebarWidth / 2.0f, 300.0f, kSidebar},      // sidebar
+        {500.0f, kTitleBarHeight / 2.0f, kTitle},      // title bar
+        {700.0f, 420.0f, kContent},                    // content, bottom right
+        {300.0f, 120.0f, kContent},                    // content, top left
+    };
+    // Small rects away from every probe.
+    const vx_rect spots[] = {
+        {20.0f, 80.0f, 30.0f, 30.0f},  {400.0f, 250.0f, 30.0f, 30.0f}, {600.0f, 100.0f, 30.0f, 30.0f},
+        {100.0f, 450.0f, 30.0f, 30.0f}, {450.0f, 400.0f, 30.0f, 30.0f}, {300.0f, 5.0f, 30.0f, 30.0f},
+        {650.0f, 300.0f, 30.0f, 30.0f}, {150.0f, 200.0f, 30.0f, 30.0f},
+    };
+    int frames_done = 0;
+    for (int round = 0; round < 2; ++round) {
+        const int count = round == 0 ? 7 : 1; // 7 then 8 partial frames in total
+        for (int i = 0; i < count; ++i) {
+            const int before = app.paints;
+            vx_window_invalidate_rect(app.window, &spots[frames_done % 8]);
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+            while (app.paints == before && std::chrono::steady_clock::now() < end) {
+                vx_wait_events(5);
+            }
+            app.pump(40);
+            ++frames_done;
+        }
+        app.pump(150);
+        int wrong = 0;
+        for (const Probe &p : probes) {
+            const Rgb got = at(p.x, p.y);
+            if (!near_color(got, p.expect)) {
+                ++wrong;
+                report.note(std::string(when) +
+                            fmt(": pixel at logical (%.0f,%.0f) is %.0f,%.0f", p.x, p.y, got.r, got.g) +
+                            fmt(",%.0f after %.0f partial frames", got.b, frames_done));
+            }
+        }
+        report.check(wrong == 0, std::string("undamaged pixels survive partial redraws (") + when +
+                                     fmt(", %.0f frames)", frames_done));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -460,6 +519,11 @@ int main() {
         check_hitboxes(report, app, hwnd, "after DPI change back");
     }
 
+    // Partial redraws at the normal size.
+    SetWindowPos(hwnd, nullptr, 60, 60, px(kWidth), px(kHeight), SWP_NOZORDER);
+    app.pump(400);
+    check_partial_redraws(report, app, hwnd, "opaque window");
+
     // Traffic lights.
     auto click_light = [&](int index) {
         // From the client origin: a maximized window's rect extends past the
@@ -502,6 +566,10 @@ int main() {
         report.check(vx_canvas_supports_transparency(glass.canvas),
                      std::string("transparent window composes with alpha: ") +
                          vx_canvas_backend_description(glass.canvas));
+        // The DirectComposition path: the window the demo uses.
+        SetWindowPos(ghwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        glass.pump(300);
+        check_partial_redraws(report, glass, ghwnd, "transparent window");
         const LONG_PTR style = GetWindowLongPtrW(ghwnd, GWL_STYLE);
         report.check((style & WS_SYSMENU) == 0,
                      "transparent window has no WS_SYSMENU, so DWM draws no caption glyphs");
