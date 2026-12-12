@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The VexelUI Authors
+
+set(VEXEL_PUBLIC_HEADERS base window render text layout a11y vexel)
+set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/header_check")
+
+# ---------------------------------------------------------------------------
+# Gate 1: every public header compiles standalone as strict ISO C11
+# (-std=c11, no GNU extensions, -Wpedantic -Werror) and as C++20.
+# Built as part of ALL, so any regular build fails on a header violation.
+# ---------------------------------------------------------------------------
+set(c_sources "")
+set(cxx_sources "")
+foreach(h IN LISTS VEXEL_PUBLIC_HEADERS)
+    set(body "/* Generated: strict standalone check for <vexel/${h}.h>. */\n#include <vexel/${h}.h>\n#include <vexel/${h}.h> /* include guard */\nint vx_header_check_${h}(void);\nint vx_header_check_${h}(void) { return (sizeof(vx_result) == 4U && VX_VERSION_MAJOR(VX_API_VERSION) < 1024U) ? 0 : 1; }\n")
+    file(CONFIGURE OUTPUT "${gen_dir}/c11_${h}.c" CONTENT "${body}" @ONLY)
+    file(CONFIGURE OUTPUT "${gen_dir}/cxx20_${h}.cpp" CONTENT "${body}" @ONLY)
+    list(APPEND c_sources "${gen_dir}/c11_${h}.c")
+    list(APPEND cxx_sources "${gen_dir}/cxx20_${h}.cpp")
+endforeach()
+
+add_library(vexel-c11-header-check OBJECT ${c_sources})
+set_target_properties(vexel-c11-header-check PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(vexel-c11-header-check PRIVATE "${PROJECT_SOURCE_DIR}/include")
+vexel_configure_target(vexel-c11-header-check)
+if(NOT MSVC)
+    target_compile_options(vexel-c11-header-check PRIVATE -pedantic-errors)
+endif()
+
+add_library(vexel-cxx-header-check OBJECT ${cxx_sources})
+set_target_properties(vexel-cxx-header-check PROPERTIES
+    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(vexel-cxx-header-check PRIVATE "${PROJECT_SOURCE_DIR}/include")
+vexel_configure_target(vexel-cxx-header-check)
+
+# ---------------------------------------------------------------------------
+# Unit tests. Each Layer 1 test links ONLY its own module, proving the
+# modules are link-independent (in particular vexel-window never needs
+# vexel-ui).
+# ---------------------------------------------------------------------------
+# LeakSanitizer is unavailable on Windows; MSVC ASan aborts if asked for it.
+if(WIN32)
+    set(VEXEL_SANITIZER_ENV "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
+else()
+    set(VEXEL_SANITIZER_ENV
+        "ASAN_OPTIONS=detect_leaks=1:abort_on_error=1:strict_string_checks=1"
+        "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
+endif()
+
+function(vexel_add_test name)
+    cmake_parse_arguments(ARG "" "" "SOURCES;LIBS" ${ARGN})
+    add_executable(${name} ${ARG_SOURCES})
+    target_link_libraries(${name} PRIVATE ${ARG_LIBS})
+    target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    vexel_configure_target(${name})
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES
+        TIMEOUT 60
+        ENVIRONMENT "${VEXEL_SANITIZER_ENV}")
+endfunction()
+
+vexel_add_test(test_window_standalone SOURCES test_window_standalone.cpp LIBS vexel-window)
+vexel_add_test(test_render SOURCES test_render.cpp LIBS vexel-render)
+vexel_add_test(test_layout SOURCES test_layout.cpp LIBS vexel-layout)
+vexel_add_test(test_text_a11y SOURCES test_text_a11y.cpp LIBS vexel-text vexel-a11y)
+
+if(VEXEL_BUILD_FRAMEWORK)
+    vexel_add_test(test_plugins SOURCES test_plugins.cpp LIBS vexel-ui)
+
+    # A pure C11 program consuming the whole ABI and linking every module.
+    vexel_add_test(test_c11_consumer SOURCES c11_consumer.c LIBS vexel-ui)
+    set_target_properties(test_c11_consumer PROPERTIES
+        C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    if(NOT MSVC)
+        target_compile_options(test_c11_consumer PRIVATE -pedantic-errors)
+    endif()
+
+    # Gate 2: Layer 2 sources use only public headers.
+    add_test(NAME layering
+        COMMAND ${CMAKE_COMMAND}
+            -DFRAMEWORK_DIR=${PROJECT_SOURCE_DIR}/src/framework
+            -P ${PROJECT_SOURCE_DIR}/cmake/CheckLayering.cmake)
+endif()
+
+# Gate 3: stripped hello_window must stay under the size ceiling.
+if(TARGET hello_window)
+    add_test(NAME binary_size.hello_window
+        COMMAND ${CMAKE_COMMAND}
+            -DBINARY=$<TARGET_FILE:hello_window>
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hello_window.stripped$<TARGET_FILE_SUFFIX:hello_window>
+            -DSTRIP=${CMAKE_STRIP}
+            -DMAX_BYTES=${VEXEL_MAX_BINARY_BYTES}
+            -P ${PROJECT_SOURCE_DIR}/cmake/CheckBinarySize.cmake)
+    add_test(NAME run.hello_window COMMAND hello_window --frames 5)
+    set_tests_properties(run.hello_window PROPERTIES
+        TIMEOUT 30
+        ENVIRONMENT "${VEXEL_SANITIZER_ENV}")
+endif()

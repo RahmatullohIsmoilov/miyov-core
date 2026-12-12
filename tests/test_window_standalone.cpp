@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 The VexelUI Authors
+//
+// Links ONLY vexel-window (+ vexel-base). Verifies the caller-owned event
+// loop, damage coalescing, close semantics and cross-thread wakeups.
+
+#include "vx_test.hpp"
+
+#include <vexel/window.h>
+
+#include <chrono>
+#include <thread>
+#include <vector>
+
+namespace {
+
+struct Recorder {
+    std::vector<vx_event> events;
+};
+
+bool record(const vx_event *ev, void *userdata) {
+    static_cast<Recorder *>(userdata)->events.push_back(*ev);
+    return true;
+}
+
+vx_window_desc make_desc(int32_t w, int32_t h) {
+    vx_window_desc d{};
+    d.struct_size = sizeof(d);
+    d.title = "test";
+    d.width = w;
+    d.height = h;
+    d.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE;
+    d.chrome = VX_CHROME_WIN11;
+    return d;
+}
+
+void test_invalid_args() {
+    vx_window *w = nullptr;
+    VX_CHECK_EQ(vx_window_create(nullptr, &w), VX_ERROR_INVALID_ARGUMENT);
+    vx_window_desc d = make_desc(0, 10);
+    VX_CHECK_EQ(vx_window_create(&d, &w), VX_ERROR_INVALID_ARGUMENT);
+    VX_CHECK(w == nullptr);
+    d = make_desc(10, 10);
+    d.struct_size = 4; // too small: older/foreign ABI
+    VX_CHECK_EQ(vx_window_create(&d, &w), VX_ERROR_INVALID_ARGUMENT);
+    VX_CHECK_EQ(vx_window_invalidate_rect(nullptr, nullptr), VX_ERROR_INVALID_ARGUMENT);
+    VX_CHECK(!vx_poll_events()); // no windows -> loop ends
+    VX_CHECK(!vx_wait_events(VX_WAIT_FOREVER)); // must not block with no windows
+}
+
+void test_event_flow() {
+    vx_window *w = nullptr;
+    const vx_window_desc d = make_desc(320, 200);
+    VX_CHECK_EQ(vx_window_create(&d, &w), VX_OK);
+    VX_CHECK(w != nullptr);
+    Recorder rec;
+    VX_CHECK_EQ(vx_window_set_event_callback(w, record, &rec), VX_OK);
+    VX_CHECK_EQ(vx_window_open_count(), 1U);
+
+    // First poll: initial resize + full paint.
+    VX_CHECK(vx_poll_events());
+    VX_CHECK_EQ(rec.events.size(), 2U);
+    if (rec.events.size() == 2U) {
+        VX_CHECK_EQ(rec.events[0].type, static_cast<uint32_t>(VX_EVENT_RESIZE));
+        VX_CHECK_EQ(rec.events[0].data.resize.width, 320);
+        VX_CHECK_EQ(rec.events[1].type, static_cast<uint32_t>(VX_EVENT_PAINT));
+        VX_CHECK_EQ(rec.events[1].data.paint.damage.width, 320);
+        VX_CHECK_EQ(rec.events[1].data.paint.damage.height, 200);
+    }
+
+    // Idle: nothing invalidated -> no events, and a timed wait returns.
+    rec.events.clear();
+    VX_CHECK(vx_wait_events(5));
+    VX_CHECK(rec.events.empty());
+
+    // Two invalidations coalesce into one paint with the union damage.
+    const vx_rect a{10.0f, 10.0f, 20.0f, 20.0f};
+    const vx_rect b{50.0f, 40.0f, 10.0f, 10.0f};
+    VX_CHECK_EQ(vx_window_invalidate_rect(w, &a), VX_OK);
+    VX_CHECK_EQ(vx_window_invalidate_rect(w, &b), VX_OK);
+    VX_CHECK(vx_poll_events());
+    VX_CHECK_EQ(rec.events.size(), 1U);
+    if (rec.events.size() == 1U) {
+        const vx_irect &dmg = rec.events[0].data.paint.damage;
+        VX_CHECK_EQ(dmg.x, 10);
+        VX_CHECK_EQ(dmg.y, 10);
+        VX_CHECK_EQ(dmg.width, 50);
+        VX_CHECK_EQ(dmg.height, 40);
+    }
+
+    // Out-of-bounds damage is clipped to the window.
+    rec.events.clear();
+    const vx_rect big{-100.0f, -100.0f, 10000.0f, 10000.0f};
+    VX_CHECK_EQ(vx_window_invalidate_rect(w, &big), VX_OK);
+    VX_CHECK(vx_poll_events());
+    if (rec.events.size() == 1U) {
+        VX_CHECK_EQ(rec.events[0].data.paint.damage.width, 320);
+    }
+
+    // A background thread wakes a blocked wait via invalidation.
+    rec.events.clear();
+    std::thread waker([w] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        vx_window_invalidate_rect(w, nullptr);
+    });
+    VX_CHECK(vx_wait_events(VX_WAIT_FOREVER));
+    waker.join();
+    VX_CHECK_EQ(rec.events.size(), 1U);
+
+    // Explicit wakeup without events.
+    rec.events.clear();
+    std::thread pinger([] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        vx_wake_event_loop();
+    });
+    VX_CHECK(vx_wait_events(VX_WAIT_FOREVER));
+    pinger.join();
+    VX_CHECK(rec.events.empty());
+
+    // Close: event delivered, loop ends, further invalidation rejected.
+    rec.events.clear();
+    VX_CHECK_EQ(vx_window_request_close(w), VX_OK);
+    VX_CHECK(!vx_poll_events());
+    VX_CHECK_EQ(rec.events.size(), 1U);
+    if (!rec.events.empty()) {
+        VX_CHECK_EQ(rec.events[0].type, static_cast<uint32_t>(VX_EVENT_CLOSE_REQUESTED));
+    }
+    VX_CHECK(vx_window_is_closed(w));
+    VX_CHECK_EQ(vx_window_invalidate_rect(w, nullptr), VX_ERROR_INVALID_STATE);
+    VX_CHECK_EQ(vx_window_open_count(), 0U);
+
+    vx_surface_desc s{};
+    VX_CHECK_EQ(vx_window_get_surface(w, &s), VX_OK);
+    VX_CHECK_EQ(s.kind, static_cast<uint32_t>(VX_SURFACE_HEADLESS));
+    VX_CHECK_EQ(s.pixel_width, 320);
+    vx_window_destroy(w);
+}
+
+// Destroying a window from inside its own callback must be safe.
+bool destroy_on_paint(const vx_event *ev, void *) {
+    if (ev->type == VX_EVENT_PAINT) {
+        vx_window_destroy(ev->window);
+    }
+    return true;
+}
+
+void test_destroy_in_callback() {
+    vx_window *w = nullptr;
+    const vx_window_desc d = make_desc(64, 64);
+    VX_CHECK_EQ(vx_window_create(&d, &w), VX_OK);
+    vx_window_set_event_callback(w, destroy_on_paint, nullptr);
+    VX_CHECK(!vx_poll_events());
+    VX_CHECK_EQ(vx_window_open_count(), 0U);
+}
+
+} // namespace
+
+int main() {
+    VX_CHECK(vx_api_version_compatible(VX_API_VERSION));
+    test_invalid_args();
+    test_event_flow();
+    test_destroy_in_callback();
+    VX_TEST_MAIN_END();
+}
