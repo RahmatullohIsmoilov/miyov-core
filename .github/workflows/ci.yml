@@ -163,7 +163,6 @@ jobs:
           ./build/examples/hello_window.exe --opaque --frames 30
           # GetProcessTimes ticks in 15.6 ms steps: a 10 s window keeps one
           # stray tick (0.16%) well under the 0.5% gate.
-          export VEXEL_D3D_DRIVER=warp # the budget counts VexelUI, not GPU drivers
           ./build/examples/hello_window.exe --measure-idle 10 | tee idle.txt
           echo "| ${{ matrix.name }} | win32 + direct2d idle | $(grep "^idle" idle.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
           # Same budget after maximize, animation and restore, twice.

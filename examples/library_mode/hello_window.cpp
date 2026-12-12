@@ -29,10 +29,8 @@
 //   --mem-report          with --measure-idle: list where the private memory
 //                         lives (Windows), biggest allocations first
 //   --memory-info-only    with --measure-idle: report memory without
-//                         failing on it (CPU must still be ~0%). For runs on
-//                         a GPU driver: the 20 MB budget counts VexelUI's
-//                         own memory, measured with VEXEL_D3D_DRIVER=warp
-//                         on Windows, and driver memory is reported apart
+//                         failing on it (CPU must still be ~0%); used by
+//                         tools/mem_matrix.cmd to compare GPU settings
 //   --animate S           cycle the sidebar selection for S seconds, print fps
 //   --opaque              no translucency
 //
@@ -852,7 +850,7 @@ int main(int argc, char **argv) {
                 std::printf(" private (+%.1f MB shareable library pages)", shared);
             }
             if (memory_info_only) {
-                std::printf(" -> %s (budget: ~0%% cpu; memory reported only, it includes GPU driver memory)\n",
+                std::printf(" -> %s (budget: ~0%% cpu; memory reported only)\n",
                             ok ? "PASS" : "FAIL");
             } else {
                 std::printf(" -> %s (budget: < 20 MB, ~0%% cpu)\n", ok ? "PASS" : "FAIL");
