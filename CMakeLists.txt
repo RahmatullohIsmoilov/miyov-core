@@ -3,10 +3,12 @@
 #
 # vexel-core: Layer 1 (libvexel) modules + Layer 2 (vexel-ui) framework.
 #
-# Phase 0 scaffold. Install rules and the find_package(VexelCore) package
-# for vexel-pro are added with the ABI freeze (Phase 4) / vexel-pro (Phase 5).
+# Phase 1: native windowing (Win32 / Wayland / X11) and the 2D renderer
+# (Direct2D / Vulkan / Blend2D). Install rules and the find_package(VexelCore)
+# package for vexel-pro are added with the ABI freeze (Phase 4) / vexel-pro
+# (Phase 5).
 
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.24)
 
 project(VexelCore
     VERSION 0.0.1
@@ -57,7 +59,10 @@ endif()
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(VexelCompilerOptions)
+include(VexelPlatform)
 vexel_setup_sanitizers()
+# After the sanitizer flags so the rasterizer is instrumented consistently.
+vexel_add_blend2d()
 
 find_package(Threads REQUIRED)
 
@@ -102,14 +107,56 @@ vexel_add_module(vexel-base BASE "${VEXEL_LIB_DIR}/base"
     SOURCES "${VEXEL_LIB_DIR}/base/base.cpp")
 
 vexel_add_module(vexel-window WINDOW "${VEXEL_LIB_DIR}/window"
-    SOURCES "${VEXEL_LIB_DIR}/window/window.cpp"
+    SOURCES
+        "${VEXEL_LIB_DIR}/window/window.cpp"
+        "${VEXEL_LIB_DIR}/window/keymap.cpp"
+        "${VEXEL_LIB_DIR}/window/backend_headless.cpp"
+        "${VEXEL_LIB_DIR}/window/backend_win32.cpp"
+        "${VEXEL_LIB_DIR}/window/backend_x11.cpp"
+        "${VEXEL_LIB_DIR}/window/backend_wayland.cpp"
     DEPENDS vexel-base Threads::Threads)
 
 vexel_add_module(vexel-render RENDER "${VEXEL_LIB_DIR}/render"
     SOURCES
         "${VEXEL_LIB_DIR}/render/canvas.cpp"
         "${VEXEL_LIB_DIR}/render/render_pass.cpp"
+        "${VEXEL_LIB_DIR}/render/backend_software.cpp"
+        "${VEXEL_LIB_DIR}/render/backend_d2d.cpp"
+        "${VEXEL_LIB_DIR}/render/backend_vulkan.cpp"
     DEPENDS vexel-base Threads::Threads)
+vexel_link_system(vexel-render blend2d::blend2d)
+
+if(WIN32)
+    foreach(t vexel-window vexel-render)
+        target_compile_definitions(${t} PRIVATE
+            WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    endforeach()
+    target_link_libraries(vexel-window PRIVATE user32 dwmapi)
+    target_link_libraries(vexel-render PRIVATE user32 gdi32 d2d1 d3d11 dxgi dxguid dcomp)
+endif()
+if(VEXEL_HAVE_X11)
+    foreach(t vexel-window vexel-render)
+        target_compile_definitions(${t} PRIVATE VEXEL_HAVE_X11)
+        target_include_directories(${t} SYSTEM PRIVATE ${X11_INCLUDE_DIR})
+        target_link_libraries(${t} PRIVATE ${X11_LIBRARIES})
+    endforeach()
+endif()
+if(VEXEL_HAVE_WAYLAND)
+    vexel_wayland_protocols(vexel_wl_sources vexel_wl_include)
+    target_sources(vexel-window PRIVATE ${vexel_wl_sources})
+    foreach(t vexel-window vexel-render)
+        target_compile_definitions(${t} PRIVATE VEXEL_HAVE_WAYLAND)
+        target_include_directories(${t} SYSTEM PRIVATE ${vexel_wl_include})
+        vexel_link_system(${t} PkgConfig::VEXEL_WAYLAND_CLIENT)
+    endforeach()
+endif()
+if(VEXEL_HAVE_VULKAN)
+    target_compile_definitions(vexel-render PRIVATE VEXEL_HAVE_VULKAN)
+    vexel_link_system(vexel-render Vulkan::Headers)
+    target_link_libraries(vexel-render PRIVATE ${CMAKE_DL_LIBS})
+endif()
+message(STATUS "VexelUI backends: x11=${VEXEL_HAVE_X11} wayland=${VEXEL_HAVE_WAYLAND} "
+               "vulkan=${VEXEL_HAVE_VULKAN} direct2d=${WIN32} software=blend2d")
 
 vexel_add_module(vexel-text TEXT "${VEXEL_LIB_DIR}/text"
     SOURCES "${VEXEL_LIB_DIR}/text/text.cpp"
