@@ -14,6 +14,13 @@
 //
 // Run: ctest --preset windows-native  (or run test_chrome_win32.exe). Keep
 // the mouse and keyboard still while it runs; it moves the real cursor.
+//
+// Input safety: it never types text and never sends F2 or Enter. The only
+// keys are Win+Up/Down/Left (only while its own window is in the
+// foreground) and Escape (only to its own window or to the shell's Snap
+// Assist). Before every mouse press it checks that the window under the
+// cursor is the test's own window; if not, or if a key would go to another
+// app, it sends nothing and stops with "ABORT" (exit code 1).
 
 #include "native_harness.hpp"
 
@@ -29,7 +36,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <cwchar>
 #include <thread>
 #include <vector>
@@ -74,11 +83,47 @@ void send(std::vector<INPUT> inputs) {
 
 void mouse_to(int x, int y) { send({mouse_input(x, y, 0)}); }
 
+HWND hwnd_of(const App &app) {
+    vx_surface_desc surface{};
+    vx_window_get_surface(app.window, &surface);
+    return static_cast<HWND>(surface.native_window);
+}
+
+[[noreturn]] void abort_input(const char *what, HWND found) {
+    wchar_t cls[128] = {};
+    if (found != nullptr) {
+        GetClassNameW(found, cls, 128);
+    }
+    std::printf("ABORT %s; the window there is class \"%ls\". Nothing was sent. Is another window covering "
+                "the test window? Keep other windows out of the way and run it again.\n",
+                what, cls);
+    std::fflush(stdout);
+    std::exit(1);
+}
+
+// The press about to be sent at (x, y) must land on the test window `target`
+// (the top-level window under the cursor), or nothing is sent.
+void require_target(HWND target, int x, int y) {
+    const HWND under = GetAncestor(WindowFromPoint(POINT{x, y}), GA_ROOT);
+    if (under != target) {
+        abort_input(fmt("mouse press at (%.0f,%.0f) would not land on the test window", x, y).c_str(), under);
+    }
+}
+
+// Keys go to the foreground window: it must be the test window.
+void require_foreground(HWND target, const char *what) {
+    const HWND fg = GetForegroundWindow();
+    if (fg != target) {
+        abort_input((std::string(what) + " would go to another window").c_str(), fg);
+    }
+}
+
 // Press at (x0,y0), move in steps to (x1,y1), release. Sent as one batch: the
 // modal move/size loop that starts on the press consumes the rest.
 void drag(const App &app, int x0, int y0, int x1, int y1) {
     mouse_to(x0, y0);
     app.pump(80);
+    require_target(hwnd_of(app), x0, y0);
     std::vector<INPUT> seq;
     seq.push_back(mouse_input(x0, y0, MOUSEEVENTF_LEFTDOWN));
     for (int i = 1; i <= 10; ++i) {
@@ -92,6 +137,7 @@ void drag(const App &app, int x0, int y0, int x1, int y1) {
 void click(const App &app, int x, int y, int count = 1) {
     mouse_to(x, y);
     app.pump(80);
+    require_target(hwnd_of(app), x, y);
     std::vector<INPUT> seq;
     for (int i = 0; i < count; ++i) {
         seq.push_back(mouse_input(x, y, MOUSEEVENTF_LEFTDOWN));
@@ -113,8 +159,40 @@ INPUT key(WORD vk, bool up) {
 }
 
 void win_plus(const App &app, WORD vk) {
+    require_foreground(hwnd_of(app), "Win+arrow");
     send({key(VK_LWIN, false), key(vk, false), key(vk, true), key(VK_LWIN, true)});
     app.pump(700);
+}
+
+// Escape after a half snap closes Snap Assist. It is only sent to the test
+// window or to Snap Assist (an Explorer shell window that is not a File
+// Explorer folder, the desktop or the taskbar); otherwise it is skipped.
+void dismiss_snap_assist(const App &app) {
+    const HWND fg = GetForegroundWindow();
+    bool ok = fg == hwnd_of(app);
+    if (!ok && fg != nullptr) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        wchar_t path[MAX_PATH] = {};
+        DWORD len = MAX_PATH;
+        HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (proc != nullptr) {
+            QueryFullProcessImageNameW(proc, 0, path, &len);
+            CloseHandle(proc);
+        }
+        const wchar_t *exe = std::wcsrchr(path, L'\\');
+        wchar_t cls[128] = {};
+        GetClassNameW(fg, cls, 128);
+        const bool shell = exe != nullptr && _wcsicmp(exe + 1, L"explorer.exe") == 0;
+        const bool folder_or_desktop = std::wcscmp(cls, L"CabinetWClass") == 0 ||
+                                       std::wcscmp(cls, L"ExploreWClass") == 0 || std::wcscmp(cls, L"Progman") == 0 ||
+                                       std::wcscmp(cls, L"WorkerW") == 0 || std::wcscmp(cls, L"Shell_TrayWnd") == 0;
+        ok = shell && !folder_or_desktop;
+    }
+    if (ok) {
+        send({key(VK_ESCAPE, false), key(VK_ESCAPE, true)});
+    }
+    app.pump(300);
 }
 
 // Bring our window to the foreground so input reaches it.
@@ -709,8 +787,7 @@ int main() {
         // After a half snap Windows may show Snap Assist (thumbnails of other
         // windows for the other half). Escape closes it; otherwise it eats
         // the next mouse clicks.
-        send({key(VK_ESCAPE, false), key(VK_ESCAPE, true)});
-        app.pump(300);
+        dismiss_snap_assist(app);
         ShowWindow(hwnd, SW_RESTORE);
         SetWindowPos(hwnd, nullptr, before.left, before.top, width(before), height(before),
                      SWP_NOZORDER | SWP_NOACTIVATE);
