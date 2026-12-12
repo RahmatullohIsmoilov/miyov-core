@@ -36,6 +36,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -78,37 +79,38 @@ double process_cpu_seconds() {
 
 // Resident memory in MB. Linux: VmRSS. Windows: the private working set,
 // which is what Task Manager shows as "Memory"; `shared_mb` receives the
-// rest of the working set (system DLLs such as d3d11/d2d1 shared with every
-// other process), reported but not budgeted.
+// shareable rest of the working set (mapped DLL images such as d3d11/d2d1,
+// shared with other processes), reported but not budgeted.
 double resident_mb(double *shared_mb) {
     *shared_mb = 0.0;
 #if defined(_WIN32)
-    // PROCESS_MEMORY_COUNTERS_EX2 (Windows 10 1809+), declared locally
-    // because older SDK and MinGW headers lack it.
-    struct MemoryCountersEx2 {
-        DWORD cb;
-        DWORD PageFaultCount;
-        SIZE_T PeakWorkingSetSize;
-        SIZE_T WorkingSetSize;
-        SIZE_T QuotaPeakPagedPoolUsage;
-        SIZE_T QuotaPagedPoolUsage;
-        SIZE_T QuotaPeakNonPagedPoolUsage;
-        SIZE_T QuotaNonPagedPoolUsage;
-        SIZE_T PagefileUsage;
-        SIZE_T PeakPagefileUsage;
-        SIZE_T PrivateUsage;
-        SIZE_T PrivateWorkingSetSize;
-        ULONG64 SharedCommitUsage;
-    };
+    // Walk the working set: pages without the "shareable" bit are the
+    // private working set. (PROCESS_MEMORY_COUNTERS_EX2 would give it
+    // directly, but returns 0 on some Windows Server builds.)
     constexpr double kMb = 1024.0 * 1024.0;
-    MemoryCountersEx2 ex2{};
-    ex2.cb = sizeof(ex2);
-    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&ex2),
-                             sizeof(ex2)) != FALSE) {
-        *shared_mb = static_cast<double>(ex2.WorkingSetSize - ex2.PrivateWorkingSetSize) / kMb;
-        return static_cast<double>(ex2.PrivateWorkingSetSize) / kMb;
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    const double page = static_cast<double>(info.dwPageSize);
+    std::vector<ULONG_PTR> buffer(64 * 1024);
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        const DWORD bytes = static_cast<DWORD>(buffer.size() * sizeof(ULONG_PTR));
+        if (QueryWorkingSet(GetCurrentProcess(), buffer.data(), bytes) != FALSE) {
+            // Layout: PSAPI_WORKING_SET_INFORMATION = count, then one
+            // PSAPI_WORKING_SET_BLOCK per page; bit 8 is "Shared".
+            const size_t count = std::min<size_t>(buffer[0], buffer.size() - 1);
+            size_t private_pages = 0;
+            for (size_t i = 1; i <= count; ++i) {
+                private_pages += ((buffer[i] >> 8U) & 1U) == 0U ? 1U : 0U;
+            }
+            *shared_mb = static_cast<double>(count - private_pages) * page / kMb;
+            return static_cast<double>(private_pages) * page / kMb;
+        }
+        if (GetLastError() != ERROR_BAD_LENGTH) {
+            break;
+        }
+        buffer.resize(std::max<size_t>(buffer.size() * 2, static_cast<size_t>(buffer[0]) + 1024U));
     }
-    PROCESS_MEMORY_COUNTERS pmc{}; // older Windows: whole working set
+    PROCESS_MEMORY_COUNTERS pmc{}; // fallback: whole working set
     pmc.cb = sizeof(pmc);
     if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)) == FALSE) {
         return -1.0;
@@ -632,11 +634,11 @@ int main(int argc, char **argv) {
             const double percent = 100.0 * cpu / measure_idle;
             double shared = 0.0;
             const double rss = resident_mb(&shared);
-            const bool ok = rss >= 0.0 && rss < 20.0 && percent < 0.5;
+            const bool ok = rss > 0.0 && rss < 20.0 && percent < 0.5;
             std::printf("idle %.1f s: cpu %.3f s (%.3f%%), %d wakeups, rss %.1f MB",
                         measure_idle, cpu, percent, idle_wakeups, rss);
             if (shared > 0.0) {
-                std::printf(" private (+%.1f MB shared system DLLs)", shared);
+                std::printf(" private (+%.1f MB shareable DLL pages)", shared);
             }
             std::printf(" -> %s (budget: < 20 MB, ~0%% cpu)\n", ok ? "PASS" : "FAIL");
             vx_canvas_destroy(app.canvas);
