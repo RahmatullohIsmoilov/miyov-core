@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 The VexelUI Authors
 //
-// Links ONLY vexel-render (+ vexel-base): software canvas, clipping, damage
+// Links ONLY vexel-render (+ vexel-base): minimal software canvas, damage
 // and the vx_register_render_pass plugin hook.
 
 #include "vx_test.hpp"
@@ -34,7 +34,7 @@ const uint8_t *pixel(const vx_canvas *c, int32_t x, int32_t y) {
     return rgba + (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4U;
 }
 
-void test_fill_and_clip() {
+void test_fill_and_damage() {
     vx_canvas *c = make_canvas(16, 16);
     VX_CHECK_EQ(vx_canvas_clear(c, vx_color{0, 0, 0, 1}), VX_ERROR_INVALID_STATE); // no frame
     VX_CHECK_EQ(vx_canvas_begin_frame(c, nullptr), VX_OK);
@@ -42,18 +42,9 @@ void test_fill_and_clip() {
     VX_CHECK_EQ(vx_canvas_clear(c, vx_color{0, 0, 0, 1}), VX_OK);
     const vx_rect r{4, 4, 4, 4};
     VX_CHECK_EQ(vx_canvas_fill_rect(c, &r, vx_color{1, 0, 0, 1}), VX_OK);
-    const vx_rect clip{0, 0, 2, 2};
-    VX_CHECK_EQ(vx_canvas_push_clip(c, &clip), VX_OK);
-    const vx_rect all{0, 0, 16, 16};
-    VX_CHECK_EQ(vx_canvas_fill_rect(c, &all, vx_color{0, 1, 0, 1}), VX_OK);
-    VX_CHECK_EQ(vx_canvas_pop_clip(c), VX_OK);
-    VX_CHECK_EQ(vx_canvas_pop_clip(c), VX_ERROR_INVALID_STATE);
     VX_CHECK_EQ(vx_canvas_end_frame(c), VX_OK);
-
     VX_CHECK_EQ(pixel(c, 5, 5)[0], 255); // red rect
-    VX_CHECK_EQ(pixel(c, 5, 5)[1], 0);
-    VX_CHECK_EQ(pixel(c, 1, 1)[1], 255); // green inside clip
-    VX_CHECK_EQ(pixel(c, 3, 3)[1], 0);   // outside clip untouched
+    VX_CHECK_EQ(pixel(c, 3, 3)[0], 0);   // outside it
 
     // Damage-limited frame touches only the damaged area.
     const vx_irect dmg{0, 0, 1, 1};
@@ -63,14 +54,14 @@ void test_fill_and_clip() {
     VX_CHECK_EQ(pixel(c, 0, 0)[2], 255);
     VX_CHECK_EQ(pixel(c, 5, 5)[0], 255);
 
-    // Rounded rect leaves the corner pixel empty.
-    VX_CHECK_EQ(vx_canvas_begin_frame(c, nullptr), VX_OK);
-    vx_canvas_clear(c, vx_color{0, 0, 0, 0});
+    // Phase 1 operations are declared but not implemented yet.
+    const vx_rect all{0, 0, 16, 16};
     const vx_corner_radii radii{6, 6, 6, 6};
-    VX_CHECK_EQ(vx_canvas_fill_rounded_rect(c, &all, &radii, vx_color{1, 1, 1, 1}), VX_OK);
+    VX_CHECK_EQ(vx_canvas_begin_frame(c, nullptr), VX_OK);
+    VX_CHECK_EQ(vx_canvas_fill_rounded_rect(c, &all, &radii, vx_color{1, 1, 1, 1}),
+                VX_ERROR_NOT_IMPLEMENTED);
+    VX_CHECK_EQ(vx_canvas_push_clip(c, &all), VX_ERROR_NOT_IMPLEMENTED);
     VX_CHECK_EQ(vx_canvas_end_frame(c), VX_OK);
-    VX_CHECK_EQ(pixel(c, 0, 0)[3], 0);
-    VX_CHECK_EQ(pixel(c, 8, 8)[3], 255);
 
     vx_canvas_destroy(c);
 }
@@ -135,7 +126,7 @@ void test_render_pass_hook() {
 } // namespace
 
 int main() {
-    test_fill_and_clip();
+    test_fill_and_damage();
     test_render_pass_hook();
     VX_TEST_MAIN_END();
 }

@@ -16,7 +16,6 @@ struct vx_canvas {
     std::vector<uint8_t> pixels; // RGBA8, tightly packed
     bool in_frame = false;
     vx_irect frame_damage{0, 0, 0, 0};
-    std::vector<vx_irect> clip_stack; // physical pixels, already intersected
 };
 
 namespace vexel::render {

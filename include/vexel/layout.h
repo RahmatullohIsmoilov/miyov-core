@@ -4,9 +4,10 @@
  *
  * vexel/layout.h -- Layer 1 standalone layout solver (vexel-layout).
  *
- * Zero dependencies on windows, widgets or rendering. Phase 0 implements a
- * fixed-size row/column stacker with padding and gap so the tree API is
- * usable; the full Flexbox/Grid solver arrives in Phase 2.
+ * Zero dependencies on windows, widgets or rendering. Phase 0 provides the
+ * node tree (ownership, styles, dirty tracking). The Flexbox/Grid solver
+ * arrives in Phase 2; until then vx_layout_compute() returns
+ * VX_ERROR_NOT_IMPLEMENTED.
  */
 #ifndef VEXEL_LAYOUT_H
 #define VEXEL_LAYOUT_H

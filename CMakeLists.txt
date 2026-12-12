@@ -2,6 +2,9 @@
 # Copyright (c) 2026 The VexelUI Authors
 #
 # vexel-core: Layer 1 (libvexel) modules + Layer 2 (vexel-ui) framework.
+#
+# Phase 0 scaffold. Install rules and the find_package(VexelCore) package
+# for vexel-pro are added with the ABI freeze (Phase 4) / vexel-pro (Phase 5).
 
 cmake_minimum_required(VERSION 3.21)
 
@@ -15,7 +18,7 @@ project(VexelCore
 # Options
 # ---------------------------------------------------------------------------
 option(VEXEL_ENABLE_SANITIZERS "Build with AddressSanitizer + UndefinedBehaviorSanitizer (MSVC: ASan only)" OFF)
-option(VEXEL_BUILD_PYTHON "Build nanobind Python bindings (vexel, vexel.core)" OFF)
+option(VEXEL_BUILD_PYTHON "Build the nanobind Python module skeleton (full bindings: Phase 4)" OFF)
 option(VEXEL_BUILD_FRAMEWORK "Build the Layer 2 vexel-ui framework target" ON)
 option(VEXEL_BUILD_EXAMPLES "Build examples" ${PROJECT_IS_TOP_LEVEL})
 option(VEXEL_BUILD_TESTS "Build tests and CI gates (C11 header check, size gate)" ${PROJECT_IS_TOP_LEVEL})
@@ -72,8 +75,7 @@ function(vexel_add_module target tag private_dir)
     add_library(Vexel::${short_name} ALIAS ${target})
     target_include_directories(${target}
         PUBLIC
-            $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+            ${PROJECT_SOURCE_DIR}/include
         PRIVATE
             ${private_dir})
     target_compile_definitions(${target} PRIVATE VX_BUILDING_${tag})
@@ -88,10 +90,7 @@ function(vexel_add_module target tag private_dir)
         VERSION ${PROJECT_VERSION}
         SOVERSION ${PROJECT_VERSION_MAJOR})
     vexel_configure_target(${target})
-    set_property(GLOBAL APPEND PROPERTY VEXEL_INSTALL_TARGETS ${target})
 endfunction()
-
-include(GNUInstallDirs)
 
 # ---------------------------------------------------------------------------
 # Layer 1: libvexel (each module is link-independent of every other module
@@ -151,34 +150,6 @@ endif()
 if(VEXEL_BUILD_PYTHON)
     add_subdirectory(bindings/python)
 endif()
-
-# ---------------------------------------------------------------------------
-# Install + find_package(VexelCore) export (consumed by vexel-pro)
-# ---------------------------------------------------------------------------
-include(CMakePackageConfigHelpers)
-get_property(vexel_install_targets GLOBAL PROPERTY VEXEL_INSTALL_TARGETS)
-
-install(TARGETS ${vexel_install_targets}
-    EXPORT VexelCoreTargets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY include/vexel DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(EXPORT VexelCoreTargets
-    NAMESPACE Vexel::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/VexelCore)
-
-configure_package_config_file(
-    "${PROJECT_SOURCE_DIR}/cmake/VexelCoreConfig.cmake.in"
-    "${PROJECT_BINARY_DIR}/VexelCoreConfig.cmake"
-    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/VexelCore)
-write_basic_package_version_file(
-    "${PROJECT_BINARY_DIR}/VexelCoreConfigVersion.cmake"
-    COMPATIBILITY SameMinorVersion)
-install(FILES
-    "${PROJECT_BINARY_DIR}/VexelCoreConfig.cmake"
-    "${PROJECT_BINARY_DIR}/VexelCoreConfigVersion.cmake"
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/VexelCore)
 
 message(STATUS "VexelCore ${PROJECT_VERSION}: sanitizers=${VEXEL_ENABLE_SANITIZERS} "
                "python=${VEXEL_BUILD_PYTHON} framework=${VEXEL_BUILD_FRAMEWORK} "

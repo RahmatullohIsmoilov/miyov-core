@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The VexelUI Authors
 #
-# nanobind bindings: one native module `vexel._vexel`, surfaced as
-#   import vexel.core   (Library mode, Layer 1, caller-owned loop)
-#   import vexel        (Framework mode, Layer 2, vx_app_run)
-# Every call that can block or do heavy work releases the GIL.
+# Phase 0: nanobind module skeleton `vexel._vexel`, importable as
+#   import vexel.core   (Library mode, Layer 1)
+#   import vexel        (Framework mode, Layer 2)
+# The real Python API is Phase 4 (after the C11 ABI freeze).
 
 find_package(Python 3.9 REQUIRED COMPONENTS Interpreter Development.Module)
 

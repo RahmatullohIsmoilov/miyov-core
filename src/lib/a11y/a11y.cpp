@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 The VexelUI Authors
 //
-// vexel-a11y: in-memory accessibility node tree. Phase 2 publishes it to
-// Windows UI Automation and Linux AT-SPI through AccessKit.
+// vexel-a11y: in-memory accessibility node tree shaped like AccessKit's.
+// Phase 2 publishes it to Windows UI Automation and Linux AT-SPI through the
+// AccessKit C bridge; attach/publish are stubs until then.
 
 #include "vexel/a11y.h"
 
@@ -20,12 +21,16 @@ struct vx_a11y_node {
     std::string label;
     vx_rect bounds{0.0f, 0.0f, 0.0f, 0.0f};
     uint32_t state = 0;
+    uint32_t actions = 0; // bit per enum vx_a11y_action
     std::vector<vx_a11y_node *> children; // non-owning; the tree owns nodes
 };
 
 struct vx_a11y_tree {
     std::vector<std::unique_ptr<vx_a11y_node>> nodes; // nodes[0] is the root
     vx_a11y_node_id next_id = 1;
+    vx_a11y_node_id focus = 0;
+    vx_a11y_action_fn action_handler = nullptr;
+    void *action_userdata = nullptr;
 };
 
 extern "C" {
@@ -137,11 +142,60 @@ size_t vx_a11y_tree_node_count(const vx_a11y_tree *tree) {
     return tree != nullptr ? tree->nodes.size() : 0U;
 }
 
+vx_result vx_a11y_node_add_action(vx_a11y_node *node, uint32_t action) {
+    if (node == nullptr || action > VX_A11Y_ACTION_SHOW_CONTEXT_MENU) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    node->actions |= 1U << action;
+    return VX_OK;
+}
+
+bool vx_a11y_node_supports_action(const vx_a11y_node *node, uint32_t action) {
+    return node != nullptr && action <= VX_A11Y_ACTION_SHOW_CONTEXT_MENU &&
+           (node->actions & (1U << action)) != 0U;
+}
+
+vx_result vx_a11y_tree_set_focus(vx_a11y_tree *tree, vx_a11y_node_id node_id) {
+    if (tree == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    if (node_id != 0) {
+        const bool exists = std::any_of(tree->nodes.begin(), tree->nodes.end(),
+                                        [node_id](const auto &n) { return n->id == node_id; });
+        if (!exists) {
+            return VX_ERROR_NOT_FOUND;
+        }
+    }
+    tree->focus = node_id;
+    return VX_OK;
+}
+
+vx_a11y_node_id vx_a11y_tree_get_focus(const vx_a11y_tree *tree) {
+    return tree != nullptr ? tree->focus : 0U;
+}
+
+vx_result vx_a11y_tree_set_action_handler(vx_a11y_tree *tree, vx_a11y_action_fn handler,
+                                          void *userdata) {
+    if (tree == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    tree->action_handler = handler;
+    tree->action_userdata = userdata;
+    return VX_OK;
+}
+
+vx_result vx_a11y_tree_attach(vx_a11y_tree *tree, const vx_surface_desc *surface) {
+    if (tree == nullptr || surface == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return VX_ERROR_NOT_IMPLEMENTED; // Phase 2: AccessKit platform adapter
+}
+
 vx_result vx_a11y_tree_publish(vx_a11y_tree *tree) {
     if (tree == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // Phase 2: AccessKit (UIA / AT-SPI)
+    return VX_ERROR_NOT_IMPLEMENTED; // Phase 2: accesskit_tree_update
 }
 
 } // extern "C"

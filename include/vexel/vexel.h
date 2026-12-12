@@ -4,12 +4,15 @@
  *
  * vexel/vexel.h -- Master C11 ABI header for VexelUI.
  *
- * Includes every Layer 1 module header and declares:
+ * Includes base.h (shared types, error codes, versioning) and every Layer 1
+ * module header (window, render, text, layout, a11y), and declares:
  *   - the Layer 2 framework lifecycle (vx_app_*), implemented by vexel-ui;
  *   - the public plugin extension hooks used by vexel-pro and third parties:
  *       vx_register_widget_class  (vexel-ui)
  *       vx_register_render_pass   (vexel-render)
  *       vx_register_theme         (vexel-ui)
+ *
+ * The ABI is unfrozen until Phase 4 (see base.h).
  *
  * Every vtable starts with `struct_size` and `abi_version` so the host can
  * reject plugins built against an incompatible ABI and so that new trailing

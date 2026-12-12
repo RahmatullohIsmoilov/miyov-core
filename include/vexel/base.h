@@ -67,6 +67,11 @@
 #define VX_VERSION_MINOR(v) (((0U + (v)) >> 12U) & 0x3FFU)
 #define VX_VERSION_PATCH(v) ((0U + (v)) & 0xFFFU)
 
+/*
+ * ABI STABILITY: the C11 ABI is NOT frozen. Version 0.0.x headers may change
+ * in any way until the v0.1 freeze in Phase 4 (symbol export audit, struct
+ * size / vtable offset tests). Do not ship binaries against 0.0.x.
+ */
 #define VX_API_VERSION_MAJOR_VALUE 0
 #define VX_API_VERSION_MINOR_VALUE 0
 #define VX_API_VERSION_PATCH_VALUE 1
