@@ -16,7 +16,8 @@ canvas:
   move/resize, Xft.dpi), falling back Wayland -> X11 -> headless.
 - **vexel-render:** rounded rects, Gaussian drop shadows, linear gradients,
   clip stack and dirty-rect frames over Direct2D 1.1 (Windows), Blend2D
-  (Linux default, and the fallback everywhere) and Vulkan (Linux, opt-in).
+  (Linux without a GPU, and the fallback everywhere) and Vulkan (Linux with a
+  hardware GPU).
 - **examples/library_mode/hello_window.cpp:** a macOS-style borderless window
   (traffic lights, translucent sidebar, draggable title bar) on a
   caller-owned `while (vx_poll_events())` loop, 120 Hz while animating and
@@ -76,18 +77,28 @@ instead of a window).
 | Surface | Window backend | Default renderer | Other renderers |
 |---|---|---|---|
 | Windows | `win32` | `direct2d` (hardware, WARP fallback; DirectComposition for `VX_WINDOW_TRANSPARENT`) | `software` (Blend2D + GDI) |
-| Linux Wayland | `wayland` | `software` (Blend2D + wl_shm) | `vulkan` |
-| Linux X11 | `x11` | `software` (Blend2D + XPutImage) | `vulkan` |
+| Linux Wayland | `wayland` | `vulkan` on a hardware GPU, else `software` (Blend2D + wl_shm) | either, forced |
+| Linux X11 | `x11` | `vulkan` on a hardware GPU, else `software` (Blend2D + XPutImage) | either, forced |
 | none | `headless` | `software` | |
 
-Vulkan is opt-in on Linux (`VX_RENDER_BACKEND_VULKAN` or
-`VEXEL_RENDER_BACKEND=vulkan`). Measured as private memory (the same
+How Linux `AUTO` picks the renderer:
+
+1. If no `/dev/dri` render node belongs to a GPU kernel driver with a
+   Vulkan driver (i915, xe, amdgpu, nouveau, nvidia, msm, panfrost, v3d,
+   asahi, virtio-gpu), it uses Blend2D without loading Vulkan at all.
+   VirtualBox (vmwgfx), containers and CI runners take this path.
+2. Otherwise it starts Vulkan and rejects CPU devices (lavapipe, llvmpipe,
+   SwiftShader). If no hardware device is usable, it uses Blend2D.
+
+`VEXEL_RENDER_BACKEND=vulkan` or `=software` forces either one.
+
+Why software Vulkan is never picked: measured as private memory (the same
 measure as Task Manager on Windows), the Mesa lavapipe driver holds
 17-21 MB with an empty device before drawing anything, and the whole app
-idles at 27-29 MB. Blend2D idles at about 4 MB. Blend2D redraws only the
-damaged pixels, so idle CPU is zero either way. On a real GPU, image memory
-lives in VRAM, so run `VEXEL_RENDER_BACKEND=vulkan hello_window
---measure-idle 10` to see whether Vulkan fits on that machine.
+idles at 27-29 MB. Blend2D idles at about 4 MB, and it is faster on a CPU.
+On a hardware GPU, image memory lives in VRAM. Run `hello_window
+--measure-idle 10` on such a machine to see its numbers. They aren't
+measured in CI, because CI has no GPU.
 
 | Environment variable | Effect |
 |---|---|
