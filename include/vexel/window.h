@@ -347,7 +347,8 @@ VX_WINDOW_API vx_result vx_window_get_surface(const vx_window *window,
 VX_WINDOW_API vx_result vx_window_show(vx_window *window);
 VX_WINDOW_API vx_result vx_window_minimize(vx_window *window);
 VX_WINDOW_API vx_result vx_window_maximize(vx_window *window);
-/* Restore from maximized (or minimized). */
+/* Restore from maximized, or from minimized (back to the state it had
+ * before: a window minimized while maximized comes back maximized). */
 VX_WINDOW_API vx_result vx_window_restore(vx_window *window);
 VX_WINDOW_API bool vx_window_is_maximized(const vx_window *window);
 VX_WINDOW_API bool vx_window_is_focused(const vx_window *window);

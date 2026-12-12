@@ -2,10 +2,16 @@
 // Copyright (c) 2026 The VexelUI Authors
 //
 // Automated version of the Linux X11 part of docs/checklists/phase-1.md.
-// Needs a real X server with an EWMH window manager (CI: Xvfb + openbox);
-// drives the window with XTest pointer input and checks geometry, window
+// Drives the window with XTest pointer input and checks geometry, window
 // state and captured pixels. Run it again with VEXEL_SCALE=1.5 for the
 // scaled checks. Exit code 77 (skipped) when there is no X display.
+//
+// It runs on a private X server that tests/native/x11_session.sh starts
+// (Xvfb, with openbox or another WM, or none), never on the desktop you are
+// logged in to: synthetic clicks there would reach your dock and other
+// apps, and the Xft.dpi/XSETTINGS changes would change your session. Run
+// directly, it skips unless VEXEL_TEST_ALLOW_LIVE_DISPLAY=1. Even then, a
+// press is only sent when the pointer is over the test window itself.
 //
 // Covered: borderless (no WM frame), title-bar drag, double-click
 // maximize/restore, 8-edge resize, minimum size, traffic lights (zoom,
@@ -29,9 +35,13 @@
 #include <X11/extensions/XTest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace vx_native;
@@ -70,9 +80,76 @@ class X11Driver {
         XTestFakeMotionEvent(dpy_, DefaultScreen(dpy_), x, y, CurrentTime);
         XFlush(dpy_);
     }
-    void button(bool down) const {
-        XTestFakeButtonEvent(dpy_, 1, down ? True : False, CurrentTime);
+
+    // Presses the left button where the pointer is, but only when the
+    // top-level window under it is the test window (or the WM frame around
+    // it) and the window is viewable. Anything else (a dock, a panel,
+    // another app, the desktop) is never clicked: the press is refused and
+    // counted, and the caller's check fails instead.
+    bool press() {
+        XSync(dpy_, False);
+        Window root_ret = 0;
+        Window child = 0;
+        int rx = 0;
+        int ry = 0;
+        int wx = 0;
+        int wy = 0;
+        unsigned int mask = 0;
+        XQueryPointer(dpy_, DefaultRootWindow(dpy_), &root_ret, &child, &rx, &ry, &wx, &wy, &mask);
+        XWindowAttributes attrs{};
+        const bool viewable = XGetWindowAttributes(dpy_, win_, &attrs) != 0 && attrs.map_state == IsViewable;
+        if (!viewable || child == 0 || !is_self_or_ancestor(child)) {
+            ++refused_;
+            std::printf("NOTE  press at (%d,%d) refused: the pointer is not over the test window%s\n", rx, ry,
+                        viewable ? "" : " (it is not visible)");
+            return false;
+        }
+        XTestFakeButtonEvent(dpy_, 1, True, CurrentTime);
         XFlush(dpy_);
+        pressed_ = true;
+        return true;
+    }
+    void release() {
+        if (pressed_) {
+            XTestFakeButtonEvent(dpy_, 1, False, CurrentTime);
+            XFlush(dpy_);
+            pressed_ = false;
+        }
+    }
+    int refused() const { return refused_; }
+
+    // Usable desktop area (_NET_WORKAREA: screen minus docks and panels).
+    Geometry work_area() const {
+        const int screen = DefaultScreen(dpy_);
+        Geometry area{0, 0, DisplayWidth(dpy_, screen), DisplayHeight(dpy_, screen)};
+        const Atom prop = XInternAtom(dpy_, "_NET_WORKAREA", True);
+        if (prop == None) {
+            return area;
+        }
+        Atom type = 0;
+        int format = 0;
+        unsigned long count = 0;
+        unsigned long after = 0;
+        unsigned char *data = nullptr;
+        if (XGetWindowProperty(dpy_, DefaultRootWindow(dpy_), prop, 0, 4, False, XA_CARDINAL, &type, &format,
+                               &count, &after, &data) == Success &&
+            data != nullptr) {
+            if (count >= 4 && format == 32) {
+                const auto *v = reinterpret_cast<const long *>(data);
+                if (v[2] > 0 && v[3] > 0) {
+                    area = Geometry{static_cast<int>(v[0]), static_cast<int>(v[1]), static_cast<int>(v[2]),
+                                    static_cast<int>(v[3])};
+                }
+            }
+            XFree(data);
+        }
+        return area;
+    }
+
+    // Puts the window at (dx, dy) inside the work area.
+    void place_in_work_area(int dx, int dy) const {
+        const Geometry area = work_area();
+        place(area.x + dx, area.y + dy);
     }
 
     bool has_state(const char *name) const {
@@ -140,9 +217,85 @@ class X11Driver {
     }
 
   private:
+    // True when `w` is the test window or one of its ancestors below the
+    // root (a reparenting WM's frame).
+    bool is_self_or_ancestor(Window w) const {
+        Window cur = win_;
+        const Window root = DefaultRootWindow(dpy_);
+        while (cur != 0 && cur != root) {
+            if (cur == w) {
+                return true;
+            }
+            Window root_ret = 0;
+            Window parent = 0;
+            Window *children = nullptr;
+            unsigned int n = 0;
+            if (XQueryTree(dpy_, cur, &root_ret, &parent, &children, &n) == 0) {
+                return false;
+            }
+            if (children != nullptr) {
+                XFree(children);
+            }
+            cur = parent;
+        }
+        return false;
+    }
+
     Display *dpy_;
     Window win_;
+    int refused_ = 0;
+    bool pressed_ = false;
 };
+
+// Refuses to run on the logged-in desktop unless asked to, and waits for the
+// window manager that x11_session.sh starts. Returns 0 to go on, or an exit
+// code.
+int check_environment() {
+    const char *priv = std::getenv("VEXEL_TEST_PRIVATE_DISPLAY");
+    const char *live = std::getenv("VEXEL_TEST_ALLOW_LIVE_DISPLAY");
+    if ((priv == nullptr || std::strcmp(priv, "1") != 0) && (live == nullptr || std::strcmp(live, "1") != 0)) {
+        std::puts("SKIP  this test clicks and changes display settings, so it runs on its own private X server:\n"
+                  "      ctest --preset linux-native (or: sh tests/native/x11_session.sh wm <this test>).\n"
+                  "      Set VEXEL_TEST_ALLOW_LIVE_DISPLAY=1 to run it on $DISPLAY anyway.");
+        return 77;
+    }
+    const char *expect_wm = std::getenv("VEXEL_TEST_EXPECT_WM");
+    if (expect_wm != nullptr && std::strcmp(expect_wm, "1") == 0) {
+        Display *d = XOpenDisplay(nullptr);
+        if (d == nullptr) {
+            return 0;
+        }
+        const Atom wm_s0 = XInternAtom(d, "WM_S0", False);
+        const Atom check = XInternAtom(d, "_NET_SUPPORTING_WM_CHECK", False);
+        bool ready = false;
+        for (int i = 0; i < 150 && !ready; ++i) {
+            Atom type = 0;
+            int format = 0;
+            unsigned long count = 0;
+            unsigned long after = 0;
+            unsigned char *data = nullptr;
+            bool ewmh = false;
+            if (XGetWindowProperty(d, DefaultRootWindow(d), check, 0, 1, False, XA_WINDOW, &type, &format, &count,
+                                   &after, &data) == Success &&
+                data != nullptr) {
+                ewmh = count == 1;
+                XFree(data);
+            }
+            ready = XGetSelectionOwner(d, wm_s0) != 0 && ewmh;
+            if (!ready) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+        XCloseDisplay(d);
+        if (!ready) {
+            std::puts("FAIL  the window manager did not start within 15 s");
+            return 1;
+        }
+        // Let it finish setting up (struts, work area) before the first window.
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+    return 0;
+}
 
 bool near(int a, int b, int tolerance) { return std::abs(a - b) <= tolerance; }
 
@@ -277,7 +430,7 @@ int scale_change_test() {
     X11Driver drv(drv_dpy, win);
     const bool wm = XGetSelectionOwner(drv_dpy, XInternAtom(drv_dpy, "WM_S0", False)) != 0;
     report.note(wm ? "window manager running (EWMH moves/resizes)" : "no window manager (backend's own move/resize)");
-    drv.place(40, 40);
+    drv.place_in_work_area(40, 40);
     app.pump(600);
     report.check(std::fabs(app.scale() - 1.0f) < 0.01f, fmt("starts at scale 1.00 with Xft.dpi 96 (got %.2f)",
                                                              static_cast<double>(app.scale())));
@@ -294,7 +447,7 @@ int scale_change_test() {
         vx_window_get_size(app.window, &nw, &nh);
         report.check(nw == lw && nh == lh, fmt("logical size kept at %.0fx%.0f", lw, lh) +
                                                fmt(" (got %.0fx%.0f)", nw, nh) + w);
-        drv.place(40, 40);
+        drv.place_in_work_area(40, 40);
         app.pump(300);
         Geometry g = drv.geometry();
         int32_t pw = 0;
@@ -314,13 +467,13 @@ int scale_change_test() {
         const int sy = g.y + px(kTitleBarHeight / 2.0f);
         drv.move(sx, sy);
         app.pump(50);
-        drv.button(true);
+        drv.press();
         app.pump(80);
         for (int i = 1; i <= 10; ++i) {
             drv.move(sx + 6 * i, sy + 3 * i);
             app.pump(25);
         }
-        drv.button(false);
+        drv.release();
         app.pump(300);
         const Geometry moved = drv.geometry();
         report.check(near(moved.x - g.x, 60, 6) && near(moved.y - g.y, 30, 6) && moved.width == g.width,
@@ -329,27 +482,27 @@ int scale_change_test() {
         const vx_rect green = App::light_rect(2);
         drv.move(moved.x + px(green.x + green.width / 2.0f), moved.y + px(green.y + green.height / 2.0f));
         app.pump(60);
-        drv.button(true);
+        drv.press();
         app.pump(40);
-        drv.button(false);
+        drv.release();
         app.pump(400);
         report.check(vx_window_is_maximized(app.window), "green light (hit test at this scale) maximizes" + w);
         vx_window_restore(app.window);
         app.pump(400);
-        drv.place(40, 40);
+        drv.place_in_work_area(40, 40);
         app.pump(300);
         g = drv.geometry();
         const int ex = g.x + g.width - 1 - std::max(1, px(kResizeBorder) / 2);
         const int ey = g.y + g.height / 2;
         drv.move(ex, ey);
         app.pump(50);
-        drv.button(true);
+        drv.press();
         app.pump(80);
         for (int i = 1; i <= 5; ++i) {
             drv.move(ex + 8 * i, ey);
             app.pump(30);
         }
-        drv.button(false);
+        drv.release();
         app.pump(350);
         const Geometry wider = drv.geometry();
         report.check(near(wider.width - g.width, 40, 6) && near(wider.height, g.height, 2),
@@ -381,6 +534,7 @@ int scale_change_test() {
     set_xft_dpi(ctl, 96);
     verify(1.0f, "Xft.dpi back to 96", lw, lh);
 
+    report.check(drv.refused() == 0, fmt("every press landed on the test window (%.0f refused)", drv.refused()));
     XCloseDisplay(drv_dpy);
     app.close();
     write_resources(ctl, original);
@@ -405,6 +559,9 @@ int main(int argc, char **argv) {
     if (!xtest) {
         std::puts("SKIP  XTest extension missing");
         return 77;
+    }
+    if (const int rc = check_environment(); rc != 0) {
+        return rc;
     }
     if (argc > 1 && std::strcmp(argv[1], "--scale-change") == 0) {
         return scale_change_test();
@@ -459,13 +616,13 @@ int main(int argc, char **argv) {
         const int sy = g.y + px(kTitleBarHeight / 2.0f);
         drv.move(sx, sy);
         app.pump(50);
-        drv.button(true);
+        drv.press();
         app.pump(80);
         for (int i = 1; i <= 10; ++i) {
             drv.move(sx + 12 * i, sy + 6 * i);
             app.pump(25);
         }
-        drv.button(false);
+        drv.release();
         app.pump(300);
         const Geometry after = drv.geometry();
         report.check(near(after.x - g.x, 120, 6) && near(after.y - g.y, 60, 6) && after.width == g.width,
@@ -478,9 +635,9 @@ int main(int argc, char **argv) {
         drv.move(x, y);
         app.pump(50);
         for (int i = 0; i < 2; ++i) {
-            drv.button(true);
+            drv.press();
             app.pump(20);
-            drv.button(false);
+            drv.release();
             app.pump(60);
         }
         app.pump(400);
@@ -489,10 +646,12 @@ int main(int argc, char **argv) {
     double_click(g.x + px(400.0f), g.y + px(kTitleBarHeight / 2.0f));
     {
         const Geometry max = drv.geometry();
-        const int sw = DisplayWidth(drv_dpy, DefaultScreen(drv_dpy));
+        // Maximized fills the work area: the screen minus docks and panels.
+        const Geometry area = drv.work_area();
         report.check(vx_window_is_maximized(app.window) && drv.has_state("_NET_WM_STATE_MAXIMIZED_VERT") &&
-                         max.width >= sw - 4,
-                     fmt("double-click on title bar maximizes (width %.0f of screen %.0f)", max.width, sw));
+                         max.width >= area.width - 4,
+                     fmt("double-click on title bar maximizes (width %.0f of work area %.0f)", max.width,
+                         area.width));
         check_pixels("maximized");
         report.check(vx_window_default_hit_test(app.window, vx_point{1.0f, 200.0f}) == VX_HIT_CLIENT,
                      "no resize edges while maximized");
@@ -524,15 +683,17 @@ int main(int argc, char **argv) {
         {"top-right", 1.0f, 0.0f, 30, -30, 30, 30, false, true},
         {"bottom-left", 0.0f, 1.0f, -30, 30, 30, 30, true, false},
     };
-    // Every edge must be on screen: park the window near the top-left.
-    drv.place(40, 40);
+    // Every edge must be inside the work area (clear of docks and panels):
+    // park the window near its top-left.
+    drv.place_in_work_area(40, 40);
     app.pump(300);
     g = drv.geometry();
     {
-        const int sw = DisplayWidth(drv_dpy, DefaultScreen(drv_dpy));
-        const int sh = DisplayHeight(drv_dpy, DefaultScreen(drv_dpy));
-        report.check(g.x + g.width + 60 < sw && g.y + g.height + 60 < sh,
-                     fmt("screen %.0fx%.0f leaves room around the window for edge drags", sw, sh));
+        const Geometry area = drv.work_area();
+        report.check(g.x - 40 >= area.x && g.y - 40 >= area.y && g.x + g.width + 60 < area.x + area.width &&
+                         g.y + g.height + 60 < area.y + area.height,
+                     fmt("work area %.0fx%.0f", area.width, area.height) +
+                         fmt(" at (%.0f,%.0f) leaves room around the window for edge drags", area.x, area.y));
     }
     for (const Edge &e : edges) {
         g = drv.geometry();
@@ -541,13 +702,13 @@ int main(int argc, char **argv) {
         const int sy = e.fy == 0.0f ? g.y + inset : (e.fy == 1.0f ? g.y + g.height - 1 - inset : g.y + g.height / 2);
         drv.move(sx, sy);
         app.pump(50);
-        drv.button(true);
+        drv.press();
         app.pump(80);
         for (int i = 1; i <= 5; ++i) {
             drv.move(sx + e.dx * i / 5, sy + e.dy * i / 5);
             app.pump(30);
         }
-        drv.button(false);
+        drv.release();
         app.pump(350);
         const Geometry after = drv.geometry();
         const bool size_ok = near(after.width - g.width, e.expect_dw, 6) && near(after.height - g.height, e.expect_dh, 6);
@@ -578,13 +739,13 @@ int main(int argc, char **argv) {
         const int sy = g.y + g.height - 1 - std::max(1, px(kResizeBorder) / 2);
         drv.move(sx, sy);
         app.pump(50);
-        drv.button(true);
+        drv.press();
         app.pump(80);
         for (int i = 1; i <= 8; ++i) {
             drv.move(sx - g.width * i / 8, sy - g.height * i / 8);
             app.pump(30);
         }
-        drv.button(false);
+        drv.release();
         app.pump(350);
         const Geometry small = drv.geometry();
         report.check(small.width >= px(static_cast<float>(kMinWidth)) - 1 &&
@@ -594,13 +755,13 @@ int main(int argc, char **argv) {
         // Grow back for the button checks.
         drv.move(small.x + small.width - 2, small.y + small.height - 2);
         app.pump(50);
-        drv.button(true);
+        drv.press();
         app.pump(80);
         for (int i = 1; i <= 8; ++i) {
             drv.move(small.x + small.width - 2 + 60 * i, small.y + small.height - 2 + 40 * i);
             app.pump(30);
         }
-        drv.button(false);
+        drv.release();
         app.pump(350);
     }
 
@@ -610,9 +771,9 @@ int main(int argc, char **argv) {
         const vx_rect r = App::light_rect(index);
         drv.move(now.x + px(r.x + r.width / 2.0f), now.y + px(r.y + r.height / 2.0f));
         app.pump(60);
-        drv.button(true);
+        drv.press();
         app.pump(40);
-        drv.button(false);
+        drv.release();
         app.pump(400);
     };
     click_light(2);
@@ -636,6 +797,7 @@ int main(int argc, char **argv) {
     report.check(app.close_requested, "red traffic light requests close");
 
     report.check(!app.failed, "no rendering errors");
+    report.check(drv.refused() == 0, fmt("every press landed on the test window (%.0f refused)", drv.refused()));
     XCloseDisplay(drv_dpy);
     app.close();
     return report.finish();

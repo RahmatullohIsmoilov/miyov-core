@@ -150,8 +150,10 @@ endif()
 # Windows, XTest on X11). They move windows on the desktop, so they carry the
 # "native" label and the default test presets exclude them. Run them with
 #   ctest --preset windows-native     (Windows)
-#   ctest --preset linux-native       (Linux, needs X11 + an EWMH WM)
-# They exit 77 (skipped) when no display is available.
+#   ctest --preset linux-native       (Linux: each test starts its own Xvfb
+#                                      or headless Wayland compositor, so your
+#                                      desktop is never touched)
+# They exit 77 (skipped) when no display, Xvfb or compositor is available.
 # ---------------------------------------------------------------------------
 function(vexel_add_native_test name)
     cmake_parse_arguments(ARG "" "" "SOURCES;LIBS;ENV" ${ARGN})
@@ -173,17 +175,26 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
     target_compile_definitions(test_chrome_x11 PRIVATE VEXEL_HAVE_X11)
     target_include_directories(test_chrome_x11 SYSTEM PRIVATE ${X11_INCLUDE_DIR})
     target_link_libraries(test_chrome_x11 PRIVATE ${X11_LIBRARIES} ${X11_XTest_LIB})
+    # Each test starts its own private X server (Xvfb) through
+    # native/x11_session.sh, so nothing is clicked or changed on the desktop
+    # you are logged in to. "wm" runs openbox there (or VEXEL_TEST_X11_WM).
+    set(x11_session "${CMAKE_CURRENT_SOURCE_DIR}/native/x11_session.sh")
     foreach(scale 1.0 1.5)
-        add_test(NAME native.chrome.x11.scale${scale} COMMAND test_chrome_x11)
+        add_test(NAME native.chrome.x11.scale${scale}
+                 COMMAND sh "${x11_session}" wm $<TARGET_FILE:test_chrome_x11>)
         set_tests_properties(native.chrome.x11.scale${scale} PROPERTIES
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
             ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11;VEXEL_SCALE=${scale}")
     endforeach()
-    # Live scale changes through Xft.dpi and XSETTINGS (no VEXEL_SCALE).
-    add_test(NAME native.chrome.x11.scale_change COMMAND test_chrome_x11 --scale-change)
-    set_tests_properties(native.chrome.x11.scale_change PROPERTIES
-        LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
-        ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11")
+    # Live scale changes through Xft.dpi and XSETTINGS (no VEXEL_SCALE), with
+    # a window manager and with none (the backend's own move/resize).
+    foreach(mode wm nowm)
+        add_test(NAME native.chrome.x11.scale_change.${mode}
+                 COMMAND sh "${x11_session}" ${mode} $<TARGET_FILE:test_chrome_x11> --scale-change)
+        set_tests_properties(native.chrome.x11.scale_change.${mode} PROPERTIES
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+            ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11")
+    endforeach()
 endif()
 
 # Wayland: test_chrome_wayland under a headless compositor started by
@@ -207,7 +218,7 @@ if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
         "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
         "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c")
     target_include_directories(test_chrome_wayland SYSTEM PRIVATE "${vp_gen}")
-    vexel_link_system(test_chrome_wayland PkgConfig::VEXEL_WAYLAND_CLIENT)
+    vexel_link_system(test_chrome_wayland vexel_wayland_client)
     set(wl_session "${CMAKE_CURRENT_SOURCE_DIR}/native/wayland_session.sh")
     add_test(NAME native.chrome.wayland.sway COMMAND sh "${wl_session}" sway $<TARGET_FILE:test_chrome_wayland>)
     foreach(scale 1 2)

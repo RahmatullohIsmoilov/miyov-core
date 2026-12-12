@@ -12,6 +12,7 @@ shift
 runtime="$(mktemp -d)"
 chmod 700 "$runtime"
 export XDG_RUNTIME_DIR="$runtime"
+export VEXEL_TEST_PRIVATE_DISPLAY=1
 unset DISPLAY WAYLAND_DISPLAY SWAYSOCK
 pid=""
 cleanup() {
