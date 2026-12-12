@@ -120,3 +120,39 @@ if(TARGET hello_window)
             ENVIRONMENT "${VEXEL_TEST_ENV}")
     endif()
 endif()
+
+# ---------------------------------------------------------------------------
+# Native chrome tests: real OS windows driven by synthetic input (SendInput on
+# Windows, XTest on X11). They move windows on the desktop, so they carry the
+# "native" label and the default test presets exclude them. Run them with
+#   ctest --preset windows-native     (Windows)
+#   ctest --preset linux-native       (Linux, needs X11 + an EWMH WM)
+# They exit 77 (skipped) when no display is available.
+# ---------------------------------------------------------------------------
+function(vexel_add_native_test name)
+    cmake_parse_arguments(ARG "" "" "SOURCES;LIBS;ENV" ${ARGN})
+    if(NOT TARGET ${name})
+        add_executable(${name} ${ARG_SOURCES})
+        target_link_libraries(${name} PRIVATE vexel-window vexel-render ${ARG_LIBS})
+        target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native")
+        vexel_configure_target(${name})
+    endif()
+endfunction()
+
+if(WIN32)
+    vexel_add_native_test(test_chrome_win32 SOURCES native/test_chrome_win32.cpp LIBS user32 gdi32 dwmapi)
+    add_test(NAME native.chrome.win32 COMMAND test_chrome_win32)
+    set_tests_properties(native.chrome.win32 PROPERTIES
+        LABELS native TIMEOUT 180 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
+    vexel_add_native_test(test_chrome_x11 SOURCES native/test_chrome_x11.cpp)
+    target_compile_definitions(test_chrome_x11 PRIVATE VEXEL_HAVE_X11)
+    target_include_directories(test_chrome_x11 SYSTEM PRIVATE ${X11_INCLUDE_DIR})
+    target_link_libraries(test_chrome_x11 PRIVATE ${X11_LIBRARIES} ${X11_XTest_LIB})
+    foreach(scale 1.0 1.5)
+        add_test(NAME native.chrome.x11.scale${scale} COMMAND test_chrome_x11)
+        set_tests_properties(native.chrome.x11.scale${scale} PROPERTIES
+            LABELS native TIMEOUT 180 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+            ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11;VEXEL_SCALE=${scale}")
+    endforeach()
+endif()
