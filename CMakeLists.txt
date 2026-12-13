@@ -60,9 +60,11 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(VexelCompilerOptions)
 include(VexelPlatform)
+include(VexelText)
 vexel_setup_sanitizers()
-# After the sanitizer flags so the rasterizer is instrumented consistently.
+# After the sanitizer flags so third-party code is instrumented consistently.
 vexel_add_blend2d()
+vexel_add_text_dependencies()
 
 find_package(Threads REQUIRED)
 
@@ -159,11 +161,30 @@ message(STATUS "VexelUI backends: x11=${VEXEL_HAVE_X11} wayland=${VEXEL_HAVE_WAY
                "vulkan=${VEXEL_HAVE_VULKAN} direct2d=${WIN32} software=blend2d")
 
 vexel_add_module(vexel-text TEXT "${VEXEL_LIB_DIR}/text"
-    SOURCES "${VEXEL_LIB_DIR}/text/text.cpp"
+    SOURCES
+        "${VEXEL_LIB_DIR}/text/text.cpp"
+        "${VEXEL_LIB_DIR}/text/fonts.cpp"
+        "${VEXEL_LIB_DIR}/text/system_fonts.cpp"
+        "${VEXEL_LIB_DIR}/text/atlas.cpp"
+        "${VEXEL_LIB_DIR}/text/shaper.cpp"
+        "${VEXEL_LIB_DIR}/text/layout_query.cpp"
     DEPENDS vexel-base)
+foreach(dep vexel_harfbuzz vexel_freetype vexel_sheenbidi vexel_libunibreak)
+    vexel_link_system(vexel-text ${dep})
+endforeach()
+if(WIN32)
+    target_compile_definitions(vexel-text PRIVATE
+        WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(vexel-text PRIVATE dwrite)
+elseif(VEXEL_HAVE_FONTCONFIG)
+    target_compile_definitions(vexel-text PRIVATE VEXEL_HAVE_FONTCONFIG)
+    target_link_libraries(vexel-text PRIVATE Fontconfig::Fontconfig)
+endif()
+message(STATUS "VexelUI text: harfbuzz ${VEXEL_HARFBUZZ_TAG}, freetype ${VEXEL_FREETYPE_TAG}, "
+               "fontconfig=${VEXEL_HAVE_FONTCONFIG}")
 
 vexel_add_module(vexel-layout LAYOUT "${VEXEL_LIB_DIR}/layout"
-    SOURCES "${VEXEL_LIB_DIR}/layout/layout.cpp"
+    SOURCES "${VEXEL_LIB_DIR}/layout/layout.cpp" "${VEXEL_LIB_DIR}/layout/solver.cpp"
     DEPENDS vexel-base)
 
 vexel_add_module(vexel-a11y A11Y "${VEXEL_LIB_DIR}/a11y"

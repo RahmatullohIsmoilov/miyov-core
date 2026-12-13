@@ -73,7 +73,31 @@ set_tests_properties(test_window_standalone.scale150 PROPERTIES
     ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
 vexel_add_test(test_render SOURCES test_render.cpp LIBS vexel-render)
 vexel_add_test(test_layout SOURCES test_layout.cpp LIBS vexel-layout)
+
+# Layout fuzzing: random flex/grid trees from a fixed seed sequence, checked
+# for finite frames, determinism and incremental == fresh solves. Run under
+# ASan/UBSan by the sanitizer CI jobs. With clang, -DVEXEL_LIBFUZZER=ON also
+# builds a coverage-guided libFuzzer binary:
+#   ./build/tests/fuzz_layout -max_total_time=300
+vexel_add_test(test_layout_fuzz SOURCES test_layout_fuzz.cpp LIBS vexel-layout)
+set_tests_properties(test_layout_fuzz PROPERTIES TIMEOUT 300)
+option(VEXEL_LIBFUZZER "Build the libFuzzer layout target (clang only)" OFF)
+if(VEXEL_LIBFUZZER AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    add_executable(fuzz_layout test_layout_fuzz.cpp)
+    target_link_libraries(fuzz_layout PRIVATE vexel-layout)
+    target_compile_definitions(fuzz_layout PRIVATE VEXEL_LIBFUZZER)
+    target_compile_options(fuzz_layout PRIVATE -fsanitize=fuzzer,address,undefined)
+    target_link_options(fuzz_layout PRIVATE -fsanitize=fuzzer,address,undefined)
+    vexel_configure_target(fuzz_layout)
+endif()
 vexel_add_test(test_text_a11y SOURCES test_text_a11y.cpp LIBS vexel-text vexel-a11y)
+
+# vexel-text on its own: shaping, wrapping, bidi, carets and selections with
+# the subset fonts in tests/fonts (no window, no renderer).
+vexel_add_test(test_text SOURCES test_text.cpp LIBS vexel-text)
+target_compile_definitions(test_text PRIVATE
+    VEXEL_TEST_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fonts"
+    VEXEL_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 
 if(VEXEL_BUILD_FRAMEWORK)
     vexel_add_test(test_plugins SOURCES test_plugins.cpp LIBS vexel-ui)
