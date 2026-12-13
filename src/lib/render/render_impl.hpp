@@ -51,6 +51,17 @@ class Backend {
     virtual vx_result draw_shadow(const vx_rect &rect, const vx_corner_radii &radii, float sigma,
                                   vx_point offset, const vx_color &color) = 0;
 
+    // Physical-pixel image blocks (glyph atlas pages). Quads are validated
+    // against the image bounds; color is clamped, straight alpha.
+    virtual vx_result draw_image_quads(const vx_image_view &image, const vx_image_quad *quads,
+                                       size_t count, const vx_color &color) {
+        (void)image;
+        (void)quads;
+        (void)count;
+        (void)color;
+        return VX_ERROR_UNSUPPORTED;
+    }
+
     // Drop memory kept only to speed up later frames (caches, driver staging
     // memory). The presented image and the frame contents stay valid.
     virtual void trim() {}
