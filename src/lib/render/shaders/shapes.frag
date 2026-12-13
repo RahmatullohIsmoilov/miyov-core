@@ -3,7 +3,7 @@
 //
 // vexel-render Vulkan backend: analytic coverage for rounded rectangles,
 // Gaussian rounded-rect shadows (same formula as shadow.hpp on the CPU) and
-// linear gradients. Output is premultiplied alpha.
+// linear gradients, and image blocks (glyphs). Output is premultiplied alpha.
 // Regenerate shapes_spv.h with tools/compile_shaders.sh after editing.
 #version 450
 
@@ -22,6 +22,8 @@ struct Stop {
 
 layout(std430, set = 0, binding = 0) readonly buffer Shapes { Shape shapes[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Stops { Stop stops[]; };
+// Image arena: glyph atlas pages and other images, rows 4-byte aligned.
+layout(std430, set = 0, binding = 2) readonly buffer Images { uint image_words[]; };
 
 layout(location = 0) flat in uint v_index;
 layout(location = 0) out vec4 o_color;
@@ -95,9 +97,40 @@ vec4 gradient_color(Shape s, vec2 frag) {
     return vec4(c.rgb * c.a, c.a);
 }
 
+uint image_byte(uint base_word, uint byte_index) {
+    uint w = image_words[base_word + (byte_index >> 2u)];
+    return (w >> (8u * (byte_index & 3u))) & 255u;
+}
+
+// kind 3: one block of an image. rect = destination (physical pixels),
+// grad.xy = source origin, params = (kind, format, word offset, stride),
+// all exact integers in float.
+vec4 image_color(Shape s, vec2 frag) {
+    uint format = uint(s.params.y);
+    uint base = uint(s.params.z);
+    uint stride = uint(s.params.w);
+    uvec2 src = uvec2(s.grad.xy + floor(frag - s.rect.xy));
+    if (format == 0u) { // A8 coverage
+        float cov = float(image_byte(base, src.y * stride + src.x)) / 255.0;
+        return s.color * cov;
+    }
+    uint i = src.y * stride + src.x * 4u;
+    if (format == 1u) { // LCD drawn as grayscale (max channel)
+        float cov = float(image_byte(base, i + 3u)) / 255.0;
+        return s.color * cov;
+    }
+    vec4 texel = vec4(float(image_byte(base, i)), float(image_byte(base, i + 1u)),
+                      float(image_byte(base, i + 2u)), float(image_byte(base, i + 3u))) / 255.0;
+    return texel * s.color.a; // premultiplied RGBA
+}
+
 void main() {
     Shape s = shapes[v_index];
     vec2 frag = gl_FragCoord.xy;
+    if (uint(s.params.x) == 3u) {
+        o_color = image_color(s, frag);
+        return;
+    }
     vec2 h = s.rect.zw * 0.5;
     vec2 p = frag - (s.rect.xy + h);
     uint kind = uint(s.params.x);

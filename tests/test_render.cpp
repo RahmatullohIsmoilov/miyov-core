@@ -343,6 +343,95 @@ vx_result pass_b(void *ud, vx_canvas *, const vx_irect *) {
 }
 void pass_destroy(void *ud) { ++static_cast<PassLog *>(ud)->destroyed; }
 
+void test_image_quads() {
+    vx_canvas *c = make_canvas(32, 16);
+    // 4x4 A8 image: left half opaque, right half 50%.
+    uint8_t a8[4 * 8] = {};
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            a8[y * 8 + x] = x < 2 ? 255 : 128;
+        }
+    }
+    vx_image_view img{};
+    img.struct_size = sizeof(img);
+    img.format = VX_PIXEL_A8;
+    img.width = 4;
+    img.height = 4;
+    img.stride = 8;
+    img.pixels = a8;
+    img.id = 7;
+    img.version = 1;
+    const vx_image_quad q{2, 3, 0, 0, 4, 4};
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &img, &q, 1, vx_color{1, 0, 0, 1}),
+                VX_ERROR_INVALID_STATE); // no frame
+    VX_CHECK_EQ(vx_canvas_begin_frame(c, nullptr), VX_OK);
+    VX_CHECK_EQ(vx_canvas_clear(c, vx_color{0, 0, 0, 1}), VX_OK);
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &img, &q, 1, vx_color{1, 0, 0, 1}), VX_OK);
+
+    // Validation: out-of-image source, bad stride, zero id.
+    vx_image_quad bad = q;
+    bad.src_x = 1;
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &img, &bad, 1, vx_color{1, 0, 0, 1}),
+                VX_ERROR_INVALID_ARGUMENT);
+    vx_image_view bad_img = img;
+    bad_img.stride = 3;
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &bad_img, &q, 1, vx_color{1, 0, 0, 1}),
+                VX_ERROR_INVALID_ARGUMENT);
+    bad_img = img;
+    bad_img.id = 0;
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &bad_img, &q, 1, vx_color{1, 0, 0, 1}),
+                VX_ERROR_INVALID_ARGUMENT);
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &img, nullptr, 0, vx_color{1, 0, 0, 1}), VX_OK);
+
+    // LCD: red-channel-only coverage turns only the red channel on (opaque target).
+    uint8_t lcd[2 * 4] = {255, 0, 0, 255, 255, 0, 0, 255};
+    vx_image_view limg = img;
+    limg.format = VX_PIXEL_LCD_RGBA;
+    limg.width = 2;
+    limg.height = 1;
+    limg.stride = 8;
+    limg.pixels = lcd;
+    limg.id = 8;
+    const vx_image_quad lq{20, 2, 0, 0, 2, 1};
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &limg, &lq, 1, vx_color{1, 1, 1, 1}), VX_OK);
+
+    // RGBA premultiplied: a green block, at half alpha via color.a.
+    uint8_t rgba[4] = {0, 255, 0, 255};
+    vx_image_view cimg = img;
+    cimg.format = VX_PIXEL_RGBA8_PREMUL;
+    cimg.width = 1;
+    cimg.height = 1;
+    cimg.stride = 4;
+    cimg.pixels = rgba;
+    cimg.id = 9;
+    const vx_image_quad cq{25, 2, 0, 0, 1, 1};
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &cimg, &cq, 1, vx_color{1, 1, 1, 0.5f}), VX_OK);
+
+    // Clipped: nothing lands outside the clip.
+    const vx_rect clip{0, 10, 32, 6};
+    VX_CHECK_EQ(vx_canvas_push_clip(c, &clip), VX_OK);
+    const vx_image_quad clipped{10, 8, 0, 0, 4, 4};
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &img, &clipped, 1, vx_color{0, 0, 1, 1}), VX_OK);
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &limg, &lq, 0, vx_color{0, 0, 1, 1}), VX_OK);
+    const vx_image_quad lclip{20, 9, 0, 0, 2, 1};
+    VX_CHECK_EQ(vx_canvas_draw_image_quads(c, &limg, &lclip, 1, vx_color{1, 1, 1, 1}), VX_OK);
+    VX_CHECK_EQ(vx_canvas_pop_clip(c), VX_OK);
+    VX_CHECK_EQ(vx_canvas_end_frame(c), VX_OK);
+
+    VX_CHECK_EQ(pixel(c, 2, 3)[0], 255);                // opaque coverage
+    VX_CHECK(std::abs(pixel(c, 5, 3)[0] - 128) <= 2);   // half coverage
+    VX_CHECK_EQ(pixel(c, 6, 3)[0], 0);                  // right of the quad
+    VX_CHECK_EQ(pixel(c, 2, 7)[0], 0);                  // below the quad
+    VX_CHECK_EQ(pixel(c, 20, 2)[0], 255);               // LCD red channel
+    VX_CHECK_EQ(pixel(c, 20, 2)[1], 0);
+    VX_CHECK_EQ(pixel(c, 20, 2)[2], 0);
+    VX_CHECK(std::abs(pixel(c, 25, 2)[1] - 128) <= 2);  // emoji at half alpha
+    VX_CHECK_EQ(pixel(c, 10, 9)[2], 0);                 // clipped away (y < 10)
+    VX_CHECK_EQ(pixel(c, 10, 10)[2], 255);              // inside the clip
+    VX_CHECK_EQ(pixel(c, 20, 9)[0], 0);                 // LCD path clips too
+    vx_canvas_destroy(c);
+}
+
 void test_render_pass_hook() {
     PassLog log;
     vx_render_pass_vtable vt{};
@@ -388,6 +477,7 @@ void test_render_pass_hook() {
 } // namespace
 
 int main() {
+    test_image_quads();
     test_fill_and_damage();
     test_backend_info();
     test_rounded_rect();

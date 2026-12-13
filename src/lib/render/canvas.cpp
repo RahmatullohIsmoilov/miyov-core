@@ -403,6 +403,40 @@ uint32_t vx_canvas_clip_depth(const vx_canvas *canvas) {
     return static_cast<uint32_t>(canvas->clips.size() - 1);
 }
 
+vx_result vx_canvas_draw_image_quads(vx_canvas *canvas, const vx_image_view *image,
+                                     const vx_image_quad *quads, size_t count, vx_color color) {
+    if (canvas == nullptr || image == nullptr || (quads == nullptr && count > 0) ||
+        !vexel::render::finite_color(color)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    if (image->struct_size < sizeof(vx_image_view) || image->format > VX_PIXEL_RGBA8_PREMUL ||
+        image->width <= 0 || image->height <= 0 || image->width > vexel::render::kMaxDimension ||
+        image->height > vexel::render::kMaxDimension || image->pixels == nullptr || image->id == 0) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    const int64_t bpp = image->format == VX_PIXEL_A8 ? 1 : 4;
+    if (static_cast<int64_t>(image->stride) < bpp * image->width) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const vx_image_quad &q = quads[i];
+        if (q.width < 0 || q.height < 0 || q.src_x < 0 || q.src_y < 0 ||
+            static_cast<int64_t>(q.src_x) + q.width > image->width ||
+            static_cast<int64_t>(q.src_y) + q.height > image->height ||
+            std::abs(static_cast<int64_t>(q.dst_x)) > (int64_t{1} << 28) ||
+            std::abs(static_cast<int64_t>(q.dst_y)) > (int64_t{1} << 28)) {
+            return VX_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (const vx_result r = vexel::render::check_draw(canvas); r != VX_OK) {
+        return r;
+    }
+    if (count == 0 || vexel::render::clip_empty(*canvas) || color.a <= 0.0f) {
+        return VX_OK;
+    }
+    return canvas->backend->draw_image_quads(*image, quads, count, vexel::render::clamp_color(color));
+}
+
 vx_result vx_canvas_read_pixels(const vx_canvas *canvas, const uint8_t **out_rgba,
                                 int32_t *out_width, int32_t *out_height) {
     if (canvas == nullptr || out_rgba == nullptr) {

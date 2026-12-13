@@ -583,6 +583,84 @@ class SoftwareBackend final : public Backend {
         return VX_OK;
     }
 
+    vx_result draw_image_quads(const vx_image_view &image, const vx_image_quad *quads, size_t count,
+                               const vx_color &color) override {
+        if (image.format == VX_PIXEL_LCD_RGBA && !transparent()) {
+            return draw_lcd(image, quads, count, color);
+        }
+        BLImage source;
+        if (image.format == VX_PIXEL_A8) {
+            // Wrap the caller's pixels: Blend2D renders synchronously here
+            // (thread_count 0), so they are read before this call returns.
+            if (source.create_from_data(image.width, image.height, BL_FORMAT_A8,
+                                        const_cast<uint8_t *>(image.pixels), image.stride,
+                                        BL_DATA_ACCESS_READ, nullptr, nullptr) != BL_SUCCESS) {
+                return VX_ERROR_OUT_OF_MEMORY;
+            }
+            const BLRgba c = to_bl(color);
+            for (size_t i = 0; i < count; ++i) {
+                const vx_image_quad &q = quads[i];
+                ctx_.fill_mask(BLPointI(q.dst_x, q.dst_y), source,
+                               BLRectI(q.src_x, q.src_y, q.width, q.height), c);
+            }
+            return VX_OK;
+        }
+        // LCD on a translucent target (drawn as grayscale from the max
+        // channel) and premultiplied RGBA: convert each block to PRGB32.
+        const bool lcd = image.format == VX_PIXEL_LCD_RGBA;
+        const BLRgba32 solid(static_cast<uint32_t>(std::lround(color.r * 255.0f)),
+                             static_cast<uint32_t>(std::lround(color.g * 255.0f)),
+                             static_cast<uint32_t>(std::lround(color.b * 255.0f)), 255U);
+        ctx_.save();
+        ctx_.set_global_alpha(color.a);
+        for (size_t i = 0; i < count; ++i) {
+            const vx_image_quad &q = quads[i];
+            if (q.width <= 0 || q.height <= 0) {
+                continue;
+            }
+            if (lcd) {
+                BLImage mask;
+                BLImageData md{};
+                if (mask.create(q.width, q.height, BL_FORMAT_A8) != BL_SUCCESS ||
+                    mask.make_mutable(&md) != BL_SUCCESS) {
+                    ctx_.restore();
+                    return VX_ERROR_OUT_OF_MEMORY;
+                }
+                for (int32_t y = 0; y < q.height; ++y) {
+                    const uint8_t *src = image.pixels + static_cast<intptr_t>(q.src_y + y) * image.stride +
+                                         static_cast<intptr_t>(q.src_x) * 4;
+                    auto *dst = static_cast<uint8_t *>(md.pixel_data) + static_cast<intptr_t>(y) * md.stride;
+                    for (int32_t x = 0; x < q.width; ++x) {
+                        dst[x] = src[x * 4 + 3];
+                    }
+                }
+                ctx_.fill_mask(BLPointI(q.dst_x, q.dst_y), mask, solid);
+                continue;
+            }
+            BLImage block;
+            BLImageData bd{};
+            if (block.create(q.width, q.height, BL_FORMAT_PRGB32) != BL_SUCCESS ||
+                block.make_mutable(&bd) != BL_SUCCESS) {
+                ctx_.restore();
+                return VX_ERROR_OUT_OF_MEMORY;
+            }
+            for (int32_t y = 0; y < q.height; ++y) {
+                const uint8_t *src = image.pixels + static_cast<intptr_t>(q.src_y + y) * image.stride +
+                                     static_cast<intptr_t>(q.src_x) * 4;
+                auto *dst = static_cast<uint8_t *>(bd.pixel_data) + static_cast<intptr_t>(y) * bd.stride;
+                for (int32_t x = 0; x < q.width; ++x) { // RGBA -> BGRA (PRGB32 little endian)
+                    dst[x * 4 + 0] = src[x * 4 + 2];
+                    dst[x * 4 + 1] = src[x * 4 + 1];
+                    dst[x * 4 + 2] = src[x * 4 + 0];
+                    dst[x * 4 + 3] = src[x * 4 + 3];
+                }
+            }
+            ctx_.blit_image(BLPointI(q.dst_x, q.dst_y), block);
+        }
+        ctx_.restore();
+        return VX_OK;
+    }
+
     vx_result read_pixels(const uint8_t **out_rgba, int32_t *out_width, int32_t *out_height) override {
         if (active_) {
             ctx_.flush(BL_CONTEXT_FLUSH_SYNC);
@@ -629,6 +707,50 @@ class SoftwareBackend final : public Backend {
     }
 
   private:
+    // Subpixel text on an opaque target: per-channel coverage blended
+    // straight into the framebuffer (Blend2D has no per-channel masks).
+    vx_result draw_lcd(const vx_image_view &image, const vx_image_quad *quads, size_t count,
+                       const vx_color &color) {
+        if (active_) {
+            ctx_.flush(BL_CONTEXT_FLUSH_SYNC);
+        }
+        BLImageData fb{};
+        if (image_.get_data(&fb) != BL_SUCCESS) {
+            return VX_ERROR_UNKNOWN;
+        }
+        const vx_irect bounds{0, 0, fb.size.w, fb.size.h};
+        const vx_irect clip = intersect(clip_, bounds);
+        // Color channels in framebuffer order (B, G, R) and the coverage
+        // channel feeding each.
+        const float col[3] = {color.b, color.g, color.r};
+        const int cov_index[3] = {2, 1, 0};
+        for (size_t i = 0; i < count; ++i) {
+            const vx_image_quad &q = quads[i];
+            const vx_irect area = intersect(vx_irect{q.dst_x, q.dst_y, q.width, q.height}, clip);
+            for (int32_t y = area.y; y < area.y + area.height; ++y) {
+                const uint8_t *src = image.pixels +
+                                     static_cast<intptr_t>(q.src_y + (y - q.dst_y)) * image.stride +
+                                     static_cast<intptr_t>(q.src_x + (area.x - q.dst_x)) * 4;
+                auto *dst = static_cast<uint8_t *>(fb.pixel_data) + static_cast<intptr_t>(y) * fb.stride +
+                            static_cast<intptr_t>(area.x) * 4;
+                for (int32_t x = 0; x < area.width; ++x, src += 4, dst += 4) {
+                    if (src[3] == 0) {
+                        continue;
+                    }
+                    for (int ch = 0; ch < 3; ++ch) {
+                        const float a = color.a * static_cast<float>(src[cov_index[ch]]) * (1.0f / 255.0f);
+                        const float v = col[ch] * a * 255.0f + static_cast<float>(dst[ch]) * (1.0f - a);
+                        dst[ch] = static_cast<uint8_t>(std::clamp(std::lround(v), 0L, 255L));
+                    }
+                    const float a = color.a * static_cast<float>(src[3]) * (1.0f / 255.0f);
+                    const float v = 255.0f * a + static_cast<float>(dst[3]) * (1.0f - a);
+                    dst[3] = static_cast<uint8_t>(std::clamp(std::lround(v), 0L, 255L));
+                }
+            }
+        }
+        return VX_OK;
+    }
+
     vx_result allocate() {
         BLImage image;
         if (image.create(surface_.pixel_width, surface_.pixel_height, BL_FORMAT_PRGB32) != BL_SUCCESS) {
