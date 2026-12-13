@@ -90,7 +90,7 @@ if(VEXEL_LIBFUZZER AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_link_options(fuzz_layout PRIVATE -fsanitize=fuzzer,address,undefined)
     vexel_configure_target(fuzz_layout)
 endif()
-vexel_add_test(test_text_a11y SOURCES test_text_a11y.cpp LIBS vexel-text vexel-a11y)
+vexel_add_test(test_a11y SOURCES test_a11y.cpp LIBS vexel-a11y)
 
 # vexel-text on its own: shaping, wrapping, bidi, carets and selections with
 # the subset fonts in tests/fonts (no window, no renderer).

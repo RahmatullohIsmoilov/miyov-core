@@ -43,8 +43,12 @@ concurrency:
 
 env:
   VEXEL_MAX_BINARY_BYTES: "5000000"
-  # Headers for the X11, Wayland and Vulkan backends.
-  LINUX_DEV_PACKAGES: libx11-dev libwayland-dev wayland-protocols libvulkan-dev
+  # Headers for the X11, Wayland and Vulkan backends, fontconfig for system
+  # font lookup, and Noto fonts so the font-fallback tests have CJK/Arabic/
+  # Devanagari coverage to find.
+  LINUX_DEV_PACKAGES: >-
+    libx11-dev libwayland-dev wayland-protocols libvulkan-dev
+    libfontconfig-dev fonts-noto-core fonts-noto-cjk
 
 jobs:
   c11-headers:
@@ -138,6 +142,10 @@ jobs:
       - name: Build (includes strict C11 header-check targets)
         run: cmake --build build --parallel
       - name: Test
+        env:
+          # Linux has fontconfig + Noto here, Windows always has DirectWrite:
+          # system font fallback must work on both.
+          VEXEL_TEST_REQUIRE_SYSTEM_FALLBACK: "1"
         run: ctest --test-dir build --output-on-failure -LE native
       - name: Binary size gate (stripped hello_window < 5 MB)
         shell: bash
