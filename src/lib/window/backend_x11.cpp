@@ -1,0 +1,1028 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 The VexelUI Authors
+//
+// vexel-window X11 backend (Xlib).
+//
+// Borderless: _MOTIF_WM_HINTS with decorations = 0. Custom chrome works by
+// hit testing button presses: caption and edge presses are handed to the
+// window manager with _NET_WM_MOVERESIZE, so moving, edge snapping/tiling and
+// resizing are done by the WM exactly as for decorated windows. Without an
+// EWMH window manager (e.g. a bare Xvfb) moves, resizes and maximize fall
+// back to XMoveResizeWindow.
+//
+// Scale: Xft/DPI from the XSETTINGS manager when one runs (gsd-xsettings,
+// xfsettingsd, LXQt/MATE/Cinnamon daemons, xsettingsd), otherwise Xft.dpi
+// from the RESOURCE_MANAGER property (KDE, xrdb, bare window managers), each
+// divided by 96 and re-read live when it changes, including a settings
+// manager starting or exiting. VEXEL_SCALE=<float> overrides. Nothing here is
+// specific to one desktop. X11 has one scale for all monitors.
+//
+// Window manager: _NET_SUPPORTING_WM_CHECK is re-read when it changes, so a
+// window manager started (or replaced) after the app is picked up.
+//
+// Idle wakeups: the root window's properties change whenever the desktop
+// does anything (focus, stacking, panels), and each change would wake the
+// loop. They are only watched while the scale comes from RESOURCE_MANAGER;
+// with an XSETTINGS manager that publishes Xft/DPI (GNOME, Xfce, MATE,
+// Cinnamon, KDE's xsettingsd) the root is not watched for properties, and the
+// window manager check is re-read when it is needed (a maximize, move or
+// resize) instead. VEXEL_TRACE_EVENTS=1 prints every X event to stderr, to
+// find what wakes an idle window.
+//
+// Idle: wait() blocks in poll() on the X connection and an eventfd that
+// vx_wake_event_loop() / cross-thread invalidation write to.
+
+#include "window_impl.hpp"
+
+#if defined(VEXEL_HAVE_X11)
+
+#include <X11/XKBlib.h>
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/cursorfont.h>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <bitset>
+#include <cerrno>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace vexel::window {
+namespace {
+
+constexpr long kMoveResizeTopLeft = 0;
+constexpr long kMoveResizeTop = 1;
+constexpr long kMoveResizeTopRight = 2;
+constexpr long kMoveResizeRight = 3;
+constexpr long kMoveResizeBottomRight = 4;
+constexpr long kMoveResizeBottom = 5;
+constexpr long kMoveResizeBottomLeft = 6;
+constexpr long kMoveResizeLeft = 7;
+constexpr long kMoveResizeMove = 8;
+constexpr int kDoubleClickMs = 400;
+constexpr int kMinLogicalWidth = 160;
+constexpr int kMinLogicalHeight = 100;
+
+int ignore_x_errors(Display *, XErrorEvent *) { return 0; }
+
+uint32_t x_modifiers(unsigned int state) {
+    uint32_t m = 0;
+    if ((state & ShiftMask) != 0U) {
+        m |= VX_MOD_SHIFT;
+    }
+    if ((state & ControlMask) != 0U) {
+        m |= VX_MOD_CTRL;
+    }
+    if ((state & Mod1Mask) != 0U) {
+        m |= VX_MOD_ALT;
+    }
+    if ((state & Mod4Mask) != 0U) {
+        m |= VX_MOD_SUPER;
+    }
+    return m;
+}
+
+bool is_edge(uint32_t region) { return region >= VX_HIT_LEFT && region <= VX_HIT_BOTTOM_RIGHT; }
+
+long moveresize_direction(uint32_t region) {
+    switch (region) {
+    case VX_HIT_TOP_LEFT: return kMoveResizeTopLeft;
+    case VX_HIT_TOP: return kMoveResizeTop;
+    case VX_HIT_TOP_RIGHT: return kMoveResizeTopRight;
+    case VX_HIT_RIGHT: return kMoveResizeRight;
+    case VX_HIT_BOTTOM_RIGHT: return kMoveResizeBottomRight;
+    case VX_HIT_BOTTOM: return kMoveResizeBottom;
+    case VX_HIT_BOTTOM_LEFT: return kMoveResizeBottomLeft;
+    case VX_HIT_LEFT: return kMoveResizeLeft;
+    default: return kMoveResizeMove;
+    }
+}
+
+int64_t now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+class X11Platform;
+
+class X11Window final : public NativeWindow {
+  public:
+    X11Window(vx_window *w, X11Platform &p) : window_(w), platform_(p) {}
+    ~X11Window() override;
+
+    vx_result create(const vx_window_desc &desc);
+    void handle(XEvent &ev);
+    void rescale(float scale);
+
+    void set_title(const std::string &title) override;
+    void apply_chrome() override;
+    void show() override;
+    void minimize() override;
+    void maximize() override;
+    void restore() override;
+    void describe_surface(vx_surface_desc &surface) const override;
+
+    Window xid() const { return xid_; }
+
+  private:
+    void set_wm_state(bool add);
+    void read_wm_state();
+    void update_cursor(uint32_t region);
+    void begin_wm_drag(uint32_t region, const XButtonEvent &e);
+    void apply_size_hints();
+    vx_point logical(int x, int y) const {
+        const float s = window_->dpi_scale;
+        return vx_point{static_cast<float>(x) / s, static_cast<float>(y) / s};
+    }
+
+    vx_window *window_;
+    X11Platform &platform_;
+    Window xid_ = 0;
+    Colormap colormap_ = 0;
+    uint32_t cursor_region_ = VX_HIT_CLIENT;
+    uint32_t pressed_button_region_ = VX_HIT_CLIENT;
+    std::bitset<256> keys_down_;
+    // Double-click detection.
+    int64_t last_press_ms_ = 0;
+    uint32_t last_press_button_ = 99;
+    int last_press_x_ = 0;
+    int last_press_y_ = 0;
+    // Fallback drag without a window manager.
+    bool manual_drag_ = false;
+    uint32_t manual_region_ = VX_HIT_CLIENT;
+    int drag_root_x_ = 0;
+    int drag_root_y_ = 0;
+    int drag_x_ = 0;
+    int drag_y_ = 0;
+    int drag_w_ = 0;
+    int drag_h_ = 0;
+    // Fallback maximize without a window manager.
+    bool manual_maximized_ = false;
+    int restore_x_ = 0;
+    int restore_y_ = 0;
+    int restore_w_ = 0;
+    int restore_h_ = 0;
+};
+
+class X11Platform final : public Platform {
+  public:
+    ~X11Platform() override {
+        for (Cursor c : cursors_) {
+            if (c != 0) {
+                XFreeCursor(display_, c);
+            }
+        }
+        if (display_ != nullptr) {
+            XCloseDisplay(display_);
+        }
+        if (wake_fd_ >= 0) {
+            close(wake_fd_);
+        }
+    }
+
+    bool init() {
+        display_ = XOpenDisplay(nullptr);
+        if (display_ == nullptr) {
+            return false;
+        }
+        XSetErrorHandler(ignore_x_errors);
+        wake_fd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        if (wake_fd_ < 0) {
+            return false;
+        }
+        screen_ = DefaultScreen(display_);
+        root_ = RootWindow(display_, screen_);
+        auto atom = [this](const char *name) { return XInternAtom(display_, name, False); };
+        wm_protocols = atom("WM_PROTOCOLS");
+        wm_delete_window = atom("WM_DELETE_WINDOW");
+        motif_wm_hints = atom("_MOTIF_WM_HINTS");
+        net_wm_name = atom("_NET_WM_NAME");
+        utf8_string = atom("UTF8_STRING");
+        net_wm_state = atom("_NET_WM_STATE");
+        net_wm_state_max_vert = atom("_NET_WM_STATE_MAXIMIZED_VERT");
+        net_wm_state_max_horz = atom("_NET_WM_STATE_MAXIMIZED_HORZ");
+        net_active_window = atom("_NET_ACTIVE_WINDOW");
+        net_wm_state_hidden = atom("_NET_WM_STATE_HIDDEN");
+        net_wm_moveresize = atom("_NET_WM_MOVERESIZE");
+        net_supporting_wm_check = atom("_NET_SUPPORTING_WM_CHECK");
+        resource_manager = atom("RESOURCE_MANAGER");
+        char selection[32];
+        std::snprintf(selection, sizeof(selection), "_XSETTINGS_S%d", screen_);
+        xsettings_selection = atom(selection);
+        xsettings_settings = atom("_XSETTINGS_SETTINGS");
+        manager = atom("MANAGER");
+
+        Bool detectable = False;
+        XkbSetDetectableAutoRepeat(display_, True, &detectable);
+        // StructureNotifyMask: settings managers announce themselves with a
+        // MANAGER client message to the root window.
+        trace_ = get_env("VEXEL_TRACE_EVENTS") == "1";
+        detect_wm();
+        watch_xsettings(); // also selects the root window's events
+        scale_ = read_scale();
+
+        const unsigned int shapes[] = {XC_left_ptr,           XC_left_ptr,
+                                       XC_left_side,          XC_right_side,
+                                       XC_top_side,           XC_bottom_side,
+                                       XC_top_left_corner,    XC_top_right_corner,
+                                       XC_bottom_left_corner, XC_bottom_right_corner};
+        for (size_t i = 0; i < std::size(shapes); ++i) {
+            cursors_[i] = XCreateFontCursor(display_, shapes[i]);
+        }
+        return true;
+    }
+
+    const char *name() const override { return "x11"; }
+
+    vx_result create_window(vx_window &window, const vx_window_desc &desc) override {
+        auto native = std::make_unique<X11Window>(&window, *this);
+        X11Window *raw = native.get();
+        window.native = std::move(native);
+        const vx_result r = raw->create(desc);
+        if (r != VX_OK) {
+            window.native.reset();
+            return r;
+        }
+        try {
+            windows_.push_back(raw);
+        } catch (const std::bad_alloc &) {
+            window.native.reset();
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+        return VX_OK;
+    }
+
+    void forget(X11Window *w) { windows_.erase(std::remove(windows_.begin(), windows_.end(), w), windows_.end()); }
+
+    void pump() override {
+        while (XPending(display_) > 0) {
+            XEvent ev;
+            XNextEvent(display_, &ev);
+            if (trace_) {
+                trace(ev);
+            }
+            if (ev.xany.window == root_) {
+                if (ev.type == PropertyNotify && ev.xproperty.atom == resource_manager) {
+                    rescale_all();
+                } else if (ev.type == PropertyNotify && ev.xproperty.atom == net_supporting_wm_check) {
+                    detect_wm();
+                } else if (ev.type == ClientMessage && ev.xclient.message_type == manager &&
+                           static_cast<Atom>(ev.xclient.data.l[1]) == xsettings_selection) {
+                    watch_xsettings(); // a settings manager started
+                    rescale_all();
+                }
+                continue;
+            }
+            if (xsettings_owner_ != 0 && ev.xany.window == xsettings_owner_) {
+                if (ev.type == DestroyNotify) {
+                    watch_xsettings(); // the settings manager exited
+                    rescale_all();
+                } else if (ev.type == PropertyNotify && ev.xproperty.atom == xsettings_settings) {
+                    rescale_all();
+                }
+                continue;
+            }
+            for (X11Window *w : windows_) {
+                if (w->xid() == ev.xany.window) {
+                    w->handle(ev);
+                    break;
+                }
+            }
+        }
+        XFlush(display_);
+    }
+
+    void wait(uint32_t timeout_ms) override {
+        if (XEventsQueued(display_, QueuedAfterFlush) > 0) {
+            return;
+        }
+        pollfd fds[2] = {{ConnectionNumber(display_), POLLIN, 0}, {wake_fd_, POLLIN, 0}};
+        const int timeout = timeout_ms == VX_WAIT_FOREVER
+                                ? -1
+                                : static_cast<int>(std::min<uint32_t>(timeout_ms, 0x7FFFFFFFU));
+        int r = 0;
+        do {
+            r = poll(fds, 2, timeout);
+        } while (r < 0 && errno == EINTR);
+        if ((fds[1].revents & POLLIN) != 0) {
+            uint64_t value = 0;
+            ssize_t n = read(wake_fd_, &value, sizeof(value));
+            (void)n;
+        }
+    }
+
+    void wake() override {
+        const uint64_t one = 1;
+        ssize_t n = write(wake_fd_, &one, sizeof(one));
+        (void)n;
+    }
+
+    Display *display() const { return display_; }
+    int screen() const { return screen_; }
+    Window root() const { return root_; }
+    float scale() const { return scale_; }
+    // Re-read on use while the root's properties are not watched (it costs
+    // two round trips, on a maximize, move or resize only).
+    bool has_wm() {
+        if (!root_props_) {
+            detect_wm();
+        }
+        return has_wm_;
+    }
+    Cursor cursor(uint32_t region) const {
+        return region < cursors_.size() ? cursors_[region] : cursors_[0];
+    }
+
+    Atom wm_protocols = 0;
+    Atom wm_delete_window = 0;
+    Atom motif_wm_hints = 0;
+    Atom net_wm_name = 0;
+    Atom utf8_string = 0;
+    Atom net_wm_state = 0;
+    Atom net_wm_state_max_vert = 0;
+    Atom net_wm_state_max_horz = 0;
+    Atom net_active_window = 0;
+    Atom net_wm_state_hidden = 0;
+    Atom net_wm_moveresize = 0;
+    Atom net_supporting_wm_check = 0;
+    Atom resource_manager = 0;
+    Atom xsettings_selection = 0;
+    Atom xsettings_settings = 0;
+    Atom manager = 0;
+
+  private:
+    void rescale_all() {
+        update_root_selection();
+        const float s = read_scale();
+        if (std::fabs(s - scale_) > 1e-4f) {
+            scale_ = s;
+            for (X11Window *w : windows_) {
+                w->rescale(s);
+            }
+        }
+    }
+
+    // Follow the current XSETTINGS manager window (or none).
+    void watch_xsettings() {
+        XGrabServer(display_); // owner lookup and XSelectInput without a race
+        xsettings_owner_ = XGetSelectionOwner(display_, xsettings_selection);
+        if (xsettings_owner_ != 0) {
+            XSelectInput(display_, xsettings_owner_, PropertyChangeMask | StructureNotifyMask);
+        }
+        XUngrabServer(display_);
+        update_root_selection();
+        XFlush(display_);
+    }
+
+    // Root properties (RESOURCE_MANAGER, _NET_SUPPORTING_WM_CHECK) are only
+    // watched while the scale does not come from XSETTINGS; StructureNotify
+    // (a settings manager's MANAGER announcement) always is.
+    void update_root_selection() {
+        const float settings_dpi = xsettings_owner_ != 0 ? xsettings_dpi() : 0.0f;
+        const bool want = !(settings_dpi >= 48.0f && settings_dpi <= 384.0f);
+        if (root_selected_ && want == root_props_) {
+            return;
+        }
+        XSelectInput(display_, root_, StructureNotifyMask | (want ? PropertyChangeMask : 0L));
+        root_selected_ = true;
+        root_props_ = want;
+        if (want) {
+            detect_wm(); // may have changed while unwatched
+        }
+    }
+
+    void trace(const XEvent &ev) {
+        static const char *const names[] = {
+            "", "", "KeyPress", "KeyRelease", "ButtonPress", "ButtonRelease", "MotionNotify", "EnterNotify",
+            "LeaveNotify", "FocusIn", "FocusOut", "KeymapNotify", "Expose", "GraphicsExpose", "NoExpose",
+            "VisibilityNotify", "CreateNotify", "DestroyNotify", "UnmapNotify", "MapNotify", "MapRequest",
+            "ReparentNotify", "ConfigureNotify", "ConfigureRequest", "GravityNotify", "ResizeRequest",
+            "CirculateNotify", "CirculateRequest", "PropertyNotify", "SelectionClear", "SelectionRequest",
+            "SelectionNotify", "ColormapNotify", "ClientMessage", "MappingNotify", "GenericEvent"};
+        const char *type = ev.type >= 0 && ev.type < static_cast<int>(std::size(names)) ? names[ev.type] : "?";
+        const char *where = ev.xany.window == root_ ? "root" : (ev.xany.window == xsettings_owner_ ? "xsettings" : "window");
+        char *atom = nullptr;
+        if (ev.type == PropertyNotify) {
+            atom = XGetAtomName(display_, ev.xproperty.atom);
+        } else if (ev.type == ClientMessage) {
+            atom = XGetAtomName(display_, ev.xclient.message_type);
+        }
+        std::fprintf(stderr, "vexel x11 event: %s on %s 0x%lx%s%s\n", type, where,
+                     static_cast<unsigned long>(ev.xany.window), atom != nullptr ? " " : "",
+                     atom != nullptr ? atom : "");
+        if (atom != nullptr) {
+            XFree(atom);
+        }
+    }
+
+    // Xft/DPI (in 1/1024 dpi) from the XSETTINGS manager; 0 when absent.
+    float xsettings_dpi() const {
+        if (xsettings_owner_ == 0) {
+            return 0.0f;
+        }
+        Atom type = 0;
+        int format = 0;
+        unsigned long count = 0;
+        unsigned long after = 0;
+        unsigned char *data = nullptr;
+        if (XGetWindowProperty(display_, xsettings_owner_, xsettings_settings, 0, 1 << 16, False, AnyPropertyType,
+                               &type, &format, &count, &after, &data) != Success ||
+            data == nullptr) {
+            return 0.0f;
+        }
+        const float dpi = parse_xsettings_dpi(data, count);
+        XFree(data);
+        return dpi;
+    }
+
+    static float parse_xsettings_dpi(const unsigned char *p, unsigned long size) {
+        if (size < 12) {
+            return 0.0f;
+        }
+        const bool msb = p[0] == 1; // MSBFirst
+        auto u16 = [msb](const unsigned char *b) {
+            return msb ? static_cast<uint32_t>((b[0] << 8) | b[1]) : static_cast<uint32_t>((b[1] << 8) | b[0]);
+        };
+        auto u32 = [msb](const unsigned char *b) {
+            return msb ? (static_cast<uint32_t>(b[0]) << 24) | (static_cast<uint32_t>(b[1]) << 16) |
+                             (static_cast<uint32_t>(b[2]) << 8) | b[3]
+                       : (static_cast<uint32_t>(b[3]) << 24) | (static_cast<uint32_t>(b[2]) << 16) |
+                             (static_cast<uint32_t>(b[1]) << 8) | b[0];
+        };
+        auto pad4 = [](unsigned long n) { return (n + 3UL) & ~3UL; };
+        const uint32_t n_settings = u32(p + 8);
+        unsigned long off = 12;
+        for (uint32_t i = 0; i < n_settings; ++i) {
+            if (off + 4 > size) {
+                return 0.0f;
+            }
+            const unsigned char kind = p[off];
+            const uint32_t name_len = u16(p + off + 2);
+            const unsigned long name_at = off + 4;
+            off = name_at + pad4(name_len) + 4; // name, last-change serial
+            if (off > size) {
+                return 0.0f;
+            }
+            const bool is_dpi = name_len == 7 && std::memcmp(p + name_at, "Xft/DPI", 7) == 0;
+            if (kind == 0) { // integer
+                if (off + 4 > size) {
+                    return 0.0f;
+                }
+                const auto value = static_cast<int32_t>(u32(p + off));
+                off += 4;
+                if (is_dpi) {
+                    return value > 0 ? static_cast<float>(value) / 1024.0f : 0.0f;
+                }
+            } else if (kind == 1) { // string
+                if (off + 4 > size) {
+                    return 0.0f;
+                }
+                off += 4 + pad4(u32(p + off));
+            } else if (kind == 2) { // color
+                off += 8;
+            } else {
+                return 0.0f;
+            }
+        }
+        return 0.0f;
+    }
+
+    // EWMH: the root names a check window that names itself. A stale root
+    // property (window manager gone) fails the second read.
+    void detect_wm() {
+        auto check_of = [this](Window w) -> Window {
+            Atom type = 0;
+            int format = 0;
+            unsigned long count = 0;
+            unsigned long after = 0;
+            unsigned char *data = nullptr;
+            Window out = 0;
+            if (XGetWindowProperty(display_, w, net_supporting_wm_check, 0, 1, False, XA_WINDOW, &type, &format,
+                                   &count, &after, &data) == Success &&
+                data != nullptr && count == 1 && format == 32) {
+                out = static_cast<Window>(reinterpret_cast<const unsigned long *>(data)[0]);
+            }
+            if (data != nullptr) {
+                XFree(data);
+            }
+            return out;
+        };
+        const Window check = check_of(root_);
+        has_wm_ = check != 0 && check_of(check) == check;
+    }
+
+    float read_scale() const {
+        const std::string forced = get_env("VEXEL_SCALE");
+        if (!forced.empty()) {
+            const float s = std::strtof(forced.c_str(), nullptr);
+            if (s >= 0.5f && s <= 4.0f) {
+                return s;
+            }
+        }
+        const float settings_dpi = xsettings_dpi();
+        if (settings_dpi >= 48.0f && settings_dpi <= 384.0f) {
+            return settings_dpi / 96.0f;
+        }
+        float scale = 1.0f;
+        // XResourceManagerString caches the value from connection time; read
+        // the live property instead so changes are picked up.
+        Atom type = 0;
+        int format = 0;
+        unsigned long count = 0;
+        unsigned long after = 0;
+        unsigned char *data = nullptr;
+        if (XGetWindowProperty(display_, root_, resource_manager, 0, 1 << 20, False, XA_STRING,
+                               &type, &format, &count, &after, &data) == Success &&
+            data != nullptr) {
+            const char *text = reinterpret_cast<const char *>(data);
+            const char *key = std::strstr(text, "Xft.dpi:");
+            if (key != nullptr) {
+                const float dpi = std::strtof(key + 8, nullptr);
+                if (dpi >= 48.0f && dpi <= 384.0f) {
+                    scale = dpi / 96.0f;
+                }
+            }
+            XFree(data);
+        }
+        return scale;
+    }
+
+    Display *display_ = nullptr;
+    int screen_ = 0;
+    Window root_ = 0;
+    int wake_fd_ = -1;
+    float scale_ = 1.0f;
+    bool has_wm_ = false;
+    bool root_selected_ = false;
+    bool root_props_ = false;
+    bool trace_ = false;
+    Window xsettings_owner_ = 0;
+    std::array<Cursor, 10> cursors_{};
+    std::vector<X11Window *> windows_;
+};
+
+X11Window::~X11Window() {
+    platform_.forget(this);
+    Display *d = platform_.display();
+    if (xid_ != 0) {
+        XDestroyWindow(d, xid_);
+    }
+    if (colormap_ != 0) {
+        XFreeColormap(d, colormap_);
+    }
+    XFlush(d);
+}
+
+vx_result X11Window::create(const vx_window_desc &desc) {
+    Display *d = platform_.display();
+    const float scale = platform_.scale();
+    window_->dpi_scale = scale;
+    window_->pixel_width = to_physical(desc.width, scale);
+    window_->pixel_height = to_physical(desc.height, scale);
+
+    XSetWindowAttributes attrs{};
+    unsigned long mask = CWEventMask | CWBackPixmap | CWBorderPixel;
+    attrs.background_pixmap = None; // no server-side clear: no flicker
+    attrs.border_pixel = 0;
+    attrs.event_mask = ExposureMask | StructureNotifyMask | KeyPressMask | KeyReleaseMask |
+                       ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask |
+                       LeaveWindowMask | FocusChangeMask | PropertyChangeMask;
+    Visual *visual = DefaultVisual(d, platform_.screen());
+    int depth = DefaultDepth(d, platform_.screen());
+    if ((window_->flags & (VX_WINDOW_TRANSPARENT | VX_WINDOW_ROUNDED)) != 0U) {
+        XVisualInfo info{};
+        if (XMatchVisualInfo(d, platform_.screen(), 32, TrueColor, &info) != 0) {
+            visual = info.visual;
+            depth = 32;
+            colormap_ = XCreateColormap(d, platform_.root(), visual, AllocNone);
+            attrs.colormap = colormap_;
+            mask |= CWColormap;
+        }
+    }
+    xid_ = XCreateWindow(d, platform_.root(), 0, 0, static_cast<unsigned>(window_->pixel_width),
+                         static_cast<unsigned>(window_->pixel_height), 0, depth, InputOutput,
+                         visual, mask, &attrs);
+    if (xid_ == 0) {
+        return VX_ERROR_PLATFORM;
+    }
+    Atom protocols[] = {platform_.wm_delete_window};
+    XSetWMProtocols(d, xid_, protocols, 1);
+    XClassHint class_hint{};
+    char res_name[] = "vexel";
+    char res_class[] = "VexelUI";
+    class_hint.res_name = res_name;
+    class_hint.res_class = res_class;
+    XSetClassHint(d, xid_, &class_hint);
+    set_title(window_->title);
+    apply_size_hints();
+    apply_chrome();
+    if ((window_->flags & VX_WINDOW_HIDDEN) == 0U) {
+        XMapWindow(d, xid_);
+    }
+    XFlush(d);
+    return VX_OK;
+}
+
+void X11Window::apply_size_hints() {
+    XSizeHints *hints = XAllocSizeHints();
+    if (hints == nullptr) {
+        return;
+    }
+    const float s = window_->dpi_scale;
+    hints->flags = PMinSize;
+    hints->min_width = to_physical(kMinLogicalWidth, s);
+    hints->min_height = to_physical(kMinLogicalHeight, s);
+    if ((window_->flags & VX_WINDOW_RESIZABLE) == 0U) {
+        hints->flags |= PMaxSize;
+        hints->min_width = hints->max_width = window_->pixel_width;
+        hints->min_height = hints->max_height = window_->pixel_height;
+    }
+    XSetWMNormalHints(platform_.display(), xid_, hints);
+    XFree(hints);
+}
+
+void X11Window::set_title(const std::string &title) {
+    Display *d = platform_.display();
+    XStoreName(d, xid_, title.c_str());
+    XChangeProperty(d, xid_, platform_.net_wm_name, platform_.utf8_string, 8, PropModeReplace,
+                    reinterpret_cast<const unsigned char *>(title.c_str()),
+                    static_cast<int>(title.size()));
+}
+
+void X11Window::apply_chrome() {
+    struct MotifHints {
+        unsigned long flags;
+        unsigned long functions;
+        unsigned long decorations;
+        long input_mode;
+        unsigned long status;
+    } hints{};
+    const bool borderless = (window_->flags & VX_WINDOW_BORDERLESS) != 0U;
+    hints.flags = 2; // MWM_HINTS_DECORATIONS
+    hints.decorations = borderless ? 0 : 1;
+    XChangeProperty(platform_.display(), xid_, platform_.motif_wm_hints, platform_.motif_wm_hints,
+                    32, PropModeReplace, reinterpret_cast<unsigned char *>(&hints), 5);
+}
+
+void X11Window::show() {
+    XMapWindow(platform_.display(), xid_);
+    XFlush(platform_.display());
+}
+
+void X11Window::minimize() {
+    XIconifyWindow(platform_.display(), xid_, platform_.screen());
+    XFlush(platform_.display());
+}
+
+void X11Window::set_wm_state(bool add) {
+    Display *d = platform_.display();
+    if (!platform_.has_wm()) {
+        // No window manager: emulate maximize by covering the screen.
+        if (add && !manual_maximized_) {
+            Window child = 0;
+            XTranslateCoordinates(d, xid_, platform_.root(), 0, 0, &restore_x_, &restore_y_, &child);
+            restore_w_ = window_->pixel_width;
+            restore_h_ = window_->pixel_height;
+            manual_maximized_ = true;
+            XMoveResizeWindow(d, xid_, 0, 0,
+                              static_cast<unsigned>(DisplayWidth(d, platform_.screen())),
+                              static_cast<unsigned>(DisplayHeight(d, platform_.screen())));
+            post_window_state(window_, true, false);
+        } else if (!add && manual_maximized_) {
+            manual_maximized_ = false;
+            XMoveResizeWindow(d, xid_, restore_x_, restore_y_, static_cast<unsigned>(restore_w_),
+                              static_cast<unsigned>(restore_h_));
+            post_window_state(window_, false, false);
+        }
+        XFlush(d);
+        return;
+    }
+    XEvent ev{};
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = xid_;
+    ev.xclient.message_type = platform_.net_wm_state;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = add ? 1 : 0; // _NET_WM_STATE_ADD / REMOVE
+    ev.xclient.data.l[1] = static_cast<long>(platform_.net_wm_state_max_vert);
+    ev.xclient.data.l[2] = static_cast<long>(platform_.net_wm_state_max_horz);
+    ev.xclient.data.l[3] = 1; // source: application
+    XSendEvent(d, platform_.root(), False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+    XFlush(d);
+}
+
+void X11Window::maximize() { set_wm_state(true); }
+
+void X11Window::restore() {
+    if (window_->minimized) {
+        Display *d = platform_.display();
+        // ICCCM: mapping an iconic window asks the WM to show it again. Some
+        // WMs (mutter, kwin) only de-iconify on an EWMH activation request,
+        // so send that as well (source 1: application).
+        XMapRaised(d, xid_);
+        if (platform_.has_wm()) {
+            XEvent ev{};
+            ev.xclient.type = ClientMessage;
+            ev.xclient.window = xid_;
+            ev.xclient.message_type = platform_.net_active_window;
+            ev.xclient.format = 32;
+            ev.xclient.data.l[0] = 1;
+            ev.xclient.data.l[1] = CurrentTime;
+            XSendEvent(d, platform_.root(), False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+        }
+        XFlush(d);
+        // A window minimized while maximized comes back maximized.
+        return;
+    }
+    set_wm_state(false);
+}
+
+void X11Window::describe_surface(vx_surface_desc &surface) const {
+    surface.kind = VX_SURFACE_X11;
+    surface.native_display = platform_.display();
+    surface.native_window = reinterpret_cast<void *>(static_cast<uintptr_t>(xid_));
+}
+
+void X11Window::rescale(float scale) {
+    if (window_->maximized) {
+        // Still fills the screen: same pixels, fewer or more logical units.
+        post_scale(window_, scale, window_->pixel_width, window_->pixel_height);
+        apply_size_hints();
+        return;
+    }
+    // Keep the logical size; the physical size follows the new scale.
+    const int32_t lw = window_->width;
+    const int32_t lh = window_->height;
+    post_scale(window_, scale, to_physical(lw, scale), to_physical(lh, scale));
+    apply_size_hints();
+    XResizeWindow(platform_.display(), xid_, static_cast<unsigned>(to_physical(lw, scale)),
+                  static_cast<unsigned>(to_physical(lh, scale)));
+}
+
+void X11Window::read_wm_state() {
+    Atom type = 0;
+    int format = 0;
+    unsigned long count = 0;
+    unsigned long after = 0;
+    unsigned char *data = nullptr;
+    bool vert = false;
+    bool horz = false;
+    bool hidden = false;
+    if (XGetWindowProperty(platform_.display(), xid_, platform_.net_wm_state, 0, 64, False,
+                           XA_ATOM, &type, &format, &count, &after, &data) == Success &&
+        data != nullptr) {
+        const auto *atoms = reinterpret_cast<const Atom *>(data);
+        for (unsigned long i = 0; i < count; ++i) {
+            vert = vert || atoms[i] == platform_.net_wm_state_max_vert;
+            horz = horz || atoms[i] == platform_.net_wm_state_max_horz;
+            hidden = hidden || atoms[i] == platform_.net_wm_state_hidden;
+        }
+        XFree(data);
+    }
+    post_window_state(window_, vert && horz, hidden);
+}
+
+void X11Window::update_cursor(uint32_t region) {
+    const uint32_t shape = region <= VX_HIT_BOTTOM_RIGHT ? region : static_cast<uint32_t>(VX_HIT_CLIENT);
+    if (shape != cursor_region_) {
+        cursor_region_ = shape;
+        XDefineCursor(platform_.display(), xid_, platform_.cursor(shape));
+    }
+}
+
+void X11Window::begin_wm_drag(uint32_t region, const XButtonEvent &e) {
+    Display *d = platform_.display();
+    if (platform_.has_wm()) {
+        XUngrabPointer(d, CurrentTime);
+        XEvent ev{};
+        ev.xclient.type = ClientMessage;
+        ev.xclient.window = xid_;
+        ev.xclient.message_type = platform_.net_wm_moveresize;
+        ev.xclient.format = 32;
+        ev.xclient.data.l[0] = e.x_root;
+        ev.xclient.data.l[1] = e.y_root;
+        ev.xclient.data.l[2] = moveresize_direction(region);
+        ev.xclient.data.l[3] = static_cast<long>(e.button);
+        ev.xclient.data.l[4] = 1; // source: application
+        XSendEvent(d, platform_.root(), False, SubstructureRedirectMask | SubstructureNotifyMask,
+                   &ev);
+        XFlush(d);
+        return;
+    }
+    Window child = 0;
+    XTranslateCoordinates(d, xid_, platform_.root(), 0, 0, &drag_x_, &drag_y_, &child);
+    drag_root_x_ = e.x_root;
+    drag_root_y_ = e.y_root;
+    drag_w_ = window_->pixel_width;
+    drag_h_ = window_->pixel_height;
+    manual_region_ = region;
+    manual_drag_ = true;
+}
+
+void X11Window::handle(XEvent &ev) {
+    Display *d = platform_.display();
+    switch (ev.type) {
+    case ConfigureNotify:
+        post_resize(window_, ev.xconfigure.width, ev.xconfigure.height);
+        break;
+    case Expose:
+        post_damage(window_, vx_irect{ev.xexpose.x, ev.xexpose.y, ev.xexpose.width,
+                                      ev.xexpose.height});
+        break;
+    case MapNotify:
+        post_window_state(window_, window_->maximized, false);
+        break;
+    case UnmapNotify:
+        post_window_state(window_, window_->maximized, true);
+        break;
+    case FocusIn:
+    case FocusOut:
+        if (ev.xfocus.mode == NotifyNormal || ev.xfocus.mode == NotifyWhileGrabbed) {
+            post_focus(window_, ev.type == FocusIn);
+        }
+        break;
+    case PropertyNotify:
+        if (ev.xproperty.atom == platform_.net_wm_state) {
+            read_wm_state();
+        }
+        break;
+    case ClientMessage:
+        if (ev.xclient.message_type == platform_.wm_protocols &&
+            static_cast<Atom>(ev.xclient.data.l[0]) == platform_.wm_delete_window) {
+            post_close_request(window_);
+        }
+        break;
+    case LeaveNotify:
+        if (ev.xcrossing.mode == NotifyNormal) {
+            post_event(window_, make_event(window_, VX_EVENT_MOUSE_LEAVE));
+        }
+        break;
+    case MotionNotify: {
+        if (manual_drag_) {
+            const int dx = ev.xmotion.x_root - drag_root_x_;
+            const int dy = ev.xmotion.y_root - drag_root_y_;
+            int x = drag_x_;
+            int y = drag_y_;
+            int w = drag_w_;
+            int h = drag_h_;
+            const uint32_t r = manual_region_;
+            if (r == VX_HIT_CAPTION) {
+                x += dx;
+                y += dy;
+            }
+            if (r == VX_HIT_LEFT || r == VX_HIT_TOP_LEFT || r == VX_HIT_BOTTOM_LEFT) {
+                x += dx;
+                w -= dx;
+            }
+            if (r == VX_HIT_RIGHT || r == VX_HIT_TOP_RIGHT || r == VX_HIT_BOTTOM_RIGHT) {
+                w += dx;
+            }
+            if (r == VX_HIT_TOP || r == VX_HIT_TOP_LEFT || r == VX_HIT_TOP_RIGHT) {
+                y += dy;
+                h -= dy;
+            }
+            if (r == VX_HIT_BOTTOM || r == VX_HIT_BOTTOM_LEFT || r == VX_HIT_BOTTOM_RIGHT) {
+                h += dy;
+            }
+            const float s = window_->dpi_scale;
+            w = std::max(w, to_physical(kMinLogicalWidth, s));
+            h = std::max(h, to_physical(kMinLogicalHeight, s));
+            XMoveResizeWindow(d, xid_, x, y, static_cast<unsigned>(w), static_cast<unsigned>(h));
+            break;
+        }
+        const vx_point p = logical(ev.xmotion.x, ev.xmotion.y);
+        if ((ev.xmotion.state & (Button1Mask | Button2Mask | Button3Mask)) == 0U) {
+            update_cursor(hit_test(window_, p));
+        }
+        vx_event out = make_event(window_, VX_EVENT_MOUSE_MOVE);
+        out.data.mouse.position = p;
+        out.data.mouse.modifiers = x_modifiers(ev.xmotion.state);
+        post_event(window_, out);
+        break;
+    }
+    case ButtonPress:
+    case ButtonRelease: {
+        const XButtonEvent &e = ev.xbutton;
+        const bool pressed = ev.type == ButtonPress;
+        if (e.button >= 4 && e.button <= 7) {
+            if (pressed) {
+                vx_event out = make_event(window_, VX_EVENT_MOUSE_WHEEL);
+                out.data.wheel.delta_y = e.button == 4 ? 1.0f : (e.button == 5 ? -1.0f : 0.0f);
+                out.data.wheel.delta_x = e.button == 7 ? 1.0f : (e.button == 6 ? -1.0f : 0.0f);
+                out.data.wheel.modifiers = x_modifiers(e.state);
+                post_event(window_, out);
+            }
+            break;
+        }
+        const uint32_t button = e.button == Button1   ? VX_MOUSE_LEFT
+                                : e.button == Button3 ? VX_MOUSE_RIGHT
+                                                      : VX_MOUSE_MIDDLE;
+        const vx_point p = logical(e.x, e.y);
+        if (!pressed) {
+            if (manual_drag_ && button == VX_MOUSE_LEFT) {
+                manual_drag_ = false;
+                break;
+            }
+            const uint32_t pressed_region = pressed_button_region_;
+            pressed_button_region_ = VX_HIT_CLIENT;
+            if (button == VX_MOUSE_LEFT && pressed_region >= VX_HIT_MINIMIZE &&
+                pressed_region == hit_test(window_, p)) {
+                if (pressed_region == VX_HIT_MINIMIZE) {
+                    minimize();
+                } else if (pressed_region == VX_HIT_MAXIMIZE) {
+                    window_->maximized ? restore() : maximize();
+                } else {
+                    post_close_request(window_);
+                }
+            }
+        }
+        uint32_t clicks = 0;
+        if (pressed) {
+            const int64_t t = now_ms();
+            const int slop = std::max(2, to_physical(4, window_->dpi_scale));
+            clicks = (button == last_press_button_ && t - last_press_ms_ <= kDoubleClickMs &&
+                      std::abs(e.x - last_press_x_) <= slop && std::abs(e.y - last_press_y_) <= slop)
+                         ? 2U
+                         : 1U;
+            last_press_ms_ = clicks == 2U ? 0 : t;
+            last_press_button_ = button;
+            last_press_x_ = e.x;
+            last_press_y_ = e.y;
+            if (button == VX_MOUSE_LEFT) {
+                const uint32_t region = hit_test(window_, p);
+                if (region == VX_HIT_CAPTION) {
+                    if (clicks == 2U && (window_->flags & VX_WINDOW_RESIZABLE) != 0U) {
+                        window_->maximized ? restore() : maximize();
+                    } else {
+                        begin_wm_drag(region, e);
+                    }
+                    break; // non-client press: not delivered to the app
+                }
+                if (is_edge(region)) {
+                    begin_wm_drag(region, e);
+                    break;
+                }
+                if (region >= VX_HIT_MINIMIZE) {
+                    pressed_button_region_ = region;
+                }
+            }
+        }
+        vx_event out = make_event(window_, VX_EVENT_MOUSE_BUTTON);
+        out.data.mouse.position = p;
+        out.data.mouse.button = button;
+        out.data.mouse.pressed = pressed;
+        out.data.mouse.clicks = clicks;
+        out.data.mouse.modifiers = x_modifiers(e.state);
+        post_event(window_, out);
+        break;
+    }
+    case KeyPress:
+    case KeyRelease: {
+        const unsigned int code = ev.xkey.keycode;
+        const bool pressed = ev.type == KeyPress;
+        vx_event out = make_event(window_, VX_EVENT_KEY);
+        out.data.key.scancode = code;
+        out.data.key.keycode = code >= 8 ? key_from_evdev(code - 8U) : 0U;
+        out.data.key.pressed = pressed;
+        out.data.key.repeat = pressed && code < 256 && keys_down_.test(code);
+        out.data.key.modifiers = x_modifiers(ev.xkey.state);
+        if (code < 256) {
+            keys_down_.set(code, pressed);
+        }
+        post_event(window_, out);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+} // namespace
+
+std::unique_ptr<Platform> create_x11_platform() {
+    auto platform = std::make_unique<X11Platform>();
+    if (!platform->init()) {
+        return nullptr;
+    }
+    return platform;
+}
+
+} // namespace vexel::window
+
+#else // !VEXEL_HAVE_X11
+
+namespace vexel::window {
+std::unique_ptr<Platform> create_x11_platform() { return nullptr; }
+} // namespace vexel::window
+
+#endif

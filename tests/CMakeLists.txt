@@ -47,6 +47,11 @@ else()
         "ASAN_OPTIONS=detect_leaks=1:abort_on_error=1:strict_string_checks=1"
         "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
 endif()
+# Unit tests run on the headless window backend and the CPU renderer so they
+# are deterministic and need no display. Native backends are exercised by the
+# native_* tests below.
+set(VEXEL_TEST_ENV ${VEXEL_SANITIZER_ENV}
+    "VEXEL_WINDOW_BACKEND=headless" "VEXEL_RENDER_BACKEND=software")
 
 function(vexel_add_test name)
     cmake_parse_arguments(ARG "" "" "SOURCES;LIBS" ${ARGN})
@@ -57,10 +62,15 @@ function(vexel_add_test name)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES
         TIMEOUT 60
-        ENVIRONMENT "${VEXEL_SANITIZER_ENV}")
+        ENVIRONMENT "${VEXEL_TEST_ENV}")
 endfunction()
 
 vexel_add_test(test_window_standalone SOURCES test_window_standalone.cpp LIBS vexel-window)
+# Same test at 150%: logical vs physical sizes, damage and hitboxes.
+add_test(NAME test_window_standalone.scale150 COMMAND test_window_standalone)
+set_tests_properties(test_window_standalone.scale150 PROPERTIES
+    TIMEOUT 60
+    ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
 vexel_add_test(test_render SOURCES test_render.cpp LIBS vexel-render)
 vexel_add_test(test_layout SOURCES test_layout.cpp LIBS vexel-layout)
 vexel_add_test(test_text_a11y SOURCES test_text_a11y.cpp LIBS vexel-text vexel-a11y)
@@ -83,17 +93,139 @@ if(VEXEL_BUILD_FRAMEWORK)
             -P ${PROJECT_SOURCE_DIR}/cmake/CheckLayering.cmake)
 endif()
 
-# Gate 3: stripped hello_window must stay under the size ceiling.
+# Gate 3: stripped hello_window must stay under the size ceiling. The
+# budget is for optimized builds: Debug and sanitizer builds skip it.
 if(TARGET hello_window)
-    add_test(NAME binary_size.hello_window
-        COMMAND ${CMAKE_COMMAND}
-            -DBINARY=$<TARGET_FILE:hello_window>
-            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hello_window.stripped$<TARGET_FILE_SUFFIX:hello_window>
-            -DSTRIP=${CMAKE_STRIP}
-            -DMAX_BYTES=${VEXEL_MAX_BINARY_BYTES}
-            -P ${PROJECT_SOURCE_DIR}/cmake/CheckBinarySize.cmake)
+    if(NOT VEXEL_ENABLE_SANITIZERS AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        add_test(NAME binary_size.hello_window
+            COMMAND ${CMAKE_COMMAND}
+                -DBINARY=$<TARGET_FILE:hello_window>
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hello_window.stripped$<TARGET_FILE_SUFFIX:hello_window>
+                -DSTRIP=${CMAKE_STRIP}
+                -DMAX_BYTES=${VEXEL_MAX_BINARY_BYTES}
+                -P ${PROJECT_SOURCE_DIR}/cmake/CheckBinarySize.cmake)
+    endif()
     add_test(NAME run.hello_window COMMAND hello_window --frames 5)
     set_tests_properties(run.hello_window PROPERTIES
         TIMEOUT 30
-        ENVIRONMENT "${VEXEL_SANITIZER_ENV}")
+        ENVIRONMENT "${VEXEL_TEST_ENV}")
+
+    # Gate 4: idle budget (< 20 MB private working set when idle, ~0% CPU).
+    # Windows always has a desktop, so there it measures the real window and
+    # Direct2D on the machine's GPU driver, driver memory included.
+    # budget.own_memory.* repeats it on WARP (VEXEL_D3D_DRIVER=warp), which
+    # shows VexelUI's own share apart from the GPU driver's. Linux runs
+    # headless here because a display is not guaranteed; CI repeats it on X11
+    # and Wayland. Sanitizer runtimes inflate memory, so skip it there.
+    if(WIN32)
+        set(VEXEL_BUDGET_ENV ${VEXEL_SANITIZER_ENV})
+    else()
+        set(VEXEL_BUDGET_ENV ${VEXEL_TEST_ENV})
+    endif()
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        add_test(NAME budget.idle.hello_window COMMAND hello_window --measure-idle 2)
+        set_tests_properties(budget.idle.hello_window PROPERTIES
+            TIMEOUT 30
+            ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        # Same budget after maximize, sidebar animation and restore (twice):
+        # memory must come back down after real use, not only at startup.
+        add_test(NAME budget.idle_after_use.hello_window
+                 COMMAND hello_window --exercise --measure-idle 2 --mem-report)
+        set_tests_properties(budget.idle_after_use.hello_window PROPERTIES
+            TIMEOUT 40
+            ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        if(WIN32)
+            set(VEXEL_OWN_MEMORY_ENV ${VEXEL_SANITIZER_ENV} "VEXEL_D3D_DRIVER=warp")
+            add_test(NAME budget.own_memory.hello_window
+                     COMMAND hello_window --exercise --measure-idle 2 --mem-report)
+            set_tests_properties(budget.own_memory.hello_window PROPERTIES
+                TIMEOUT 40
+                ENVIRONMENT "${VEXEL_OWN_MEMORY_ENV}")
+        endif()
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
+# Native chrome tests: real OS windows driven by synthetic input (SendInput on
+# Windows, XTest on X11). They move windows on the desktop, so they carry the
+# "native" label and the default test presets exclude them. Run them with
+#   ctest --preset windows-native     (Windows)
+#   ctest --preset linux-native       (Linux: each test starts its own Xvfb
+#                                      or headless Wayland compositor, so your
+#                                      desktop is never touched)
+# They exit 77 (skipped) when no display, Xvfb or compositor is available.
+# ---------------------------------------------------------------------------
+function(vexel_add_native_test name)
+    cmake_parse_arguments(ARG "" "" "SOURCES;LIBS;ENV" ${ARGN})
+    if(NOT TARGET ${name})
+        add_executable(${name} ${ARG_SOURCES})
+        target_link_libraries(${name} PRIVATE vexel-window vexel-render ${ARG_LIBS})
+        target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native")
+        vexel_configure_target(${name})
+    endif()
+endfunction()
+
+if(WIN32)
+    vexel_add_native_test(test_chrome_win32 SOURCES native/test_chrome_win32.cpp LIBS user32 gdi32 dwmapi advapi32)
+    add_test(NAME native.chrome.win32 COMMAND test_chrome_win32)
+    set_tests_properties(native.chrome.win32 PROPERTIES
+        LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
+    vexel_add_native_test(test_chrome_x11 SOURCES native/test_chrome_x11.cpp)
+    target_compile_definitions(test_chrome_x11 PRIVATE VEXEL_HAVE_X11)
+    target_include_directories(test_chrome_x11 SYSTEM PRIVATE ${X11_INCLUDE_DIR})
+    target_link_libraries(test_chrome_x11 PRIVATE ${X11_LIBRARIES} ${X11_XTest_LIB})
+    # Each test starts its own private X server (Xvfb) through
+    # native/x11_session.sh, so nothing is clicked or changed on the desktop
+    # you are logged in to. "wm" runs openbox there (or VEXEL_TEST_X11_WM).
+    set(x11_session "${CMAKE_CURRENT_SOURCE_DIR}/native/x11_session.sh")
+    foreach(scale 1.0 1.5)
+        add_test(NAME native.chrome.x11.scale${scale}
+                 COMMAND sh "${x11_session}" wm $<TARGET_FILE:test_chrome_x11>)
+        set_tests_properties(native.chrome.x11.scale${scale} PROPERTIES
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+            ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11;VEXEL_SCALE=${scale}")
+    endforeach()
+    # Live scale changes through Xft.dpi and XSETTINGS (no VEXEL_SCALE), with
+    # a window manager and with none (the backend's own move/resize).
+    foreach(mode wm nowm)
+        add_test(NAME native.chrome.x11.scale_change.${mode}
+                 COMMAND sh "${x11_session}" ${mode} $<TARGET_FILE:test_chrome_x11> --scale-change)
+        set_tests_properties(native.chrome.x11.scale_change.${mode} PROPERTIES
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+            ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11")
+    endforeach()
+endif()
+
+# Wayland: test_chrome_wayland under a headless compositor started by
+# native/wayland_session.sh (sway: two outputs at 1 and 1.5, live scale
+# change, input, screenshots; weston: no xdg-decoration, integer scales).
+# Skipped (77) when sway/grim or weston are not installed.
+if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
+    set(vp_xml "${CMAKE_CURRENT_SOURCE_DIR}/native/protocols/wlr-virtual-pointer-unstable-v1.xml")
+    set(vp_gen "${CMAKE_CURRENT_BINARY_DIR}/native-protocols")
+    file(MAKE_DIRECTORY "${vp_gen}")
+    add_custom_command(OUTPUT "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
+        COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" client-header "${vp_xml}"
+                "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
+        DEPENDS "${vp_xml}" VERBATIM)
+    add_custom_command(OUTPUT "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c"
+        COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" private-code "${vp_xml}"
+                "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c"
+        DEPENDS "${vp_xml}" VERBATIM)
+    set_source_files_properties("${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c" PROPERTIES COMPILE_OPTIONS "-w")
+    vexel_add_native_test(test_chrome_wayland SOURCES native/test_chrome_wayland.cpp
+        "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
+        "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c")
+    target_include_directories(test_chrome_wayland SYSTEM PRIVATE "${vp_gen}")
+    vexel_link_system(test_chrome_wayland vexel_wayland_client)
+    set(wl_session "${CMAKE_CURRENT_SOURCE_DIR}/native/wayland_session.sh")
+    add_test(NAME native.chrome.wayland.sway COMMAND sh "${wl_session}" sway $<TARGET_FILE:test_chrome_wayland>)
+    foreach(scale 1 2)
+        add_test(NAME native.chrome.wayland.weston.scale${scale}
+                 COMMAND sh "${wl_session}" weston ${scale} $<TARGET_FILE:test_chrome_wayland>)
+    endforeach()
+    set_tests_properties(native.chrome.wayland.sway native.chrome.wayland.weston.scale1
+                         native.chrome.wayland.weston.scale2 PROPERTIES
+        LABELS native TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 endif()
