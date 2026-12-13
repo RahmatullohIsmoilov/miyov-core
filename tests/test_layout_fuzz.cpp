@@ -22,9 +22,27 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
+
+// Environment variable or "" (MSVC rejects std::getenv as unsafe).
+std::string test_env(const char *name) {
+#if defined(_MSC_VER)
+    char *value = nullptr;
+    size_t length = 0;
+    std::string result;
+    if (_dupenv_s(&value, &length, name) == 0 && value != nullptr) {
+        result = value;
+    }
+    std::free(value);
+    return result;
+#else
+    const char *value = std::getenv(name);
+    return value != nullptr ? std::string(value) : std::string();
+#endif
+}
 
 class Bytes {
   public:
@@ -644,7 +662,7 @@ void run_one(const uint8_t *data, size_t size) {
                  static_cast<double>(f.a.width), static_cast<double>(f.a.height),
                  static_cast<double>(f.b.x), static_cast<double>(f.b.y),
                  static_cast<double>(f.b.width), static_cast<double>(f.b.height));
-    if (std::getenv("VEXEL_LAYOUT_FUZZ_REDUCE") != nullptr) {
+    if (!test_env("VEXEL_LAYOUT_FUZZ_REDUCE").empty()) {
         const Case r = reduce(c);
         Failure rf;
         run_case(r, rf);
@@ -670,11 +688,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 #else
 int main() {
     long iterations = 2000;
-    if (const char *env = std::getenv("VEXEL_LAYOUT_FUZZ_ITERATIONS")) {
-        iterations = std::strtol(env, nullptr, 10);
+    if (const std::string env = test_env("VEXEL_LAYOUT_FUZZ_ITERATIONS"); !env.empty()) {
+        iterations = std::strtol(env.c_str(), nullptr, 10);
     }
     uint64_t state = 0x9E3779B97F4A7C15ULL;
     std::vector<uint8_t> buf(4096);
+    const bool verbose = !test_env("VEXEL_LAYOUT_FUZZ_VERBOSE").empty();
     for (long it = 0; it < iterations; ++it) {
         for (auto &byte : buf) {
             state ^= state << 13;
@@ -682,7 +701,7 @@ int main() {
             state ^= state << 17;
             byte = static_cast<uint8_t>(state >> 56);
         }
-        if (std::getenv("VEXEL_LAYOUT_FUZZ_VERBOSE") != nullptr) {
+        if (verbose) {
             std::fprintf(stderr, "iteration %ld\n", it);
         }
         run_one(buf.data(), buf.size());
