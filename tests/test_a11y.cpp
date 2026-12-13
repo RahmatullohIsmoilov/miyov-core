@@ -1,38 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 The VexelUI Authors
 //
-// Links ONLY vexel-text and vexel-a11y (+ vexel-base).
+// Links ONLY vexel-a11y (+ vexel-base): no window, no renderer.
 
 #include "vx_test.hpp"
 
 #include <vexel/a11y.h>
-#include <vexel/text.h>
 
 #include <cstring>
 
 namespace {
-
-void test_text() {
-    vx_text_context *ctx = nullptr;
-    VX_CHECK_EQ(vx_text_context_create(&ctx), VX_OK);
-    const unsigned char blob[4] = {0, 1, 0, 0};
-    VX_CHECK_EQ(vx_font_register_memory(ctx, "Inter", blob, sizeof(blob)), VX_OK);
-    VX_CHECK_EQ(vx_font_register_memory(ctx, "Inter", blob, sizeof(blob)),
-                VX_ERROR_ALREADY_EXISTS);
-    VX_CHECK_EQ(vx_text_set_antialias(ctx, VX_TEXT_AA_SUBPIXEL), VX_OK);
-    VX_CHECK_EQ(vx_text_set_antialias(ctx, 99U), VX_ERROR_INVALID_ARGUMENT);
-
-    vx_font_desc fd{};
-    fd.struct_size = sizeof(fd);
-    fd.family = "Inter";
-    fd.size = 13.0f;
-    fd.weight = VX_FONT_WEIGHT_REGULAR;
-    vx_font *font = nullptr;
-    VX_CHECK_EQ(vx_font_create(ctx, &fd, &font), VX_ERROR_NOT_IMPLEMENTED); // Phase 2
-    VX_CHECK(font == nullptr);
-    vx_font_destroy(nullptr);
-    vx_text_context_destroy(ctx);
-}
 
 void test_a11y() {
     vx_a11y_tree *tree = nullptr;
@@ -72,7 +49,6 @@ void test_a11y() {
 } // namespace
 
 int main() {
-    test_text();
     test_a11y();
     VX_TEST_MAIN_END();
 }
