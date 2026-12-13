@@ -347,6 +347,124 @@ void post_focus(vx_window *w, bool focused) {
     }
 }
 
+namespace {
+
+size_t utf8_sequence_length(unsigned char lead) {
+    if (lead < 0x80U) {
+        return 1;
+    }
+    if ((lead & 0xE0U) == 0xC0U) {
+        return 2;
+    }
+    if ((lead & 0xF0U) == 0xE0U) {
+        return 3;
+    }
+    if ((lead & 0xF8U) == 0xF0U) {
+        return 4;
+    }
+    return 0; // continuation or invalid lead byte
+}
+
+void append_utf8(std::string &out, uint32_t cp) {
+    if (cp < 0x80U) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800U) {
+        out.push_back(static_cast<char>(0xC0U | (cp >> 6U)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else if (cp < 0x10000U) {
+        out.push_back(static_cast<char>(0xE0U | (cp >> 12U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else {
+        out.push_back(static_cast<char>(0xF0U | (cp >> 18U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 12U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    }
+}
+
+} // namespace
+
+std::string utf16_to_utf8(const char16_t *text, size_t length) {
+    std::string out;
+    out.reserve(length * 3U);
+    for (size_t i = 0; i < length; ++i) {
+        uint32_t cp = text[i];
+        if (cp >= 0xD800U && cp <= 0xDBFFU && i + 1 < length && text[i + 1] >= 0xDC00U &&
+            text[i + 1] <= 0xDFFFU) {
+            cp = 0x10000U + ((cp - 0xD800U) << 10U) + (static_cast<uint32_t>(text[i + 1]) - 0xDC00U);
+            ++i;
+        } else if (cp >= 0xD800U && cp <= 0xDFFFU) {
+            cp = 0xFFFDU;
+        }
+        append_utf8(out, cp);
+    }
+    return out;
+}
+
+void post_text(vx_window *w, const char *utf8, size_t length) {
+    std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
+    vx_event ev = make_event(w, VX_EVENT_TEXT_INPUT);
+    size_t used = 0;
+    auto flush = [&]() {
+        if (used == 0) {
+            return;
+        }
+        ev.data.text.utf8[used] = '\0';
+        try {
+            w->queue.push_back(ev);
+        } catch (const std::bad_alloc &) {
+        }
+        used = 0;
+    };
+    for (size_t i = 0; i < length;) {
+        const auto lead = static_cast<unsigned char>(utf8[i]);
+        size_t n = utf8_sequence_length(lead);
+        if (n == 0 || i + n > length) {
+            ++i; // skip malformed bytes
+            continue;
+        }
+        bool valid = true;
+        for (size_t k = 1; k < n; ++k) {
+            valid = valid && (static_cast<unsigned char>(utf8[i + k]) & 0xC0U) == 0x80U;
+        }
+        if (!valid) {
+            ++i;
+            continue;
+        }
+        if (n == 1 && (lead < 0x20U || lead == 0x7FU)) {
+            i += n; // control characters arrive as key events
+            continue;
+        }
+        if (used + n > sizeof(ev.data.text.utf8) - 1U) {
+            flush();
+        }
+        std::memcpy(ev.data.text.utf8 + used, utf8 + i, n);
+        used += n;
+        i += n;
+    }
+    flush();
+}
+
+void post_composition(vx_window *w, const std::string &utf8, int32_t cursor) {
+    std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
+    if (cursor > static_cast<int32_t>(utf8.size())) {
+        cursor = static_cast<int32_t>(utf8.size());
+    }
+    if (w->composition == utf8 && w->composition_cursor == cursor) {
+        return;
+    }
+    try {
+        w->composition = utf8;
+        w->composition_cursor = cursor;
+        vx_event ev = make_event(w, VX_EVENT_IME_COMPOSITION);
+        ev.data.ime.length = static_cast<uint32_t>(utf8.size());
+        ev.data.ime.cursor = cursor;
+        w->queue.push_back(ev);
+    } catch (const std::bad_alloc &) {
+    }
+}
+
 float effective_resize_border(const vx_window &w) {
     if (w.resize_border > 0.0f) {
         return w.resize_border;
@@ -739,6 +857,65 @@ vx_result vx_window_invalidate_rect(vx_window *window, const vx_rect *rect) {
     }
     vexel::window::wake_platform();
     return VX_OK;
+}
+
+vx_result vx_window_set_text_input_enabled(vx_window *window, bool enabled) {
+    if (window == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    if (window->text_input_enabled == enabled) {
+        return VX_OK;
+    }
+    window->text_input_enabled = enabled;
+    if (window->native) {
+        window->native->set_text_input(enabled, window->text_input_rect);
+    }
+    if (!enabled) {
+        vexel::window::post_composition(window, std::string(), -1);
+    }
+    return VX_OK;
+}
+
+bool vx_window_is_text_input_enabled(const vx_window *window) {
+    return window != nullptr && window->text_input_enabled;
+}
+
+vx_result vx_window_set_text_input_rect(vx_window *window, const vx_rect *caret) {
+    if (window == nullptr || caret == nullptr || !vexel::window::valid_rect(*caret)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    window->text_input_rect = *caret;
+    if (window->native && window->text_input_enabled) {
+        window->native->set_text_input(true, *caret);
+    }
+    return VX_OK;
+}
+
+size_t vx_window_get_ime_composition(const vx_window *window, char *buffer, size_t buffer_size,
+                                     int32_t *out_cursor) {
+    if (out_cursor != nullptr) {
+        *out_cursor = -1;
+    }
+    if (window == nullptr) {
+        if (buffer != nullptr && buffer_size > 0) {
+            buffer[0] = '\0';
+        }
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
+    const std::string &text = window->composition;
+    if (buffer != nullptr && buffer_size > 0) {
+        size_t n = std::min(text.size(), buffer_size - 1U);
+        while (n > 0 && n < text.size() && (static_cast<unsigned char>(text[n]) & 0xC0U) == 0x80U) {
+            --n; // do not cut a code point
+        }
+        std::memcpy(buffer, text.data(), n);
+        buffer[n] = '\0';
+    }
+    if (out_cursor != nullptr) {
+        *out_cursor = window->composition_cursor;
+    }
+    return text.size();
 }
 
 vx_result vx_window_request_close(vx_window *window) {

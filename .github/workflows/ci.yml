@@ -180,8 +180,11 @@ jobs:
       # Win+arrow snap, 8-edge resize, minimum size, WM_NCHITTEST at every
       # region, simulated WM_DPICHANGED 100% -> 150% -> 100%, screen pixels,
       # idle repaints and no DWM caption glyphs on translucent windows.
-      - name: Win32 chrome interaction tests (SendInput)
+      - name: Win32 chrome interaction and text input tests (SendInput, IMM32)
         if: runner.os == 'Windows'
+        env:
+          # Load the Japanese IME for the text input test's own thread.
+          VEXEL_TEST_LOAD_IME: "1"
         run: ctest --test-dir build -L native --output-on-failure -V
       - name: Win32 idle, other renderer setups (reported only)
         if: runner.os == 'Windows'
@@ -201,6 +204,7 @@ jobs:
         run: >
           sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
           libxtst-dev xvfb openbox mutter dbus-daemon weston sway grim mesa-vulkan-drivers vulkan-validationlayers
+          ibus ibus-libpinyin
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
       # Ubuntu does not install pkg-config by default: every backend must
@@ -210,7 +214,7 @@ jobs:
           cmake -S . -B build-nopc -G Ninja -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
           -DVEXEL_REQUIRE_LINUX_BACKENDS=ON -DFETCHCONTENT_BASE_DIR="$PWD/build/_deps" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
       - name: Build
-        run: cmake --build build --parallel --target hello_window test_chrome_x11 test_chrome_wayland
+        run: cmake --build build --parallel --target hello_window test_chrome_x11 test_chrome_wayland test_text_input_x11
       - name: Start Xvfb and weston (headless)
         run: |
           set -euo pipefail

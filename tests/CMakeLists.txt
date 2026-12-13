@@ -194,6 +194,11 @@ if(WIN32)
     add_test(NAME native.chrome.win32 COMMAND test_chrome_win32)
     set_tests_properties(native.chrome.win32 PROPERTIES
         LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # WM_CHAR and IMM32 compositions, posted to the test's own window only.
+    vexel_add_native_test(test_text_input_win32 SOURCES native/test_text_input_win32.cpp LIBS user32 imm32)
+    add_test(NAME native.text_input.win32 COMMAND test_text_input_win32)
+    set_tests_properties(native.text_input.win32 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
     vexel_add_native_test(test_chrome_x11 SOURCES native/test_chrome_x11.cpp)
     target_compile_definitions(test_chrome_x11 PRIVATE VEXEL_HAVE_X11)
@@ -210,6 +215,18 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
             ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11;VEXEL_SCALE=${scale}")
     endforeach()
+    # Typed text, non-Latin keysyms and dead-key composition through XIM.
+    vexel_add_native_test(test_text_input_x11 SOURCES native/test_text_input_x11.cpp)
+    target_include_directories(test_text_input_x11 SYSTEM PRIVATE ${X11_INCLUDE_DIR})
+    target_link_libraries(test_text_input_x11 PRIVATE ${X11_LIBRARIES} ${X11_XTest_LIB})
+    add_test(NAME native.text_input.x11
+             COMMAND sh "${x11_session}" nowm $<TARGET_FILE:test_text_input_x11>)
+    # Real CJK composition: a private ibus-daemon (libpinyin) over XIM.
+    add_test(NAME native.ime.ibus.x11
+             COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/ibus_session.sh"
+                     $<TARGET_FILE:test_text_input_x11> --ibus)
+    set_tests_properties(native.text_input.x11 native.ime.ibus.x11 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     # Live scale changes through Xft.dpi and XSETTINGS (no VEXEL_SCALE), with
     # a window manager and with none (the backend's own move/resize).
     foreach(mode wm nowm)
