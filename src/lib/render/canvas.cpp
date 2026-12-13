@@ -1,43 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 The VexelUI Authors
 //
-// PHASE 0 PLACEHOLDER: the CPU canvas below is a stand-in until the Phase 1 GPU renderer.
-//
-// vexel-render: canvas lifecycle and a minimal Phase 0 CPU backend (clear and
-// solid rectangles inside the frame's damage rect) so hello_window and the
-// tests can run headless. Rounded rects, gradients, shadows and the clip
-// stack belong to the Phase 1 Direct2D / Vulkan-Blend2D renderer and return
-// VX_ERROR_NOT_IMPLEMENTED until then.
+// vexel-render: public canvas API. Validates arguments, selects the backend,
+// owns the frame state and the clip stack (logical rects snapped to physical
+// pixels and intersected with the frame's damage rect) and forwards drawing
+// to the active Backend.
 
+#if defined(__linux__)
+#include <malloc.h>
+#endif
 #include "render_impl.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <new>
+
+namespace vexel::render {
+
+std::string get_env(const char *name) {
+#if defined(_MSC_VER)
+    char *value = nullptr;
+    size_t length = 0;
+    std::string result;
+    if (_dupenv_s(&value, &length, name) == 0 && value != nullptr) {
+        result = value;
+    }
+    std::free(value);
+    return result;
+#else
+    const char *value = std::getenv(name);
+    return value != nullptr ? std::string(value) : std::string();
+#endif
+}
 
 namespace {
 
 constexpr int32_t kMaxDimension = 16384;
+constexpr size_t kMaxGradientStops = 64;
 
 bool valid_surface(const vx_surface_desc *s) {
     return s != nullptr && s->struct_size >= sizeof(vx_surface_desc) && s->pixel_width > 0 &&
            s->pixel_height > 0 && s->pixel_width <= kMaxDimension &&
-           s->pixel_height <= kMaxDimension && s->dpi_scale > 0.0f;
+           s->pixel_height <= kMaxDimension && std::isfinite(s->dpi_scale) && s->dpi_scale > 0.0f &&
+           s->kind <= VX_SURFACE_COCOA;
 }
 
-vx_result allocate(vx_canvas &c, const vx_surface_desc &s) {
-    try {
-        c.pixels.assign(static_cast<size_t>(s.pixel_width) * static_cast<size_t>(s.pixel_height) * 4U,
-                        0U);
-    } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
-    }
-    c.surface = s;
-    c.surface.struct_size = sizeof(vx_surface_desc);
-    return VX_OK;
+bool finite_color(const vx_color &c) {
+    return std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::isfinite(c.a);
 }
+
+vx_color clamp_color(const vx_color &c) {
+    return vx_color{std::clamp(c.r, 0.0f, 1.0f), std::clamp(c.g, 0.0f, 1.0f),
+                    std::clamp(c.b, 0.0f, 1.0f), std::clamp(c.a, 0.0f, 1.0f)};
+}
+
+bool valid_rect(const vx_rect *r) {
+    return r != nullptr && std::isfinite(r->x) && std::isfinite(r->y) && std::isfinite(r->width) &&
+           std::isfinite(r->height) && r->width >= 0.0f && r->height >= 0.0f;
+}
+
+bool finite_point(vx_point p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
 vx_irect intersect(const vx_irect &a, const vx_irect &b) {
     const int32_t x0 = std::max(a.x, b.x);
@@ -47,66 +72,75 @@ vx_irect intersect(const vx_irect &a, const vx_irect &b) {
     return vx_irect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
 }
 
-vx_irect full_surface(const vx_canvas &c) {
-    return vx_irect{0, 0, c.surface.pixel_width, c.surface.pixel_height};
+int32_t snap(float v) {
+    return static_cast<int32_t>(std::lround(std::clamp(v, -1.0e8f, 1.0e8f)));
 }
 
-vx_irect current_clip(const vx_canvas &c) { return c.frame_damage; }
-
-vx_irect to_physical(const vx_canvas &c, const vx_rect &r) {
-    const float s = c.surface.dpi_scale;
-    const auto x0 = static_cast<int32_t>(std::floor(r.x * s));
-    const auto y0 = static_cast<int32_t>(std::floor(r.y * s));
-    const auto x1 = static_cast<int32_t>(std::ceil((r.x + r.width) * s));
-    const auto y1 = static_cast<int32_t>(std::ceil((r.y + r.height) * s));
-    return vx_irect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
+bool clip_empty(const vx_canvas &c) {
+    const vx_irect &r = c.clips.back();
+    return r.width <= 0 || r.height <= 0;
 }
 
-uint8_t to_byte(float v) {
-    return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+vx_result check_draw(const vx_canvas *canvas) {
+    if (canvas == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return canvas->in_frame ? VX_OK : VX_ERROR_INVALID_STATE;
 }
 
-// Source-over blend of straight-alpha `color` into the pixel at `px`.
-void blend(uint8_t *px, const vx_color &color) {
-    const float a = std::clamp(color.a, 0.0f, 1.0f);
-    const float inv = 1.0f - a;
-    const float dst_a = static_cast<float>(px[3]) / 255.0f;
-    const float out_a = a + dst_a * inv;
-    auto channel = [&](float src, uint8_t dst) {
-        if (out_a <= 0.0f) {
-            return 0.0f;
-        }
-        return (src * a + (static_cast<float>(dst) / 255.0f) * dst_a * inv) / out_a;
-    };
-    px[0] = to_byte(channel(color.r, px[0]));
-    px[1] = to_byte(channel(color.g, px[1]));
-    px[2] = to_byte(channel(color.b, px[2]));
-    px[3] = to_byte(out_a);
+vx_corner_radii clamp_radii(const vx_rect &r, const vx_corner_radii &in) {
+    const float limit = std::min(r.width, r.height) * 0.5f;
+    auto c = [limit](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, limit) : 0.0f; };
+    return vx_corner_radii{c(in.top_left), c(in.top_right), c(in.bottom_right), c(in.bottom_left)};
 }
 
-bool valid_color(const vx_color &c) {
-    return std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::isfinite(c.a);
-}
-
-bool valid_rect(const vx_rect *r) {
-    return r != nullptr && std::isfinite(r->x) && std::isfinite(r->y) && std::isfinite(r->width) &&
-           std::isfinite(r->height) && r->width >= 0.0f && r->height >= 0.0f;
-}
-
-// Calls fn(x, y, pixel*) for each physical pixel in `area` clipped to the
-// current clip.
-template <typename Fn> void for_each_pixel(vx_canvas &c, const vx_irect &area, Fn &&fn) {
-    const vx_irect r = intersect(area, current_clip(c));
-    const auto stride = static_cast<size_t>(c.surface.pixel_width) * 4U;
-    for (int32_t y = r.y; y < r.y + r.height; ++y) {
-        uint8_t *row = c.pixels.data() + static_cast<size_t>(y) * stride;
-        for (int32_t x = r.x; x < r.x + r.width; ++x) {
-            fn(x, y, row + static_cast<size_t>(x) * 4U);
+BackendResult create_backend(uint32_t requested, const vx_surface_desc &surface) {
+    if (requested == VX_RENDER_BACKEND_AUTO) {
+        const std::string forced = get_env("VEXEL_RENDER_BACKEND");
+        if (forced == "software") {
+            requested = VX_RENDER_BACKEND_SOFTWARE;
+        } else if (forced == "vulkan") {
+            requested = VX_RENDER_BACKEND_VULKAN;
+        } else if (forced == "direct2d") {
+            requested = VX_RENDER_BACKEND_DIRECT2D;
+        } else if (!forced.empty()) {
+            std::fprintf(stderr, "vexel: unknown VEXEL_RENDER_BACKEND '%s', using auto\n",
+                         forced.c_str());
         }
     }
+    switch (requested) {
+    case VX_RENDER_BACKEND_SOFTWARE:
+        return create_software_backend(surface);
+    case VX_RENDER_BACKEND_DIRECT2D:
+        return create_d2d_backend(surface);
+    case VX_RENDER_BACKEND_VULKAN:
+        return create_vulkan_backend(surface, true);
+    case VX_RENDER_BACKEND_METAL:
+        return BackendResult{nullptr, VX_ERROR_UNSUPPORTED};
+    default:
+        break;
+    }
+    // AUTO: Direct2D on Windows. On Linux, Vulkan when a real GPU is
+    // present (render node check, then CPU devices such as lavapipe are
+    // rejected); Blend2D otherwise. Both fall back to the CPU path.
+    if (surface.kind == VX_SURFACE_WIN32) {
+        BackendResult gpu = create_d2d_backend(surface);
+        if (gpu.result == VX_OK) {
+            return gpu;
+        }
+    } else if (surface.kind == VX_SURFACE_X11 || surface.kind == VX_SURFACE_WAYLAND) {
+        BackendResult gpu = create_vulkan_backend(surface, false);
+        if (gpu.result == VX_OK) {
+            return gpu;
+        }
+    }
+    return create_software_backend(surface);
 }
 
 } // namespace
+} // namespace vexel::render
+
+using vexel::render::StopList;
 
 extern "C" {
 
@@ -116,19 +150,25 @@ vx_result vx_canvas_create(const vx_canvas_desc *desc, vx_canvas **out_canvas) {
     }
     *out_canvas = nullptr;
     if (desc == nullptr || desc->struct_size < sizeof(vx_canvas_desc) ||
-        !valid_surface(&desc->surface)) {
+        !vexel::render::valid_surface(&desc->surface) || desc->backend > VX_RENDER_BACKEND_METAL) {
         return VX_ERROR_INVALID_ARGUMENT;
-    }
-    if (desc->backend != VX_RENDER_BACKEND_AUTO && desc->backend != VX_RENDER_BACKEND_SOFTWARE) {
-        return VX_ERROR_UNSUPPORTED; // GPU backends land in Phase 1
     }
     std::unique_ptr<vx_canvas> canvas(new (std::nothrow) vx_canvas());
     if (!canvas) {
         return VX_ERROR_OUT_OF_MEMORY;
     }
-    canvas->backend = VX_RENDER_BACKEND_SOFTWARE;
-    if (const vx_result r = allocate(*canvas, desc->surface); r != VX_OK) {
-        return r;
+    canvas->surface = desc->surface;
+    canvas->surface.struct_size = sizeof(vx_surface_desc);
+    try {
+        vexel::render::BackendResult created =
+            vexel::render::create_backend(desc->backend, canvas->surface);
+        if (created.result != VX_OK) {
+            return created.result;
+        }
+        canvas->backend = std::move(created.backend);
+        canvas->clips.reserve(8);
+    } catch (const std::bad_alloc &) {
+        return VX_ERROR_OUT_OF_MEMORY;
     }
     *out_canvas = canvas.release(); // ownership passes to the caller
     return VX_OK;
@@ -139,17 +179,47 @@ void vx_canvas_destroy(vx_canvas *canvas) {
 }
 
 vx_result vx_canvas_resize(vx_canvas *canvas, const vx_surface_desc *surface) {
-    if (canvas == nullptr || !valid_surface(surface)) {
+    if (canvas == nullptr || !vexel::render::valid_surface(surface)) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
     if (canvas->in_frame) {
         return VX_ERROR_INVALID_STATE;
     }
-    return allocate(*canvas, *surface);
+    vx_surface_desc s = *surface;
+    s.struct_size = sizeof(vx_surface_desc);
+    const vx_result r = canvas->backend->resize(s);
+    if (r == VX_OK) {
+        canvas->surface = s;
+    }
+    return r;
 }
 
 uint32_t vx_canvas_backend(const vx_canvas *canvas) {
-    return canvas != nullptr ? canvas->backend : static_cast<uint32_t>(VX_RENDER_BACKEND_AUTO);
+    return canvas != nullptr ? canvas->backend->kind() : static_cast<uint32_t>(VX_RENDER_BACKEND_AUTO);
+}
+
+const char *vx_canvas_backend_description(const vx_canvas *canvas) {
+    return canvas != nullptr ? canvas->backend->description() : "none";
+}
+
+bool vx_canvas_supports_transparency(const vx_canvas *canvas) {
+    return canvas != nullptr && canvas->backend->transparent();
+}
+
+vx_result vx_canvas_trim(vx_canvas *canvas) {
+    if (canvas == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    if (canvas->in_frame) {
+        return VX_ERROR_INVALID_STATE;
+    }
+    canvas->backend->trim();
+#if defined(__GLIBC__)
+    // Freed frame buffers from a maximize stay in the malloc heap (glibc
+    // raises its mmap threshold after the first large free); hand them back.
+    malloc_trim(0);
+#endif
+    return VX_OK;
 }
 
 vx_result vx_canvas_begin_frame(vx_canvas *canvas, const vx_irect *damage) {
@@ -159,8 +229,15 @@ vx_result vx_canvas_begin_frame(vx_canvas *canvas, const vx_irect *damage) {
     if (canvas->in_frame) {
         return VX_ERROR_INVALID_STATE;
     }
-    const vx_irect full = full_surface(*canvas);
-    canvas->frame_damage = damage != nullptr ? intersect(*damage, full) : full;
+    const vx_irect full{0, 0, canvas->surface.pixel_width, canvas->surface.pixel_height};
+    canvas->frame_damage = damage != nullptr ? vexel::render::intersect(*damage, full) : full;
+    const vx_result r = canvas->backend->begin_frame(canvas->frame_damage);
+    if (r != VX_OK) {
+        return r;
+    }
+    canvas->clips.clear();
+    canvas->clips.push_back(canvas->frame_damage);
+    canvas->backend->set_clip(canvas->frame_damage);
     canvas->in_frame = true;
     return VX_OK;
 }
@@ -172,79 +249,158 @@ vx_result vx_canvas_end_frame(vx_canvas *canvas) {
     if (!canvas->in_frame) {
         return VX_ERROR_INVALID_STATE;
     }
-    const vx_result r = vexel::render::run_render_passes(canvas, canvas->frame_damage);
+    if (canvas->clips.size() > 1) {
+        canvas->clips.resize(1);
+        canvas->backend->set_clip(canvas->frame_damage);
+    }
+    const vx_result passes = vexel::render::run_render_passes(canvas, canvas->frame_damage);
+    if (canvas->clips.size() > 1) { // a pass left clips behind
+        canvas->clips.resize(1);
+        canvas->backend->set_clip(canvas->frame_damage);
+    }
+    const vx_result presented = canvas->backend->end_frame(canvas->frame_damage);
     canvas->in_frame = false;
-    return r; // software backend: framebuffer is the presented image
+    return VX_FAILED(passes) ? passes : presented;
 }
 
 vx_result vx_canvas_clear(vx_canvas *canvas, vx_color color) {
-    if (canvas == nullptr || !valid_color(color)) {
+    if (const vx_result r = vexel::render::check_draw(canvas); r != VX_OK) {
+        return r;
+    }
+    if (!vexel::render::finite_color(color)) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    if (!canvas->in_frame) {
-        return VX_ERROR_INVALID_STATE;
+    if (vexel::render::clip_empty(*canvas)) {
+        return VX_OK;
     }
-    const uint8_t rgba[4] = {to_byte(color.r), to_byte(color.g), to_byte(color.b), to_byte(color.a)};
-    for_each_pixel(*canvas, full_surface(*canvas), [&](int32_t, int32_t, uint8_t *px) {
-        std::copy(rgba, rgba + 4, px);
-    });
-    return VX_OK;
+    return canvas->backend->clear(vexel::render::clamp_color(color));
 }
 
 vx_result vx_canvas_fill_rect(vx_canvas *canvas, const vx_rect *rect, vx_color color) {
-    if (canvas == nullptr || !valid_rect(rect) || !valid_color(color)) {
-        return VX_ERROR_INVALID_ARGUMENT;
-    }
-    if (!canvas->in_frame) {
-        return VX_ERROR_INVALID_STATE;
-    }
-    for_each_pixel(*canvas, to_physical(*canvas, *rect),
-                   [&](int32_t, int32_t, uint8_t *px) { blend(px, color); });
-    return VX_OK;
+    const vx_corner_radii none{0.0f, 0.0f, 0.0f, 0.0f};
+    return vx_canvas_fill_rounded_rect(canvas, rect, &none, color);
 }
 
 vx_result vx_canvas_fill_rounded_rect(vx_canvas *canvas, const vx_rect *rect,
                                       const vx_corner_radii *radii, vx_color color) {
-    (void)color;
-    if (canvas == nullptr || !valid_rect(rect) || radii == nullptr) {
+    if (canvas == nullptr || !vexel::render::valid_rect(rect) || radii == nullptr ||
+        !vexel::render::finite_color(color)) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 1
+    if (const vx_result r = vexel::render::check_draw(canvas); r != VX_OK) {
+        return r;
+    }
+    if (vexel::render::clip_empty(*canvas) || rect->width <= 0.0f || rect->height <= 0.0f ||
+        color.a <= 0.0f) {
+        return VX_OK;
+    }
+    return canvas->backend->fill_rounded_rect(*rect, vexel::render::clamp_radii(*rect, *radii),
+                                              vexel::render::clamp_color(color));
 }
 
 vx_result vx_canvas_fill_linear_gradient(vx_canvas *canvas, const vx_rect *rect, vx_point start,
                                          vx_point end, const vx_gradient_stop *stops,
                                          size_t stop_count) {
-    (void)start;
-    (void)end;
-    if (canvas == nullptr || !valid_rect(rect) || stops == nullptr || stop_count < 2) {
+    if (canvas == nullptr || !vexel::render::valid_rect(rect) || stops == nullptr ||
+        stop_count < 2 || stop_count > vexel::render::kMaxGradientStops ||
+        !vexel::render::finite_point(start) || !vexel::render::finite_point(end)) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 1
+    float previous = 0.0f;
+    for (size_t i = 0; i < stop_count; ++i) {
+        const float o = stops[i].offset;
+        if (!std::isfinite(o) || o < 0.0f || o > 1.0f || o < previous ||
+            !vexel::render::finite_color(stops[i].color)) {
+            return VX_ERROR_INVALID_ARGUMENT;
+        }
+        previous = o;
+    }
+    if (const vx_result r = vexel::render::check_draw(canvas); r != VX_OK) {
+        return r;
+    }
+    if (vexel::render::clip_empty(*canvas) || rect->width <= 0.0f || rect->height <= 0.0f) {
+        return VX_OK;
+    }
+    try {
+        StopList list(stops, stops + stop_count);
+        for (vx_gradient_stop &s : list) {
+            s.color = vexel::render::clamp_color(s.color);
+        }
+        return canvas->backend->fill_linear_gradient(*rect, start, end, list);
+    } catch (const std::bad_alloc &) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+}
+
+vx_result vx_canvas_draw_rounded_shadow(vx_canvas *canvas, const vx_rect *rect,
+                                        const vx_corner_radii *radii, float blur_radius,
+                                        vx_point offset, vx_color color) {
+    if (canvas == nullptr || !vexel::render::valid_rect(rect) || radii == nullptr ||
+        !std::isfinite(blur_radius) || blur_radius < 0.0f || blur_radius > 1024.0f ||
+        !vexel::render::finite_point(offset) || !vexel::render::finite_color(color)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    if (const vx_result r = vexel::render::check_draw(canvas); r != VX_OK) {
+        return r;
+    }
+    if (vexel::render::clip_empty(*canvas) || rect->width <= 0.0f || rect->height <= 0.0f ||
+        color.a <= 0.0f) {
+        return VX_OK;
+    }
+    return canvas->backend->draw_shadow(*rect, vexel::render::clamp_radii(*rect, *radii),
+                                        blur_radius * 0.5f, offset,
+                                        vexel::render::clamp_color(color));
 }
 
 vx_result vx_canvas_draw_shadow(vx_canvas *canvas, const vx_rect *rect, float blur_radius,
                                 vx_point offset, vx_color color) {
-    (void)offset;
-    (void)color;
-    if (canvas == nullptr || !valid_rect(rect) || blur_radius < 0.0f) {
-        return VX_ERROR_INVALID_ARGUMENT;
-    }
-    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 1
+    const vx_corner_radii none{0.0f, 0.0f, 0.0f, 0.0f};
+    return vx_canvas_draw_rounded_shadow(canvas, rect, &none, blur_radius, offset, color);
 }
 
 vx_result vx_canvas_push_clip(vx_canvas *canvas, const vx_rect *rect) {
-    if (canvas == nullptr || !valid_rect(rect)) {
+    if (canvas == nullptr || !vexel::render::valid_rect(rect)) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 1
+    if (!canvas->in_frame) {
+        return VX_ERROR_INVALID_STATE;
+    }
+    if (canvas->clips.size() > VX_CANVAS_MAX_CLIP_DEPTH) {
+        return VX_ERROR_LIMIT_REACHED;
+    }
+    const float s = canvas->surface.dpi_scale;
+    const int32_t x0 = vexel::render::snap(rect->x * s);
+    const int32_t y0 = vexel::render::snap(rect->y * s);
+    const int32_t x1 = vexel::render::snap((rect->x + rect->width) * s);
+    const int32_t y1 = vexel::render::snap((rect->y + rect->height) * s);
+    const vx_irect clip = vexel::render::intersect(
+        canvas->clips.back(), vx_irect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)});
+    try {
+        canvas->clips.push_back(clip);
+    } catch (const std::bad_alloc &) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    canvas->backend->set_clip(clip);
+    return VX_OK;
 }
 
 vx_result vx_canvas_pop_clip(vx_canvas *canvas) {
     if (canvas == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return VX_ERROR_NOT_IMPLEMENTED; // PHASE 0 PLACEHOLDER: real implementation in Phase 1
+    if (!canvas->in_frame || canvas->clips.size() <= 1) {
+        return VX_ERROR_INVALID_STATE; // nothing pushed
+    }
+    canvas->clips.pop_back();
+    canvas->backend->set_clip(canvas->clips.back());
+    return VX_OK;
+}
+
+uint32_t vx_canvas_clip_depth(const vx_canvas *canvas) {
+    if (canvas == nullptr || !canvas->in_frame) {
+        return 0;
+    }
+    return static_cast<uint32_t>(canvas->clips.size() - 1);
 }
 
 vx_result vx_canvas_read_pixels(const vx_canvas *canvas, const uint8_t **out_rgba,
@@ -252,17 +408,7 @@ vx_result vx_canvas_read_pixels(const vx_canvas *canvas, const uint8_t **out_rgb
     if (canvas == nullptr || out_rgba == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    if (canvas->backend != VX_RENDER_BACKEND_SOFTWARE) {
-        return VX_ERROR_UNSUPPORTED;
-    }
-    *out_rgba = canvas->pixels.data();
-    if (out_width != nullptr) {
-        *out_width = canvas->surface.pixel_width;
-    }
-    if (out_height != nullptr) {
-        *out_height = canvas->surface.pixel_height;
-    }
-    return VX_OK;
+    return canvas->backend->read_pixels(out_rgba, out_width, out_height);
 }
 
 } // extern "C"

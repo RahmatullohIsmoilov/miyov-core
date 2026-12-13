@@ -148,15 +148,21 @@ typedef struct vx_color {
     float a;
 } vx_color;
 
-/* Native platform handle kinds carried by vx_surface_desc.
- * PHASE 0 PLACEHOLDER: only VX_SURFACE_HEADLESS is produced in Phase 0; the
- * native kinds are filled in by the Phase 1 window backends. */
+/* Native platform handle kinds carried by vx_surface_desc. vexel-window
+ * produces HEADLESS, WIN32, X11 and WAYLAND; COCOA is reserved (no macOS
+ * backend is planned before v0.3). */
 enum vx_surface_kind {
     VX_SURFACE_HEADLESS = 0, /* CPU framebuffer, no OS window. */
     VX_SURFACE_WIN32 = 1,    /* native_window = HWND */
     VX_SURFACE_X11 = 2,      /* native_display = Display*, native_window = Window */
     VX_SURFACE_WAYLAND = 3,  /* native_display = wl_display*, native_window = wl_surface* */
     VX_SURFACE_COCOA = 4     /* native_window = NSView* */
+};
+
+enum vx_surface_flags {
+    /* The window composites per-pixel alpha: render with premultiplied
+     * alpha instead of an opaque swap chain. */
+    VX_SURFACE_FLAG_TRANSPARENT = 1U << 0
 };
 
 /*
@@ -171,6 +177,7 @@ typedef struct vx_surface_desc {
     int32_t pixel_width;  /* physical pixels */
     int32_t pixel_height; /* physical pixels */
     float dpi_scale;      /* physical / logical */
+    uint32_t flags;       /* enum vx_surface_flags */
 } vx_surface_desc;
 
 VX_EXTERN_C_BEGIN

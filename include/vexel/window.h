@@ -6,11 +6,24 @@
  *
  * Library mode: the caller owns the loop.
  *
- *     while (vx_wait_events(VX_WAIT_FOREVER)) { ... }
+ *     while (vx_poll_events()) {
+ *         ... update, then block until something happens:
+ *         vx_wait_events(animating ? ms_to_next_frame : VX_WAIT_FOREVER);
+ *     }
  *
- * PHASE 0 PLACEHOLDER: Phase 0 ships a headless backend only (no OS window). Win32 (DWM chrome, WM_NCHITTEST,
- * WM_DPICHANGED) and Wayland/X11 backends arrive in Phase 1 behind this same
- * interface.
+ * Backends (chosen when the first window is created):
+ *   Windows : Win32 with DWM chrome (rounded corners, shadow, Aero Snap),
+ *             custom WM_NCHITTEST and per-monitor DPI v2 (WM_DPICHANGED).
+ *   Linux   : Wayland (xdg-shell, client-side decorations, fractional scale)
+ *             when WAYLAND_DISPLAY is usable, otherwise X11 (borderless via
+ *             _MOTIF_WM_HINTS, moves/resizes via _NET_WM_MOVERESIZE).
+ *   Any     : headless (no OS window), used when no display is available.
+ * The environment variable VEXEL_WINDOW_BACKEND=win32|wayland|x11|headless
+ * forces a backend (tests use "headless").
+ *
+ * Threading: create, destroy and the event loop functions must be called from
+ * one thread (the UI thread). Functions marked "Thread-safe" may be called
+ * from any thread.
  */
 #ifndef VEXEL_WINDOW_H
 #define VEXEL_WINDOW_H
@@ -34,14 +47,19 @@ typedef struct vx_window vx_window;
 /* Bit flags for vx_window_desc.flags. */
 enum vx_window_flags {
     VX_WINDOW_BORDERLESS = 1U << 0,  /* No OS title bar; custom chrome. */
-    VX_WINDOW_RESIZABLE = 1U << 1,
+    VX_WINDOW_RESIZABLE = 1U << 1,   /* 8-way edge resize handles. */
     VX_WINDOW_HIDDEN = 1U << 2,      /* Create without showing. */
-    VX_WINDOW_TRANSPARENT = 1U << 3, /* Per-pixel alpha / backdrop blur. */
+    VX_WINDOW_TRANSPARENT = 1U << 3, /* Per-pixel alpha; Windows 11 adds an
+                                        acrylic backdrop behind it. */
     VX_WINDOW_ROUNDED = 1U << 4,     /* Rounded corners where supported. */
     VX_WINDOW_SHADOW = 1U << 5       /* Compositor drop shadow. */
 };
 
-/* Window chrome presets (title bar, caption buttons, theme tokens). */
+/* Window chrome presets (title bar, caption buttons, theme tokens).
+ * Phase 1 records the preset and applies the platform frame (borderless,
+ * DWM corners/shadow, hit testing). PHASE 0 PLACEHOLDER: drawing a preset's
+ * title bar and caption buttons is the Layer 2 chrome presets' job
+ * (Phase 3); until then the app draws them (see hello_window). */
 enum vx_chrome_preset {
     VX_CHROME_NATIVE = 0, /* OS decorations. */
     VX_CHROME_NONE = 1,   /* Borderless, caller draws everything. */
@@ -59,10 +77,11 @@ typedef struct vx_window_desc {
     uint32_t chrome;      /* enum vx_chrome_preset */
 } vx_window_desc;
 
-/* Results of hit testing used to implement custom chrome (WM_NCHITTEST). */
+/* Results of hit testing used to implement custom chrome (WM_NCHITTEST on
+ * Windows; emulated with compositor move/resize requests on Linux). */
 enum vx_hit_region {
     VX_HIT_CLIENT = 0,
-    VX_HIT_CAPTION = 1, /* Drag region; double-click maximizes. */
+    VX_HIT_CAPTION = 1, /* Drag region; double-click toggles maximize. */
     VX_HIT_LEFT = 2,
     VX_HIT_RIGHT = 3,
     VX_HIT_TOP = 4,
@@ -71,8 +90,12 @@ enum vx_hit_region {
     VX_HIT_TOP_RIGHT = 7,
     VX_HIT_BOTTOM_LEFT = 8,
     VX_HIT_BOTTOM_RIGHT = 9,
+    /* Caption buttons. The backend performs the action on click (minimize,
+     * maximize/restore, close request); the app only draws them. On
+     * Windows 11, VX_HIT_MAXIMIZE also opens the snap layouts flyout. Mouse
+     * moves over these regions are still delivered for hover effects. */
     VX_HIT_MINIMIZE = 10,
-    VX_HIT_MAXIMIZE = 11, /* Enables Windows 11 snap layouts flyout. */
+    VX_HIT_MAXIMIZE = 11,
     VX_HIT_CLOSE = 12
 };
 
@@ -87,7 +110,11 @@ enum vx_event_type {
     VX_EVENT_MOUSE_BUTTON = 7,
     VX_EVENT_MOUSE_WHEEL = 8,
     VX_EVENT_KEY = 9,
-    VX_EVENT_TEXT_INPUT = 10
+    /* PHASE 0 PLACEHOLDER: never emitted until the Phase 2 IME bridge
+     * (IMM32 / IBus / Fcitx) in vexel-text. */
+    VX_EVENT_TEXT_INPUT = 10,
+    VX_EVENT_MOUSE_LEAVE = 11,  /* Pointer left the window. No data. */
+    VX_EVENT_WINDOW_STATE = 12  /* Maximized / minimized changed. */
 };
 
 enum vx_modifier_flags {
@@ -97,9 +124,86 @@ enum vx_modifier_flags {
     VX_MOD_SUPER = 1U << 3
 };
 
+enum vx_mouse_button {
+    VX_MOUSE_LEFT = 0,
+    VX_MOUSE_RIGHT = 1,
+    VX_MOUSE_MIDDLE = 2
+};
+
+/*
+ * Physical key codes (vx_event_key.keycode). Values are USB HID usage IDs
+ * (keyboard page 0x07), named after the US layout key at that position, so
+ * they are the same on every platform and independent of the active layout.
+ * Layout-aware text arrives with the Phase 2 IME bridge.
+ */
+enum vx_key {
+    VX_KEY_UNKNOWN = 0,
+    VX_KEY_A = 4, VX_KEY_B = 5, VX_KEY_C = 6, VX_KEY_D = 7, VX_KEY_E = 8,
+    VX_KEY_F = 9, VX_KEY_G = 10, VX_KEY_H = 11, VX_KEY_I = 12, VX_KEY_J = 13,
+    VX_KEY_K = 14, VX_KEY_L = 15, VX_KEY_M = 16, VX_KEY_N = 17, VX_KEY_O = 18,
+    VX_KEY_P = 19, VX_KEY_Q = 20, VX_KEY_R = 21, VX_KEY_S = 22, VX_KEY_T = 23,
+    VX_KEY_U = 24, VX_KEY_V = 25, VX_KEY_W = 26, VX_KEY_X = 27, VX_KEY_Y = 28,
+    VX_KEY_Z = 29,
+    VX_KEY_1 = 30, VX_KEY_2 = 31, VX_KEY_3 = 32, VX_KEY_4 = 33, VX_KEY_5 = 34,
+    VX_KEY_6 = 35, VX_KEY_7 = 36, VX_KEY_8 = 37, VX_KEY_9 = 38, VX_KEY_0 = 39,
+    VX_KEY_ENTER = 40,
+    VX_KEY_ESCAPE = 41,
+    VX_KEY_BACKSPACE = 42,
+    VX_KEY_TAB = 43,
+    VX_KEY_SPACE = 44,
+    VX_KEY_MINUS = 45,
+    VX_KEY_EQUAL = 46,
+    VX_KEY_LEFT_BRACKET = 47,
+    VX_KEY_RIGHT_BRACKET = 48,
+    VX_KEY_BACKSLASH = 49,
+    VX_KEY_SEMICOLON = 51,
+    VX_KEY_APOSTROPHE = 52,
+    VX_KEY_GRAVE = 53,
+    VX_KEY_COMMA = 54,
+    VX_KEY_PERIOD = 55,
+    VX_KEY_SLASH = 56,
+    VX_KEY_CAPS_LOCK = 57,
+    VX_KEY_F1 = 58, VX_KEY_F2 = 59, VX_KEY_F3 = 60, VX_KEY_F4 = 61,
+    VX_KEY_F5 = 62, VX_KEY_F6 = 63, VX_KEY_F7 = 64, VX_KEY_F8 = 65,
+    VX_KEY_F9 = 66, VX_KEY_F10 = 67, VX_KEY_F11 = 68, VX_KEY_F12 = 69,
+    VX_KEY_PRINT_SCREEN = 70,
+    VX_KEY_SCROLL_LOCK = 71,
+    VX_KEY_PAUSE = 72,
+    VX_KEY_INSERT = 73,
+    VX_KEY_HOME = 74,
+    VX_KEY_PAGE_UP = 75,
+    VX_KEY_DELETE = 76,
+    VX_KEY_END = 77,
+    VX_KEY_PAGE_DOWN = 78,
+    VX_KEY_RIGHT = 79,
+    VX_KEY_LEFT = 80,
+    VX_KEY_DOWN = 81,
+    VX_KEY_UP = 82,
+    VX_KEY_NUM_LOCK = 83,
+    VX_KEY_KP_DIVIDE = 84,
+    VX_KEY_KP_MULTIPLY = 85,
+    VX_KEY_KP_SUBTRACT = 86,
+    VX_KEY_KP_ADD = 87,
+    VX_KEY_KP_ENTER = 88,
+    VX_KEY_KP_1 = 89, VX_KEY_KP_2 = 90, VX_KEY_KP_3 = 91, VX_KEY_KP_4 = 92,
+    VX_KEY_KP_5 = 93, VX_KEY_KP_6 = 94, VX_KEY_KP_7 = 95, VX_KEY_KP_8 = 96,
+    VX_KEY_KP_9 = 97, VX_KEY_KP_0 = 98,
+    VX_KEY_KP_DECIMAL = 99,
+    VX_KEY_LEFT_CTRL = 224,
+    VX_KEY_LEFT_SHIFT = 225,
+    VX_KEY_LEFT_ALT = 226,
+    VX_KEY_LEFT_SUPER = 227,
+    VX_KEY_RIGHT_CTRL = 228,
+    VX_KEY_RIGHT_SHIFT = 229,
+    VX_KEY_RIGHT_ALT = 230,
+    VX_KEY_RIGHT_SUPER = 231
+};
+
 typedef struct vx_event_resize {
-    int32_t width;  /* logical */
-    int32_t height; /* logical */
+    int32_t width;        /* logical */
+    int32_t height;       /* logical */
+    int32_t pixel_width;  /* physical */
+    int32_t pixel_height; /* physical */
 } vx_event_resize;
 
 typedef struct vx_event_paint {
@@ -107,7 +211,7 @@ typedef struct vx_event_paint {
 } vx_event_paint;
 
 typedef struct vx_event_dpi {
-    float scale; /* new physical / logical ratio */
+    float scale; /* new physical / logical ratio, e.g. 1.0, 1.25, 1.5, 2.0 */
 } vx_event_dpi;
 
 typedef struct vx_event_focus {
@@ -116,19 +220,20 @@ typedef struct vx_event_focus {
 
 typedef struct vx_event_mouse {
     vx_point position; /* logical, client-relative */
-    uint32_t button;   /* 0 = left, 1 = right, 2 = middle */
-    bool pressed;
+    uint32_t button;   /* enum vx_mouse_button (button events only) */
+    bool pressed;      /* button events only */
     uint32_t modifiers; /* enum vx_modifier_flags */
+    uint32_t clicks;   /* 1 = single, 2 = double click (button presses) */
 } vx_event_mouse;
 
 typedef struct vx_event_wheel {
-    float delta_x;
-    float delta_y;
+    float delta_x; /* notches; positive = right */
+    float delta_y; /* notches; positive = away from the user (scroll up) */
     uint32_t modifiers;
 } vx_event_wheel;
 
 typedef struct vx_event_key {
-    uint32_t keycode;  /* platform-independent key code (Phase 1) */
+    uint32_t keycode;  /* enum vx_key (physical position) */
     uint32_t scancode; /* raw platform scancode */
     bool pressed;
     bool repeat;
@@ -138,6 +243,11 @@ typedef struct vx_event_key {
 typedef struct vx_event_text {
     char utf8[16]; /* NUL-terminated committed text fragment */
 } vx_event_text;
+
+typedef struct vx_event_window_state {
+    bool maximized;
+    bool minimized;
+} vx_event_window_state;
 
 typedef struct vx_event {
     uint32_t struct_size; /* sizeof(vx_event) */
@@ -152,13 +262,19 @@ typedef struct vx_event {
         vx_event_wheel wheel;
         vx_event_key key;
         vx_event_text text;
+        vx_event_window_state state;
     } data;
 } vx_event;
 
 /* Event handler. Return value is reserved; return true if handled. */
 typedef bool (*vx_event_fn)(const vx_event *event, void *userdata);
 
-/* Custom chrome hit test, called with a logical client-space point. */
+/*
+ * Custom chrome hit test, called with a logical client-space point. Return an
+ * enum vx_hit_region. Called on the UI thread, possibly from inside the OS
+ * window procedure: it must not create or destroy windows. Call
+ * vx_window_default_hit_test() to fall back to resize edges + drag regions.
+ */
 typedef uint32_t (*vx_hit_test_fn)(vx_window *window, vx_point point,
                                    void *userdata);
 
@@ -168,26 +284,106 @@ VX_EXTERN_C_BEGIN
 
 VX_WINDOW_API vx_result vx_window_create(const vx_window_desc *desc,
                                          vx_window **out_window);
+/* Destroy a canvas bound to this window before destroying the window. */
 VX_WINDOW_API void vx_window_destroy(vx_window *window);
+
+/* Name of the active backend: "win32", "wayland", "x11" or "headless".
+ * Returns "none" before the first window is created. */
+VX_WINDOW_API const char *vx_window_backend_name(void);
 
 VX_WINDOW_API vx_result vx_window_set_event_callback(vx_window *window,
                                                      vx_event_fn callback,
                                                      void *userdata);
-/* PHASE 0 PLACEHOLDER: stored but never called until the Phase 1 backends. */
+/* Replace the hit test (NULL restores the default). */
 VX_WINDOW_API vx_result vx_window_set_hit_test_callback(vx_window *window,
                                                         vx_hit_test_fn callback,
                                                         void *userdata);
+
+/*
+ * Default hit test: for a resizable, non-maximized window, points within the
+ * resize border of an edge map to the 8 resize regions; points inside any
+ * drag region map to VX_HIT_CAPTION; everything else is VX_HIT_CLIENT.
+ */
+VX_WINDOW_API uint32_t vx_window_default_hit_test(const vx_window *window,
+                                                  vx_point point);
+
+/*
+ * Replace the window's drag (caption) regions, in logical pixels. `count`
+ * may be 0 to clear them. Copied. At most 64 regions (else
+ * VX_ERROR_LIMIT_REACHED, regions unchanged).
+ */
+VX_WINDOW_API vx_result vx_window_set_drag_regions(vx_window *window,
+                                                   const vx_rect *regions,
+                                                   uint32_t count);
+
+/* Width of the invisible resize band along each edge, in logical pixels.
+ * 0 selects the platform default (Windows: SM_CXSIZEFRAME + padding;
+ * Linux: 6). */
+VX_WINDOW_API vx_result vx_window_set_resize_border(vx_window *window,
+                                                    float logical_px);
 
 VX_WINDOW_API vx_result vx_window_set_title(vx_window *window,
                                             const char *title_utf8);
 VX_WINDOW_API vx_result vx_window_set_chrome(vx_window *window,
                                              uint32_t chrome);
+
+/* Logical size (DPI-independent pixels). */
 VX_WINDOW_API vx_result vx_window_get_size(const vx_window *window,
                                            int32_t *out_width,
                                            int32_t *out_height);
+/* Physical size (device pixels of the drawable surface). */
+VX_WINDOW_API vx_result vx_window_get_pixel_size(const vx_window *window,
+                                                 int32_t *out_width,
+                                                 int32_t *out_height);
+/* Physical / logical ratio (1.0 at 96 DPI / 100%, 1.5 at 150%). Changes
+ * when the window moves to a monitor with another scale
+ * (VX_EVENT_DPI_CHANGED). */
 VX_WINDOW_API float vx_window_get_dpi_scale(const vx_window *window);
 VX_WINDOW_API vx_result vx_window_get_surface(const vx_window *window,
                                               vx_surface_desc *out_surface);
+
+/* Window state ------------------------------------------------------------ */
+
+VX_WINDOW_API vx_result vx_window_show(vx_window *window);
+VX_WINDOW_API vx_result vx_window_minimize(vx_window *window);
+VX_WINDOW_API vx_result vx_window_maximize(vx_window *window);
+/* Restore from maximized, or from minimized (back to the state it had
+ * before: a window minimized while maximized comes back maximized). */
+VX_WINDOW_API vx_result vx_window_restore(vx_window *window);
+VX_WINDOW_API bool vx_window_is_maximized(const vx_window *window);
+VX_WINDOW_API bool vx_window_is_focused(const vx_window *window);
+
+/*
+ * True when the system blurs what is behind the window's translucent pixels:
+ * a VX_WINDOW_TRANSPARENT window on Windows 11 22H2+ that got the acrylic
+ * backdrop, with "Transparency effects" on in Settings. False on Windows 10,
+ * with transparency effects off, and on Linux (no blur protocol in Phase 1):
+ * translucent pixels then show the background unblurred, so draw a more
+ * opaque fill. A change in Settings repaints the whole window, so read this
+ * in the paint handler. Windows also shows a solid color instead of the
+ * blur while the window is inactive; this stays true then.
+ */
+VX_WINDOW_API bool vx_window_has_blur_backdrop(const vx_window *window);
+
+/*
+ * One line describing the backdrop and why it was chosen, for logs: on
+ * Windows the tier (system acrylic on build 22621+, accent blur on Windows 11
+ * 21H2 and Windows 10 before 1803, accent acrylic on Windows 10 1803+, none)
+ * with the Windows build. Writes at most `size` bytes including the
+ * terminating NUL and returns the full length (snprintf rules).
+ */
+VX_WINDOW_API size_t vx_window_backdrop_description(const vx_window *window, char *buffer,
+                                                    size_t size);
+
+/*
+ * True when the system draws a title bar and borders around a
+ * VX_WINDOW_BORDERLESS window anyway: a Wayland compositor that answered the
+ * client-side decoration request with server-side decorations (xdg-decoration
+ * mode). Draw no caption chrome of your own then. False everywhere else,
+ * including compositors without xdg-decoration (they expect client-side
+ * decorations) and X11 (EWMH window managers honor _MOTIF_WM_HINTS).
+ */
+VX_WINDOW_API bool vx_window_has_system_frame(const vx_window *window);
 
 /*
  * Mark a logical-pixel rectangle as needing repaint (NULL = whole window).
@@ -206,7 +402,8 @@ VX_WINDOW_API bool vx_window_is_closed(const vx_window *window);
 
 /*
  * Dispatch all pending events without blocking. Returns false once no open
- * windows remain, so `while (vx_poll_events())` is a complete loop.
+ * windows remain, so `while (vx_poll_events())` is a complete loop. On its
+ * own such a loop spins; pair it with vx_wait_events() to sleep when idle.
  */
 VX_WINDOW_API bool vx_poll_events(void);
 

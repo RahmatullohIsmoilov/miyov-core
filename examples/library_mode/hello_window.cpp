@@ -1,35 +1,805 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 The VexelUI Authors
 //
-// Phase 0 stub of the Library-mode example (Layer 1 only): the caller owns
-// the event loop.
+// Library mode (Layer 1 only): a borderless macOS-style window driven by a
+// caller-owned `while (vx_poll_events())` loop.
 //
-// Phase 0 runs on the headless backend, so the window has no OS surface. The
-// program paints a few frames into the CPU canvas using dirty-rect
-// invalidation, then closes itself. Phase 1 replaces this with the borderless
-// macOS-style window (traffic lights, translucent sidebar, draggable title
-// bar) on the real Win32 / Wayland / X11 backends.
+//   * traffic lights top-left (close / minimize / zoom through the window's
+//     hit test, so Windows 11 shows snap layouts on the green button),
+//   * translucent sidebar (acrylic on Windows 11, compositor alpha on Linux),
+//   * draggable unified title bar (double-click toggles maximize, Aero Snap),
+//   * 8-edge resizing, per-monitor DPI.
 //
-// Usage: hello_window [--frames N]
+// The loop animates at up to 120 Hz while something moves (the sidebar
+// selection slides) and otherwise blocks in vx_wait_events(VX_WAIT_FOREVER):
+// 0% CPU when idle. Every change invalidates only the rect it affects.
+//
+// Usage: hello_window [--frames N] [--measure-idle SECONDS] [--exercise]
+//                     [--animate SECONDS] [--opaque] [--verbose]
+//   --frames N            close after N painted frames (CI smoke test)
+//   --measure-idle S      after the first frame and a 2 s settle, idle S
+//                         seconds, then print CPU time, wakeups of all
+//                         threads and private resident memory (Windows:
+//                         private working set; Linux: Private_Dirty);
+//                         exit 3 if over budget (< 20 MB private working
+//                         set when idle, the Task Manager "Memory" column;
+//                         0.5% CPU; at most 1 wakeup per second)
+//   --exercise            with --measure-idle: first maximize, animate the
+//                         sidebar, restore, twice, then measure (memory
+//                         must come back down after real use, not only at
+//                         startup)
+//   --mem-report          with --measure-idle: list where the private memory
+//                         lives (Windows), biggest allocations first
+//   --memory-info-only    with --measure-idle: report memory without
+//                         failing on it (CPU must still be ~0%); used by
+//                         tools/mem_matrix.cmd to compare GPU settings
+//   --animate S           cycle the sidebar selection for S seconds, print fps
+//   --opaque              no translucency
+//
+// Memory: one second after the last painted frame the loop calls
+// vx_canvas_trim(), which releases renderer caches and GPU driver staging
+// memory that a maximize, resize or animation left behind. It calls it
+// again after VEXEL_GPU_IDLE_RELEASE_SECONDS (default 10) of idle, and one
+// second after the window is minimized or loses focus: then the Direct2D
+// backend also releases the GPU device (the next frame draws on the CPU at
+// once while the GPU comes back in the background). --verbose prints the
+// renderer line whenever that changes, with the measured times.
+//
+// Text rendering arrives in Phase 2 (vexel-text), so labels are drawn as
+// placeholder bars.
 
 #include <vexel/vexel.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <dirent.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 
 namespace {
+
+using Clock = std::chrono::steady_clock;
+
+// ---- process statistics (budget checks) -----------------------------------
+
+double process_cpu_seconds() {
+#if defined(_WIN32)
+    FILETIME create{};
+    FILETIME exit{};
+    FILETIME kernel{};
+    FILETIME user{};
+    GetProcessTimes(GetCurrentProcess(), &create, &exit, &kernel, &user);
+    auto to_s = [](const FILETIME &t) {
+        const ULONGLONG v = (static_cast<ULONGLONG>(t.dwHighDateTime) << 32U) | t.dwLowDateTime;
+        return static_cast<double>(v) / 1.0e7;
+    };
+    return to_s(kernel) + to_s(user);
+#else
+    rusage u{};
+    getrusage(RUSAGE_SELF, &u);
+    return static_cast<double>(u.ru_utime.tv_sec + u.ru_stime.tv_sec) +
+           static_cast<double>(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1.0e6;
+#endif
+}
+
+// Wakeups of every thread in the process (window thread, GPU restart
+// thread, driver and compositor threads, timers): each time a thread that
+// was blocked runs again. Frequent wakeups keep the CPU out of its deep
+// sleep states even when the CPU time stays near 0%, so the budget counts
+// them. Windows: per-thread context switches (NtQuerySystemInformation);
+// Linux: voluntary context switches (a thread blocked, then woke), from
+// getrusage for the total (exited threads included) and /proc per thread.
+struct ThreadSample {
+    unsigned long id = 0;
+    std::string name;
+    uint64_t switches = 0;
+};
+struct WakeupSnapshot {
+    bool ok = false;
+    uint64_t total = 0;
+    std::vector<ThreadSample> threads;
+};
+
+#if defined(_WIN32)
+// Documented layout of SYSTEM_THREAD_INFORMATION (winternl.h hides the
+// context switch count in a reserved field).
+struct NtThreadInfo {
+    LARGE_INTEGER kernel_time;
+    LARGE_INTEGER user_time;
+    LARGE_INTEGER create_time;
+    ULONG wait_time;
+    PVOID start_address;
+    HANDLE process_id;
+    HANDLE thread_id;
+    LONG priority;
+    LONG base_priority;
+    ULONG context_switches;
+    ULONG thread_state;
+    ULONG wait_reason;
+};
+static_assert(sizeof(NtThreadInfo) == (sizeof(void *) == 8 ? 0x50 : 0x40), "SYSTEM_THREAD_INFORMATION layout");
+
+std::string thread_name(unsigned long id) {
+    using GetDescription = HRESULT(WINAPI *)(HANDLE, PWSTR *);
+    static const auto get = reinterpret_cast<GetDescription>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription")));
+    std::string out;
+    HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (h == nullptr) {
+        return out;
+    }
+    PWSTR desc = nullptr;
+    if (get != nullptr && SUCCEEDED(get(h, &desc)) && desc != nullptr) {
+        for (const wchar_t *c = desc; *c != 0; ++c) {
+            out.push_back(*c < 128 ? static_cast<char>(*c) : '?');
+        }
+        LocalFree(desc);
+    }
+    CloseHandle(h);
+    return out;
+}
+#endif
+
+WakeupSnapshot wakeup_snapshot(bool with_names) {
+    WakeupSnapshot snap;
+#if defined(_WIN32)
+    using Query = LONG(WINAPI *)(int, PVOID, ULONG, PULONG);
+    static const auto query = reinterpret_cast<Query>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation")));
+    if (query == nullptr) {
+        return snap;
+    }
+    constexpr int kSystemProcessInformation = 5;
+    constexpr LONG kInfoLengthMismatch = static_cast<LONG>(0xC0000004L);
+    // Offsets in SYSTEM_PROCESS_INFORMATION (documented layout).
+    constexpr size_t kPidOffset = sizeof(void *) == 8 ? 0x50 : 0x44;
+    constexpr size_t kThreadsOffset = sizeof(void *) == 8 ? 0x100 : 0xB8;
+    std::vector<unsigned char> buffer(512 * 1024);
+    LONG status = kInfoLengthMismatch;
+    for (int attempt = 0; attempt < 8 && status == kInfoLengthMismatch; ++attempt) {
+        ULONG needed = 0;
+        status = query(kSystemProcessInformation, buffer.data(), static_cast<ULONG>(buffer.size()), &needed);
+        if (status == kInfoLengthMismatch) {
+            buffer.resize(std::max<size_t>(buffer.size() * 2, static_cast<size_t>(needed) + 64U * 1024U));
+        }
+    }
+    if (status < 0) {
+        return snap;
+    }
+    const auto self = static_cast<uintptr_t>(GetCurrentProcessId());
+    size_t offset = 0;
+    for (;;) {
+        const unsigned char *entry = buffer.data() + offset;
+        ULONG next = 0;
+        ULONG count = 0;
+        HANDLE pid = nullptr;
+        std::memcpy(&next, entry, sizeof(next));
+        std::memcpy(&count, entry + 4, sizeof(count));
+        std::memcpy(&pid, entry + kPidOffset, sizeof(pid));
+        if (reinterpret_cast<uintptr_t>(pid) == self) {
+            for (ULONG i = 0; i < count; ++i) {
+                NtThreadInfo t{};
+                std::memcpy(&t, entry + kThreadsOffset + i * sizeof(NtThreadInfo), sizeof(t));
+                ThreadSample sample;
+                sample.id = static_cast<unsigned long>(reinterpret_cast<uintptr_t>(t.thread_id));
+                sample.switches = t.context_switches;
+                snap.total += sample.switches;
+                snap.threads.push_back(std::move(sample));
+            }
+            snap.ok = true;
+            break;
+        }
+        if (next == 0) {
+            break;
+        }
+        offset += next;
+    }
+    if (with_names) {
+        for (ThreadSample &t : snap.threads) {
+            t.name = thread_name(t.id);
+        }
+    }
+#else
+    rusage u{};
+    if (getrusage(RUSAGE_SELF, &u) != 0) {
+        return snap;
+    }
+    snap.total = static_cast<uint64_t>(u.ru_nvcsw);
+    snap.ok = true;
+    DIR *dir = opendir("/proc/self/task");
+    if (dir == nullptr) {
+        return snap;
+    }
+    while (const dirent *e = readdir(dir)) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') {
+            continue;
+        }
+        ThreadSample sample;
+        sample.id = std::strtoul(e->d_name, nullptr, 10);
+        const std::string base = std::string("/proc/self/task/") + e->d_name;
+        if (std::FILE *f = std::fopen((base + "/status").c_str(), "r")) {
+            char line[256];
+            while (std::fgets(line, sizeof(line), f) != nullptr) {
+                if (std::strncmp(line, "voluntary_ctxt_switches:", 24) == 0) {
+                    sample.switches = std::strtoull(line + 24, nullptr, 10);
+                }
+            }
+            std::fclose(f);
+        }
+        if (with_names) {
+            if (std::FILE *f = std::fopen((base + "/comm").c_str(), "r")) {
+                char line[64] = {};
+                if (std::fgets(line, sizeof(line), f) != nullptr) {
+                    sample.name = line;
+                    while (!sample.name.empty() && (sample.name.back() == '\n' || sample.name.back() == '\r')) {
+                        sample.name.pop_back();
+                    }
+                }
+                std::fclose(f);
+            }
+        }
+        snap.threads.push_back(std::move(sample));
+    }
+    closedir(dir);
+#endif
+    return snap;
+}
+
+unsigned long current_thread_id() {
+#if defined(_WIN32)
+    return GetCurrentThreadId();
+#else
+    return static_cast<unsigned long>(gettid());
+#endif
+}
+
+// Private resident memory in MB, measured the same way on both platforms.
+// Windows: the private working set (Task Manager's "Memory" column).
+// Linux: Private_Dirty from /proc/self/smaps_rollup. `shared_mb` receives
+// the shareable rest of the resident set (library and driver code mapped
+// from files, shared with other processes), reported but not budgeted.
+double resident_mb(double *shared_mb) {
+    *shared_mb = 0.0;
+#if defined(_WIN32)
+    // Walk the working set: pages without the "shareable" bit are the
+    // private working set. (PROCESS_MEMORY_COUNTERS_EX2 would give it
+    // directly, but returns 0 on some Windows Server builds.)
+    constexpr double kMb = 1024.0 * 1024.0;
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    const double page = static_cast<double>(info.dwPageSize);
+    std::vector<ULONG_PTR> buffer(64 * 1024);
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        const DWORD bytes = static_cast<DWORD>(buffer.size() * sizeof(ULONG_PTR));
+        if (QueryWorkingSet(GetCurrentProcess(), buffer.data(), bytes) != FALSE) {
+            // Layout: PSAPI_WORKING_SET_INFORMATION = count, then one
+            // PSAPI_WORKING_SET_BLOCK per page; bit 8 is "Shared".
+            const size_t count = std::min<size_t>(buffer[0], buffer.size() - 1);
+            size_t private_pages = 0;
+            for (size_t i = 1; i <= count; ++i) {
+                private_pages += ((buffer[i] >> 8U) & 1U) == 0U ? 1U : 0U;
+            }
+            *shared_mb = static_cast<double>(count - private_pages) * page / kMb;
+            return static_cast<double>(private_pages) * page / kMb;
+        }
+        if (GetLastError() != ERROR_BAD_LENGTH) {
+            break;
+        }
+        buffer.resize(std::max<size_t>(buffer.size() * 2, static_cast<size_t>(buffer[0]) + 1024U));
+    }
+    PROCESS_MEMORY_COUNTERS pmc{}; // fallback: whole working set
+    pmc.cb = sizeof(pmc);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)) == FALSE) {
+        return -1.0;
+    }
+    return static_cast<double>(pmc.WorkingSetSize) / kMb;
+#else
+    // Same split as Windows: private = pages only this process uses
+    // (Private_Dirty: heap, anonymous memory, written library data);
+    // shared = clean or shared file-backed pages (library code, fonts).
+    std::FILE *f = std::fopen("/proc/self/smaps_rollup", "r");
+    if (f == nullptr) {
+        return -1.0;
+    }
+    char line[256];
+    double rss_kb = -1.0;
+    double private_kb = -1.0;
+    while (std::fgets(line, sizeof(line), f) != nullptr) {
+        if (std::strncmp(line, "Rss:", 4) == 0) {
+            rss_kb = std::strtod(line + 4, nullptr);
+        } else if (std::strncmp(line, "Private_Dirty:", 14) == 0) {
+            private_kb = std::strtod(line + 14, nullptr);
+        }
+    }
+    std::fclose(f);
+    if (rss_kb < 0.0 || private_kb < 0.0) {
+        return -1.0;
+    }
+    *shared_mb = (rss_kb - private_kb) / 1024.0;
+    return private_kb / 1024.0;
+#endif
+}
+
+// --mem-report: where the private working set lives, biggest first, so a
+// memory regression can be traced to a heap, a driver or our own code.
+void print_memory_report() {
+#if defined(_WIN32)
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    const size_t page = info.dwPageSize;
+    std::vector<ULONG_PTR> buffer(64 * 1024);
+    bool ok = false;
+    for (int attempt = 0; attempt < 8 && !ok; ++attempt) {
+        const DWORD bytes = static_cast<DWORD>(buffer.size() * sizeof(ULONG_PTR));
+        ok = QueryWorkingSet(GetCurrentProcess(), buffer.data(), bytes) != FALSE;
+        if (!ok) {
+            buffer.resize(std::max<size_t>(buffer.size() * 2, static_cast<size_t>(buffer[0]) + 1024U));
+        }
+    }
+    if (!ok) {
+        std::printf("  memory report: QueryWorkingSet failed\n");
+        return;
+    }
+    std::vector<uintptr_t> pages;
+    const size_t count = std::min<size_t>(buffer[0], buffer.size() - 1);
+    for (size_t i = 1; i <= count; ++i) {
+        if (((buffer[i] >> 8U) & 1U) == 0U) {
+            pages.push_back(static_cast<uintptr_t>(buffer[i]) & ~static_cast<uintptr_t>(0xFFF));
+        }
+    }
+    std::sort(pages.begin(), pages.end());
+    std::vector<HANDLE> heaps(64);
+    heaps.resize(GetProcessHeaps(static_cast<DWORD>(heaps.size()), heaps.data()));
+    struct Group {
+        uintptr_t base;
+        DWORD type;
+        size_t bytes;
+    };
+    std::vector<Group> groups;
+    MEMORY_BASIC_INFORMATION mbi{};
+    uintptr_t region_end = 0;
+    for (const uintptr_t addr : pages) {
+        if (addr >= region_end) {
+            if (VirtualQuery(reinterpret_cast<const void *>(addr), &mbi, sizeof(mbi)) == 0) {
+                continue;
+            }
+            region_end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        }
+        const auto base = reinterpret_cast<uintptr_t>(mbi.AllocationBase);
+        if (groups.empty() || groups.back().base != base) {
+            groups.push_back(Group{base, mbi.Type, 0});
+        }
+        groups.back().bytes += page;
+    }
+    std::sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) { return a.bytes > b.bytes; });
+    std::printf("  memory report (private working set by allocation, biggest first):\n");
+    for (size_t i = 0; i < groups.size() && i < 15; ++i) {
+        const Group &g = groups[i];
+        char what[MAX_PATH + 32] = "private memory (VirtualAlloc: driver, D3D, DComp)";
+        if (g.type == MEM_IMAGE) {
+            char path[MAX_PATH] = {};
+            GetModuleFileNameA(reinterpret_cast<HMODULE>(g.base), path, MAX_PATH);
+            const char *name = std::strrchr(path, '\\');
+            std::snprintf(what, sizeof(what), "module data: %s", name != nullptr ? name + 1 : path);
+        } else if (g.type == MEM_MAPPED) {
+            std::snprintf(what, sizeof(what), "mapped section (shared GPU or file memory)");
+        } else if (std::find(heaps.begin(), heaps.end(), reinterpret_cast<HANDLE>(g.base)) != heaps.end()) {
+            std::snprintf(what, sizeof(what), "heap (malloc/new and system heaps)");
+        }
+        std::printf("    %7.2f MB  at %p  %s\n", static_cast<double>(g.bytes) / (1024.0 * 1024.0),
+                    reinterpret_cast<void *>(g.base), what);
+    }
+    std::printf("  (%zu allocations hold private pages in total)\n", groups.size());
+#else
+    std::printf("  memory report: see /proc/%d/smaps for a breakdown on Linux\n", static_cast<int>(getpid()));
+#endif
+}
+
+// ---- layout (logical pixels) ------------------------------------------------
+
+constexpr int32_t kInitialWidth = 880;
+constexpr int32_t kInitialHeight = 560;
+constexpr float kTitleBarHeight = 52.0f;
+constexpr float kSidebarWidth = 220.0f;
+constexpr float kLightRadius = 6.0f;
+constexpr float kLightX0 = 20.0f;
+constexpr float kLightSpacing = 20.0f;
+constexpr float kLightY = 26.0f;
+constexpr float kRowTop = 60.0f;
+constexpr float kRowHeight = 30.0f;
+constexpr int kRowCount = 7;
+constexpr float kWindowRadius = 10.0f;
+constexpr double kFramePeriod = 1.0 / 120.0;
+constexpr double kSlideSeconds = 0.18;
+
+vx_color rgba(float r, float g, float b, float a = 1.0f) { return vx_color{r, g, b, a}; }
+vx_color hex(uint32_t v, float a = 1.0f) {
+    return vx_color{static_cast<float>((v >> 16U) & 0xFFU) / 255.0f,
+                    static_cast<float>((v >> 8U) & 0xFFU) / 255.0f,
+                    static_cast<float>(v & 0xFFU) / 255.0f, a};
+}
+vx_corner_radii radii(float tl, float tr, float br, float bl) { return vx_corner_radii{tl, tr, br, bl}; }
+vx_corner_radii radii(float r) { return vx_corner_radii{r, r, r, r}; }
+
+void fill(vx_canvas *c, const vx_rect &r, const vx_corner_radii &k, vx_color color) {
+    vx_canvas_fill_rounded_rect(c, &r, &k, color);
+}
+
+void shadow(vx_canvas *c, const vx_rect &r, const vx_corner_radii &k, float blur, vx_point offset,
+            vx_color color) {
+    vx_canvas_draw_rounded_shadow(c, &r, &k, blur, offset, color);
+}
+
+bool contains(const vx_rect &r, vx_point p) {
+    return p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
+}
+
+vx_rect lights_rect() {
+    return vx_rect{kLightX0 - kLightRadius - 4.0f, kLightY - kLightRadius - 4.0f,
+                   2.0f * kLightSpacing + 2.0f * kLightRadius + 8.0f, 2.0f * kLightRadius + 8.0f};
+}
+
+vx_rect light_rect(int i) {
+    const float cx = kLightX0 + static_cast<float>(i) * kLightSpacing;
+    return vx_rect{cx - kLightRadius, kLightY - kLightRadius, 2.0f * kLightRadius, 2.0f * kLightRadius};
+}
+
+vx_rect row_rect(int i) {
+    return vx_rect{10.0f, kRowTop + static_cast<float>(i) * kRowHeight, kSidebarWidth - 20.0f,
+                   kRowHeight - 4.0f};
+}
+
+vx_rect rows_area() {
+    return vx_rect{0.0f, kRowTop - 2.0f, kSidebarWidth, static_cast<float>(kRowCount) * kRowHeight + 4.0f};
+}
+
+double ease_out(double t) {
+    const double u = 1.0 - std::clamp(t, 0.0, 1.0);
+    return 1.0 - u * u * u;
+}
+
+// ---- application -------------------------------------------------------------
 
 struct App {
     vx_window *window = nullptr;
     vx_canvas *canvas = nullptr;
-    int frames = 0;
-    int max_frames = 3;
+    bool want_transparency = true;
+    bool os_rounds_corners = false; // Windows 11 DWM rounds the frame for us
+    bool verbose = false;
     bool failed = false;
+
+    int frames = 0;
+    int input_events = 0; // mouse and keyboard, for --measure-idle
+    int mouse_moves = 0;
+    int mouse_leaves = 0;
+    int mouse_buttons = 0;
+    int keys = 0;
+    int trims = 0;
+    int max_frames = 0;
+
+    int hovered_light = -1; // 0 close, 1 minimize, 2 zoom
+    bool lights_hover = false;
+    int hovered_row = -1;
+    bool saw_first_resize = false;
+    bool trim_pending = false;
+    Clock::time_point trim_at{};
+    bool long_trim_pending = false; // the idle trim that may release the GPU
+    Clock::time_point long_trim_at{};
+    double gpu_release_after = 10.0; // VEXEL_GPU_IDLE_RELEASE_SECONDS, < 0 = off
+    std::string renderer_line;
+
+    void print_renderer_if_changed() {
+        const char *now = vx_canvas_backend_description(canvas);
+        if (verbose && now != nullptr && renderer_line != now) {
+            renderer_line = now;
+            std::printf("renderer: %s\n", now);
+        }
+    }
+
+    // Trim soon (window minimized or in the background).
+    void trim_soon() {
+        const Clock::time_point at = Clock::now() + std::chrono::seconds(1);
+        if (!trim_pending || at < trim_at) {
+            trim_pending = true;
+            trim_at = at;
+        }
+    }
+    int selected_row = 0;
+    double sel_from = 0.0;
+    double sel_to = 0.0;
+    double sel_y = 0.0;
+    Clock::time_point sel_start{};
+    bool sliding = false;
+
+    // --animate
+    double animate_seconds = 0.0;
+    Clock::time_point animate_until{};
+    Clock::time_point next_auto_step{};
+    int animated_frames = 0;
+    Clock::time_point animate_started{};
+
+    bool animating() const { return sliding || animate_seconds > 0.0; }
+
+    void select(int row, Clock::time_point now) {
+        if (row == selected_row && !sliding) {
+            return;
+        }
+        selected_row = row;
+        sel_from = sel_y;
+        sel_to = static_cast<double>(row);
+        sel_start = now;
+        sliding = true;
+    }
+
+    // Advance animations; invalidate only what moved.
+    void tick(Clock::time_point now) {
+        if (animate_seconds > 0.0) {
+            if (now >= animate_until) {
+                const double secs = std::chrono::duration<double>(now - animate_started).count();
+                std::printf("animated %d frames in %.2f s: %.1f fps\n", animated_frames, secs,
+                            static_cast<double>(animated_frames) / secs);
+                animate_seconds = 0.0;
+                vx_window_request_close(window);
+                return;
+            }
+            if (now >= next_auto_step) {
+                select((selected_row + 1) % kRowCount, now);
+                next_auto_step = now + std::chrono::milliseconds(static_cast<int>(kSlideSeconds * 1000.0));
+            }
+        }
+        if (sliding) {
+            const double t = std::chrono::duration<double>(now - sel_start).count() / kSlideSeconds;
+            sel_y = sel_from + (sel_to - sel_from) * ease_out(t);
+            if (t >= 1.0) {
+                sel_y = sel_to;
+                sliding = false;
+            }
+            const vx_rect area = rows_area();
+            vx_window_invalidate_rect(window, &area);
+        }
+    }
+
+    void update_hover(vx_point p) {
+        int light = -1;
+        for (int i = 0; i < 3; ++i) {
+            if (contains(light_rect(i), p)) {
+                light = i;
+            }
+        }
+        const bool group = contains(lights_rect(), p);
+        if (light != hovered_light || group != lights_hover) {
+            hovered_light = light;
+            lights_hover = group;
+            const vx_rect r = lights_rect();
+            vx_window_invalidate_rect(window, &r);
+        }
+        int row = -1;
+        for (int i = 0; i < kRowCount; ++i) {
+            if (contains(row_rect(i), p)) {
+                row = i;
+            }
+        }
+        if (row != hovered_row) {
+            // Repaint only the row losing and the row gaining the hover.
+            for (int changed : {hovered_row, row}) {
+                if (changed >= 0) {
+                    const vx_rect r = row_rect(changed);
+                    vx_window_invalidate_rect(window, &r);
+                }
+            }
+            hovered_row = row;
+        }
+    }
+
+    void paint(const vx_irect &damage);
 };
+
+void App::paint(const vx_irect &damage) {
+    int32_t w_i = 0;
+    int32_t h_i = 0;
+    vx_window_get_size(window, &w_i, &h_i);
+    const auto w = static_cast<float>(w_i);
+    const auto h = static_cast<float>(h_i);
+    const bool translucent = want_transparency && vx_canvas_supports_transparency(canvas);
+    const bool maximized = vx_window_is_maximized(window);
+    const bool focused = vx_window_is_focused(window);
+    // Round the window ourselves only where the OS does not.
+    const float wr = (translucent && !os_rounds_corners && !maximized) ? kWindowRadius : 0.0f;
+
+    if (vx_canvas_begin_frame(canvas, &damage) != VX_OK) {
+        failed = true;
+        return;
+    }
+    vx_canvas_clear(canvas, translucent ? rgba(0, 0, 0, 0) : hex(0xECECEF));
+
+    // Sidebar (translucent) and content (opaque).
+    const vx_rect sidebar{0.0f, 0.0f, kSidebarWidth, h};
+    const vx_rect content{kSidebarWidth, 0.0f, w - kSidebarWidth, h};
+    // Over a blur (Windows 11 acrylic) a light tint is enough and lets the
+    // colors behind come through; over an unblurred background (Linux
+    // compositors, Windows 10) a denser tint keeps the sidebar readable.
+    const float tint = vx_window_has_blur_backdrop(window) ? 0.35f : 0.62f;
+    fill(canvas, sidebar, radii(wr, 0, 0, wr),
+                                translucent ? rgba(0.94f, 0.94f, 0.96f, tint) : hex(0xE9E9EE));
+    fill(canvas, content, radii(0, wr, wr, 0),
+                                hex(0xFFFFFF));
+    const float hairline = 1.0f / vx_window_get_dpi_scale(window);
+    const vx_rect divider{kSidebarWidth - hairline, 0.0f, hairline, h};
+    vx_canvas_fill_rect(canvas, &divider, rgba(0, 0, 0, 0.10f));
+    const vx_rect title_line{kSidebarWidth, kTitleBarHeight - hairline, w - kSidebarWidth, hairline};
+    vx_canvas_fill_rect(canvas, &title_line, rgba(0, 0, 0, 0.08f));
+
+    // Traffic lights.
+    const vx_color colors[3] = {hex(0xFF5F57), hex(0xFEBC2E), hex(0x28C840)};
+    const vx_color rims[3] = {hex(0xE0443E), hex(0xDEA123), hex(0x1AAB29)};
+    for (int i = 0; i < 3; ++i) {
+        const vx_rect outer = light_rect(i);
+        const vx_rect inner{outer.x + 0.5f, outer.y + 0.5f, outer.width - 1.0f, outer.height - 1.0f};
+        const bool active = focused || lights_hover;
+        fill(canvas, outer, radii(kLightRadius),
+                                    active ? rims[i] : hex(0xD0D0D3));
+        fill(canvas, inner, radii(kLightRadius - 0.5f),
+                                    active ? colors[i] : hex(0xDCDCDF));
+        if (lights_hover) {
+            const float cx = outer.x + kLightRadius;
+            const float cy = outer.y + kLightRadius;
+            const vx_color glyph = rgba(0.0f, 0.0f, 0.0f, i == hovered_light ? 0.75f : 0.5f);
+            if (i == 0) { // x: dots along both diagonals
+                for (int k = -2; k <= 2; ++k) {
+                    const float d = static_cast<float>(k) * 1.2f;
+                    const vx_rect a{cx + d - 0.75f, cy + d - 0.75f, 1.5f, 1.5f};
+                    const vx_rect b{cx + d - 0.75f, cy - d - 0.75f, 1.5f, 1.5f};
+                    vx_canvas_fill_rect(canvas, &a, glyph);
+                    vx_canvas_fill_rect(canvas, &b, glyph);
+                }
+            } else {
+                const vx_rect bar{cx - 3.5f, cy - 0.75f, 7.0f, 1.5f};
+                vx_canvas_fill_rect(canvas, &bar, glyph);
+                if (i == 2) {
+                    const vx_rect stem{cx - 0.75f, cy - 3.5f, 1.5f, 7.0f};
+                    vx_canvas_fill_rect(canvas, &stem, glyph);
+                }
+            }
+        }
+    }
+
+    // Sidebar rows: hover, sliding selection, placeholder icon + label.
+    if (hovered_row >= 0 && hovered_row != selected_row) {
+        const vx_rect r = row_rect(hovered_row);
+        fill(canvas, r, radii(6), rgba(0, 0, 0, 0.06f));
+    }
+    {
+        vx_rect sel = row_rect(0);
+        sel.y = kRowTop + static_cast<float>(sel_y) * kRowHeight;
+        fill(canvas, sel, radii(6),
+                                    focused ? hex(0x0A84FF) : rgba(0, 0, 0, 0.12f));
+    }
+    for (int i = 0; i < kRowCount; ++i) {
+        const vx_rect r = row_rect(i);
+        const float cy = r.y + r.height * 0.5f;
+        const bool on_selection = std::fabs(static_cast<double>(i) - sel_y) < 0.5;
+        const vx_rect icon{r.x + 8.0f, cy - 8.0f, 16.0f, 16.0f};
+        fill(canvas, icon, radii(4),
+                                    on_selection && focused ? rgba(1, 1, 1, 0.9f) : hex(0x0A84FF, 0.85f));
+        const vx_rect label{r.x + 32.0f, cy - 3.5f, 60.0f + static_cast<float>((i * 37) % 70), 7.0f};
+        fill(canvas, label, radii(3.5f),
+                                    on_selection && focused ? rgba(1, 1, 1, 0.85f) : rgba(0, 0, 0, 0.45f));
+    }
+
+    // Content, clipped to its own area.
+    vx_canvas_push_clip(canvas, &content);
+    {
+        const float x0 = kSidebarWidth + 28.0f;
+        const vx_rect title{x0, kTitleBarHeight * 0.5f - 5.0f, 140.0f, 10.0f};
+        fill(canvas, title, radii(5), rgba(0, 0, 0, 0.7f));
+
+        const float cw = std::max(120.0f, w - kSidebarWidth - 56.0f);
+        const vx_rect banner{x0, kTitleBarHeight + 24.0f, cw, 132.0f};
+        shadow(canvas, banner, radii(14), 28.0f,
+                                      vx_point{0.0f, 10.0f}, rgba(0.04f, 0.1f, 0.3f, 0.28f));
+        vx_canvas_push_clip(canvas, &banner);
+        const vx_gradient_stop stops[3] = {{0.0f, hex(0x5E5CE6)}, {0.55f, hex(0x0A84FF)}, {1.0f, hex(0x64D2FF)}};
+        vx_canvas_fill_linear_gradient(canvas, &banner, vx_point{banner.x, banner.y},
+                                       vx_point{banner.x + banner.width, banner.y + banner.height}, stops, 3);
+        vx_canvas_pop_clip(canvas);
+        const vx_rect headline{banner.x + 24.0f, banner.y + 34.0f, 180.0f, 14.0f};
+        fill(canvas, headline, radii(7), rgba(1, 1, 1, 0.92f));
+        const vx_rect sub{banner.x + 24.0f, banner.y + 62.0f, 260.0f, 8.0f};
+        fill(canvas, sub, radii(4), rgba(1, 1, 1, 0.6f));
+
+        const float gap = 20.0f;
+        const float card_w = (cw - 2.0f * gap) / 3.0f;
+        const float card_y = banner.y + banner.height + 28.0f;
+        for (int i = 0; i < 3; ++i) {
+            const vx_rect card{x0 + static_cast<float>(i) * (card_w + gap), card_y, card_w, 150.0f};
+            shadow(canvas, card, radii(12), 18.0f,
+                                          vx_point{0.0f, 4.0f}, rgba(0, 0, 0, 0.14f));
+            fill(canvas, card, radii(12), hex(0xFFFFFF));
+            const vx_rect dot{card.x + 18.0f, card.y + 18.0f, 28.0f, 28.0f};
+            fill(canvas, dot, radii(8), colors[i]);
+            for (int line = 0; line < 3; ++line) {
+                const vx_rect bar{card.x + 18.0f, card.y + 66.0f + static_cast<float>(line) * 20.0f,
+                                  (card.width - 36.0f) * (line == 2 ? 0.55f : 0.9f), 7.0f};
+                fill(canvas, bar, radii(3.5f),
+                                            rgba(0, 0, 0, line == 0 ? 0.55f : 0.22f));
+            }
+        }
+    }
+    vx_canvas_pop_clip(canvas);
+
+    if (vx_canvas_end_frame(canvas) != VX_OK) {
+        failed = true;
+    }
+    ++frames;
+    trim_pending = true;
+    trim_at = Clock::now() + std::chrono::seconds(1);
+    if (gpu_release_after >= 0.0) {
+        long_trim_pending = true;
+        long_trim_at = Clock::now() + std::chrono::duration_cast<Clock::duration>(
+                                          std::chrono::duration<double>(gpu_release_after + 0.5));
+    }
+    print_renderer_if_changed();
+    if (animate_seconds > 0.0) {
+        ++animated_frames;
+    }
+    if (verbose) {
+        std::printf("frame %d  damage %dx%d @ (%d,%d)\n", frames, damage.width, damage.height, damage.x,
+                    damage.y);
+    }
+    if (max_frames > 0) {
+        if (frames >= max_frames) {
+            vx_window_request_close(window);
+        } else {
+            vx_window_invalidate_rect(window, nullptr); // keep painting until N frames
+        }
+    }
+}
+
+uint32_t hit_test(vx_window *window, vx_point p, void *) {
+    static const uint32_t buttons[3] = {VX_HIT_CLOSE, VX_HIT_MINIMIZE, VX_HIT_MAXIMIZE};
+    for (int i = 0; i < 3; ++i) {
+        vx_rect r = light_rect(i);
+        r.x -= 2.0f; // a slightly larger target than the visible circle
+        r.y -= 2.0f;
+        r.width += 4.0f;
+        r.height += 4.0f;
+        if (contains(r, p)) {
+            return buttons[i];
+        }
+    }
+    // Resize edges first, then the title-bar drag region.
+    return vx_window_default_hit_test(window, p);
+}
 
 bool on_event(const vx_event *ev, void *userdata) {
     App &app = *static_cast<App *>(userdata);
+    if (ev->type == VX_EVENT_MOUSE_MOVE || ev->type == VX_EVENT_MOUSE_BUTTON || ev->type == VX_EVENT_KEY ||
+        ev->type == VX_EVENT_MOUSE_LEAVE) {
+        ++app.input_events;
+        app.mouse_moves += ev->type == VX_EVENT_MOUSE_MOVE ? 1 : 0;
+        app.mouse_leaves += ev->type == VX_EVENT_MOUSE_LEAVE ? 1 : 0;
+        app.mouse_buttons += ev->type == VX_EVENT_MOUSE_BUTTON ? 1 : 0;
+        app.keys += ev->type == VX_EVENT_KEY ? 1 : 0;
+    }
     switch (ev->type) {
     case VX_EVENT_RESIZE: {
         vx_surface_desc surface{};
@@ -37,46 +807,119 @@ bool on_event(const vx_event *ev, void *userdata) {
         if (vx_canvas_resize(app.canvas, &surface) != VX_OK) {
             app.failed = true;
         }
+        const vx_rect title_bar{0.0f, 0.0f, static_cast<float>(ev->data.resize.width), kTitleBarHeight};
+        vx_window_set_drag_regions(app.window, &title_bar, 1);
+        if (app.verbose) {
+            std::printf("resize %dx%d logical, %dx%d physical\n", ev->data.resize.width,
+                        ev->data.resize.height, ev->data.resize.pixel_width, ev->data.resize.pixel_height);
+        }
+        // The first resize must report the requested logical size at any
+        // DPI (catches a window created at the wrong scale).
+        if (!app.saw_first_resize) {
+            app.saw_first_resize = true;
+            if (ev->data.resize.width != kInitialWidth || ev->data.resize.height != kInitialHeight) {
+                std::fprintf(stderr, "warning: window opened at %dx%d logical, expected %dx%d\n",
+                             ev->data.resize.width, ev->data.resize.height, kInitialWidth,
+                             kInitialHeight);
+            }
+        }
         break;
     }
-    case VX_EVENT_PAINT: {
-        const vx_irect &d = ev->data.paint.damage;
-        std::printf("frame %d  damage %dx%d @ (%d,%d)\n", app.frames, d.width, d.height, d.x, d.y);
-        const vx_rect box{16.0f + static_cast<float>(app.frames) * 8.0f, 16.0f, 64.0f, 64.0f};
-        if (vx_canvas_begin_frame(app.canvas, &d) != VX_OK ||
-            vx_canvas_clear(app.canvas, vx_color{0.97f, 0.97f, 0.98f, 1.0f}) != VX_OK ||
-            vx_canvas_fill_rect(app.canvas, &box, vx_color{0.0f, 0.48f, 1.0f, 1.0f}) != VX_OK ||
-            vx_canvas_end_frame(app.canvas) != VX_OK) {
-            app.failed = true;
+    case VX_EVENT_DPI_CHANGED:
+        if (app.verbose) {
+            std::printf("dpi scale %.2f\n", static_cast<double>(ev->data.dpi.scale));
         }
-
-        if (++app.frames >= app.max_frames) {
+        break;
+    case VX_EVENT_PAINT:
+        app.paint(ev->data.paint.damage);
+        break;
+    case VX_EVENT_FOCUS: {
+        // Focus changes the traffic lights and the selected row's colors.
+        const vx_rect lights = lights_rect();
+        vx_window_invalidate_rect(app.window, &lights);
+        const vx_rect selected = row_rect(app.selected_row);
+        vx_window_invalidate_rect(app.window, &selected);
+        if (!ev->data.focus.focused) {
+            app.trim_soon(); // in the background: the GPU may go
+        }
+        break;
+    }
+    case VX_EVENT_WINDOW_STATE:
+        // Maximize/restore arrives with a RESIZE (full repaint); minimize
+        // and un-minimize keep the presented pixels.
+        if (ev->data.state.minimized) {
+            app.trim_soon(); // minimized: the GPU may go
+        }
+        break;
+    case VX_EVENT_MOUSE_MOVE:
+        app.update_hover(ev->data.mouse.position);
+        break;
+    case VX_EVENT_MOUSE_LEAVE:
+        app.update_hover(vx_point{-1.0f, -1.0f});
+        break;
+    case VX_EVENT_MOUSE_BUTTON:
+        if (ev->data.mouse.pressed && ev->data.mouse.button == VX_MOUSE_LEFT) {
+            for (int i = 0; i < kRowCount; ++i) {
+                if (contains(row_rect(i), ev->data.mouse.position)) {
+                    app.select(i, Clock::now());
+                }
+            }
+        }
+        break;
+    case VX_EVENT_KEY:
+        if (ev->data.key.pressed && ev->data.key.keycode == VX_KEY_ESCAPE) {
             vx_window_request_close(app.window);
-        } else {
-            // Only the strip the box moves through is dirty.
-            const vx_rect strip{16.0f, 16.0f, 256.0f, 64.0f};
-            vx_window_invalidate_rect(app.window, &strip);
+        } else if (ev->data.key.pressed && (ev->data.key.keycode == VX_KEY_DOWN || ev->data.key.keycode == VX_KEY_UP)) {
+            const int step = ev->data.key.keycode == VX_KEY_DOWN ? 1 : kRowCount - 1;
+            app.select((app.selected_row + step) % kRowCount, Clock::now());
         }
         break;
-    }
     default:
         break;
     }
     return true;
 }
 
+bool parse_number(int argc, char **argv, int &i, double &out) {
+    if (i + 1 >= argc) {
+        return false;
+    }
+    out = std::strtod(argv[++i], nullptr);
+    return out > 0.0;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     App app;
+    double measure_idle = 0.0;
+    bool exercise = false;
+    bool mem_report = false;
+    bool memory_info_only = false;
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-            app.max_frames = std::atoi(argv[++i]);
-            if (app.max_frames < 1) {
-                app.max_frames = 1;
-            }
+        double value = 0.0;
+        if (std::strcmp(argv[i], "--frames") == 0 && parse_number(argc, argv, i, value)) {
+            app.max_frames = static_cast<int>(value);
+        } else if (std::strcmp(argv[i], "--measure-idle") == 0 && parse_number(argc, argv, i, value)) {
+            measure_idle = value;
+        } else if (std::strcmp(argv[i], "--animate") == 0 && parse_number(argc, argv, i, value)) {
+            app.animate_seconds = value;
+        } else if (std::strcmp(argv[i], "--mem-report") == 0) {
+            mem_report = true;
+        } else if (std::strcmp(argv[i], "--memory-info-only") == 0) {
+            memory_info_only = true;
+        } else if (std::strcmp(argv[i], "--exercise") == 0) {
+            exercise = true;
+        } else if (std::strcmp(argv[i], "--opaque") == 0) {
+            app.want_transparency = false;
+        } else if (std::strcmp(argv[i], "--verbose") == 0) {
+            app.verbose = true;
         } else {
-            std::fprintf(stderr, "usage: %s [--frames N]\n", argv[0]);
+            std::fprintf(stderr,
+                         "usage: %s [--frames N] [--measure-idle SECONDS] [--exercise] [--mem-report] [--animate SECONDS] "
+                         "[--opaque] [--verbose]\n",
+                         argv[0]);
             return 2;
         }
     }
@@ -90,9 +933,12 @@ int main(int argc, char **argv) {
     vx_window_desc desc{};
     desc.struct_size = sizeof(desc);
     desc.title = "Hello, VexelUI";
-    desc.width = 640;
-    desc.height = 400;
-    desc.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE;
+    desc.width = kInitialWidth;
+    desc.height = kInitialHeight;
+    desc.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW;
+    if (app.want_transparency) {
+        desc.flags |= VX_WINDOW_TRANSPARENT;
+    }
     desc.chrome = VX_CHROME_MACOS;
 
     vx_result r = vx_window_create(&desc, &app.window);
@@ -100,6 +946,8 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "vx_window_create: %s\n", vx_result_string(r));
         return 1;
     }
+    app.os_rounds_corners = std::strcmp(vx_window_backend_name(), "win32") == 0;
+    vx_window_set_hit_test_callback(app.window, hit_test, &app);
 
     vx_canvas_desc cdesc{};
     cdesc.struct_size = sizeof(cdesc);
@@ -111,17 +959,262 @@ int main(int argc, char **argv) {
         vx_window_destroy(app.window);
         return 1;
     }
-
     vx_window_set_event_callback(app.window, on_event, &app);
-    std::printf("VexelUI %s, library mode (Phase 0 headless backend)\n", vx_api_version_string());
+    const bool translucent = app.want_transparency && vx_canvas_supports_transparency(app.canvas);
+    char backdrop[200] = {};
+    vx_window_backdrop_description(app.window, backdrop, sizeof(backdrop));
+    std::printf("VexelUI %s, library mode: window=%s, renderer=%s, scale=%.2f, translucent=%s%s%s\n",
+                vx_api_version_string(), vx_window_backend_name(),
+                vx_canvas_backend_description(app.canvas),
+                static_cast<double>(vx_window_get_dpi_scale(app.window)), translucent ? "yes" : "no",
+                translucent ? ", backdrop=" : "", translucent ? backdrop : "");
 
-    // Caller-owned loop. Blocks while idle: nothing runs until something is
-    // invalidated or input arrives.
-    while (vx_wait_events(VX_WAIT_FOREVER)) {
+    app.renderer_line = vx_canvas_backend_description(app.canvas);
+    // Only the Direct2D backend releases the GPU on an idle trim.
+    app.gpu_release_after = -1.0;
+#if defined(_WIN32)
+    if (vx_canvas_backend(app.canvas) == VX_RENDER_BACKEND_DIRECT2D) {
+        app.gpu_release_after = 10.0;
+        char env[32] = {};
+        const DWORD len = GetEnvironmentVariableA("VEXEL_GPU_IDLE_RELEASE_SECONDS", env, sizeof(env));
+        if (len > 0 && len < sizeof(env)) {
+            char *end = nullptr;
+            const double v = std::strtod(env, &end);
+            if (std::strcmp(env, "off") == 0) {
+                app.gpu_release_after = -1.0;
+            } else if (end != env && v >= 0.0) {
+                app.gpu_release_after = v;
+            }
+        }
+    }
+#endif
+
+    const auto start = Clock::now();
+    if (app.animate_seconds > 0.0) {
+        app.animate_started = start;
+        app.animate_until = start + std::chrono::duration_cast<Clock::duration>(
+                                        std::chrono::duration<double>(app.animate_seconds));
+        app.next_auto_step = start;
+    }
+    // --exercise: one step every 500 ms after the first frame.
+    int exercise_step = exercise ? 0 : -1;
+    Clock::time_point exercise_next{};
+    bool measuring = false;
+    double idle_cpu_start = 0.0;
+    int idle_frames_start = 0;
+    int idle_input_start = 0;
+    int idle_moves_start = 0;
+    int idle_leaves_start = 0;
+    int idle_buttons_start = 0;
+    int idle_keys_start = 0;
+    int idle_wakeups = 0;
+    WakeupSnapshot idle_threads_start;
+    Clock::time_point idle_until{};
+    Clock::time_point settle_until{};
+    Clock::time_point next_frame = start;
+    const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(kFramePeriod));
+
+    // The caller-owned loop.
+    while (vx_poll_events()) {
+        const auto now = Clock::now();
+        // Idle measurement: after the first frame, let one-off startup work
+        // (compositor handshakes, driver threads) settle for 1 s, then
+        // count CPU time and loop wakeups over the idle window.
+        if (exercise_step >= 0 && app.frames > 0) {
+            if (exercise_next == Clock::time_point{}) {
+                exercise_next = now;
+            }
+            if (now >= exercise_next) {
+                switch (exercise_step) {
+                case 0:
+                case 3:
+                    vx_window_maximize(app.window);
+                    break;
+                case 1:
+                case 4:
+                    app.select((app.selected_row + 2) % kRowCount, now);
+                    break;
+                case 2:
+                case 5:
+                    vx_window_restore(app.window);
+                    break;
+                default:
+                    break;
+                }
+                exercise_step = exercise_step >= 5 ? -1 : exercise_step + 1;
+                exercise_next = now + std::chrono::milliseconds(500);
+            }
+        }
+        if (app.trim_pending && now >= app.trim_at && !app.animating()) {
+            app.trim_pending = false;
+            vx_canvas_trim(app.canvas);
+            ++app.trims;
+            app.print_renderer_if_changed();
+        }
+        if (app.long_trim_pending && now >= app.long_trim_at && !app.animating()) {
+            app.long_trim_pending = false;
+            vx_canvas_trim(app.canvas);
+            ++app.trims;
+            app.print_renderer_if_changed();
+        }
+        if (measure_idle > 0.0 && app.frames > 0 && exercise_step < 0 && !measuring) {
+            if (settle_until == Clock::time_point{}) {
+                // Long enough for both trims: one second after the last
+                // frame, and the idle one that may release the GPU.
+                const double settle = std::max(2.0, app.gpu_release_after + 1.5);
+                settle_until = now + std::chrono::duration_cast<Clock::duration>(
+                                         std::chrono::duration<double>(settle));
+            } else if (now >= settle_until) {
+                measuring = true;
+                idle_threads_start = wakeup_snapshot(false);
+                idle_cpu_start = process_cpu_seconds();
+                idle_frames_start = app.frames;
+                idle_input_start = app.input_events;
+                idle_moves_start = app.mouse_moves;
+                idle_leaves_start = app.mouse_leaves;
+                idle_buttons_start = app.mouse_buttons;
+                idle_keys_start = app.keys;
+                idle_until = now + std::chrono::duration_cast<Clock::duration>(
+                                       std::chrono::duration<double>(measure_idle));
+            }
+        } else if (measuring && now < idle_until) {
+            ++idle_wakeups; // woken before the deadline: something did work
+        }
+        if (measuring && now >= idle_until) {
+            // Read the thread counters first, before printing does any work.
+            const WakeupSnapshot idle_threads_end = wakeup_snapshot(true);
+            const double cpu = process_cpu_seconds() - idle_cpu_start;
+            const double percent = 100.0 * cpu / measure_idle;
+            double shared = 0.0;
+            const double rss = resident_mb(&shared);
+            // The window thread's own wakeup that ends the measurement is
+            // not counted.
+            const bool wakeups_known = idle_threads_start.ok && idle_threads_end.ok;
+            const uint64_t raw_wakeups =
+                wakeups_known && idle_threads_end.total > idle_threads_start.total
+                    ? idle_threads_end.total - idle_threads_start.total
+                    : 0U;
+            const uint64_t all_wakeups = raw_wakeups > 0U ? raw_wakeups - 1U : 0U;
+            const double wakeups_per_s = static_cast<double>(all_wakeups) / measure_idle;
+            const bool cpu_ok = percent < 0.5;
+            const bool wakeups_ok = !wakeups_known || wakeups_per_s <= 1.0;
+            const bool memory_ok = rss > 0.0 && rss < 20.0;
+            const bool ok = cpu_ok && wakeups_ok && (memory_ok || memory_info_only);
+            std::printf("idle %.1f s%s: cpu %.3f s (%.3f%%), ", measure_idle,
+                        exercise ? " after maximize/animate/restore" : "", cpu, percent);
+            if (wakeups_known) {
+                std::printf("%llu wakeups in all threads (%.1f/s; window loop %d), ",
+                            static_cast<unsigned long long>(all_wakeups), wakeups_per_s, idle_wakeups);
+            } else {
+                std::printf("%d window loop wakeups, ", idle_wakeups);
+            }
+            std::printf("private working set %.1f MB", rss);
+            if (shared > 0.0) {
+                std::printf(" (+%.1f MB shared library pages, not counted)", shared);
+            }
+            if (memory_info_only) {
+                std::printf(" -> %s (budget: ~0%% cpu, at most 1 wakeup/s; memory reported only)\n",
+                            ok ? "PASS" : "FAIL");
+            } else {
+                std::printf(" -> %s (budget: < 20 MB private working set when idle, ~0%% cpu, at most 1 "
+                            "wakeup/s)\n",
+                            ok ? "PASS" : "FAIL");
+            }
+            if (wakeups_known && all_wakeups > 0U) {
+                // Which threads woke: threads that started or ended during
+                // the measurement show up as new or gone.
+                const unsigned long self_id = current_thread_id();
+                for (const ThreadSample &t : idle_threads_end.threads) {
+                    uint64_t before = 0;
+                    bool existed = false;
+                    for (const ThreadSample &b : idle_threads_start.threads) {
+                        if (b.id == t.id) {
+                            before = b.switches;
+                            existed = true;
+                        }
+                    }
+                    uint64_t delta = t.switches > before ? t.switches - before : 0U;
+                    if (t.id == self_id && delta > 0U) {
+                        --delta; // the measurement's own end
+                    }
+                    if (delta > 0U || !existed) {
+                        std::printf("  thread %lu%s%s%s: %llu wakeup(s)%s\n", t.id, t.name.empty() ? "" : " (",
+                                    t.name.c_str(), t.name.empty() ? "" : ")", static_cast<unsigned long long>(delta),
+                                    t.id == self_id ? ", window thread" : (existed ? "" : ", started meanwhile"));
+                    }
+                }
+                for (const ThreadSample &b : idle_threads_start.threads) {
+                    bool alive = false;
+                    for (const ThreadSample &t : idle_threads_end.threads) {
+                        alive = alive || t.id == b.id;
+                    }
+                    if (!alive) {
+                        std::printf("  thread %lu: ended during the measurement\n", b.id);
+                    }
+                }
+            }
+            const int idle_frames = app.frames - idle_frames_start;
+            const int idle_input = app.input_events - idle_input_start;
+            std::printf("  during the measurement: %d frames painted, %d mouse/keyboard events; "
+                        "renderer memory released %d time(s) before it\n",
+                        idle_frames, idle_input, app.trims);
+            if (idle_input > 0) {
+                std::printf("  input events: %d mouse moves, %d mouse leaves, %d mouse buttons, %d keys\n",
+                            app.mouse_moves - idle_moves_start, app.mouse_leaves - idle_leaves_start,
+                            app.mouse_buttons - idle_buttons_start, app.keys - idle_keys_start);
+                std::printf("  note: the mouse or keyboard was used on the window during the measurement, so it "
+                            "was not idle. Run it again with the cursor parked on the taskbar.\n");
+            }
+            if (mem_report) {
+                print_memory_report();
+            }
+            vx_canvas_destroy(app.canvas);
+            vx_window_destroy(app.window);
+            return ok ? 0 : 3;
+        }
+        uint32_t timeout = VX_WAIT_FOREVER;
+        if (app.animating()) {
+            // 120 Hz frame clock: advance animations, then sleep until the
+            // next frame is due. Present() additionally syncs to vblank.
+            if (now >= next_frame) {
+                app.tick(now);
+                next_frame = std::max(next_frame + period, now);
+            }
+            timeout = static_cast<uint32_t>(std::max<int64_t>(
+                0, std::chrono::duration_cast<std::chrono::milliseconds>(next_frame - Clock::now()).count()));
+        } else {
+            next_frame = now;
+            // Sleep until the earliest pending deadline, or until an event.
+            const auto wake_by = [&](Clock::time_point deadline) {
+                const auto ms = static_cast<uint32_t>(std::max<int64_t>(
+                    1, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count() + 1));
+                timeout = std::min(timeout, ms);
+            };
+            if (measuring || settle_until != Clock::time_point{}) {
+                wake_by(measuring ? idle_until : settle_until);
+            }
+            if (app.trim_pending) {
+                wake_by(app.trim_at);
+            }
+            if (app.long_trim_pending) {
+                wake_by(app.long_trim_at);
+            }
+            if (exercise_step >= 0 && exercise_next != Clock::time_point{}) {
+                wake_by(exercise_next);
+            }
+        }
+        vx_wait_events(timeout); // blocks: 0% CPU while idle
+        if (app.failed) {
+            break;
+        }
     }
 
-    std::printf("closed after %d frames\n", app.frames);
     vx_canvas_destroy(app.canvas);
     vx_window_destroy(app.window);
-    return app.failed ? 1 : 0;
+    if (app.failed) {
+        std::fprintf(stderr, "rendering failed\n");
+        return 1;
+    }
+    std::printf("closed after %d frames\n", app.frames);
+    return 0;
 }

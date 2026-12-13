@@ -1,0 +1,230 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The VexelUI Authors
+#
+# Phase 1 platform dependencies for vexel-window and vexel-render.
+#
+#   Blend2D (Zlib license)  CPU rasterizer for the SOFTWARE backend. Built
+#                           from source (static, no JIT) via FetchContent at a
+#                           pinned commit. Offline: point
+#                           FETCHCONTENT_SOURCE_DIR_BLEND2D at a checkout.
+#   X11  (Linux)            libX11 headers: apt install libx11-dev
+#   Wayland (Linux)         libwayland-dev, wayland-protocols (>= 1.32),
+#                           wayland-scanner
+#   Vulkan (Linux)          headers only (libvulkan-dev / Vulkan-Headers); the
+#                           loader is opened at runtime with dlopen, so the
+#                           binary runs where Vulkan is missing.
+#   Windows                 d2d1, d3d11, dxgi, dcomp, dwmapi (Windows SDK)
+#
+# Each Linux backend is optional: missing development packages disable it
+# with a status message, and the runtime falls back (Wayland -> X11 ->
+# headless; Vulkan -> Blend2D).
+
+include_guard(GLOBAL)
+include(FetchContent)
+
+option(VEXEL_WITH_X11 "Build the X11 window backend (Linux)" ON)
+option(VEXEL_WITH_WAYLAND "Build the Wayland window backend (Linux)" ON)
+option(VEXEL_WITH_VULKAN "Build the Vulkan render backend (Linux)" ON)
+option(VEXEL_REQUIRE_LINUX_BACKENDS
+    "Fail configuration on Linux unless X11, Wayland and Vulkan are all found (CI)" OFF)
+
+set(VEXEL_BLEND2D_COMMIT "58ca9460b4138af6e793184682e9324e0a8053b2"
+    CACHE STRING "Pinned Blend2D commit (zlib license)")
+
+# ---------------------------------------------------------------------------
+# Blend2D
+# ---------------------------------------------------------------------------
+function(vexel_add_blend2d)
+    find_package(blend2d CONFIG QUIET)
+    if(TARGET blend2d::blend2d)
+        message(STATUS "VexelUI: using installed Blend2D")
+        return()
+    endif()
+    set(BLEND2D_STATIC ON CACHE BOOL "" FORCE)
+    set(BLEND2D_NO_JIT ON CACHE BOOL "" FORCE)      # smaller binary, no asmjit
+    set(BLEND2D_NO_INSTALL ON CACHE BOOL "" FORCE)
+    set(BLEND2D_TEST OFF CACHE BOOL "" FORCE)
+    set(BLEND2D_DEMOS OFF CACHE BOOL "" FORCE)
+    set(BLEND2D_NO_NATVIS ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(blend2d
+        GIT_REPOSITORY https://github.com/blend2d/blend2d.git
+        GIT_TAG ${VEXEL_BLEND2D_COMMIT}
+        GIT_SHALLOW FALSE)
+    FetchContent_MakeAvailable(blend2d)
+    if(NOT TARGET blend2d::blend2d)
+        add_library(blend2d::blend2d ALIAS blend2d)
+    endif()
+    # Third-party code: never let our -Werror policy reach it.
+    set_target_properties(blend2d PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endfunction()
+
+# ---------------------------------------------------------------------------
+# Linux display servers
+# ---------------------------------------------------------------------------
+set(VEXEL_HAVE_X11 OFF)
+set(VEXEL_HAVE_WAYLAND OFF)
+set(VEXEL_HAVE_VULKAN OFF)
+
+if(UNIX AND NOT APPLE)
+    if(VEXEL_WITH_X11)
+        find_package(X11 QUIET)
+        if(X11_FOUND)
+            set(VEXEL_HAVE_X11 ON)
+        else()
+            message(STATUS "VexelUI: X11 headers not found, X11 backend disabled (apt install libx11-dev)")
+        endif()
+    endif()
+
+    if(VEXEL_WITH_WAYLAND)
+        # pkg-config is preferred, but Ubuntu does not install it by default,
+        # so every piece also has a plain file lookup. Each missing piece is
+        # named on its own in the status message.
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(VEXEL_WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client)
+            pkg_check_modules(VEXEL_WAYLAND_PROTOCOLS QUIET wayland-protocols)
+            if(VEXEL_WAYLAND_PROTOCOLS_FOUND)
+                pkg_get_variable(VEXEL_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+            endif()
+            pkg_get_variable(VEXEL_WAYLAND_SCANNER_BIN wayland-scanner wayland_scanner)
+        endif()
+
+        if(TARGET PkgConfig::VEXEL_WAYLAND_CLIENT)
+            add_library(vexel_wayland_client INTERFACE IMPORTED GLOBAL)
+            target_link_libraries(vexel_wayland_client INTERFACE PkgConfig::VEXEL_WAYLAND_CLIENT)
+        else()
+            find_path(VEXEL_WAYLAND_CLIENT_INCLUDE_DIR wayland-client.h)
+            find_library(VEXEL_WAYLAND_CLIENT_LIBRARY wayland-client)
+            if(VEXEL_WAYLAND_CLIENT_INCLUDE_DIR AND VEXEL_WAYLAND_CLIENT_LIBRARY)
+                add_library(vexel_wayland_client INTERFACE IMPORTED GLOBAL)
+                set_target_properties(vexel_wayland_client PROPERTIES
+                    INTERFACE_INCLUDE_DIRECTORIES "${VEXEL_WAYLAND_CLIENT_INCLUDE_DIR}"
+                    INTERFACE_LINK_LIBRARIES "${VEXEL_WAYLAND_CLIENT_LIBRARY}")
+            endif()
+        endif()
+
+        if(NOT VEXEL_WAYLAND_PROTOCOLS_DIR OR NOT EXISTS "${VEXEL_WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml")
+            unset(VEXEL_WAYLAND_PROTOCOLS_DIR)
+            unset(VEXEL_WAYLAND_PROTOCOLS_DIR CACHE)
+            find_path(VEXEL_WAYLAND_PROTOCOLS_DIR stable/xdg-shell/xdg-shell.xml
+                PATHS /usr/share/wayland-protocols /usr/local/share/wayland-protocols
+                PATH_SUFFIXES share/wayland-protocols)
+        endif()
+
+        if(NOT VEXEL_WAYLAND_SCANNER_BIN)
+            find_program(VEXEL_WAYLAND_SCANNER_BIN wayland-scanner)
+        endif()
+
+        # Every protocol file the backend needs. cursor-shape-v1 is the
+        # newest one (wayland-protocols 1.32). tablet-v2 may be in stable/ or
+        # unstable/ depending on the release.
+        set(missing "")
+        if(NOT TARGET vexel_wayland_client)
+            list(APPEND missing "wayland-client library and headers (apt install libwayland-dev)")
+        endif()
+        if(NOT VEXEL_WAYLAND_SCANNER_BIN)
+            list(APPEND missing "wayland-scanner program (apt install libwayland-bin)")
+        endif()
+        if(NOT VEXEL_WAYLAND_PROTOCOLS_DIR)
+            list(APPEND missing "wayland-protocols XML files (apt install wayland-protocols)")
+        else()
+            foreach(xml IN ITEMS
+                    "stable/viewporter/viewporter.xml"
+                    "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+                    "staging/fractional-scale/fractional-scale-v1.xml"
+                    "staging/cursor-shape/cursor-shape-v1.xml"
+                    "unstable/tablet/tablet-unstable-v2.xml|stable/tablet/tablet-v2.xml")
+                string(REPLACE "|" ";" choices "${xml}")
+                set(found OFF)
+                foreach(choice IN LISTS choices)
+                    if(EXISTS "${VEXEL_WAYLAND_PROTOCOLS_DIR}/${choice}")
+                        set(found ON)
+                    endif()
+                endforeach()
+                if(NOT found)
+                    list(GET choices 0 first)
+                    list(APPEND missing "${first} in ${VEXEL_WAYLAND_PROTOCOLS_DIR} (wayland-protocols 1.32 or newer)")
+                endif()
+            endforeach()
+        endif()
+
+        if(missing STREQUAL "")
+            set(VEXEL_HAVE_WAYLAND ON)
+            message(STATUS "VexelUI: Wayland protocols from ${VEXEL_WAYLAND_PROTOCOLS_DIR}, scanner ${VEXEL_WAYLAND_SCANNER_BIN}")
+        else()
+            string(REPLACE ";" "; " missing "${missing}")
+            message(STATUS "VexelUI: Wayland disabled, missing: ${missing}")
+        endif()
+    endif()
+
+    if(VEXEL_WITH_VULKAN AND (VEXEL_HAVE_X11 OR VEXEL_HAVE_WAYLAND))
+        find_package(Vulkan QUIET)
+        if(TARGET Vulkan::Headers)
+            set(VEXEL_HAVE_VULKAN ON)
+        else()
+            message(STATUS "VexelUI: Vulkan headers not found, Vulkan backend disabled (apt install libvulkan-dev)")
+        endif()
+    endif()
+
+    if(VEXEL_REQUIRE_LINUX_BACKENDS AND NOT (VEXEL_HAVE_X11 AND VEXEL_HAVE_WAYLAND AND VEXEL_HAVE_VULKAN))
+        message(FATAL_ERROR "VEXEL_REQUIRE_LINUX_BACKENDS: x11=${VEXEL_HAVE_X11} "
+            "wayland=${VEXEL_HAVE_WAYLAND} vulkan=${VEXEL_HAVE_VULKAN}")
+    endif()
+endif()
+
+# vexel_wayland_protocols(<out-var-sources> <out-var-include-dir>)
+#   Generates client headers + glue code for the protocols vexel uses.
+function(vexel_wayland_protocols out_sources out_include)
+    set(dir "${VEXEL_WAYLAND_PROTOCOLS_DIR}")
+    set(gen "${CMAKE_BINARY_DIR}/wayland-protocols")
+    file(MAKE_DIRECTORY "${gen}")
+    # First existing location of each protocol file (tablet-v2 is in stable/
+    # since wayland-protocols 1.36, and only in unstable/ before).
+    set(xmls "")
+    foreach(xml IN ITEMS
+            "stable/xdg-shell/xdg-shell.xml"
+            "stable/viewporter/viewporter.xml"
+            "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+            "staging/fractional-scale/fractional-scale-v1.xml"
+            "staging/cursor-shape/cursor-shape-v1.xml"
+            "unstable/tablet/tablet-unstable-v2.xml|stable/tablet/tablet-v2.xml") # cursor-shape references zwp_tablet_tool_v2
+        string(REPLACE "|" ";" choices "${xml}")
+        foreach(choice IN LISTS choices)
+            if(EXISTS "${dir}/${choice}")
+                list(APPEND xmls "${dir}/${choice}")
+                break()
+            endif()
+        endforeach()
+    endforeach()
+    set(sources "")
+    foreach(xml IN LISTS xmls)
+        get_filename_component(name "${xml}" NAME_WE)
+        if(name STREQUAL "tablet-v2")
+            set(name "tablet-unstable-v2")
+        endif()
+        set(header "${gen}/${name}-client-protocol.h")
+        set(code "${gen}/${name}-protocol.c")
+        add_custom_command(OUTPUT "${header}"
+            COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" client-header "${xml}" "${header}"
+            DEPENDS "${xml}" VERBATIM)
+        add_custom_command(OUTPUT "${code}"
+            COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" private-code "${xml}" "${code}"
+            DEPENDS "${xml}" "${header}" VERBATIM)
+        list(APPEND sources "${header}" "${code}")
+        # Generated code is third-party: no project warning policy.
+        set_source_files_properties("${code}" PROPERTIES COMPILE_OPTIONS "-w")
+    endforeach()
+    set(${out_sources} "${sources}" PARENT_SCOPE)
+    set(${out_include} "${gen}" PARENT_SCOPE)
+endfunction()
+
+# vexel_link_system(<target> <imported-target>)
+#   Link a third-party target and mark its headers as SYSTEM so their
+#   warnings never trip -Werror.
+function(vexel_link_system target dep)
+    get_target_property(inc ${dep} INTERFACE_INCLUDE_DIRECTORIES)
+    if(inc)
+        target_include_directories(${target} SYSTEM PRIVATE ${inc})
+    endif()
+    target_link_libraries(${target} PRIVATE ${dep})
+endfunction()

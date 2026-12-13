@@ -1,0 +1,670 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 The VexelUI Authors
+//
+// vexel-render SOFTWARE backend: Blend2D CPU rasterizer (premultiplied
+// BGRA32, analytic anti-aliasing) drawing into a persistent image. Only the
+// damage rect is redrawn and presented:
+//
+//   headless : nothing to present; vx_canvas_read_pixels() reads the image.
+//   X11      : XPutImage of the damage rect (32-bit ARGB visuals included).
+//   Wayland  : wl_shm buffers; each buffer tracks the region that went stale
+//              while the compositor held it, so a present copies only
+//              (damage | stale) instead of the whole frame.
+//   Win32    : GDI StretchDIBits clipped to the damage rect (fallback when
+//              Direct2D is unavailable).
+//
+// This is the Linux path when Vulkan is unavailable (VMs, old GPUs, CPU-only
+// Vulkan drivers) and the backend the unit tests compare pixels against.
+
+#include "render_impl.hpp"
+#include "shadow.hpp"
+
+#if defined(_MSC_VER)
+#pragma warning(push, 0)
+#endif
+#include <blend2d/blend2d.h>
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <new>
+#include <string>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#if defined(VEXEL_HAVE_X11)
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#endif
+
+#if defined(VEXEL_HAVE_WAYLAND)
+#include <wayland-client.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+namespace vexel::render {
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+vx_irect intersect(const vx_irect &a, const vx_irect &b) {
+    const int32_t x0 = std::max(a.x, b.x);
+    const int32_t y0 = std::max(a.y, b.y);
+    const int32_t x1 = std::min(a.x + a.width, b.x + b.width);
+    const int32_t y1 = std::min(a.y + a.height, b.y + b.height);
+    return vx_irect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
+}
+
+[[maybe_unused]] vx_irect unite(const vx_irect &a, const vx_irect &b) {
+    if (a.width <= 0 || a.height <= 0) {
+        return b;
+    }
+    if (b.width <= 0 || b.height <= 0) {
+        return a;
+    }
+    const int32_t x0 = std::min(a.x, b.x);
+    const int32_t y0 = std::min(a.y, b.y);
+    const int32_t x1 = std::max(a.x + a.width, b.x + b.width);
+    const int32_t y1 = std::max(a.y + a.height, b.y + b.height);
+    return vx_irect{x0, y0, x1 - x0, y1 - y0};
+}
+
+BLRgba to_bl(const vx_color &c) { return BLRgba(c.r, c.g, c.b, c.a); }
+
+BLRgba64 to_bl64(const vx_color &c) {
+    auto q = [](float v) { return static_cast<uint32_t>(std::lround(v * 65535.0f)); };
+    return BLRgba64(q(c.r), q(c.g), q(c.b), q(c.a));
+}
+
+// ---- presenters ------------------------------------------------------------
+
+class Presenter {
+  public:
+    Presenter() = default;
+    Presenter(const Presenter &) = delete;
+    Presenter &operator=(const Presenter &) = delete;
+    virtual ~Presenter() = default;
+    virtual const char *name() const = 0;
+    virtual vx_result present(const BLImageData &image, const vx_irect &damage) = 0;
+    virtual void resized() {}
+    virtual bool transparent() const { return false; }
+};
+
+#if defined(VEXEL_HAVE_X11)
+class X11Presenter final : public Presenter {
+  public:
+    X11Presenter(Display *d, Window w) : display_(d), window_(w) {}
+    ~X11Presenter() override {
+        if (gc_ != nullptr) {
+            XFreeGC(display_, gc_);
+        }
+    }
+    vx_result init() {
+        XWindowAttributes attrs{};
+        if (XGetWindowAttributes(display_, window_, &attrs) == 0) {
+            return VX_ERROR_PLATFORM;
+        }
+        if (attrs.depth != 24 && attrs.depth != 32) {
+            return VX_ERROR_UNSUPPORTED; // 16-bit or paletted visuals
+        }
+        visual_ = attrs.visual;
+        depth_ = attrs.depth;
+        gc_ = XCreateGC(display_, window_, 0, nullptr);
+        return gc_ != nullptr ? VX_OK : VX_ERROR_PLATFORM;
+    }
+    const char *name() const override { return "software (blend2d, x11)"; }
+    bool transparent() const override { return depth_ == 32; }
+    vx_result present(const BLImageData &image, const vx_irect &d) override {
+        XImage *xi = XCreateImage(display_, visual_, static_cast<unsigned>(depth_), ZPixmap, 0,
+                                  static_cast<char *>(image.pixel_data),
+                                  static_cast<unsigned>(image.size.w),
+                                  static_cast<unsigned>(image.size.h), 32,
+                                  static_cast<int>(image.stride));
+        if (xi == nullptr) {
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+        xi->byte_order = LSBFirst; // BGRA in memory
+        XPutImage(display_, window_, gc_, xi, d.x, d.y, d.x, d.y, static_cast<unsigned>(d.width),
+                  static_cast<unsigned>(d.height));
+        xi->data = nullptr; // owned by Blend2D
+        XDestroyImage(xi);
+        XFlush(display_);
+        return VX_OK;
+    }
+
+  private:
+    Display *display_;
+    Window window_;
+    Visual *visual_ = nullptr;
+    int depth_ = 24;
+    GC gc_ = nullptr;
+};
+#endif
+
+#if defined(VEXEL_HAVE_WAYLAND)
+class WaylandPresenter final : public Presenter {
+  public:
+    WaylandPresenter(wl_display *d, wl_surface *s, bool transparent)
+        : display_(d), surface_(s), transparent_(transparent) {}
+
+    ~WaylandPresenter() override {
+        buffers_.clear();
+        if (shm_ != nullptr) {
+            wl_shm_destroy(shm_);
+        }
+        if (registry_ != nullptr) {
+            wl_registry_destroy(registry_);
+        }
+        if (queue_ != nullptr) {
+            wl_event_queue_destroy(queue_);
+        }
+    }
+
+    vx_result init() {
+        queue_ = wl_display_create_queue(display_);
+        if (queue_ == nullptr) {
+            return VX_ERROR_PLATFORM;
+        }
+        // Bind wl_shm on a private queue so vexel-window's dispatch never
+        // sees our buffer events and we never dispatch its events.
+        auto *wrapper = static_cast<wl_display *>(wl_proxy_create_wrapper(display_));
+        if (wrapper == nullptr) {
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+        wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(wrapper), queue_);
+        registry_ = wl_display_get_registry(wrapper);
+        wl_proxy_wrapper_destroy(wrapper);
+        static const wl_registry_listener listener = {
+            .global =
+                [](void *data, wl_registry *r, uint32_t name, const char *iface, uint32_t) {
+                    auto *self = static_cast<WaylandPresenter *>(data);
+                    if (std::strcmp(iface, wl_shm_interface.name) == 0 && self->shm_ == nullptr) {
+                        self->shm_ = static_cast<wl_shm *>(wl_registry_bind(r, name, &wl_shm_interface, 1));
+                    }
+                },
+            .global_remove = [](void *, wl_registry *, uint32_t) {},
+        };
+        wl_registry_add_listener(registry_, &listener, this);
+        if (wl_display_roundtrip_queue(display_, queue_) < 0 || shm_ == nullptr) {
+            return VX_ERROR_UNSUPPORTED;
+        }
+        return VX_OK;
+    }
+
+    const char *name() const override { return "software (blend2d, wayland shm)"; }
+    bool transparent() const override { return transparent_; }
+
+    void resized() override { buffers_.clear(); }
+
+    vx_result present(const BLImageData &image, const vx_irect &damage) override {
+        wl_display_dispatch_queue_pending(display_, queue_);
+        const int w = image.size.w;
+        const int h = image.size.h;
+        Buffer *target = acquire(w, h);
+        if (target == nullptr) {
+            // Every buffer is still held: let the compositor answer once.
+            if (wl_display_roundtrip_queue(display_, queue_) < 0) {
+                return VX_ERROR_PLATFORM;
+            }
+            target = acquire(w, h);
+        }
+        if (target == nullptr) {
+            target = create_buffer(w, h);
+        }
+        if (target == nullptr) {
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+        const vx_irect full{0, 0, w, h};
+        const vx_irect copy = intersect(target->stale_all ? full : unite(target->stale, damage), full);
+        const auto *src = static_cast<const uint8_t *>(image.pixel_data);
+        auto *dst = static_cast<uint8_t *>(target->data);
+        for (int32_t y = copy.y; y < copy.y + copy.height; ++y) {
+            const size_t offset = static_cast<size_t>(y) * static_cast<size_t>(target->stride) +
+                                  static_cast<size_t>(copy.x) * 4U;
+            std::memcpy(dst + offset,
+                        src + static_cast<size_t>(y) * static_cast<size_t>(image.stride) +
+                            static_cast<size_t>(copy.x) * 4U,
+                        static_cast<size_t>(copy.width) * 4U);
+        }
+        target->stale_all = false;
+        target->stale = vx_irect{0, 0, 0, 0};
+        for (auto &b : buffers_) {
+            if (b.get() != target) {
+                b->stale = unite(b->stale, damage);
+            }
+        }
+        wl_surface_attach(surface_, target->buffer, 0, 0);
+        wl_surface_damage_buffer(surface_, damage.x, damage.y, damage.width, damage.height);
+        wl_surface_commit(surface_);
+        target->busy = true;
+        wl_display_flush(display_);
+        return VX_OK;
+    }
+
+  private:
+    struct Buffer {
+        wl_buffer *buffer = nullptr;
+        void *data = nullptr;
+        size_t size = 0;
+        int width = 0;
+        int height = 0;
+        int stride = 0;
+        bool busy = false;
+        bool stale_all = true;
+        vx_irect stale{0, 0, 0, 0};
+        Buffer() = default;
+        Buffer(const Buffer &) = delete;
+        Buffer &operator=(const Buffer &) = delete;
+        ~Buffer() {
+            if (buffer != nullptr) {
+                wl_buffer_destroy(buffer);
+            }
+            if (data != nullptr) {
+                munmap(data, size);
+            }
+        }
+    };
+
+    Buffer *acquire(int w, int h) {
+        for (auto &b : buffers_) {
+            if (!b->busy && b->width == w && b->height == h) {
+                return b.get();
+            }
+        }
+        if (buffers_.size() < 2) {
+            return create_buffer(w, h);
+        }
+        return nullptr;
+    }
+
+    Buffer *create_buffer(int w, int h) {
+        if (buffers_.size() >= 4) {
+            return nullptr;
+        }
+        auto b = std::make_unique<Buffer>();
+        b->width = w;
+        b->height = h;
+        b->stride = w * 4;
+        b->size = static_cast<size_t>(b->stride) * static_cast<size_t>(h);
+        const int fd = memfd_create("vexel-shm", MFD_CLOEXEC);
+        if (fd < 0) {
+            return nullptr;
+        }
+        if (ftruncate(fd, static_cast<off_t>(b->size)) != 0) {
+            close(fd);
+            return nullptr;
+        }
+        void *data = mmap(nullptr, b->size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (data == MAP_FAILED) {
+            close(fd);
+            return nullptr;
+        }
+        b->data = data;
+        wl_shm_pool *pool = wl_shm_create_pool(shm_, fd, static_cast<int32_t>(b->size));
+        b->buffer = wl_shm_pool_create_buffer(pool, 0, w, h, b->stride,
+                                              transparent_ ? WL_SHM_FORMAT_ARGB8888
+                                                           : WL_SHM_FORMAT_XRGB8888);
+        wl_shm_pool_destroy(pool);
+        close(fd);
+        static const wl_buffer_listener listener = {
+            .release = [](void *data_ptr, wl_buffer *) { static_cast<Buffer *>(data_ptr)->busy = false; },
+        };
+        wl_buffer_add_listener(b->buffer, &listener, b.get());
+        buffers_.push_back(std::move(b));
+        return buffers_.back().get();
+    }
+
+    wl_display *display_;
+    wl_surface *surface_;
+    bool transparent_;
+    wl_event_queue *queue_ = nullptr;
+    wl_registry *registry_ = nullptr;
+    wl_shm *shm_ = nullptr;
+    std::vector<std::unique_ptr<Buffer>> buffers_;
+};
+#endif
+
+#if defined(_WIN32)
+class GdiPresenter final : public Presenter {
+  public:
+    explicit GdiPresenter(HWND hwnd) : hwnd_(hwnd) {}
+    const char *name() const override { return "software (blend2d, gdi)"; }
+    vx_result present(const BLImageData &image, const vx_irect &d) override {
+        HDC dc = GetDC(hwnd_);
+        if (dc == nullptr) {
+            return VX_ERROR_PLATFORM;
+        }
+        IntersectClipRect(dc, d.x, d.y, d.x + d.width, d.y + d.height);
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = image.size.w;
+        info.bmiHeader.biHeight = -image.size.h; // top-down
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        StretchDIBits(dc, 0, 0, image.size.w, image.size.h, 0, 0, image.size.w, image.size.h,
+                      image.pixel_data, &info, DIB_RGB_COLORS, SRCCOPY);
+        ReleaseDC(hwnd_, dc);
+        return VX_OK;
+    }
+
+  private:
+    HWND hwnd_;
+};
+#endif
+
+// ---- backend ----------------------------------------------------------------
+
+class SoftwareBackend final : public Backend {
+  public:
+    explicit SoftwareBackend(const vx_surface_desc &s) : surface_(s) {}
+
+    ~SoftwareBackend() override {
+        if (active_) {
+            ctx_.end();
+        }
+    }
+
+    vx_result init() {
+        switch (surface_.kind) {
+        case VX_SURFACE_HEADLESS:
+            break;
+#if defined(VEXEL_HAVE_X11)
+        case VX_SURFACE_X11: {
+            auto p = std::make_unique<X11Presenter>(
+                static_cast<Display *>(surface_.native_display),
+                static_cast<Window>(reinterpret_cast<uintptr_t>(surface_.native_window)));
+            if (const vx_result r = p->init(); r != VX_OK) {
+                return r;
+            }
+            presenter_ = std::move(p);
+            break;
+        }
+#endif
+#if defined(VEXEL_HAVE_WAYLAND)
+        case VX_SURFACE_WAYLAND: {
+            auto p = std::make_unique<WaylandPresenter>(
+                static_cast<wl_display *>(surface_.native_display),
+                static_cast<wl_surface *>(surface_.native_window),
+                (surface_.flags & VX_SURFACE_FLAG_TRANSPARENT) != 0U);
+            if (const vx_result r = p->init(); r != VX_OK) {
+                return r;
+            }
+            presenter_ = std::move(p);
+            break;
+        }
+#endif
+#if defined(_WIN32)
+        case VX_SURFACE_WIN32:
+            presenter_ = std::make_unique<GdiPresenter>(static_cast<HWND>(surface_.native_window));
+            break;
+#endif
+        default:
+            return VX_ERROR_UNSUPPORTED;
+        }
+        return allocate();
+    }
+
+    uint32_t kind() const override { return VX_RENDER_BACKEND_SOFTWARE; }
+    bool transparent() const override {
+        return presenter_ ? presenter_->transparent()
+                          : (surface_.flags & VX_SURFACE_FLAG_TRANSPARENT) != 0U;
+    }
+    const char *description() const override {
+        return presenter_ ? presenter_->name() : "software (blend2d, headless)";
+    }
+
+    vx_result resize(const vx_surface_desc &s) override {
+        surface_.pixel_width = s.pixel_width;
+        surface_.pixel_height = s.pixel_height;
+        surface_.dpi_scale = s.dpi_scale;
+        if (presenter_) {
+            presenter_->resized();
+        }
+        return allocate();
+    }
+
+    vx_result begin_frame(const vx_irect &) override {
+        BLContextCreateInfo info{};
+        info.thread_count = 0; // synchronous: lowest latency, no worker threads
+        if (ctx_.begin(image_, info) != BL_SUCCESS) {
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+        active_ = true;
+        ctx_.set_comp_op(BL_COMP_OP_SRC_OVER);
+        return VX_OK;
+    }
+
+    vx_result end_frame(const vx_irect &damage) override {
+        ctx_.end();
+        active_ = false;
+        if (!presenter_ || damage.width <= 0 || damage.height <= 0) {
+            return VX_OK;
+        }
+        BLImageData data{};
+        if (image_.get_data(&data) != BL_SUCCESS) {
+            return VX_ERROR_UNKNOWN;
+        }
+        return presenter_->present(data, damage);
+    }
+
+    void set_clip(const vx_irect &c) override {
+        clip_ = c;
+        ctx_.restore_clipping();
+        ctx_.clip_to_rect(BLRectI(c.x, c.y, c.width, c.height));
+    }
+
+    vx_result clear(const vx_color &color) override {
+        ctx_.set_comp_op(BL_COMP_OP_SRC_COPY);
+        ctx_.fill_all(to_bl(color));
+        ctx_.set_comp_op(BL_COMP_OP_SRC_OVER);
+        return VX_OK;
+    }
+
+    vx_result fill_rounded_rect(const vx_rect &r, const vx_corner_radii &radii,
+                                const vx_color &color) override {
+        const double s = surface_.dpi_scale;
+        const double x0 = r.x * s;
+        const double y0 = r.y * s;
+        const double x1 = (r.x + r.width) * s;
+        const double y1 = (r.y + r.height) * s;
+        const double tl = radii.top_left * s;
+        const double tr = radii.top_right * s;
+        const double br = radii.bottom_right * s;
+        const double bl = radii.bottom_left * s;
+        const BLRgba c = to_bl(color);
+        if (tl <= 0.0 && tr <= 0.0 && br <= 0.0 && bl <= 0.0) {
+            ctx_.fill_rect(BLRect(x0, y0, x1 - x0, y1 - y0), c);
+            return VX_OK;
+        }
+        if (tl == tr && tr == br && br == bl) {
+            ctx_.fill_round_rect(BLRoundRect(x0, y0, x1 - x0, y1 - y0, tl, tl), c);
+            return VX_OK;
+        }
+        BLPath path;
+        path.move_to(x0 + tl, y0);
+        path.line_to(x1 - tr, y0);
+        if (tr > 0.0) {
+            path.arc_to(x1 - tr, y0 + tr, tr, tr, -kPi / 2.0, kPi / 2.0);
+        }
+        path.line_to(x1, y1 - br);
+        if (br > 0.0) {
+            path.arc_to(x1 - br, y1 - br, br, br, 0.0, kPi / 2.0);
+        }
+        path.line_to(x0 + bl, y1);
+        if (bl > 0.0) {
+            path.arc_to(x0 + bl, y1 - bl, bl, bl, kPi / 2.0, kPi / 2.0);
+        }
+        path.line_to(x0, y0 + tl);
+        if (tl > 0.0) {
+            path.arc_to(x0 + tl, y0 + tl, tl, tl, kPi, kPi / 2.0);
+        }
+        path.close();
+        ctx_.fill_path(path, c);
+        return VX_OK;
+    }
+
+    vx_result fill_linear_gradient(const vx_rect &r, vx_point start, vx_point end,
+                                   const StopList &stops) override {
+        const double s = surface_.dpi_scale;
+        BLGradient gradient(BLLinearGradientValues(start.x * s, start.y * s, end.x * s, end.y * s));
+        for (const vx_gradient_stop &stop : stops) {
+            gradient.add_stop(stop.offset, to_bl64(stop.color));
+        }
+        ctx_.fill_rect(BLRect(r.x * s, r.y * s, r.width * s, r.height * s), gradient);
+        return VX_OK;
+    }
+
+    vx_result draw_shadow(const vx_rect &r, const vx_corner_radii &radii, float sigma, vx_point offset,
+                          const vx_color &color) override {
+        const float s = surface_.dpi_scale;
+        const float sig = sigma * s;
+        const vx_rect shape{(r.x + offset.x), (r.y + offset.y), r.width, r.height};
+        if (sig < 0.5f) {
+            return fill_rounded_rect(shape, radii, color);
+        }
+        const float x0 = shape.x * s;
+        const float y0 = shape.y * s;
+        const float hw = shape.width * s * 0.5f;
+        const float hh = shape.height * s * 0.5f;
+        const float cx = x0 + hw;
+        const float cy = y0 + hh;
+        const float reach = 3.0f * sig;
+        const vx_irect bounds{static_cast<int32_t>(std::floor(x0 - reach)),
+                              static_cast<int32_t>(std::floor(y0 - reach)),
+                              static_cast<int32_t>(std::ceil(2.0f * (hw + reach))) + 1,
+                              static_cast<int32_t>(std::ceil(2.0f * (hh + reach))) + 1};
+        const vx_irect area = intersect(bounds, clip_);
+        if (area.width <= 0 || area.height <= 0) {
+            return VX_OK;
+        }
+        BLImage mask;
+        if (mask.create(area.width, area.height, BL_FORMAT_A8) != BL_SUCCESS) {
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+        BLImageData md{};
+        if (mask.make_mutable(&md) != BL_SUCCESS) {
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+        const float rad[4] = {radii.top_left * s, radii.top_right * s, radii.bottom_right * s,
+                              radii.bottom_left * s};
+        const float max_r = std::max(std::max(rad[0], rad[1]), std::max(rad[2], rad[3]));
+        // Points this far inside the rect are fully covered.
+        const float inner_x = hw - max_r - reach;
+        const float inner_y = hh - max_r - reach;
+        for (int32_t y = 0; y < area.height; ++y) {
+            auto *row = static_cast<uint8_t *>(md.pixel_data) + static_cast<intptr_t>(y) * md.stride;
+            const float py = static_cast<float>(area.y + y) + 0.5f - cy;
+            for (int32_t x = 0; x < area.width; ++x) {
+                const float px = static_cast<float>(area.x + x) + 0.5f - cx;
+                float coverage = 1.0f;
+                if (!(std::fabs(px) < inner_x && std::fabs(py) < inner_y)) {
+                    const float corner = px < 0.0f ? (py < 0.0f ? rad[0] : rad[3])
+                                                   : (py < 0.0f ? rad[1] : rad[2]);
+                    coverage = shadow::rounded_box_shadow(px, py, hw, hh, corner, sig);
+                }
+                row[x] = static_cast<uint8_t>(std::lround(coverage * 255.0f));
+            }
+        }
+        ctx_.fill_mask(BLPointI(area.x, area.y), mask, to_bl(color));
+        return VX_OK;
+    }
+
+    vx_result read_pixels(const uint8_t **out_rgba, int32_t *out_width, int32_t *out_height) override {
+        if (active_) {
+            ctx_.flush(BL_CONTEXT_FLUSH_SYNC);
+        }
+        BLImageData data{};
+        if (image_.get_data(&data) != BL_SUCCESS) {
+            return VX_ERROR_UNKNOWN;
+        }
+        const int w = data.size.w;
+        const int h = data.size.h;
+        try {
+            rgba_.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4U);
+        } catch (const std::bad_alloc &) {
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+        // Premultiplied BGRA32 -> straight RGBA8.
+        for (int y = 0; y < h; ++y) {
+            const auto *src = static_cast<const uint8_t *>(data.pixel_data) +
+                              static_cast<intptr_t>(y) * data.stride;
+            uint8_t *dst = rgba_.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4U;
+            for (int x = 0; x < w; ++x) {
+                const uint8_t b = src[x * 4 + 0];
+                const uint8_t g = src[x * 4 + 1];
+                const uint8_t r = src[x * 4 + 2];
+                const uint8_t a = src[x * 4 + 3];
+                auto unpremultiply = [a](uint8_t v) {
+                    return a == 0 ? uint8_t{0}
+                                  : static_cast<uint8_t>(std::min(255, (v * 255 + a / 2) / a));
+                };
+                dst[x * 4 + 0] = unpremultiply(r);
+                dst[x * 4 + 1] = unpremultiply(g);
+                dst[x * 4 + 2] = unpremultiply(b);
+                dst[x * 4 + 3] = a;
+            }
+        }
+        *out_rgba = rgba_.data();
+        if (out_width != nullptr) {
+            *out_width = w;
+        }
+        if (out_height != nullptr) {
+            *out_height = h;
+        }
+        return VX_OK;
+    }
+
+  private:
+    vx_result allocate() {
+        BLImage image;
+        if (image.create(surface_.pixel_width, surface_.pixel_height, BL_FORMAT_PRGB32) != BL_SUCCESS) {
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+        // Start transparent black so the first partial frame is defined.
+        BLImageData data{};
+        if (image.make_mutable(&data) != BL_SUCCESS) {
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+        for (int y = 0; y < data.size.h; ++y) {
+            std::memset(static_cast<uint8_t *>(data.pixel_data) + static_cast<intptr_t>(y) * data.stride,
+                        0, static_cast<size_t>(data.size.w) * 4U);
+        }
+        image_ = std::move(image);
+        return VX_OK;
+    }
+
+    vx_surface_desc surface_;
+    BLImage image_;
+    BLContext ctx_;
+    bool active_ = false;
+    vx_irect clip_{0, 0, 0, 0};
+    std::unique_ptr<Presenter> presenter_;
+    std::vector<uint8_t> rgba_;
+};
+
+} // namespace
+
+BackendResult create_software_backend(const vx_surface_desc &surface) {
+    auto backend = std::make_unique<SoftwareBackend>(surface);
+    const vx_result r = backend->init();
+    if (r != VX_OK) {
+        return BackendResult{nullptr, r};
+    }
+    return BackendResult{std::move(backend), VX_OK};
+}
+
+} // namespace vexel::render
