@@ -649,15 +649,15 @@ class D2DBackend final : public Backend {
                     staging_.resize(static_cast<size_t>(area.width) * static_cast<size_t>(area.height) * bpp);
                     for (int32_t y = 0; y < area.height; ++y) {
                         const uint8_t *row = src + static_cast<intptr_t>(y) * image.stride;
-                        uint8_t *out = staging_.data() + static_cast<size_t>(y) * static_cast<size_t>(area.width) * bpp;
+                        uint8_t *dst_row = staging_.data() + static_cast<size_t>(y) * static_cast<size_t>(area.width) * bpp;
                         for (int32_t x = 0; x < area.width; ++x) {
                             if (color) {
-                                out[x * 4 + 0] = row[x * 4 + 2];
-                                out[x * 4 + 1] = row[x * 4 + 1];
-                                out[x * 4 + 2] = row[x * 4 + 0];
-                                out[x * 4 + 3] = row[x * 4 + 3];
+                                dst_row[x * 4 + 0] = row[x * 4 + 2];
+                                dst_row[x * 4 + 1] = row[x * 4 + 1];
+                                dst_row[x * 4 + 2] = row[x * 4 + 0];
+                                dst_row[x * 4 + 3] = row[x * 4 + 3];
                             } else {
-                                out[x] = row[x * 4 + 3];
+                                dst_row[x] = row[x * 4 + 3];
                             }
                         }
                     }
