@@ -243,21 +243,22 @@ endif()
 # change, input, screenshots; weston: no xdg-decoration, integer scales).
 # Skipped (77) when sway/grim or weston are not installed.
 if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
-    set(vp_xml "${CMAKE_CURRENT_SOURCE_DIR}/native/protocols/wlr-virtual-pointer-unstable-v1.xml")
+    # Test-only wlroots protocols (MIT): virtual pointer/keyboard, input method.
     set(vp_gen "${CMAKE_CURRENT_BINARY_DIR}/native-protocols")
     file(MAKE_DIRECTORY "${vp_gen}")
-    add_custom_command(OUTPUT "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
-        COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" client-header "${vp_xml}"
-                "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
-        DEPENDS "${vp_xml}" VERBATIM)
-    add_custom_command(OUTPUT "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c"
-        COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" private-code "${vp_xml}"
-                "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c"
-        DEPENDS "${vp_xml}" VERBATIM)
-    set_source_files_properties("${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c" PROPERTIES COMPILE_OPTIONS "-w")
+    foreach(proto wlr-virtual-pointer-unstable-v1 virtual-keyboard-unstable-v1 input-method-unstable-v2)
+        set(xml "${CMAKE_CURRENT_SOURCE_DIR}/native/protocols/${proto}.xml")
+        add_custom_command(OUTPUT "${vp_gen}/${proto}-client-protocol.h"
+            COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" client-header "${xml}" "${vp_gen}/${proto}-client-protocol.h"
+            DEPENDS "${xml}" VERBATIM)
+        add_custom_command(OUTPUT "${vp_gen}/${proto}-protocol.c"
+            COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" private-code "${xml}" "${vp_gen}/${proto}-protocol.c"
+            DEPENDS "${xml}" VERBATIM)
+        set_source_files_properties("${vp_gen}/${proto}-protocol.c" PROPERTIES COMPILE_OPTIONS "-w")
+        set(${proto}_src "${vp_gen}/${proto}-client-protocol.h" "${vp_gen}/${proto}-protocol.c")
+    endforeach()
     vexel_add_native_test(test_chrome_wayland SOURCES native/test_chrome_wayland.cpp
-        "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
-        "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c")
+        ${wlr-virtual-pointer-unstable-v1_src})
     target_include_directories(test_chrome_wayland SYSTEM PRIVATE "${vp_gen}")
     vexel_link_system(test_chrome_wayland vexel_wayland_client)
     set(wl_session "${CMAKE_CURRENT_SOURCE_DIR}/native/wayland_session.sh")
@@ -269,4 +270,18 @@ if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
     set_tests_properties(native.chrome.wayland.sway native.chrome.wayland.weston.scale1
                          native.chrome.wayland.weston.scale2 PROPERTIES
         LABELS native TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+
+    # Typed text (xkbcommon), key repeat and text-input-v3 IME under sway,
+    # with a virtual keyboard and a stand-in input method.
+    if(VEXEL_HAVE_XKBCOMMON)
+        vexel_add_native_test(test_text_input_wayland SOURCES native/test_text_input_wayland.cpp
+            ${virtual-keyboard-unstable-v1_src} ${input-method-unstable-v2_src})
+        target_include_directories(test_text_input_wayland SYSTEM PRIVATE "${vp_gen}")
+        vexel_link_system(test_text_input_wayland vexel_wayland_client)
+        vexel_link_system(test_text_input_wayland vexel_xkbcommon)
+        add_test(NAME native.text_input.wayland.sway
+                 COMMAND sh "${wl_session}" sway $<TARGET_FILE:test_text_input_wayland>)
+        set_tests_properties(native.text_input.wayland.sway PROPERTIES
+            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
 endif()

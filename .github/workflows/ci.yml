@@ -47,7 +47,7 @@ env:
   # font lookup, and Noto fonts so the font-fallback tests have CJK/Arabic/
   # Devanagari coverage to find.
   LINUX_DEV_PACKAGES: >-
-    libx11-dev libwayland-dev wayland-protocols libvulkan-dev
+    libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libvulkan-dev
     libfontconfig-dev fonts-noto-core fonts-noto-cjk
 
 jobs:
@@ -214,7 +214,7 @@ jobs:
           cmake -S . -B build-nopc -G Ninja -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
           -DVEXEL_REQUIRE_LINUX_BACKENDS=ON -DFETCHCONTENT_BASE_DIR="$PWD/build/_deps" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
       - name: Build
-        run: cmake --build build --parallel --target hello_window test_chrome_x11 test_chrome_wayland test_text_input_x11
+        run: cmake --build build --parallel --target hello_window test_chrome_x11 test_chrome_wayland test_text_input_x11 test_text_input_wayland
       - name: Start Xvfb and weston (headless)
         run: |
           set -euo pipefail

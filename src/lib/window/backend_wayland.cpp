@@ -34,12 +34,20 @@
 
 #include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
+#ifdef VEXEL_HAVE_XKBCOMMON
+#include <xkbcommon/xkbcommon-compose.h>
+#include <xkbcommon/xkbcommon.h>
+#endif
+
 #include <poll.h>
 #include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <sys/timerfd.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -48,6 +56,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace vexel::window {
 namespace {
@@ -148,6 +157,11 @@ class WaylandWindow final : public NativeWindow {
     bool has_system_frame() const override { return system_frame_; }
     void outputs_changed() { update_integer_scale(); }
 
+    // Text input (zwp_text_input_v3): state kept here, protocol in the platform.
+    void set_text_input(bool enabled, const vx_rect &caret) override;
+    bool text_input_wanted() const { return text_input_; }
+    const vx_rect &caret() const { return caret_; }
+
     // Pointer handling (called by the platform).
     void pointer_motion(double x, double y, bool buttons_down);
     void pointer_button(uint32_t serial, uint32_t button, bool pressed);
@@ -195,7 +209,32 @@ class WaylandWindow final : public NativeWindow {
     uint32_t last_press_button_ = 99;
     float last_press_x_ = 0.0f;
     float last_press_y_ = 0.0f;
+
+    bool text_input_ = false;
+    vx_rect caret_{0.0f, 0.0f, 0.0f, 0.0f};
 };
+
+#ifdef VEXEL_HAVE_XKBCOMMON
+template <typename T, void (*Unref)(T *)> struct XkbUnref {
+    void operator()(T *p) const { Unref(p); }
+};
+using XkbContext = std::unique_ptr<xkb_context, XkbUnref<xkb_context, xkb_context_unref>>;
+using XkbKeymap = std::unique_ptr<xkb_keymap, XkbUnref<xkb_keymap, xkb_keymap_unref>>;
+using XkbState = std::unique_ptr<xkb_state, XkbUnref<xkb_state, xkb_state_unref>>;
+using XkbComposeTable =
+    std::unique_ptr<xkb_compose_table, XkbUnref<xkb_compose_table, xkb_compose_table_unref>>;
+using XkbComposeState =
+    std::unique_ptr<xkb_compose_state, XkbUnref<xkb_compose_state, xkb_compose_state_unref>>;
+#endif
+
+// evdev codes of modifier and lock keys, which never auto-repeat.
+bool is_modifier_key(uint32_t key) {
+    switch (key) {
+    case 29: case 42: case 54: case 56: case 58: case 69: case 70:
+    case 97: case 100: case 125: case 126: return true;
+    default: return false;
+    }
+}
 
 class WaylandPlatform final : public Platform {
   public:
@@ -219,6 +258,11 @@ class WaylandPlatform final : public Platform {
         }
         if (keyboard_focus_ == w) {
             keyboard_focus_ = nullptr;
+            stop_repeat();
+        }
+        if (text_input_focus_ == w) {
+            text_input_focus_ = nullptr;
+            sync_text_input();
         }
     }
     WaylandWindow *find(wl_surface *surface) const {
@@ -260,8 +304,25 @@ class WaylandPlatform final : public Platform {
     void on_pointer_axis(uint32_t axis, wl_fixed_t value);
     void on_keyboard_enter(wl_surface *surface);
     void on_keyboard_leave(wl_surface *surface);
+    void on_keymap(uint32_t format, int fd, uint32_t size);
     void on_key(uint32_t key, uint32_t state);
-    void on_modifiers(uint32_t depressed, uint32_t latched);
+    void on_modifiers(uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
+    void on_repeat_info(int32_t rate, int32_t delay) {
+        repeat_rate_ = std::max(0, rate);
+        repeat_delay_ = std::max(0, delay);
+    }
+
+    // zwp_text_input_v3 entry points.
+    void create_text_input();
+    void sync_text_input();
+    void on_text_input_enter(wl_surface *surface);
+    void on_text_input_leave();
+    void on_preedit(const char *text, int32_t begin) {
+        pending_preedit_ = text != nullptr ? text : "";
+        pending_preedit_cursor_ = begin;
+    }
+    void on_commit_string(const char *text) { pending_commit_ = text != nullptr ? text : ""; }
+    void on_text_input_done();
 
     wl_display *display = nullptr;
     wl_compositor *compositor = nullptr;
@@ -271,10 +332,17 @@ class WaylandPlatform final : public Platform {
     wp_fractional_scale_manager_v1 *fractional_manager = nullptr;
     wp_viewporter *viewporter = nullptr;
     wp_cursor_shape_manager_v1 *cursor_manager = nullptr;
+    zwp_text_input_manager_v3 *text_input_manager = nullptr;
     uint32_t modifiers = 0;
 
   private:
     void read_socket(int timeout_ms);
+    void post_key(uint32_t key, bool pressed, bool repeat);
+    void post_key_text(uint32_t key);
+    void start_repeat(uint32_t key);
+    void stop_repeat();
+    void on_repeat_timer();
+    void clear_preedit();
 
     wl_registry *registry_ = nullptr;
     wl_pointer *pointer_ = nullptr;
@@ -288,6 +356,31 @@ class WaylandPlatform final : public Platform {
     std::vector<WaylandWindow *> windows_;
     WaylandWindow *pointer_focus_ = nullptr;
     WaylandWindow *keyboard_focus_ = nullptr;
+
+    // Key repeat is client side on Wayland: a timerfd armed only while a
+    // repeating key is held, so an idle process has no timer at all.
+    int repeat_fd_ = -1;
+    int32_t repeat_rate_ = 25;
+    int32_t repeat_delay_ = 600;
+    uint32_t repeat_key_ = 0;
+    bool repeating_ = false;
+
+#ifdef VEXEL_HAVE_XKBCOMMON
+    XkbContext xkb_context_;
+    XkbKeymap xkb_keymap_;
+    XkbState xkb_state_;
+    XkbComposeTable compose_table_;
+    XkbComposeState compose_state_;
+#endif
+
+    zwp_text_input_v3 *text_input_ = nullptr;
+    WaylandWindow *text_input_focus_ = nullptr; // surface the text input entered
+    bool text_input_enabled_ = false;           // enable sent and committed
+    vx_rect sent_caret_{0.0f, 0.0f, -1.0f, -1.0f};
+    std::string pending_preedit_;
+    int32_t pending_preedit_cursor_ = -1;
+    std::string pending_commit_;
+    bool preedit_shown_ = false;
 };
 
 // ---- listeners --------------------------------------------------------------
@@ -391,8 +484,8 @@ const wl_pointer_listener kPointerListener = {
 };
 
 const wl_keyboard_listener kKeyboardListener = {
-    .keymap = [](void *, wl_keyboard *, uint32_t, int32_t fd, uint32_t) {
-        close(fd); // physical keycodes only until the Phase 2 IME bridge
+    .keymap = [](void *data, wl_keyboard *, uint32_t format, int32_t fd, uint32_t size) {
+        static_cast<WaylandPlatform *>(data)->on_keymap(format, fd, size);
     },
     .enter = [](void *data, wl_keyboard *, uint32_t, wl_surface *s, wl_array *) {
         static_cast<WaylandPlatform *>(data)->on_keyboard_enter(s);
@@ -404,10 +497,32 @@ const wl_keyboard_listener kKeyboardListener = {
         static_cast<WaylandPlatform *>(data)->on_key(key, state);
     },
     .modifiers = [](void *data, wl_keyboard *, uint32_t, uint32_t depressed, uint32_t latched,
-                    uint32_t, uint32_t) {
-        static_cast<WaylandPlatform *>(data)->on_modifiers(depressed, latched);
+                    uint32_t locked, uint32_t group) {
+        static_cast<WaylandPlatform *>(data)->on_modifiers(depressed, latched, locked, group);
     },
-    .repeat_info = [](void *, wl_keyboard *, int32_t, int32_t) { noop(); },
+    .repeat_info = [](void *data, wl_keyboard *, int32_t rate, int32_t delay) {
+        static_cast<WaylandPlatform *>(data)->on_repeat_info(rate, delay);
+    },
+};
+
+const zwp_text_input_v3_listener kTextInputListener = {
+    .enter = [](void *data, zwp_text_input_v3 *, wl_surface *s) {
+        static_cast<WaylandPlatform *>(data)->on_text_input_enter(s);
+    },
+    .leave = [](void *data, zwp_text_input_v3 *, wl_surface *) {
+        static_cast<WaylandPlatform *>(data)->on_text_input_leave();
+    },
+    .preedit_string = [](void *data, zwp_text_input_v3 *, const char *text, int32_t begin, int32_t) {
+        static_cast<WaylandPlatform *>(data)->on_preedit(text, begin);
+    },
+    .commit_string = [](void *data, zwp_text_input_v3 *, const char *text) {
+        static_cast<WaylandPlatform *>(data)->on_commit_string(text);
+    },
+    // No surrounding text is sent, so there is nothing for the IME to delete.
+    .delete_surrounding_text = [](void *, zwp_text_input_v3 *, uint32_t, uint32_t) { noop(); },
+    .done = [](void *data, zwp_text_input_v3 *, uint32_t) {
+        static_cast<WaylandPlatform *>(data)->on_text_input_done();
+    },
 };
 
 const wl_seat_listener kSeatListener = {
@@ -703,9 +818,24 @@ void WaylandWindow::pointer_button(uint32_t serial, uint32_t code, bool pressed)
     post_event(window_, ev);
 }
 
+void WaylandWindow::set_text_input(bool enabled, const vx_rect &caret) {
+    text_input_ = enabled;
+    caret_ = caret;
+    platform_.sync_text_input();
+}
+
 // ---- WaylandPlatform --------------------------------------------------------
 
 WaylandPlatform::~WaylandPlatform() {
+    if (text_input_ != nullptr) {
+        zwp_text_input_v3_destroy(text_input_);
+    }
+    if (text_input_manager != nullptr) {
+        zwp_text_input_manager_v3_destroy(text_input_manager);
+    }
+    if (repeat_fd_ >= 0) {
+        close(repeat_fd_);
+    }
     if (cursor_device_ != nullptr) {
         wp_cursor_shape_device_v1_destroy(cursor_device_);
     }
@@ -759,11 +889,19 @@ bool WaylandPlatform::init() {
     if (wake_fd_ < 0) {
         return false;
     }
+    repeat_fd_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (repeat_fd_ < 0) {
+        return false;
+    }
+#ifdef VEXEL_HAVE_XKBCOMMON
+    xkb_context_.reset(xkb_context_new(XKB_CONTEXT_NO_FLAGS));
+#endif
     registry_ = wl_display_get_registry(display);
     wl_registry_add_listener(registry_, &kRegistryListener, this);
     if (wl_display_roundtrip(display) < 0 || wl_display_roundtrip(display) < 0) {
         return false;
     }
+    create_text_input();
     // xdg-shell is the minimum; everything else degrades gracefully.
     return compositor != nullptr && wm_base != nullptr;
 }
@@ -802,6 +940,10 @@ void WaylandPlatform::on_global(wl_registry *registry, uint32_t name, const char
     } else if (std::strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0) {
         cursor_manager = static_cast<wp_cursor_shape_manager_v1 *>(
             bind(&wp_cursor_shape_manager_v1_interface, 1));
+    } else if (std::strcmp(interface, zwp_text_input_manager_v3_interface.name) == 0 &&
+               text_input_manager == nullptr) {
+        text_input_manager = static_cast<zwp_text_input_manager_v3 *>(
+            bind(&zwp_text_input_manager_v3_interface, 1));
     }
 }
 
@@ -899,21 +1041,276 @@ void WaylandPlatform::on_pointer_axis(uint32_t axis, wl_fixed_t value) {
 
 void WaylandPlatform::on_keyboard_enter(wl_surface *surface) { keyboard_focus_ = find(surface); }
 
-void WaylandPlatform::on_keyboard_leave(wl_surface *) { keyboard_focus_ = nullptr; }
+void WaylandPlatform::on_keyboard_leave(wl_surface *) {
+    keyboard_focus_ = nullptr;
+    stop_repeat();
+#ifdef VEXEL_HAVE_XKBCOMMON
+    if (compose_state_) {
+        xkb_compose_state_reset(compose_state_.get());
+    }
+#endif
+}
+
+void WaylandPlatform::on_keymap(uint32_t format, int fd, uint32_t size) {
+#ifdef VEXEL_HAVE_XKBCOMMON
+    if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && xkb_context_ && size > 0) {
+        void *map = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (map != MAP_FAILED) {
+            const char *text = static_cast<const char *>(map);
+            XkbKeymap keymap(xkb_keymap_new_from_buffer(xkb_context_.get(), text, strnlen(text, size),
+                                                        XKB_KEYMAP_FORMAT_TEXT_V1,
+                                                        XKB_KEYMAP_COMPILE_NO_FLAGS));
+            munmap(map, size);
+            if (keymap) {
+                XkbState state(xkb_state_new(keymap.get()));
+                if (state) {
+                    xkb_keymap_ = std::move(keymap);
+                    xkb_state_ = std::move(state);
+                }
+            }
+        }
+        if (!compose_table_) {
+            // Compose sequences and dead keys follow the user's locale; the
+            // C locale has no table, so fall back to en_US like Xlib does.
+            const char *locale = nullptr;
+            for (const char *var : {"LC_ALL", "LC_CTYPE", "LANG"}) {
+                const char *v = std::getenv(var);
+                if (v != nullptr && *v != '\0') {
+                    locale = v;
+                    break;
+                }
+            }
+            for (const char *candidate : {locale, "en_US.UTF-8"}) {
+                if (candidate != nullptr && !compose_table_) {
+                    compose_table_.reset(xkb_compose_table_new_from_locale(
+                        xkb_context_.get(), candidate, XKB_COMPOSE_COMPILE_NO_FLAGS));
+                }
+            }
+            if (compose_table_) {
+                compose_state_.reset(
+                    xkb_compose_state_new(compose_table_.get(), XKB_COMPOSE_STATE_NO_FLAGS));
+            }
+        }
+    }
+#else
+    (void)format;
+    (void)size;
+#endif
+    close(fd);
+}
+
+void WaylandPlatform::post_key(uint32_t key, bool pressed, bool repeat) {
+    vx_event ev = make_event(keyboard_focus_->window(), VX_EVENT_KEY);
+    ev.data.key.keycode = key_from_evdev(key);
+    ev.data.key.scancode = key;
+    ev.data.key.pressed = pressed;
+    ev.data.key.repeat = repeat;
+    ev.data.key.modifiers = modifiers;
+    post_event(keyboard_focus_->window(), ev);
+}
+
+void WaylandPlatform::post_key_text(uint32_t key) {
+#ifdef VEXEL_HAVE_XKBCOMMON
+    if (!xkb_state_ || (modifiers & (VX_MOD_CTRL | VX_MOD_ALT | VX_MOD_SUPER)) != 0U) {
+        return; // shortcuts are not text (same as WM_CHAR vs WM_SYSCHAR)
+    }
+    const xkb_keycode_t code = key + 8; // evdev -> xkb
+    const xkb_keysym_t sym = xkb_state_key_get_one_sym(xkb_state_.get(), code);
+    char utf8[64] = {};
+    int n = 0;
+    xkb_compose_state *compose = compose_state_.get();
+    if (compose != nullptr && sym != XKB_KEY_NoSymbol &&
+        xkb_compose_state_feed(compose, sym) == XKB_COMPOSE_FEED_ACCEPTED) {
+        switch (xkb_compose_state_get_status(compose)) {
+        case XKB_COMPOSE_COMPOSING:
+            return; // dead key or Multi_key sequence in progress
+        case XKB_COMPOSE_COMPOSED:
+            n = xkb_compose_state_get_utf8(compose, utf8, sizeof(utf8));
+            xkb_compose_state_reset(compose);
+            break;
+        case XKB_COMPOSE_CANCELLED:
+            xkb_compose_state_reset(compose);
+            return;
+        case XKB_COMPOSE_NOTHING:
+            n = xkb_state_key_get_utf8(xkb_state_.get(), code, utf8, sizeof(utf8));
+            break;
+        }
+    } else {
+        n = xkb_state_key_get_utf8(xkb_state_.get(), code, utf8, sizeof(utf8));
+    }
+    if (n > 0) {
+        post_text(keyboard_focus_->window(), utf8,
+                  std::min(static_cast<size_t>(n), sizeof(utf8) - 1));
+    }
+#else
+    (void)key;
+#endif
+}
 
 void WaylandPlatform::on_key(uint32_t key, uint32_t state) {
     if (keyboard_focus_ == nullptr) {
         return;
     }
-    vx_event ev = make_event(keyboard_focus_->window(), VX_EVENT_KEY);
-    ev.data.key.keycode = key_from_evdev(key);
-    ev.data.key.scancode = key;
-    ev.data.key.pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
-    ev.data.key.modifiers = modifiers;
-    post_event(keyboard_focus_->window(), ev);
+    const bool pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+    post_key(key, pressed, false);
+    if (pressed) {
+        post_key_text(key);
+        start_repeat(key);
+    } else if (key == repeat_key_) {
+        stop_repeat();
+    }
 }
 
-void WaylandPlatform::on_modifiers(uint32_t depressed, uint32_t latched) {
+void WaylandPlatform::start_repeat(uint32_t key) {
+    bool repeats = !is_modifier_key(key);
+#ifdef VEXEL_HAVE_XKBCOMMON
+    if (xkb_keymap_) {
+        repeats = xkb_keymap_key_repeats(xkb_keymap_.get(), key + 8) != 0;
+    }
+#endif
+    if (!repeats || repeat_rate_ <= 0) {
+        stop_repeat();
+        return;
+    }
+    const auto ns = [](int64_t ns_total) {
+        return timespec{static_cast<time_t>(ns_total / 1000000000), static_cast<long>(ns_total % 1000000000)};
+    };
+    itimerspec spec{};
+    spec.it_value = ns(std::max<int64_t>(1, repeat_delay_) * 1000000);
+    spec.it_interval = ns(1000000000 / repeat_rate_);
+    repeat_key_ = key;
+    repeating_ = timerfd_settime(repeat_fd_, 0, &spec, nullptr) == 0;
+}
+
+void WaylandPlatform::stop_repeat() {
+    if (repeating_) {
+        itimerspec off{};
+        timerfd_settime(repeat_fd_, 0, &off, nullptr);
+        repeating_ = false;
+    }
+    repeat_key_ = 0;
+}
+
+void WaylandPlatform::on_repeat_timer() {
+    uint64_t expirations = 0;
+    ssize_t n = read(repeat_fd_, &expirations, sizeof(expirations));
+    if (n != static_cast<ssize_t>(sizeof(expirations)) || !repeating_ || keyboard_focus_ == nullptr) {
+        return;
+    }
+    // A stalled loop catches up with a few repeats, not a burst.
+    for (uint64_t i = 0; i < std::min<uint64_t>(expirations, 4); ++i) {
+        post_key(repeat_key_, true, true);
+        post_key_text(repeat_key_);
+    }
+}
+
+// ---- text-input-v3 ----------------------------------------------------------
+
+void WaylandPlatform::create_text_input() {
+    if (text_input_ == nullptr && text_input_manager != nullptr && seat != nullptr) {
+        text_input_ = zwp_text_input_manager_v3_get_text_input(text_input_manager, seat);
+        zwp_text_input_v3_add_listener(text_input_, &kTextInputListener, this);
+    }
+}
+
+void WaylandPlatform::clear_preedit() {
+    if (preedit_shown_ && text_input_focus_ != nullptr) {
+        post_composition(text_input_focus_->window(), std::string(), -1);
+    }
+    preedit_shown_ = false;
+}
+
+// Enable the IME only while the window it entered has asked for text input,
+// and keep the caret rectangle current (in surface-local logical units).
+void WaylandPlatform::sync_text_input() {
+    if (text_input_ == nullptr) {
+        return;
+    }
+    const bool want = text_input_focus_ != nullptr && text_input_focus_->text_input_wanted();
+    if (!want) {
+        if (text_input_enabled_) {
+            clear_preedit();
+            zwp_text_input_v3_disable(text_input_);
+            zwp_text_input_v3_commit(text_input_);
+            text_input_enabled_ = false;
+        }
+        return;
+    }
+    const vx_rect &c = text_input_focus_->caret();
+    const bool moved = std::memcmp(&c, &sent_caret_, sizeof(c)) != 0;
+    if (text_input_enabled_ && !moved) {
+        return;
+    }
+    if (!text_input_enabled_) {
+        zwp_text_input_v3_enable(text_input_);
+        zwp_text_input_v3_set_content_type(text_input_, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE,
+                                           ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL);
+        text_input_enabled_ = true;
+    }
+    auto px = [](float v) { return static_cast<int32_t>(std::clamp(std::lround(v), -1000000L, 1000000L)); };
+    zwp_text_input_v3_set_cursor_rectangle(text_input_, px(c.x), px(c.y), std::max(1, px(c.width)),
+                                           std::max(1, px(c.height)));
+    zwp_text_input_v3_commit(text_input_);
+    sent_caret_ = c;
+}
+
+void WaylandPlatform::on_text_input_enter(wl_surface *surface) {
+    text_input_focus_ = find(surface);
+    text_input_enabled_ = false; // a new enter starts disabled
+    sent_caret_ = vx_rect{0.0f, 0.0f, -1.0f, -1.0f};
+    sync_text_input();
+}
+
+void WaylandPlatform::on_text_input_leave() {
+    clear_preedit();
+    if (text_input_enabled_) {
+        zwp_text_input_v3_disable(text_input_);
+        zwp_text_input_v3_commit(text_input_);
+        text_input_enabled_ = false;
+    }
+    text_input_focus_ = nullptr;
+    pending_preedit_.clear();
+    pending_commit_.clear();
+}
+
+// Apply one atomic IME update: commit text, then the new preedit (an update
+// without preedit_string ends the composition).
+void WaylandPlatform::on_text_input_done() {
+    std::string commit = std::move(pending_commit_);
+    std::string preedit = std::move(pending_preedit_);
+    const int32_t cursor = pending_preedit_cursor_;
+    pending_commit_.clear();
+    pending_preedit_.clear();
+    pending_preedit_cursor_ = -1;
+    if (text_input_focus_ == nullptr || !text_input_enabled_) {
+        return;
+    }
+    vx_window *w = text_input_focus_->window();
+    if (!commit.empty()) {
+        if (preedit_shown_) {
+            post_composition(w, std::string(), -1);
+            preedit_shown_ = false;
+        }
+        post_text(w, commit.data(), commit.size());
+    }
+    if (!preedit.empty()) {
+        post_composition(w, preedit, cursor < 0 ? -1 : cursor);
+        preedit_shown_ = true;
+    } else {
+        clear_preedit();
+    }
+}
+
+void WaylandPlatform::on_modifiers(uint32_t depressed, uint32_t latched, uint32_t locked,
+                                   uint32_t group) {
+#ifdef VEXEL_HAVE_XKBCOMMON
+    if (xkb_state_) {
+        xkb_state_update_mask(xkb_state_.get(), depressed, latched, locked, 0, 0, group);
+    }
+#else
+    (void)locked;
+    (void)group;
+#endif
     // Standard xkb modifier indices (Shift, Lock, Control, Mod1, ..., Mod4).
     const uint32_t mask = depressed | latched;
     modifiers = 0;
@@ -957,10 +1354,12 @@ void WaylandPlatform::read_socket(int timeout_ms) {
         std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
         pending = has_pending_locked();
     }
-    pollfd fds[2] = {{wl_display_get_fd(display), POLLIN, 0}, {wake_fd_, POLLIN, 0}};
+    pollfd fds[3] = {{wl_display_get_fd(display), POLLIN, 0},
+                     {wake_fd_, POLLIN, 0},
+                     {repeat_fd_, POLLIN, 0}};
     int r = 0;
     do {
-        r = poll(fds, 2, pending ? 0 : timeout_ms);
+        r = poll(fds, 3, pending ? 0 : timeout_ms);
     } while (r < 0 && errno == EINTR);
     if (r > 0 && (fds[0].revents & POLLIN) != 0) {
         wl_display_read_events(display);
@@ -971,6 +1370,9 @@ void WaylandPlatform::read_socket(int timeout_ms) {
         uint64_t value = 0;
         ssize_t n = read(wake_fd_, &value, sizeof(value));
         (void)n;
+    }
+    if ((fds[2].revents & POLLIN) != 0) {
+        on_repeat_timer();
     }
 }
 
