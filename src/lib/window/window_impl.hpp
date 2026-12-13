@@ -56,6 +56,12 @@ class NativeWindow {
     virtual bool has_blur_backdrop() const { return false; }
     // What the backdrop is and why, for diagnostics (--verbose).
     virtual std::string backdrop_description() const { return "none (no blur on this platform in Phase 1)"; }
+    // Text input / IME state changed (UI thread). `caret` is logical
+    // client coordinates; width/height may be 0.
+    virtual void set_text_input(bool enabled, const vx_rect &caret) {
+        (void)enabled;
+        (void)caret;
+    }
 };
 
 // Process-wide OS connection. Selected when the first window is created.
@@ -96,6 +102,8 @@ struct vx_window {
     bool maximized = false;
     bool minimized = false;
     bool focused = false;
+    bool text_input_enabled = false; // UI thread
+    vx_rect text_input_rect{0.0f, 0.0f, 0.0f, 0.0f};
 
     vx_event_fn event_callback = nullptr;
     void *event_userdata = nullptr;
@@ -109,6 +117,8 @@ struct vx_window {
     vx_irect damage{0, 0, 0, 0};
     bool close_requested = false;
     bool closed = false;
+    std::string composition; // IME preedit, UTF-8
+    int32_t composition_cursor = -1;
 
     std::unique_ptr<vexel::window::NativeWindow> native;
 };
@@ -140,6 +150,14 @@ void post_damage(vx_window *window, const vx_irect &physical);
 void post_close_request(vx_window *window);
 void post_window_state(vx_window *window, bool maximized, bool minimized);
 void post_focus(vx_window *window, bool focused);
+// Committed text: control characters are dropped and the rest is queued as
+// VX_EVENT_TEXT_INPUT events of at most 15 bytes, split at code points.
+void post_text(vx_window *window, const char *utf8, size_t length);
+// New composition string (empty = ended); cursor is a byte offset or -1.
+// Queues VX_EVENT_IME_COMPOSITION when it changed.
+void post_composition(vx_window *window, const std::string &utf8, int32_t cursor);
+// UTF-16 (Win32) to UTF-8; unpaired surrogates become U+FFFD.
+std::string utf16_to_utf8(const char16_t *text, size_t length);
 // Hit test in logical client coordinates (callback, else default).
 uint32_t hit_test(vx_window *window, vx_point logical);
 float effective_resize_border(const vx_window &window);

@@ -133,7 +133,7 @@ if(WIN32)
         target_compile_definitions(${t} PRIVATE
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     endforeach()
-    target_link_libraries(vexel-window PRIVATE user32 dwmapi advapi32)
+    target_link_libraries(vexel-window PRIVATE user32 dwmapi advapi32 imm32)
     target_link_libraries(vexel-render PRIVATE user32 gdi32 d2d1 d3d11 dxgi dxguid dcomp)
 endif()
 if(VEXEL_HAVE_X11)
