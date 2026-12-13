@@ -133,6 +133,7 @@ if(UNIX AND NOT APPLE)
                     "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
                     "staging/fractional-scale/fractional-scale-v1.xml"
                     "staging/cursor-shape/cursor-shape-v1.xml"
+                    "unstable/text-input/text-input-unstable-v3.xml"
                     "unstable/tablet/tablet-unstable-v2.xml|stable/tablet/tablet-v2.xml")
                 string(REPLACE "|" ";" choices "${xml}")
                 set(found OFF)
@@ -146,6 +147,31 @@ if(UNIX AND NOT APPLE)
                     list(APPEND missing "${first} in ${VEXEL_WAYLAND_PROTOCOLS_DIR} (wayland-protocols 1.32 or newer)")
                 endif()
             endforeach()
+        endif()
+
+        # xkbcommon turns Wayland key codes into text (keymap, dead keys and
+        # compose sequences). Optional: without it Wayland windows still get
+        # VX_EVENT_KEY and IME text from text-input-v3, but no typed text.
+        set(VEXEL_HAVE_XKBCOMMON OFF)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(VEXEL_XKBCOMMON QUIET IMPORTED_TARGET xkbcommon)
+        endif()
+        if(TARGET PkgConfig::VEXEL_XKBCOMMON)
+            add_library(vexel_xkbcommon INTERFACE IMPORTED GLOBAL)
+            target_link_libraries(vexel_xkbcommon INTERFACE PkgConfig::VEXEL_XKBCOMMON)
+            set(VEXEL_HAVE_XKBCOMMON ON)
+        else()
+            find_path(VEXEL_XKBCOMMON_INCLUDE_DIR xkbcommon/xkbcommon.h)
+            find_library(VEXEL_XKBCOMMON_LIBRARY xkbcommon)
+            if(VEXEL_XKBCOMMON_INCLUDE_DIR AND VEXEL_XKBCOMMON_LIBRARY)
+                add_library(vexel_xkbcommon INTERFACE IMPORTED GLOBAL)
+                set_target_properties(vexel_xkbcommon PROPERTIES
+                    INTERFACE_INCLUDE_DIRECTORIES "${VEXEL_XKBCOMMON_INCLUDE_DIR}"
+                    INTERFACE_LINK_LIBRARIES "${VEXEL_XKBCOMMON_LIBRARY}")
+                set(VEXEL_HAVE_XKBCOMMON ON)
+            else()
+                message(STATUS "VexelUI: xkbcommon not found, Wayland windows get no typed text (apt install libxkbcommon-dev)")
+            endif()
         endif()
 
         if(missing STREQUAL "")
@@ -187,6 +213,7 @@ function(vexel_wayland_protocols out_sources out_include)
             "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
             "staging/fractional-scale/fractional-scale-v1.xml"
             "staging/cursor-shape/cursor-shape-v1.xml"
+            "unstable/text-input/text-input-unstable-v3.xml"
             "unstable/tablet/tablet-unstable-v2.xml|stable/tablet/tablet-v2.xml") # cursor-shape references zwp_tablet_tool_v2
         string(REPLACE "|" ";" choices "${xml}")
         foreach(choice IN LISTS choices)

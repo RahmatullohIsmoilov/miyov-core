@@ -151,13 +151,17 @@ if(VEXEL_HAVE_WAYLAND)
         target_include_directories(${t} SYSTEM PRIVATE ${vexel_wl_include})
         vexel_link_system(${t} vexel_wayland_client)
     endforeach()
+    if(VEXEL_HAVE_XKBCOMMON)
+        target_compile_definitions(vexel-window PRIVATE VEXEL_HAVE_XKBCOMMON)
+        vexel_link_system(vexel-window vexel_xkbcommon)
+    endif()
 endif()
 if(VEXEL_HAVE_VULKAN)
     target_compile_definitions(vexel-render PRIVATE VEXEL_HAVE_VULKAN)
     vexel_link_system(vexel-render Vulkan::Headers)
     target_link_libraries(vexel-render PRIVATE ${CMAKE_DL_LIBS})
 endif()
-message(STATUS "VexelUI backends: x11=${VEXEL_HAVE_X11} wayland=${VEXEL_HAVE_WAYLAND} "
+message(STATUS "VexelUI backends: x11=${VEXEL_HAVE_X11} wayland=${VEXEL_HAVE_WAYLAND} xkbcommon=${VEXEL_HAVE_XKBCOMMON} "
                "vulkan=${VEXEL_HAVE_VULKAN} direct2d=${WIN32} software=blend2d")
 
 vexel_add_module(vexel-text TEXT "${VEXEL_LIB_DIR}/text"
