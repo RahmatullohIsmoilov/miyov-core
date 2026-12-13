@@ -7,8 +7,26 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 namespace vx_test {
+// Environment variable or "" (MSVC rejects std::getenv as unsafe).
+inline std::string test_env(const char *name) {
+#if defined(_MSC_VER)
+    char *value = nullptr;
+    size_t length = 0;
+    std::string result;
+    if (_dupenv_s(&value, &length, name) == 0 && value != nullptr) {
+        result = value;
+    }
+    std::free(value);
+    return result;
+#else
+    const char *value = std::getenv(name);
+    return value != nullptr ? std::string(value) : std::string();
+#endif
+}
+
 inline int &failures() {
     static int count = 0;
     return count;

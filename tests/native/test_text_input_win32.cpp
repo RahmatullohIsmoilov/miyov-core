@@ -51,6 +51,15 @@ void pump_for(int ms) {
 
 int failures = 0;
 
+bool load_ime_allowed() {
+    char *value = nullptr;
+    size_t length = 0;
+    const bool set = _dupenv_s(&value, &length, "VEXEL_TEST_LOAD_IME") == 0 && value != nullptr &&
+                     std::strcmp(value, "1") == 0;
+    std::free(value);
+    return set;
+}
+
 void check(bool ok, const std::string &what) {
     std::printf("%s  %s\n", ok ? "PASS" : "FAIL", what.c_str());
     std::fflush(stdout);
@@ -117,7 +126,7 @@ int main() {
     // 3. A real composition, when an IME is available.
     HKL layout = GetKeyboardLayout(0);
     HKL loaded = nullptr;
-    if (ImmIsIME(layout) == FALSE && std::getenv("VEXEL_TEST_LOAD_IME") != nullptr) {
+    if (ImmIsIME(layout) == FALSE && load_ime_allowed()) {
         loaded = LoadKeyboardLayoutW(L"00000411", KLF_ACTIVATE); // Japanese (this thread)
         layout = GetKeyboardLayout(0);
     }

@@ -617,8 +617,7 @@ void test_atlas_and_trim(Fixture &f) {
 }
 
 void test_system_fallback(Fixture &f) {
-    const char *env = std::getenv("VEXEL_TEST_REQUIRE_SYSTEM_FALLBACK");
-    const bool required = env != nullptr && std::strcmp(env, "1") == 0;
+    const bool required = vx_test::test_env("VEXEL_TEST_REQUIRE_SYSTEM_FALLBACK") == "1";
     // Only the Latin test font in the chain: Chinese needs a system font.
     vx_font *latin = f.make_font("Vexel Sans", 16.0f);
     vx_text_layout *l = f.layout("Latin 汉字 text", 0.0f, 0, 0, latin);
