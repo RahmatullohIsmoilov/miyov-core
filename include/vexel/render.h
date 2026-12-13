@@ -159,6 +159,21 @@ VX_RENDER_API vx_result vx_canvas_pop_clip(vx_canvas *canvas);
 VX_RENDER_API uint32_t vx_canvas_clip_depth(const vx_canvas *canvas);
 
 /*
+ * Draw blocks of `image` (glyph atlas pages, masks, bitmaps) at whole
+ * physical pixels, clipped to the current clip:
+ *   VX_PIXEL_A8         color times coverage (text, masks)
+ *   VX_PIXEL_LCD_RGBA   per-channel coverage (subpixel text); drawn as
+ *                       grayscale where the target is translucent
+ *   VX_PIXEL_RGBA8_PREMUL  the image itself times color.a (emoji)
+ * GPU renderers keep a texture per image id and upload only what changed
+ * (see vx_image_view). vx_canvas_trim() drops those textures.
+ */
+VX_RENDER_API vx_result vx_canvas_draw_image_quads(vx_canvas *canvas,
+                                                   const vx_image_view *image,
+                                                   const vx_image_quad *quads,
+                                                   size_t count, vx_color color);
+
+/*
  * Read back the CPU framebuffer (software backend only): tightly packed
  * straight-alpha RGBA8, row stride = width * 4. Pointer valid until the next
  * frame, resize or destroy.

@@ -180,6 +180,51 @@ typedef struct vx_surface_desc {
     uint32_t flags;       /* enum vx_surface_flags */
 } vx_surface_desc;
 
+/* Pixel formats of vx_image_view. */
+enum vx_pixel_format {
+    /* 1 byte per pixel: coverage. Drawn as the quad color times coverage
+     * (grayscale glyphs, masks). */
+    VX_PIXEL_A8 = 0,
+    /* 4 bytes per pixel: R, G, B coverage for the matching subpixel stripe,
+     * then the maximum of the three (subpixel glyphs). */
+    VX_PIXEL_LCD_RGBA = 1,
+    /* 4 bytes per pixel: premultiplied R, G, B, A (color glyphs, emoji).
+     * Drawn as is, times the quad color's alpha. */
+    VX_PIXEL_RGBA8_PREMUL = 2
+};
+
+/*
+ * A CPU image shared between modules without copying, e.g. a glyph atlas
+ * page produced by vexel-text and drawn by vexel-render. `id` names the
+ * image for as long as it exists (GPU renderers cache a texture per id);
+ * `version` changes whenever pixels change. `dirty` is the area changed
+ * since version `dirty_base_version`: a renderer whose copy is at that
+ * version may update only `dirty`, any other copy is replaced whole.
+ */
+typedef struct vx_image_view {
+    uint32_t struct_size; /* sizeof(vx_image_view) */
+    uint32_t format;      /* enum vx_pixel_format */
+    int32_t width;
+    int32_t height;
+    int32_t stride;       /* bytes per row */
+    const uint8_t *pixels;
+    uint64_t id;          /* unique per image, never 0 */
+    uint64_t version;
+    uint64_t dirty_base_version;
+    vx_irect dirty;       /* physical pixels of the image */
+} vx_image_view;
+
+/* Copy a width x height block from (src_x, src_y) in an image to
+ * (dst_x, dst_y) on a surface. Physical pixels. */
+typedef struct vx_image_quad {
+    int32_t dst_x;
+    int32_t dst_y;
+    int32_t src_x;
+    int32_t src_y;
+    int32_t width;
+    int32_t height;
+} vx_image_quad;
+
 VX_EXTERN_C_BEGIN
 
 /* Runtime ABI version of the loaded library (compare with VX_API_VERSION). */
