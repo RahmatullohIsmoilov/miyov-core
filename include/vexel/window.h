@@ -121,7 +121,13 @@ enum vx_event_type {
      * vx_window_get_ime_composition(); an empty string means composition
      * ended (committed text, if any, arrives as VX_EVENT_TEXT_INPUT). Only
      * sent while text input is enabled (vx_window_set_text_input_enabled). */
-    VX_EVENT_IME_COMPOSITION = 13
+    VX_EVENT_IME_COMPOSITION = 13,
+    /* The window's place on screen changed: it moved, was resized, or its
+     * frame changed (window manager decorations). data.move holds the new
+     * client-area origin; read the rest with vx_window_get_screen_bounds().
+     * Coalesced (one per dispatch, carrying the latest position). Sent on
+     * X11 and Windows only: Wayland does not tell clients where they are. */
+    VX_EVENT_MOVE = 14
 };
 
 enum vx_modifier_flags {
@@ -261,6 +267,11 @@ typedef struct vx_event_window_state {
     bool minimized;
 } vx_event_window_state;
 
+typedef struct vx_event_move {
+    int32_t x; /* client-area origin on screen, physical pixels */
+    int32_t y;
+} vx_event_move;
+
 typedef struct vx_event {
     uint32_t struct_size; /* sizeof(vx_event) */
     uint32_t type;        /* enum vx_event_type */
@@ -276,6 +287,7 @@ typedef struct vx_event {
         vx_event_text text;
         vx_event_window_state state;
         vx_event_ime ime;
+        vx_event_move move;
     } data;
 } vx_event;
 
@@ -354,6 +366,33 @@ VX_WINDOW_API vx_result vx_window_get_pixel_size(const vx_window *window,
 VX_WINDOW_API float vx_window_get_dpi_scale(const vx_window *window);
 VX_WINDOW_API vx_result vx_window_get_surface(const vx_window *window,
                                               vx_surface_desc *out_surface);
+
+/*
+ * Where the window is on screen, in physical pixels of the desktop (the X11
+ * root window; the Windows virtual screen). `out_client` (optional) gets
+ * the client area: its origin and the physical size. `out_frame` (optional)
+ * gets the whole window including the frame the system draws around it
+ * (X11 _NET_FRAME_EXTENTS; on Windows the DWM visible frame); it equals the
+ * client area for a borderless window.
+ *
+ * Accessibility on Linux needs it: pass both to
+ * vx_a11y_tree_set_window_bounds() (frame = outer, client = inner) after
+ * attaching and on every VX_EVENT_MOVE, so AT-SPI reports screen positions
+ * (Orca's highlight, magnifier focus tracking). Windows UI Automation does
+ * not need it.
+ *
+ * Kept up to date from window-system events only (no polling): X11
+ * ConfigureNotify, ReparentNotify and frame-extent changes; Windows
+ * WM_MOVE/WM_SIZE. Reading it makes no round trip to the server.
+ *
+ * Returns VX_ERROR_UNSUPPORTED, and zero rectangles, where the position is
+ * unknown by design: on Wayland (the compositor hides window positions from
+ * clients) and for headless windows. AT-SPI positions on Wayland therefore
+ * stay window-relative, as in GTK 4.
+ */
+VX_WINDOW_API vx_result vx_window_get_screen_bounds(const vx_window *window,
+                                                    vx_irect *out_client,
+                                                    vx_irect *out_frame);
 
 /* Window state ------------------------------------------------------------ */
 

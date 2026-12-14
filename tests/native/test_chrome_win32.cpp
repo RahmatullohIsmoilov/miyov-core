@@ -289,6 +289,24 @@ void check_hitboxes(Report &report, const App &app, HWND hwnd, const char *when)
                                  when + fmt(", scale %.2f)", static_cast<double>(s)));
 }
 
+// vx_window_get_screen_bounds matches what Windows says about the client
+// area (physical pixels; borderless, so the frame is the client area).
+void check_screen_bounds(Report &report, const App &app, HWND hwnd, const char *when) {
+    RECT client{};
+    GetClientRect(hwnd, &client);
+    POINT origin{0, 0};
+    ClientToScreen(hwnd, &origin);
+    vx_irect c{};
+    vx_irect f{};
+    const vx_result r = vx_window_get_screen_bounds(app.window, &c, &f);
+    report.check(r == VX_OK && c.x == origin.x && c.y == origin.y && c.width == width(client) &&
+                     c.height == height(client) && f.x == c.x && f.y == c.y && f.width == c.width &&
+                     f.height == c.height,
+                 fmt("screen bounds = client area at (%.0f,%.0f) %.0fx%.0f", origin.x, origin.y, width(client),
+                     height(client)) +
+                     " (" + when + ")");
+}
+
 void check_pixels(Report &report, const App &app, HWND hwnd, const char *when) {
     focus(hwnd);
     app.pump(250);
@@ -717,9 +735,11 @@ int main() {
 
     check_hitboxes(report, app, hwnd, "initial");
     check_pixels(report, app, hwnd, "initial");
+    check_screen_bounds(report, app, hwnd, "initial");
 
     // Title bar drag.
     {
+        const int moves_before = app.moves;
         const RECT before = window_rect(hwnd);
         const int sx = before.left + px(400.0f);
         const int sy = before.top + px(kTitleBarHeight / 2.0f);
@@ -729,6 +749,8 @@ int main() {
                          width(after) == width(before),
                      fmt("title bar drag moves window by (120,60) (got %.0f,%.0f)", after.left - before.left,
                          after.top - before.top));
+        report.check(app.moves > moves_before, "the drag sent VX_EVENT_MOVE");
+        check_screen_bounds(report, app, hwnd, "after the drag");
     }
 
     // Double-click maximize / restore.
@@ -749,6 +771,7 @@ int main() {
                      "double-click on title bar maximizes");
         report.check(fills, "maximized client fills the work area exactly (taskbar not covered)");
         check_pixels(report, app, hwnd, "maximized");
+        check_screen_bounds(report, app, hwnd, "maximized");
         report.check(nc_hit(hwnd, mi.rcWork.left + 1, (mi.rcWork.top + mi.rcWork.bottom) / 2) == HTCLIENT,
                      "no resize edges while maximized");
         const RECT max = window_rect(hwnd);

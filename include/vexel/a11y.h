@@ -251,7 +251,10 @@ VX_A11Y_API vx_result vx_a11y_tree_set_scale(vx_a11y_tree *tree, float dpi_scale
 
 /* Linux (X11) only, ignored elsewhere: the window's position on screen in
  * physical pixels, outer = frame included, inner = client area. AT-SPI
- * reports node positions relative to it. */
+ * reports node positions relative to it. Take both from
+ * vx_window_get_screen_bounds() (outer = frame, inner = client) after
+ * attaching and on every VX_EVENT_MOVE. Without it (Wayland, where window
+ * positions are unknown to clients) AT-SPI positions are window-relative. */
 VX_A11Y_API vx_result vx_a11y_tree_set_window_bounds(vx_a11y_tree *tree,
                                                      const vx_rect *outer,
                                                      const vx_rect *inner);

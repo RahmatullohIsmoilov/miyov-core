@@ -88,6 +88,7 @@ struct App {
     vx_canvas *canvas = nullptr;
     bool close_requested = false;
     int paints = 0;
+    int moves = 0; // VX_EVENT_MOVE received
     bool failed = false;
     // Below 1, the sidebar is see-through (transparent windows only): the
     // backdrop test looks through it at what is behind the window.
@@ -164,6 +165,9 @@ struct App {
             break;
         case VX_EVENT_CLOSE_REQUESTED:
             app.close_requested = true;
+            break;
+        case VX_EVENT_MOVE:
+            ++app.moves;
             break;
         default:
             break;

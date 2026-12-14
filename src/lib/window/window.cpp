@@ -160,6 +160,13 @@ bool dispatch_pending(bool pump) {
                 events.push_back(ev);
                 w->pending_resize = false;
             }
+            if (w->pending_move) {
+                vx_event ev = make_event(w, VX_EVENT_MOVE);
+                ev.data.move.x = w->screen_client.x;
+                ev.data.move.y = w->screen_client.y;
+                events.push_back(ev);
+                w->pending_move = false;
+            }
             if (paint_ready(*w)) {
                 const vx_irect d = clip_damage(*w, w->damage);
                 w->has_damage = false;
@@ -303,6 +310,20 @@ void post_scale(vx_window *w, float scale, int32_t pixel_width, int32_t pixel_he
     }
     w->pending_resize = true;
     add_damage_locked(*w, full_damage(*w));
+}
+
+void post_screen_bounds(vx_window *w, const vx_irect &client, const vx_irect &frame) {
+    std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
+    const auto same = [](const vx_irect &a, const vx_irect &b) {
+        return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+    };
+    if (w->has_screen_bounds && same(client, w->screen_client) && same(frame, w->screen_frame)) {
+        return;
+    }
+    w->has_screen_bounds = true;
+    w->screen_client = client;
+    w->screen_frame = frame;
+    w->pending_move = true;
 }
 
 void post_damage(vx_window *w, const vx_irect &physical) {
@@ -500,7 +521,8 @@ bool has_pending_locked() {
     }
     return std::any_of(loop.windows.begin(), loop.windows.end(), [](const vx_window *w) {
         return !w->closed &&
-               (!w->queue.empty() || w->pending_resize || paint_ready(*w) || w->close_requested);
+               (!w->queue.empty() || w->pending_resize || w->pending_move || paint_ready(*w) ||
+                w->close_requested);
     });
 }
 
@@ -729,6 +751,22 @@ vx_result vx_window_get_pixel_size(const vx_window *window, int32_t *out_width,
         *out_height = window->pixel_height;
     }
     return VX_OK;
+}
+
+vx_result vx_window_get_screen_bounds(const vx_window *window, vx_irect *out_client, vx_irect *out_frame) {
+    if (window == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
+    const vx_irect none{0, 0, 0, 0};
+    const bool known = window->has_screen_bounds;
+    if (out_client != nullptr) {
+        *out_client = known ? window->screen_client : none;
+    }
+    if (out_frame != nullptr) {
+        *out_frame = known ? window->screen_frame : none;
+    }
+    return known ? VX_OK : VX_ERROR_UNSUPPORTED;
 }
 
 float vx_window_get_dpi_scale(const vx_window *window) {
