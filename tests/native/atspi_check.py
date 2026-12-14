@@ -3,8 +3,14 @@
 #
 # AT-SPI client side of native.a11y.atspi: reads the tree that
 # test_a11y_atspi publishes through AccessKit, the way Orca would.
-#   atspi_check.py <window name>
+#   atspi_check.py <window name> [positions]
 # Prints PASS/FAIL lines; exit code = number of failures.
+#
+# On-screen extents: the app's "Move window" button moves the window, then
+# is renamed "Moved <n>" with a description saying where the client area
+# and the frame are on screen (measured by the app through its own X
+# connection) and the scale. Every extent below must match what is drawn
+# there: client origin + logical rect x scale.
 import sys
 import time
 
@@ -54,6 +60,57 @@ def wait_for(predicate, timeout=5.0):
     return predicate()
 
 
+def scaled(client, rect, scale):
+    """Screen rectangle of a logical client rect (whole pixels)."""
+    x, y, w, h = rect
+    return (client[0] + round(x * scale), client[1] + round(y * scale), round(w * scale), round(h * scale))
+
+
+def check_positions(window, button, entry, positions):
+    mover = find(window, pyatspi.ROLE_PUSH_BUTTON, "Moved 1")
+    check(mover is not None, "the app's \"Move window\" button (already moved once)")
+    if mover is None:
+        return
+    for n in range(1, positions + 1):
+        if n > 1:
+            action = mover.queryAction()
+            action.doAction([action.getName(i) for i in range(action.nActions)].index("click"))
+        if not wait_for(lambda: mover.name == "Moved %d" % n, timeout=10.0):
+            check(False, "the window moved (still %r)" % mover.name)
+            return
+        f = mover.description.split()
+        client = (int(f[1]), int(f[2]), int(f[3]), int(f[4]))
+        frame = (int(f[6]), int(f[7]), int(f[8]), int(f[9]))
+        scale = float(f[11])
+        where = " at position %d (client %d,%d, scale %.2f)" % (n, client[0], client[1], scale)
+
+        # The window node: AccessKit reports the client area (its content),
+        # not the window manager's frame around it.
+        ext = window.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+        got = (ext.x, ext.y, ext.width, ext.height)
+        check(got == client, "window extents %s = its client area %s (frame %s)%s" % (got, client, frame, where))
+        # Button at logical (10, 20, 120, 30).
+        ext = button.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+        got = (ext.x, ext.y, ext.width, ext.height)
+        want = scaled(client, (10, 20, 120, 30), scale)
+        check(got == want, "button extents on screen %s, drawn at %s%s" % (got, want, where))
+        # Text input at logical (10, 100, 300, 28).
+        ext = entry.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+        got = (ext.x, ext.y, ext.width, ext.height)
+        want = scaled(client, (10, 100, 300, 28), scale)
+        check(got == want, "text input extents on screen %s, drawn at %s%s" % (got, want, where))
+        # 'w': run at logical (12, 104), character at +34, 10 x 20.
+        got = tuple(entry.queryText().getCharacterExtents(3, pyatspi.DESKTOP_COORDS))
+        want = scaled(client, (12 + 34, 104, 10, 20), scale)
+        check(got == want, "extents of 'w' on screen %s, drawn at %s%s" % (got, want, where))
+        # Window-relative coordinates (client area) do not depend on where
+        # the window is.
+        ext = button.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+        got = (ext.x, ext.y)
+        want = (round(10 * scale), round(20 * scale))
+        check(got == want, "button extents relative to the window %s (want %s)%s" % (got, want, where))
+
+
 def main():
     app, window = find_window(sys.argv[1])
     check(window is not None, "the window is on the AT-SPI desktop")
@@ -80,12 +137,6 @@ def main():
     check(disabled is not None and not disabled.getState().contains(pyatspi.STATE_ENABLED),
           "disabled button is not enabled")
 
-    # Bounds: window client area at (100, 50) on screen, scale 1.5, button
-    # at logical (10, 20, 120, 30) -> screen (115, 80, 180, 45).
-    ext = button.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
-    check((ext.x, ext.y, ext.width, ext.height) == (115, 80, 180, 45),
-          "button extents on screen (got %d,%d %dx%d)" % (ext.x, ext.y, ext.width, ext.height))
-
     # Text interface from the entry's text run.
     text = entry.queryText()
     check(text.getText(0, -1) == "\u4f60\u597d world",
@@ -97,9 +148,7 @@ def main():
     word = text.getStringAtOffset(5, pyatspi.TEXT_GRANULARITY_WORD)
     check(word[0].strip() == "world" and word[1] == 3,
           "word at offset 5 is \"world\" from 3 (got %r)" % (tuple(word),))
-    # 'w' at logical x 12 + 34, y 104, 10x20, at scale 1.5 from (100, 50).
-    cx = text.getCharacterExtents(3, pyatspi.DESKTOP_COORDS)
-    check(tuple(cx) == (169, 206, 15, 30), "extents of 'w' on screen (got %s)" % (tuple(cx),))
+    check_positions(window, button, entry, int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 
     # Invoke the button: the app's action handler runs, the app renames it
     # and publishes only that node.

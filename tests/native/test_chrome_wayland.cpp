@@ -253,6 +253,19 @@ class VirtualPointer {
 
 bool near(int a, int b, int tolerance) { return std::abs(a - b) <= tolerance; }
 
+// Wayland hides window positions from clients by design: the call says
+// so instead of inventing one, and no VX_EVENT_MOVE is sent (AT-SPI
+// positions then stay window-relative, as with GTK 4).
+void check_position_unknown(Report &report, const App &app) {
+    vx_irect client{1, 2, 3, 4};
+    vx_irect frame{1, 2, 3, 4};
+    const vx_result r = vx_window_get_screen_bounds(app.window, &client, &frame);
+    report.check(r == VX_ERROR_UNSUPPORTED && client.x == 0 && client.y == 0 && client.width == 0 &&
+                     client.height == 0 && frame.x == 0 && frame.y == 0 && frame.width == 0 && frame.height == 0,
+                 std::string("screen position reported as unknown (") + vx_result_string(r) + ", zeroed)");
+    report.check(app.moves == 0, "no VX_EVENT_MOVE on Wayland");
+}
+
 int sway_test(const std::string &socket) {
     Report report;
     Sway sway(socket);
@@ -377,6 +390,7 @@ int sway_test(const std::string &socket) {
     pointer.button(false);
     app.pump(300);
     report.check(app.close_requested, "red traffic light requests close");
+    check_position_unknown(report, app); // also after sway moved it between outputs
     app.close();
     return report.finish();
 }
@@ -390,6 +404,7 @@ int weston_test(float expect) {
     }
     report.check(std::strcmp(vx_window_backend_name(), "wayland") == 0, "window backend is wayland");
     app.pump(800);
+    check_position_unknown(report, app);
     report.check(!vx_window_has_system_frame(app.window),
                  "no xdg-decoration: client-side decorations, no system frame reported");
     int32_t lw = 0;

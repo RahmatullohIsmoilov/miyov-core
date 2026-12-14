@@ -79,6 +79,16 @@ int main(void) {
     wd.chrome = VX_CHROME_MACOS;
     CHECK(vx_window_create(&wd, &win) == VX_OK);
     CHECK(vx_window_get_surface(win, &surface) == VX_OK);
+    {
+        /* Headless: no screen position, reported as such (zeroed). */
+        vx_irect client;
+        vx_irect frame;
+        client.x = frame.x = 7;
+        CHECK(vx_window_get_screen_bounds(win, &client, &frame) == VX_ERROR_UNSUPPORTED);
+        CHECK(client.x == 0 && client.width == 0 && frame.x == 0 && frame.height == 0);
+        CHECK(vx_window_get_screen_bounds(win, NULL, NULL) == VX_ERROR_UNSUPPORTED);
+        CHECK(VX_EVENT_MOVE == 14 && sizeof(vx_event_move) == 8);
+    }
 
     memset(&cd, 0, sizeof cd);
     cd.struct_size = (uint32_t)sizeof cd;

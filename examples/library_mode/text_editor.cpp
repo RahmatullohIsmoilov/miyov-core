@@ -563,6 +563,22 @@ struct Editor {
         }
     }
 
+    // Linux: AT-SPI reports positions relative to the window's place on
+    // screen (X11; unknown on Wayland, where they stay window-relative).
+    void update_a11y_window_bounds() {
+        vx_irect client{};
+        vx_irect frame{};
+        if (a11y != nullptr && vx_window_get_screen_bounds(window, &client, &frame) == VX_OK) {
+            const auto to_rect = [](const vx_irect &r) {
+                return vx_rect{static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.width),
+                               static_cast<float>(r.height)};
+            };
+            const vx_rect outer = to_rect(frame);
+            const vx_rect inner = to_rect(client);
+            vx_a11y_tree_set_window_bounds(a11y, &outer, &inner);
+        }
+    }
+
     void update_a11y() {
         if (a11y == nullptr) {
             return;
@@ -942,6 +958,7 @@ struct Editor {
             vx_a11y_tree_set_scale(e.a11y, e.scale);
             vx_window_invalidate_rect(e.window, nullptr);
             break;
+        case VX_EVENT_MOVE: e.update_a11y_window_bounds(); break;
         case VX_EVENT_FOCUS:
             e.focused = ev->data.focus.focused;
             vx_a11y_tree_set_window_focused(e.a11y, e.focused);
@@ -1127,6 +1144,7 @@ int main(int argc, char **argv) {
     surface.struct_size = sizeof(surface);
     vx_window_get_surface(e.window, &surface);
     r = vx_a11y_tree_attach(e.a11y, &surface);
+    e.update_a11y_window_bounds(); // then on every VX_EVENT_MOVE
     std::printf("accessibility: %s\n", r == VX_OK ? "published (UI Automation / AT-SPI)" : vx_result_string(r));
     std::fflush(stdout);
     vx_window_show(e.window);

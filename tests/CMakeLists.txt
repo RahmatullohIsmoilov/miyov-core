@@ -302,22 +302,35 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
             ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11")
     endforeach()
     # AccessKit -> AT-SPI read by pyatspi, on a private D-Bus/AT-SPI bus.
+    # The window is moved and every extent must be where it is drawn on
+    # screen: at scale 1 and 1.5, borderless with no window manager, and
+    # decorated (reparented into an openbox frame).
     vexel_add_native_test(test_a11y_atspi SOURCES native/test_a11y_atspi.cpp LIBS vexel-a11y)
-    add_test(NAME native.a11y.atspi.x11
-             COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
-                     $<TARGET_FILE:test_a11y_atspi> "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_check.py")
-    set_tests_properties(native.a11y.atspi.x11 PROPERTIES
-        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    target_link_libraries(test_a11y_atspi PRIVATE ${X11_LIBRARIES})
+    foreach(scale 1.0 1.5)
+        add_test(NAME native.a11y.atspi.x11.scale${scale}
+                 COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         $<TARGET_FILE:test_a11y_atspi> "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_check.py")
+        add_test(NAME native.a11y.atspi.x11.wm.scale${scale}
+                 COMMAND sh "${x11_session}" wm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         $<TARGET_FILE:test_a11y_atspi> "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_check.py"
+                         --decorated)
+        set_tests_properties(native.a11y.atspi.x11.scale${scale} native.a11y.atspi.x11.wm.scale${scale} PROPERTIES
+            LABELS native TIMEOUT 150 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE ENVIRONMENT "VEXEL_SCALE=${scale}")
+    endforeach()
     # The real text_editor read like Orca reads it (window, buttons, the
     # document's Text interface, actions), its idle CPU and wakeups with the
     # client connected, and Close. Same private X server and AT-SPI bus.
     if(TARGET text_editor)
-        add_test(NAME native.editor.atspi.x11
-                 COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
-                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/editor_atspi.sh" $<TARGET_FILE:text_editor>
-                         "${CMAKE_CURRENT_SOURCE_DIR}/native/editor_atspi_check.py")
-        set_tests_properties(native.editor.atspi.x11 PROPERTIES
-            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+        # Moved on screen at scale 1 and 1.5: "Clear" must stay where drawn.
+        foreach(scale 1.0 1.5)
+            add_test(NAME native.editor.atspi.x11.scale${scale}
+                     COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                             sh "${CMAKE_CURRENT_SOURCE_DIR}/native/editor_atspi.sh" $<TARGET_FILE:text_editor>
+                             "${CMAKE_CURRENT_SOURCE_DIR}/native/editor_atspi_check.py")
+            set_tests_properties(native.editor.atspi.x11.scale${scale} PROPERTIES
+                LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE ENVIRONMENT "VEXEL_SCALE=${scale}")
+        endforeach()
     endif()
 endif()
 
