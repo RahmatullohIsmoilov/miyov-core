@@ -232,6 +232,15 @@ struct Probe {
     }
 };
 
+// Not a constant: MSVC /W4 rejects a constant if-condition.
+bool enforce_budget() {
+#if defined(VEXEL_BENCH_ENFORCE)
+    return true;
+#else
+    return false;
+#endif
+}
+
 double percentile(std::vector<double> v, double q) {
     std::sort(v.begin(), v.end());
     const size_t i = std::min(v.size() - 1, static_cast<size_t>(q * static_cast<double>(v.size() - 1) + 0.5));
@@ -322,11 +331,7 @@ int main() {
                     "median %.2f ms, p95 %.2f ms, worst %.2f ms; %d press(es) lost\n",
                     measured.size(), kWarmup, median, p95, worst, p.lost);
         std::printf("NOTE  warm-up presses: %.2f ms, %.2f ms\n", p.samples[0], p.samples[1]);
-#if defined(VEXEL_BENCH_ENFORCE)
-        const bool enforced = true;
-#else
-        const bool enforced = false;
-#endif
+        const bool enforced = enforce_budget();
         const bool ok = worst < kBudgetMs;
         if (enforced) {
             std::printf("%s  worst input latency %.2f ms < %.1f ms\n", ok ? "PASS" : "FAIL", worst, kBudgetMs);

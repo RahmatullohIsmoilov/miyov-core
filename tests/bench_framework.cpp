@@ -64,11 +64,14 @@ constexpr double kFrameBudgetMs = 16.7;
 constexpr double kLatencyBudgetMs = 16.7;
 constexpr double kStartupBudgetMs = 100.0;
 
+// A function, not a constant: MSVC /W4 rejects "if (constant && ...)".
+bool enforced() {
 #if defined(VEXEL_BENCH_ENFORCE)
-constexpr bool kEnforce = true;
+    return true;
 #else
-constexpr bool kEnforce = false;
+    return false;
 #endif
+}
 
 uint64_t now_ns() {
     return static_cast<uint64_t>(
@@ -387,13 +390,13 @@ class Bench {
                           "%.1f ms%s; input->present worst %.2f ms |\n",
                           name, widgets, frames.ms.size(), frames.pct(0.5), frames.pct(0.99), frames.worst(),
                           first_frame_ms, kFrameBudgetMs,
-                          std::getenv("VEXEL_BENCH_REPORT_ONLY") != nullptr ? " (report only)" : "",
+                          !vx_test::test_env("VEXEL_BENCH_REPORT_ONLY").empty() ? " (report only)" : "",
                           latency.worst());
             out << row;
         }
         VX_CHECK(frames.ms.size() > 200U);
         VX_CHECK(latency.ms.size() > 200U);
-        if (kEnforce && std::getenv("VEXEL_BENCH_REPORT_ONLY") == nullptr) {
+        if (enforced() && vx_test::test_env("VEXEL_BENCH_REPORT_ONLY").empty()) {
             VX_CHECK(frames.worst() < kFrameBudgetMs);
             VX_CHECK(latency.worst() <= kLatencyBudgetMs);
         }
@@ -401,7 +404,7 @@ class Bench {
 
   private:
     const char *phase_ = "";
-    bool verbose_ = std::getenv("VEXEL_BENCH_VERBOSE") != nullptr;
+    bool verbose_ = !vx_test::test_env("VEXEL_BENCH_VERBOSE").empty();
     const char *worst_phase_ = "";
     double worst_ms_ = 0.0;
 };
@@ -476,7 +479,7 @@ int startup(int argc, char **argv) {
                       exe.c_str(), warm.pct(0.5), warm.worst(), cold, kStartupBudgetMs);
         out << row;
     }
-    if (kEnforce) {
+    if (enforced()) {
         VX_CHECK(warm.pct(0.5) < kStartupBudgetMs);
     }
     VX_TEST_MAIN_END();
@@ -489,8 +492,8 @@ int main(int argc, char **argv) {
         return startup(argc, argv);
     }
     // The display scale comes from the environment (VEXEL_SCALE).
-    const char *scale = std::getenv("VEXEL_SCALE");
-    std::string name = std::string("scale ") + (scale != nullptr ? scale : "1");
+    const std::string scale = vx_test::test_env("VEXEL_SCALE");
+    std::string name = std::string("scale ") + (!scale.empty() ? scale : std::string("1"));
     {
         Bench b;
         b.build();
