@@ -89,6 +89,28 @@ class ParagraphBuilder {
     std::vector<float> advance_;   // per paragraph byte: advances of clusters starting there
 };
 
+// A skin-tone modifier (U+1F3FB..U+1F3FF) or hair component
+// (U+1F9B0..U+1F9B3) belongs to the emoji before it, so it shapes with the
+// face chosen for that base. A face without color emoji (no COLR font
+// installed, or only a monochrome emoji font) usually lacks these, and
+// HarfBuzz would draw .notdef: an empty box after the emoji. Turn such a
+// component into U+200B ZERO WIDTH SPACE, which HarfBuzz hides like any
+// default-ignorable character, so the base emoji shows alone. Cluster
+// values stay, so carets, selection and hit-testing still treat the whole
+// sequence as one grapheme.
+void fold_missing_emoji_components(hb_buffer_t *b, const FontFace &ff) {
+    unsigned int count = 0;
+    hb_glyph_info_t *info = hb_buffer_get_glyph_infos(b, &count);
+    for (unsigned int i = 0; i < count; ++i) {
+        const uint32_t cp = info[i].codepoint;
+        const bool modifier = cp >= 0x1F3FBU && cp <= 0x1F3FFU;
+        const bool hair = cp >= 0x1F9B0U && cp <= 0x1F9B3U;
+        if ((modifier || hair) && !ff.face->has_codepoint(cp)) {
+            info[i].codepoint = 0x200BU;
+        }
+    }
+}
+
 bool ParagraphBuilder::cluster_is_space(size_t gs) const {
     size_t len = 1;
     const uint32_t cp = decode_utf8(text_.data(), text_.size(), gs, &len);
@@ -112,6 +134,7 @@ void ParagraphBuilder::shape(size_t start, size_t end, uint8_t level, hb_script_
     hb_buffer_clear_contents(b);
     hb_buffer_add_utf8(b, text_.data() + ps_, static_cast<int>(pe_ - ps_),
                        static_cast<unsigned int>(start - ps_), static_cast<int>(end - start));
+    fold_missing_emoji_components(b, ff);
     hb_buffer_set_direction(b, (level & 1U) != 0U ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     hb_buffer_set_script(b, script);
     hb_buffer_set_language(b, hb_language_get_default());
