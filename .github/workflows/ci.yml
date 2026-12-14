@@ -262,8 +262,16 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
       - name: Build the IME test
         run: cmake --build build --target test_ime_keys_win32 --parallel
+      # Control: Japanese typing in a bare Win32 window (no VexelUI), then
+      # DestroyWindow. Tells an IME or runner hang apart from a VexelUI one.
+      - name: Japanese IME in a plain Win32 window (control)
+        if: always()
+        env:
+          VEXEL_TEST_REQUIRE_IME: "1"
+        run: build/tests/test_ime_keys_win32.exe japanese-plain
       # Each IME in a fresh process, so one cannot leave state for the other.
       - name: Type Pinyin with real key presses
+        if: always()
         env:
           VEXEL_TEST_REQUIRE_IME: "1"
         run: build/tests/test_ime_keys_win32.exe pinyin

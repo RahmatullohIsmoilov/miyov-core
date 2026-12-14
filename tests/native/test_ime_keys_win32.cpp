@@ -123,7 +123,16 @@ bool on_event(const vx_event *ev, void *userdata) {
 void pump_for(int ms) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (std::chrono::steady_clock::now() < end) {
-        vx_wait_events(10);
+        if (g_window != nullptr) {
+            vx_wait_events(10);
+        } else { // the plain control window: a bare message loop
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
     }
 }
 
@@ -223,7 +232,7 @@ bool switch_layout(HKL hkl) {
     PostMessageW(g_hwnd, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(hkl));
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(15);
     while (std::chrono::steady_clock::now() < end) {
-        vx_wait_events(20);
+        pump_for(20);
         if (GetKeyboardLayout(0) == hkl) {
             pump_for(200);
             return true;
@@ -268,6 +277,58 @@ void check_ime_placement(const vx_rect &caret, float scale, const char *ime) {
 
 } // namespace
 
+// Control run for the CI job, "japanese-plain": the same Japanese typing
+// in a bare Win32 window (DefWindowProc only, no VexelUI), then
+// DestroyWindow. If this hangs as well, the hang is the IME or the
+// machine, not VexelUI's window.
+LRESULT CALLBACK plain_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+int plain_japanese(HKL japanese) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = plain_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"VexelImePlainWindow";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    RegisterClassW(&wc);
+    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"Plain IME control window", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             100, 100, 520, 220, nullptr, nullptr, wc.hInstance, nullptr);
+    check(g_hwnd != nullptr, "plain window: created");
+    if (g_hwnd == nullptr) {
+        return 1;
+    }
+    bring_to_front();
+    if (GetForegroundWindow() != g_hwnd) {
+        std::puts("FAIL  plain window: could not reach the foreground");
+        return 1;
+    }
+    step("plain window: switch the keyboard");
+    check(switch_layout(japanese), "plain window: keyboard switched to the Microsoft IME");
+    step("plain window: turn the IME on");
+    open_ime();
+    step("plain window: type nihongo, Space, Space, Enter");
+    type_letters("nihongo");
+    key(VK_SPACE);
+    pump_for(300);
+    key(VK_SPACE);
+    pump_for(600);
+    key(VK_UP);
+    pump_for(300);
+    key(VK_RETURN);
+    pump_for(400);
+    step("plain window: turn the IME off");
+    if (HIMC imc = ImmGetContext(g_hwnd); imc != nullptr) {
+        ImmSetOpenStatus(imc, FALSE);
+        ImmReleaseContext(g_hwnd, imc);
+    }
+    step("plain window: DestroyWindow");
+    DestroyWindow(g_hwnd);
+    check(true, "plain window: DestroyWindow returned");
+    std::printf("%d check(s) failed\n", failures);
+    return failures == 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     // Optional argument: "japanese" or "pinyin" runs only that part.
     const std::string only = argc > 1 ? argv[1] : "";
@@ -282,6 +343,13 @@ int main(int argc, char **argv) {
                     japanese != nullptr ? "is installed" : "is NOT installed",
                     chinese != nullptr ? "is installed" : "is NOT installed");
         return 1;
+    }
+    if (only == "japanese-plain") {
+        if (japanese == nullptr) {
+            std::puts("SKIP  Japanese is not installed");
+            return 77;
+        }
+        return plain_japanese(japanese);
     }
     if (japanese == nullptr && chinese == nullptr) {
         std::puts("SKIP  neither Japanese nor Chinese (Simplified) is installed as a keyboard language");
@@ -409,12 +477,24 @@ int main(int argc, char **argv) {
                 note("Japanese: no new candidate window appeared after the second Space (this IME version "
                      "may show it later or inside another window); look at it by hand");
             }
+            // The second Space moved the selection to the next candidate. Go
+            // back up to the first one before committing: the IME learns
+            // what is committed, and the next run (same user profile) must
+            // see 日本語 first again.
+            if (composition() != converted) {
+                step("Japanese: Up selects the first candidate");
+                key(VK_UP);
+                pump_for(300);
+            }
             const std::string selected = composition();
             step("Japanese: Enter commits");
             key(VK_RETURN);
             pump_for(400);
             check(!st.committed.empty() && st.committed == selected && composition().empty(),
                   "Japanese: Enter commits the selected conversion (got \"" + st.committed + "\")");
+            check(st.committed == converted,
+                  "Japanese: the committed text is the first candidate " + converted + " (got \"" + st.committed +
+                      "\")");
         }
         // Leave the IME off so the next part starts clean.
         step("Japanese: turn the IME off");
