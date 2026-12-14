@@ -8,7 +8,11 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
+    <!-- Runs on the newest runtime installed when .NET 8 is not. -->
     <RollForward>Major</RollForward>
+    <!-- No CET shadow stacks for this tool's own process, so it also starts
+         on Windows builds without the CET fixes (.NET 9+ runtimes). -->
+    <CETCompat>false</CETCompat>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
