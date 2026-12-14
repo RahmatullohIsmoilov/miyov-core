@@ -11,6 +11,7 @@
 set -u
 editor="$1"
 check="$2"
+[ -x "$editor" ] || { echo "FAIL  $editor is not built (cmake --build ... --target text_editor)"; exit 1; }
 py=""
 for p in python3 python3.12 /usr/bin/python3; do
     if "$p" -I -c 'import pyatspi' 2>/dev/null; then py="$p"; break; fi
