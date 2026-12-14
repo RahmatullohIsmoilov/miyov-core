@@ -235,7 +235,7 @@ if(TARGET widget_gallery)
         add_test(NAME bench.startup.framework
                  COMMAND bench_framework --startup $<TARGET_FILE:widget_gallery> --startup)
         add_test(NAME bench.startup.library
-                 COMMAND bench_framework --startup $<TARGET_FILE:hello_window> --frames 1)
+                 COMMAND bench_framework --startup $<TARGET_FILE:hello_window> --startup)
         set_tests_properties(bench.startup.framework bench.startup.library PROPERTIES
             LABELS bench TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
     endif()

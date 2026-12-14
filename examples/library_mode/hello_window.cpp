@@ -17,6 +17,9 @@
 // Usage: hello_window [--frames N] [--measure-idle SECONDS] [--exercise]
 //                     [--animate SECONDS] [--opaque] [--verbose]
 //   --frames N            close after N painted frames (CI smoke test)
+//   --startup             exit as soon as the first frame is presented
+//                         (bench.startup.library times process start to
+//                         this exit, without the window teardown)
 //   --measure-idle S      after the first frame and a 2 s settle, idle S
 //                         seconds, then print CPU time, wakeups of all
 //                         threads and private resident memory (Windows:
@@ -496,6 +499,7 @@ struct App {
     int keys = 0;
     int trims = 0;
     int max_frames = 0;
+    bool exit_after_first_frame = false;
 
     int hovered_light = -1; // 0 close, 1 minimize, 2 zoom
     bool lights_hover = false;
@@ -767,6 +771,9 @@ void App::paint(const vx_irect &damage) {
         std::printf("frame %d  damage %dx%d @ (%d,%d)\n", frames, damage.width, damage.height, damage.x,
                     damage.y);
     }
+    if (exit_after_first_frame) {
+        std::_Exit(0); // the startup benchmark times process start to here
+    }
     if (max_frames > 0) {
         if (frames >= max_frames) {
             vx_window_request_close(window);
@@ -913,13 +920,15 @@ int main(int argc, char **argv) {
             memory_info_only = true;
         } else if (std::strcmp(argv[i], "--exercise") == 0) {
             exercise = true;
+        } else if (std::strcmp(argv[i], "--startup") == 0) {
+            app.exit_after_first_frame = true;
         } else if (std::strcmp(argv[i], "--opaque") == 0) {
             app.want_transparency = false;
         } else if (std::strcmp(argv[i], "--verbose") == 0) {
             app.verbose = true;
         } else {
             std::fprintf(stderr,
-                         "usage: %s [--frames N] [--measure-idle SECONDS] [--exercise] [--mem-report] [--animate SECONDS] "
+                         "usage: %s [--frames N] [--startup] [--measure-idle SECONDS] [--exercise] [--mem-report] [--animate SECONDS] "
                          "[--opaque] [--verbose]\n",
                          argv[0]);
             return 2;
