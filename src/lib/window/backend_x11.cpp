@@ -242,6 +242,10 @@ class X11Window final : public NativeWindow {
     uint32_t last_press_button_ = 99;
     int last_press_x_ = 0;
     int last_press_y_ = 0;
+    // Title-bar press waiting for the pointer to move before the window
+    // manager is asked to move the window (see ButtonPress).
+    bool pending_wm_move_ = false;
+    XButtonEvent pending_press_{};
     // Fallback drag without a window manager.
     bool manual_drag_ = false;
     uint32_t manual_region_ = VX_HIT_CLIENT;
@@ -1357,6 +1361,19 @@ void X11Window::handle(XEvent &ev) {
         }
         break;
     case MotionNotify: {
+        if (pending_wm_move_) {
+            const int slop = std::max(2, to_physical(4, window_->dpi_scale));
+            if ((ev.xmotion.state & Button1Mask) == 0U) {
+                pending_wm_move_ = false; // released outside our view
+            } else if (std::abs(ev.xmotion.x_root - pending_press_.x_root) > slop ||
+                       std::abs(ev.xmotion.y_root - pending_press_.y_root) > slop) {
+                // A real drag: hand it to the window manager from where it
+                // started, so the window keeps its offset to the pointer.
+                pending_wm_move_ = false;
+                begin_wm_drag(VX_HIT_CAPTION, pending_press_);
+                break;
+            }
+        }
         if (manual_drag_) {
             const int dx = ev.xmotion.x_root - drag_root_x_;
             const int dy = ev.xmotion.y_root - drag_root_y_;
@@ -1422,6 +1439,10 @@ void X11Window::handle(XEvent &ev) {
                 manual_drag_ = false;
                 break;
             }
+            if (pending_wm_move_ && button == VX_MOUSE_LEFT) {
+                pending_wm_move_ = false; // a click on the title bar, not a drag
+                break;                    // its press was not delivered either
+            }
             const uint32_t pressed_region = pressed_button_region_;
             pressed_button_region_ = VX_HIT_CLIENT;
             if (button == VX_MOUSE_LEFT && pressed_region >= VX_HIT_MINIMIZE &&
@@ -1450,8 +1471,19 @@ void X11Window::handle(XEvent &ev) {
             if (button == VX_MOUSE_LEFT) {
                 const uint32_t region = hit_test(window_, p);
                 if (region == VX_HIT_CAPTION) {
+                    pending_wm_move_ = false;
                     if (clicks == 2U && (window_->flags & VX_WINDOW_RESIZABLE) != 0U) {
                         window_->maximized ? restore() : maximize();
+                    } else if (platform_.has_wm()) {
+                        // Ask the window manager to move the window only
+                        // once the pointer drags (as GTK does). Sent on the
+                        // press, _NET_WM_MOVERESIZE gives the window manager
+                        // a pointer grab even for a plain click, and the
+                        // second press of a quick double-click could then
+                        // reach the window manager instead of us (seen with
+                        // openbox on a slow VM: maximize one click behind).
+                        pending_wm_move_ = true;
+                        pending_press_ = e;
                     } else {
                         begin_wm_drag(region, e);
                     }
