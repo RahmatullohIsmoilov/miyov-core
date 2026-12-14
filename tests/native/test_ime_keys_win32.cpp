@@ -15,6 +15,11 @@
 // Time & language > Language & region); otherwise it is skipped with a
 // note, and with neither installed the test is skipped (exit code 77).
 //
+// VEXEL_TEST_REQUIRE_IME=1 (the "Windows IME typing" CI job, which installs
+// both keyboards) turns every skip into a failure: both IMEs must be there,
+// the window must reach the foreground, and the candidate list must be
+// found.
+//
 // Input safety: keys are sent only while the test's own window is the
 // foreground window, checked before every key. If another window takes the
 // foreground, nothing more is sent and the test stops with "ABORT". Keep
@@ -138,6 +143,11 @@ void bring_to_front() {
     pump_for(300);
 }
 
+bool ime_required() {
+    const char *v = std::getenv("VEXEL_TEST_REQUIRE_IME");
+    return v != nullptr && v[0] == '1';
+}
+
 HKL installed_layout(WORD language) {
     const int n = GetKeyboardLayoutList(0, nullptr);
     std::vector<HKL> list(static_cast<size_t>((std::max)(n, 0)));
@@ -202,6 +212,13 @@ void check_ime_placement(const vx_rect &caret, float scale, const char *ime) {
 int main() {
     const HKL japanese = installed_layout(0x0411);
     const HKL chinese = installed_layout(0x0804);
+    const bool required = ime_required();
+    if (required && (japanese == nullptr || chinese == nullptr)) {
+        std::printf("FAIL  VEXEL_TEST_REQUIRE_IME=1 but Japanese %s and Chinese (Simplified) %s\n",
+                    japanese != nullptr ? "is installed" : "is NOT installed",
+                    chinese != nullptr ? "is installed" : "is NOT installed");
+        return 1;
+    }
     if (japanese == nullptr && chinese == nullptr) {
         std::puts("SKIP  neither Japanese nor Chinese (Simplified) is installed as a keyboard language");
         return 77;
@@ -229,9 +246,10 @@ int main() {
     const HKL original = GetKeyboardLayout(0);
     bring_to_front();
     if (GetForegroundWindow() != g_hwnd) {
-        std::puts("SKIP  could not bring the test window to the foreground (is the screen locked?)");
+        std::printf("%s  could not bring the test window to the foreground (is the screen locked?)\n",
+                    required ? "FAIL" : "SKIP");
         vx_window_destroy(g_window);
-        return 77;
+        return required ? 1 : 77;
     }
 
     // ---- Japanese ------------------------------------------------------------
@@ -289,6 +307,8 @@ int main() {
                               "Japanese: the candidate list opens next to the caret (list at %ld,%ld, caret at %ld,%ld)",
                               where.left, where.top, cx, cy);
                 check(close_to_caret, msg);
+            } else if (required) {
+                check(false, "Japanese: the candidate list appeared after the second Space");
             } else {
                 note("Japanese: no new candidate window appeared after the second Space (this IME version "
                      "may show it later or inside another window); look at it by hand");

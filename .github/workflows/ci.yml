@@ -207,6 +207,64 @@ jobs:
           echo "| ${{ matrix.name }} | direct2d opaque | $(grep "^idle" opaque.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
           echo "| ${{ matrix.name }} | software (gdi) | $(grep "^idle" sw.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
 
+  # Real IME typing: installs the Japanese (Microsoft IME) and Chinese
+  # Simplified (Microsoft Pinyin) keyboards on the runner, then types
+  # nihongo -> 日本語 and nihao -> 你好 with SendInput into the test's own
+  # window, and checks the composition and candidate windows sit at the
+  # caret. VEXEL_TEST_REQUIRE_IME=1 makes any skip a failure here.
+  ime-windows:
+    name: Windows IME typing (Japanese, Pinyin)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install the Japanese and Chinese (Simplified) keyboards
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Language features (fonts, IME dictionaries). Already present on
+          # some images; on others they come from Windows Update.
+          foreach ($tag in 'ja-JP', 'zh-CN') {
+            $caps = Get-WindowsCapability -Online | Where-Object { $_.Name -like "Language.Basic~~~$tag~*" }
+            foreach ($cap in $caps) {
+              Write-Host "$($cap.Name): $($cap.State)"
+              if ($cap.State -ne 'Installed') {
+                try { Add-WindowsCapability -Online -Name $cap.Name | Out-Null; Write-Host "  installed" }
+                catch { Write-Host "  could not install: $($_.Exception.Message)" }
+              }
+            }
+          }
+          # Keyboards for this user: Microsoft IME (Japanese) and Microsoft
+          # Pinyin, by their input method tips.
+          $list = Get-WinUserLanguageList
+          $tips = @{
+            'ja-JP' = '0411:{03B5835F-F03C-411B-9CE2-AA23E1171E36}{A76C93D9-5523-4E90-AAFA-4DB112F9AC76}'
+            'zh-CN' = '0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'
+          }
+          foreach ($tag in $tips.Keys) {
+            $lang = $list | Where-Object { $_.LanguageTag -eq $tag }
+            if (-not $lang) {
+              $list.Add($tag)
+              $lang = $list | Where-Object { $_.LanguageTag -eq $tag }
+            }
+            if (-not ($lang.InputMethodTips -contains $tips[$tag])) {
+              $lang.InputMethodTips.Add($tips[$tag])
+            }
+          }
+          Set-WinUserLanguageList $list -Force
+          Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+      - name: Build the IME test
+        run: cmake --build build --target test_ime_keys_win32 --parallel
+      - name: Type Japanese and Pinyin with real key presses
+        env:
+          VEXEL_TEST_REQUIRE_IME: "1"
+        run: ctest --test-dir build -R native.ime_keys.win32 --output-on-failure -V
+
   native-linux:
     name: Native Linux windows (X11, Wayland, Vulkan)
     runs-on: ubuntu-24.04

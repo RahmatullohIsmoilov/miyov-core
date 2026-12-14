@@ -89,7 +89,7 @@ input is posted only to the test's own window.
 | `native.a11y.uia.win32` | AccessKit to UI Automation, read by an IUIAutomation client thread like Narrator: control types, FullDescription, toggle state, IsEnabled, bounding rectangle at the window's DPI, per-monitor DPI awareness of the threads UI Automation calls the provider on, the Invoke pattern, an incremental update, and the bounding rectangle again after a `WM_DPICHANGED` to another scale and back (what Windows sends when the window moves to another monitor) |
 | `native.editor.uia.win32` | the real `text_editor`, read from another process like Narrator: window name, the "Clear", "Minimize", "Maximize", "Close" buttons and the "Document" edit with the sample text, the reading order Narrator's Caps+Right walks, highlight boxes at the display's scale, keyboard focus in the document, the document's Text pattern (whole text, caret at the end, the first line and word as Narrator reads them, the first line's box on screen, and Select moving the editor's real selection), and Invoke on Clear (empties the document), Maximize (maximizes, renamed "Restore") and Close (exits) |
 | `native.editor.axe.win32` | Axe.Windows, the rules engine behind Accessibility Insights FastPass, on the running editor; every error is printed and fails the test. Uses a .NET 8 SDK when one is installed, else the newest SDK; the first run downloads the Axe.Windows package. Skipped, with the reason, when there is no SDK or when the SDK's compiler cannot start because Windows lacks the CET fixes .NET 9 and later need ("Your Windows doesn't fully support CET": install the .NET 8 SDK or Windows updates) |
-| `native.ime_keys.win32` | the installed Microsoft Japanese IME and Microsoft Pinyin, typed with real key presses: `nihongo` composes にほんご inline at the caret, Space converts to 日本語, a second Space opens the candidate list next to the caret, Enter commits; `nihao` then `1` commits 你好. Keys go only to the test's own foreground window. Runs only where Japanese or Chinese (Simplified) is installed as a keyboard language, so CI skips it |
+| `native.ime_keys.win32` | the installed Microsoft Japanese IME and Microsoft Pinyin, typed with real key presses: `nihongo` composes にほんご inline at the caret, Space converts to 日本語, a second Space opens the candidate list next to the caret, Enter commits; `nihao` then `1` commits 你好. Keys go only to the test's own foreground window. Runs where Japanese or Chinese (Simplified) is installed as a keyboard language and skips elsewhere. CI runs it for real in the "Windows IME typing (Japanese, Pinyin)" job, which installs both keyboards and sets `VEXEL_TEST_REQUIRE_IME=1` so that a missing IME, a window that cannot reach the foreground, or a candidate list that never appears fails the job. This is where the test lives for machines that cannot download language features |
 
 **Frame-time budget:** `bench_long_document` scrolls and edits a
 2,000-paragraph multi-script document (about 450 KB of UTF-8 cycled from
@@ -120,9 +120,10 @@ whether accessibility was published.
 **Windows 11**
 
 Most of the old Windows list is now automated (see the table above). Run
-`ctest --preset windows-native` with Japanese and Chinese (Simplified,
-Microsoft Pinyin) installed as keyboard languages, and keep the keyboard
-and mouse still for the minute it takes. What is left needs a person:
+`ctest --preset windows-native` and keep the keyboard and mouse still for
+the minute it takes. Real Japanese and Pinyin typing runs in CI (the
+"Windows IME typing" job installs both keyboards); locally it runs only
+where they are installed, and skips otherwise. What is left needs a person:
 
 - [ ] **Narrator speech** (Ctrl+Win+Enter): focus the editor. Narrator says
       "VexelUI text editor", then "Clear, button" and "Document, edit";
@@ -133,10 +134,9 @@ and mouse still for the minute it takes. What is left needs a person:
       button and on the text area, also after dragging the window to a
       monitor with another scale (the test covers the numbers with a
       simulated scale change; a real second monitor is the final word).
-- [ ] **Candidate window**: during the Japanese IME run, glance at the
-      candidate list: next to the caret, not in a screen corner. The test
-      checks this too, but some IME versions open the list inside a window
-      it cannot tell apart.
+- [ ] **Candidate window** (optional, only with the Japanese keyboard
+      installed): glance at the candidate list next to the caret. CI checks
+      its position on every push.
 - [ ] **Sharp text** after a scale change (only visible to the eye).
 
 **Ubuntu 24.04 (X11 session)**
