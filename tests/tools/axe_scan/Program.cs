@@ -51,11 +51,17 @@ internal static class Program
         }
         try
         {
-            editor.WaitForInputIdle(10000);
-            for (int i = 0; i < 100 && editor.MainWindowHandle == IntPtr.Zero; ++i)
+            // The editor is a console-subsystem program, so WaitForInputIdle
+            // throws for it. Poll for its top-level window instead.
+            for (int i = 0; i < 200 && editor.MainWindowHandle == IntPtr.Zero && !editor.HasExited; ++i)
             {
                 Thread.Sleep(100);
                 editor.Refresh();
+            }
+            if (editor.HasExited || editor.MainWindowHandle == IntPtr.Zero)
+            {
+                Console.WriteLine("FAIL  the editor window did not appear within 20 seconds");
+                return 1;
             }
             Thread.Sleep(1000); // first paint and the accessibility tree
 
