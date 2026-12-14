@@ -509,8 +509,19 @@ int main(int argc, char **argv) {
     // ends with it. Switching away from the Microsoft Japanese IME after
     // typing never returned on the CI runner (Windows Server 2022), so
     // Pinyin runs first and nothing is switched after Japanese.
+    std::printf("%d check(s) failed\n", failures);
+    std::fflush(stdout);
+    if (japanese != nullptr && run_japanese) {
+        // After Japanese typing, DestroyWindow never returns on the CI
+        // runner (Windows Server 2022): the Microsoft Japanese IME blocks
+        // while it detaches from the window. A bare Win32 window with
+        // DefWindowProc only hangs the same way ("japanese-plain" mode), so
+        // it is the IME, not VexelUI. End the process instead; Windows
+        // frees the window with it.
+        note("window left to process exit (the Japanese IME can block DestroyWindow)");
+        ExitProcess(failures == 0 ? 0U : 1U);
+    }
     step("destroy the window");
     vx_window_destroy(g_window);
-    std::printf("%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }
