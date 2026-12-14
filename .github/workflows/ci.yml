@@ -204,7 +204,7 @@ jobs:
         run: >
           sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
           libxtst-dev xvfb openbox mutter dbus-daemon weston sway grim mesa-vulkan-drivers vulkan-validationlayers
-          ibus ibus-libpinyin
+          ibus ibus-libpinyin at-spi2-core python3-pyatspi libglib2.0-bin
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
       # Ubuntu does not install pkg-config by default: every backend must
@@ -214,7 +214,7 @@ jobs:
           cmake -S . -B build-nopc -G Ninja -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
           -DVEXEL_REQUIRE_LINUX_BACKENDS=ON -DFETCHCONTENT_BASE_DIR="$PWD/build/_deps" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
       - name: Build
-        run: cmake --build build --parallel --target hello_window test_chrome_x11 test_chrome_wayland test_text_input_x11 test_text_input_wayland
+        run: cmake --build build --parallel --target hello_window test_chrome_x11 test_chrome_wayland test_text_input_x11 test_text_input_wayland test_a11y_atspi
       - name: Start Xvfb and weston (headless)
         run: |
           set -euo pipefail
