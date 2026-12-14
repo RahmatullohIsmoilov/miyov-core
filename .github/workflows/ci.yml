@@ -222,7 +222,9 @@ jobs:
         with:
           arch: x64
       - name: Install the Japanese and Chinese (Simplified) keyboards
-        shell: pwsh
+        # Windows PowerShell: the International module's
+        # Get-WinUserLanguageList does not marshal under PowerShell 7.
+        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           # Language features (fonts, IME dictionaries). Already present on
