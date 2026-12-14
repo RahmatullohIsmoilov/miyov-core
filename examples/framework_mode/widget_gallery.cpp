@@ -18,7 +18,8 @@
 //   --startup          exit as soon as the first frame is presented (the
 //                      startup benchmark times process start to this exit)
 //   --rows N           rows in the list (default 10000)
-//   --measure-idle S   after the first frame and a 2 s settle, idle S
+//   --measure-idle S   after the first frame and a settle (2 s, or until the
+//                      idle GPU release has run, 11.5 s by default), idle S
 //                      seconds, then print CPU, wakeups of all threads and
 //                      private memory; exit 3 if over budget (< 20 MB
 //                      private working set, ~0% CPU, <= 1 wakeup per second)
@@ -32,6 +33,7 @@
 
 #include "../common/process_probe.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -348,6 +350,58 @@ void key(Gallery &g, uint32_t keycode, uint32_t mods = 0) {
     vx_ui_window_update(g.win);
 }
 
+// The framework releases an idle window's GPU device after
+// VEXEL_GPU_IDLE_RELEASE_SECONDS (default 10, "off" = never). That release
+// wakes threads and ends driver threads, so measure after it, like
+// hello_window does.
+double settle_seconds() {
+    double release = 10.0;
+    std::string env;
+#if defined(_MSC_VER)
+    char *value = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&value, &length, "VEXEL_GPU_IDLE_RELEASE_SECONDS") == 0 && value != nullptr) {
+        env = value;
+    }
+    std::free(value);
+#else
+    if (const char *value = std::getenv("VEXEL_GPU_IDLE_RELEASE_SECONDS")) {
+        env = value;
+    }
+#endif
+    if (env == "off") {
+        release = -1.0;
+    } else if (!env.empty()) {
+        release = std::strtod(env.c_str(), nullptr);
+    }
+    return std::max(2.0, release + 1.5);
+}
+
+// Wakeups between two snapshots. Linux: the process total, exited threads
+// included. Windows: only live threads are listed, so a thread that ended
+// would make the total go down; add up each thread's own increase instead
+// (threads that started count from 0).
+double wakeups_between(const vx_probe::WakeupSnapshot &a, const vx_probe::WakeupSnapshot &b) {
+    if (!a.ok || !b.ok) {
+        return 0.0;
+    }
+#if defined(_WIN32)
+    uint64_t sum = 0;
+    for (const auto &t : b.threads) {
+        uint64_t before = 0;
+        for (const auto &o : a.threads) {
+            if (o.id == t.id) {
+                before = o.switches;
+            }
+        }
+        sum += t.switches >= before ? t.switches - before : 0U;
+    }
+    return static_cast<double>(sum);
+#else
+    return b.total >= a.total ? static_cast<double>(b.total - a.total) : 0.0;
+#endif
+}
+
 void begin_measure(Gallery &g) {
     g.cpu0 = vx_probe::process_cpu_seconds();
     g.wake0 = vx_probe::wakeup_snapshot(false);
@@ -360,9 +414,7 @@ bool end_measure(Gallery &g, double memory_budget_mb, bool check_idle, const cha
     const double cpu = (vx_probe::process_cpu_seconds() - g.cpu0) / secs;
     const vx_probe::WakeupSnapshot wake1 = vx_probe::wakeup_snapshot(true);
     // The two timer wakeups that start and stop this measurement are ours.
-    const double wakes = wake1.ok && g.wake0.ok
-                             ? static_cast<double>(wake1.total - g.wake0.total) - 1.0
-                             : 0.0;
+    const double wakes = wakeups_between(g.wake0, wake1) - 1.0;
     double shared = 0.0;
     const double mem = vx_probe::resident_mb(&shared);
     const double per_s = std::max(0.0, wakes) / secs;
@@ -382,7 +434,7 @@ bool end_measure(Gallery &g, double memory_budget_mb, bool check_idle, const cha
                 }
             }
             std::printf("  thread %lu %-20s wakeups %llu\n", t.id, t.name.c_str(),
-                        static_cast<unsigned long long>(t.switches - before));
+                        static_cast<unsigned long long>(t.switches >= before ? t.switches - before : 0U));
         }
     }
     std::printf("%s\n", ok ? "PASS" : "FAIL: over budget");
@@ -433,9 +485,11 @@ void measure_step(vx_app *app, void *) {
         if (list) {
             scroll_through_list(g);
         }
-        // Settle (trims run 1 s after the last frame), then measure.
+        // Settle (trims run 1 s after the last frame, the GPU release
+        // after VEXEL_GPU_IDLE_RELEASE_SECONDS), then measure.
         g.phase = 1;
-        vx_app_add_timer(app, 2000, 0, measure_step, nullptr, nullptr);
+        vx_app_add_timer(app, static_cast<uint32_t>(settle_seconds() * 1000.0), 0, measure_step, nullptr,
+                         nullptr);
         return;
     }
     if (g.phase == 1) {
