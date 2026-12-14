@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -39,7 +40,7 @@
 namespace {
 
 constexpr uint32_t kMaxRole = VX_A11Y_ROLE_DOCUMENT;
-constexpr uint32_t kMaxAction = VX_A11Y_ACTION_SHOW_CONTEXT_MENU;
+constexpr uint32_t kMaxAction = VX_A11Y_ACTION_SET_TEXT_SELECTION;
 constexpr uint32_t kAllStates = VX_A11Y_STATE_FOCUSABLE | VX_A11Y_STATE_DISABLED | VX_A11Y_STATE_CHECKED |
                                 VX_A11Y_STATE_EXPANDED | VX_A11Y_STATE_HIDDEN;
 
@@ -87,6 +88,94 @@ bool finite_rect(const vx_rect &r) {
            r.width >= 0.0f && r.height >= 0.0f;
 }
 
+// Copy of one vx_a11y_text_run.
+struct TextRun {
+    std::string text;
+    vx_rect bounds{0.0f, 0.0f, 0.0f, 0.0f};
+    uint32_t direction = VX_A11Y_TEXT_LTR;
+    std::vector<uint8_t> lengths;
+    std::vector<float> positions; // empty or one per character
+    std::vector<float> widths;    // empty or one per character
+    std::vector<uint8_t> word_starts;
+};
+
+struct TextSelection {
+    vx_a11y_text_position anchor{0, 0};
+    vx_a11y_text_position focus{0, 0};
+};
+
+// Text runs are published as AccessKit nodes of their own (role TextRun),
+// children of the text node, with ids outside the range vexel nodes use:
+// the top bit set, the owner's id above bit 24, the run index below.
+constexpr uint64_t kRunIdBit = 1ULL << 63U;
+constexpr unsigned kRunIndexBits = 24U;
+constexpr uint32_t kMaxRuns = 1U << kRunIndexBits;
+
+uint64_t run_id(uint64_t owner, uint32_t index) { return kRunIdBit | (owner << kRunIndexBits) | index; }
+
+bool split_run_id(uint64_t id, uint64_t &owner, uint32_t &index) {
+    if ((id & kRunIdBit) == 0U) {
+        return false;
+    }
+    owner = (id & ~kRunIdBit) >> kRunIndexBits;
+    index = static_cast<uint32_t>(id & (kMaxRuns - 1U));
+    return true;
+}
+
+bool valid_utf8_span(const char *s, size_t n) {
+    try {
+        const std::string copy(s, n);
+        return copy.find('\0') == std::string::npos && valid_utf8(copy.c_str());
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
+}
+
+bool finite_floats(const float *v, uint32_t n) {
+    for (uint32_t i = 0; i < n; ++i) {
+        if (!std::isfinite(v[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Validates one run from the caller. Characters may not cut a UTF-8
+// sequence (AccessKit slices the run's string at them).
+bool valid_run(const vx_a11y_text_run &r) {
+    if (r.struct_size < sizeof(vx_a11y_text_run) || r.direction > VX_A11Y_TEXT_RTL || !finite_rect(r.bounds) ||
+        (r.text_length > 0 && r.text_utf8 == nullptr) || (r.char_count > 0 && r.char_lengths == nullptr) ||
+        (r.word_count > 0 && r.word_starts == nullptr) || (r.word_count > 0 && r.char_count > 255U)) {
+        return false;
+    }
+    if (r.text_length > 0 && !valid_utf8_span(r.text_utf8, r.text_length)) {
+        return false;
+    }
+    size_t total = 0;
+    for (uint32_t i = 0; i < r.char_count; ++i) {
+        if (r.char_lengths[i] == 0U) {
+            return false;
+        }
+        if (total < r.text_length && (static_cast<unsigned char>(r.text_utf8[total]) & 0xC0U) == 0x80U) {
+            return false;
+        }
+        total += r.char_lengths[i];
+    }
+    if (total != r.text_length) {
+        return false;
+    }
+    if ((r.char_positions != nullptr && !finite_floats(r.char_positions, r.char_count)) ||
+        (r.char_widths != nullptr && !finite_floats(r.char_widths, r.char_count))) {
+        return false;
+    }
+    for (uint32_t i = 0; i < r.word_count; ++i) {
+        if (r.word_starts[i] >= r.char_count || (i > 0 && r.word_starts[i] <= r.word_starts[i - 1])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 struct vx_a11y_node {
@@ -101,7 +190,15 @@ struct vx_a11y_node {
     uint32_t state = 0;
     uint32_t actions = 0;                 // bit per enum vx_a11y_action
     std::vector<vx_a11y_node *> children; // non-owning; the tree owns nodes
+    std::vector<TextRun> runs;            // text content, if any
+    TextSelection selection;
+    bool has_selection = false;
+    bool runs_dirty = false;              // runs changed since the last update
     bool dirty = false;                   // queued in tree->dirty
+
+    bool fits(const vx_a11y_text_position &p) const {
+        return p.run < runs.size() && p.character <= runs[p.run].lengths.size();
+    }
 };
 
 struct vx_a11y_tree {
@@ -150,6 +247,7 @@ struct vx_a11y_tree {
             auto it = nodes.find(id);
             if (it != nodes.end()) {
                 it->second->dirty = false;
+                it->second->runs_dirty = false;
             }
         }
         dirty.clear();
@@ -193,6 +291,7 @@ accesskit_action to_accesskit_action(uint32_t action) {
     case VX_A11Y_ACTION_DECREMENT: return ACCESSKIT_ACTION_DECREMENT;
     case VX_A11Y_ACTION_SCROLL_INTO_VIEW: return ACCESSKIT_ACTION_SCROLL_INTO_VIEW;
     case VX_A11Y_ACTION_SET_VALUE: return ACCESSKIT_ACTION_SET_VALUE;
+    case VX_A11Y_ACTION_SET_TEXT_SELECTION: return ACCESSKIT_ACTION_SET_TEXT_SELECTION;
     default: return ACCESSKIT_ACTION_SHOW_CONTEXT_MENU;
     }
 }
@@ -207,6 +306,7 @@ bool from_accesskit_action(accesskit_action action, uint32_t &out) {
     case ACCESSKIT_ACTION_SCROLL_INTO_VIEW: out = VX_A11Y_ACTION_SCROLL_INTO_VIEW; return true;
     case ACCESSKIT_ACTION_SET_VALUE: out = VX_A11Y_ACTION_SET_VALUE; return true;
     case ACCESSKIT_ACTION_SHOW_CONTEXT_MENU: out = VX_A11Y_ACTION_SHOW_CONTEXT_MENU; return true;
+    case ACCESSKIT_ACTION_SET_TEXT_SELECTION: out = VX_A11Y_ACTION_SET_TEXT_SELECTION; return true;
     default: return false;
     }
 }
@@ -236,8 +336,19 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
         const accesskit_affine scale = accesskit_affine_scale(static_cast<double>(t.scale));
         accesskit_node_set_transform(node, scale);
     }
+    for (uint32_t i = 0; i < n.runs.size(); ++i) {
+        accesskit_node_push_child(node, run_id(n.id, i));
+    }
     for (const vx_a11y_node *child : n.children) {
         accesskit_node_push_child(node, child->id);
+    }
+    if (n.has_selection && n.fits(n.selection.anchor) && n.fits(n.selection.focus)) {
+        accesskit_text_selection sel{};
+        sel.anchor.node = run_id(n.id, n.selection.anchor.run);
+        sel.anchor.character_index = n.selection.anchor.character;
+        sel.focus.node = run_id(n.id, n.selection.focus.run);
+        sel.focus.character_index = n.selection.focus.character;
+        accesskit_node_set_text_selection(node, sel);
     }
     for (uint32_t a = 0; a <= kMaxAction; ++a) {
         if ((n.actions & (1U << a)) != 0U) {
@@ -265,13 +376,52 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
     return node;
 }
 
+accesskit_node *build_run(const TextRun &r) {
+    accesskit_node *node = accesskit_node_new(ACCESSKIT_ROLE_TEXT_RUN);
+    // AccessKit wants the value even when empty: it is the run's text.
+    accesskit_node_set_value(node, r.text.c_str());
+    accesskit_rect b{};
+    b.x0 = r.bounds.x;
+    b.y0 = r.bounds.y;
+    b.x1 = static_cast<double>(r.bounds.x) + r.bounds.width;
+    b.y1 = static_cast<double>(r.bounds.y) + r.bounds.height;
+    accesskit_node_set_bounds(node, b);
+    accesskit_node_set_text_direction(node, r.direction == VX_A11Y_TEXT_RTL ? ACCESSKIT_TEXT_DIRECTION_RIGHT_TO_LEFT
+                                                                           : ACCESSKIT_TEXT_DIRECTION_LEFT_TO_RIGHT);
+    accesskit_node_set_character_lengths(node, r.lengths.size(), r.lengths.data());
+    if (!r.positions.empty()) {
+        accesskit_node_set_character_positions(node, r.positions.size(), r.positions.data());
+    }
+    if (!r.widths.empty()) {
+        accesskit_node_set_character_widths(node, r.widths.size(), r.widths.data());
+    }
+    if (!r.word_starts.empty()) {
+        accesskit_node_set_word_starts(node, r.word_starts.size(), r.word_starts.data());
+    }
+    return node;
+}
+
+void push_runs(accesskit_tree_update *update, const vx_a11y_node &n) {
+    for (uint32_t i = 0; i < n.runs.size(); ++i) {
+        accesskit_tree_update_push_node(update, run_id(n.id, i), build_run(n.runs[i]));
+    }
+}
+
+size_t run_count(const vx_a11y_tree &t) {
+    size_t total = 0;
+    for (const auto &entry : t.nodes) {
+        total += entry.second->runs.size();
+    }
+    return total;
+}
+
 // Full snapshot (activation). Called with the tree unlocked. Nothing may
 // unwind out of it into AccessKit (Rust), so allocation failure degrades to
 // the whole map in arbitrary order, which AccessKit accepts as well.
 accesskit_tree_update *full_update(void *userdata) {
     auto &t = *static_cast<vx_a11y_tree *>(userdata);
     std::lock_guard<std::mutex> lock(t.mutex);
-    accesskit_tree_update *update = accesskit_tree_update_with_capacity_and_focus(t.nodes.size(), t.effective_focus());
+    accesskit_tree_update *update = accesskit_tree_update_with_capacity_and_focus(t.nodes.size() + run_count(t), t.effective_focus());
     bool ordered = false;
     try {
         // Parents before children keeps the update readable in debug dumps.
@@ -288,6 +438,7 @@ accesskit_tree_update *full_update(void *userdata) {
         }
         for (const vx_a11y_node *n : order) {
             accesskit_tree_update_push_node(update, n->id, build_node(t, *n));
+            push_runs(update, *n);
         }
         ordered = true;
     } catch (const std::bad_alloc &) {
@@ -296,6 +447,7 @@ accesskit_tree_update *full_update(void *userdata) {
         for (const auto &entry : t.nodes) {
             if (entry.second.get() == t.root || entry.second->parent != nullptr) {
                 accesskit_tree_update_push_node(update, entry.first, build_node(t, *entry.second));
+                push_runs(update, *entry.second);
             }
         }
     }
@@ -323,6 +475,9 @@ accesskit_tree_update *incremental_update(void *userdata) {
         auto it = t.nodes.find(id);
         if (it != t.nodes.end()) { // removed nodes simply vanish from their parent
             accesskit_tree_update_push_node(update, id, build_node(t, *it->second));
+            if (it->second->runs_dirty) {
+                push_runs(update, *it->second); // dropped runs vanish the same way
+            }
         }
     }
     t.clear_dirty();
@@ -340,12 +495,26 @@ void on_action(accesskit_action_request *request, void *userdata) {
         handler_userdata = t.action_userdata;
         known = t.nodes.find(request->target_node) != t.nodes.end();
     }
+    // Text positions come back as run node ids: turn them into run indices
+    // of the target, and drop requests that point anywhere else.
+    auto to_position = [&](const accesskit_text_position &p, vx_a11y_text_position &out) {
+        uint64_t owner = 0;
+        uint32_t index = 0;
+        if (!split_run_id(p.node, owner, index) || owner != request->target_node ||
+            p.character_index > UINT32_MAX) {
+            return false;
+        }
+        out.run = index;
+        out.character = static_cast<uint32_t>(p.character_index);
+        return true;
+    };
     vx_a11y_action_request req{};
     req.struct_size = sizeof(req);
     req.target = request->target_node;
     uint32_t action = 0;
     char number[64] = {};
-    if (handler != nullptr && known && from_accesskit_action(request->action, action)) {
+    bool deliver = handler != nullptr && known && from_accesskit_action(request->action, action);
+    if (deliver) {
         req.action = action;
         if (request->data.has_value) {
             const accesskit_action_data &data = request->data.value;
@@ -354,8 +523,17 @@ void on_action(accesskit_action_request *request, void *userdata) {
             } else if (data.tag == ACCESSKIT_ACTION_DATA_NUMERIC_VALUE) {
                 std::snprintf(number, sizeof(number), "%.17g", data.numeric_value);
                 req.value_utf8 = number;
+            } else if (data.tag == ACCESSKIT_ACTION_DATA_SET_TEXT_SELECTION) {
+                deliver = to_position(data.set_text_selection.anchor, req.anchor) &&
+                          to_position(data.set_text_selection.focus, req.focus);
             }
         }
+        if (action == VX_A11Y_ACTION_SET_TEXT_SELECTION &&
+            (!request->data.has_value || request->data.value.tag != ACCESSKIT_ACTION_DATA_SET_TEXT_SELECTION)) {
+            deliver = false;
+        }
+    }
+    if (deliver) {
         handler(&req, handler_userdata);
     }
     accesskit_action_request_free(request);
@@ -492,6 +670,127 @@ vx_result vx_a11y_node_add_child(vx_a11y_node *parent, uint32_t role, vx_a11y_no
         }
     } catch (const std::bad_alloc &) {
         return VX_ERROR_OUT_OF_MEMORY;
+    }
+    return VX_OK;
+}
+
+vx_result vx_a11y_node_set_text_runs(vx_a11y_node *node, const vx_a11y_text_run *runs, uint32_t count) {
+    if (node == nullptr || (count > 0 && runs == nullptr) || count >= kMaxRuns) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!valid_run(runs[i])) {
+            return VX_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    std::vector<TextRun> copy;
+    try {
+        copy.resize(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            const vx_a11y_text_run &src = runs[i];
+            TextRun &dst = copy[i];
+            if (src.text_length > 0) {
+                dst.text.assign(src.text_utf8, src.text_length);
+            }
+            dst.bounds = src.bounds;
+            dst.direction = src.direction;
+            if (src.char_count > 0) {
+                dst.lengths.assign(src.char_lengths, src.char_lengths + src.char_count);
+                if (src.char_positions != nullptr) {
+                    dst.positions.assign(src.char_positions, src.char_positions + src.char_count);
+                }
+                if (src.char_widths != nullptr) {
+                    dst.widths.assign(src.char_widths, src.char_widths + src.char_count);
+                }
+            }
+            if (src.word_count > 0) {
+                dst.word_starts.assign(src.word_starts, src.word_starts + src.word_count);
+            }
+        }
+    } catch (const std::bad_alloc &) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    vx_a11y_tree &t = *node->tree;
+    std::lock_guard<std::mutex> lock(t.mutex);
+    if (node->id >= (1ULL << (63U - kRunIndexBits))) {
+        return VX_ERROR_LIMIT_REACHED; // no room for run ids
+    }
+    if (!t.reserve_dirty()) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    node->runs.swap(copy); // the old runs are freed with `copy`
+    if (node->has_selection && (!node->fits(node->selection.anchor) || !node->fits(node->selection.focus))) {
+        node->has_selection = false;
+    }
+    node->runs_dirty = true;
+    t.mark(node);
+    return VX_OK;
+}
+
+uint32_t vx_a11y_node_get_text_run_count(const vx_a11y_node *node) {
+    if (node == nullptr) {
+        return 0U;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    return static_cast<uint32_t>(node->runs.size());
+}
+
+vx_result vx_a11y_node_set_text_selection(vx_a11y_node *node, vx_a11y_text_position anchor,
+                                          vx_a11y_text_position focus) {
+    if (node == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vx_a11y_tree &t = *node->tree;
+    std::lock_guard<std::mutex> lock(t.mutex);
+    if (!node->fits(anchor) || !node->fits(focus)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    const TextSelection &old = node->selection;
+    if (node->has_selection && old.anchor.run == anchor.run && old.anchor.character == anchor.character &&
+        old.focus.run == focus.run && old.focus.character == focus.character) {
+        return VX_OK;
+    }
+    if (!t.reserve_dirty()) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    node->selection.anchor = anchor;
+    node->selection.focus = focus;
+    node->has_selection = true;
+    t.mark(node); // only the text node: its runs are unchanged
+    return VX_OK;
+}
+
+vx_result vx_a11y_node_clear_text_selection(vx_a11y_node *node) {
+    if (node == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vx_a11y_tree &t = *node->tree;
+    std::lock_guard<std::mutex> lock(t.mutex);
+    if (!node->has_selection) {
+        return VX_OK;
+    }
+    if (!t.reserve_dirty()) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    node->has_selection = false;
+    t.mark(node);
+    return VX_OK;
+}
+
+vx_result vx_a11y_node_get_text_selection(const vx_a11y_node *node, vx_a11y_text_position *out_anchor,
+                                          vx_a11y_text_position *out_focus) {
+    if (node == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    if (!node->has_selection) {
+        return VX_ERROR_NOT_FOUND;
+    }
+    if (out_anchor != nullptr) {
+        *out_anchor = node->selection.anchor;
+    }
+    if (out_focus != nullptr) {
+        *out_focus = node->selection.focus;
     }
     return VX_OK;
 }

@@ -86,6 +86,21 @@ def main():
     check((ext.x, ext.y, ext.width, ext.height) == (115, 80, 180, 45),
           "button extents on screen (got %d,%d %dx%d)" % (ext.x, ext.y, ext.width, ext.height))
 
+    # Text interface from the entry's text run.
+    text = entry.queryText()
+    check(text.getText(0, -1) == "\u4f60\u597d world",
+          "entry text through the Text interface (got %r)" % (text.getText(0, -1),))
+    check(text.characterCount == 8, "8 characters (got %d)" % text.characterCount)
+    check(text.getNSelections() == 1 and tuple(text.getSelection(0)) == (0, 2),
+          "selection covers the two Chinese characters")
+    check(text.caretOffset == 2, "caret after the selection (got %d)" % text.caretOffset)
+    word = text.getStringAtOffset(5, pyatspi.TEXT_GRANULARITY_WORD)
+    check(word[0].strip() == "world" and word[1] == 3,
+          "word at offset 5 is \"world\" from 3 (got %r)" % (tuple(word),))
+    # 'w' at logical x 12 + 34, y 104, 10x20, at scale 1.5 from (100, 50).
+    cx = text.getCharacterExtents(3, pyatspi.DESKTOP_COORDS)
+    check(tuple(cx) == (169, 206, 15, 30), "extents of 'w' on screen (got %s)" % (tuple(cx),))
+
     # Invoke the button: the app's action handler runs, the app renames it
     # and publishes only that node.
     action = button.queryAction()

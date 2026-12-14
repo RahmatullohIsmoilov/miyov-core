@@ -183,10 +183,113 @@ void test_deep_and_wide() {
 
 } // namespace
 
+void test_text_runs() {
+    vx_a11y_tree *tree = nullptr;
+    VX_CHECK(vx_a11y_tree_create(&tree) == VX_OK);
+    vx_a11y_node *doc = nullptr;
+    VX_CHECK(vx_a11y_node_add_child(vx_a11y_tree_root(tree), VX_A11Y_ROLE_MULTILINE_TEXT_INPUT, &doc) == VX_OK);
+    VX_CHECK(vx_a11y_tree_publish(tree) == VX_OK);
+    VX_CHECK(vx_a11y_tree_pending_count(tree) == 0);
+
+    // "Hi \xF0\x9F\x91\x8D\n" (Hi, space, thumbs up, newline) and an RTL line.
+    const char line0[] = "Hi \xF0\x9F\x91\x8D\n";
+    const uint8_t len0[] = {1, 1, 1, 4, 1};
+    const float pos0[] = {0.0f, 8.0f, 14.0f, 18.0f, 40.0f};
+    const float wid0[] = {8.0f, 6.0f, 4.0f, 22.0f, 0.0f};
+    const uint8_t words0[] = {0, 3};
+    const char line1[] = "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D"; // shalom, 4 letters
+    const uint8_t len1[] = {2, 2, 2, 2};
+    vx_a11y_text_run runs[2]{};
+    runs[0].struct_size = sizeof(vx_a11y_text_run);
+    runs[0].direction = VX_A11Y_TEXT_LTR;
+    runs[0].text_utf8 = line0;
+    runs[0].text_length = sizeof(line0) - 1;
+    runs[0].bounds = vx_rect{10.0f, 20.0f, 40.0f, 18.0f};
+    runs[0].char_lengths = len0;
+    runs[0].char_positions = pos0;
+    runs[0].char_widths = wid0;
+    runs[0].word_starts = words0;
+    runs[0].char_count = 5;
+    runs[0].word_count = 2;
+    runs[1].struct_size = sizeof(vx_a11y_text_run);
+    runs[1].direction = VX_A11Y_TEXT_RTL;
+    runs[1].text_utf8 = line1;
+    runs[1].text_length = sizeof(line1) - 1;
+    runs[1].bounds = vx_rect{10.0f, 38.0f, 30.0f, 18.0f};
+    runs[1].char_lengths = len1;
+    runs[1].char_count = 4;
+    VX_CHECK(vx_a11y_node_set_text_runs(doc, runs, 2) == VX_OK);
+    VX_CHECK(vx_a11y_node_get_text_run_count(doc) == 2);
+    VX_CHECK(vx_a11y_tree_pending_count(tree) == 1); // only the text node is queued
+    VX_CHECK(vx_a11y_tree_node_count(tree) == 2);    // runs are not vexel nodes
+
+    // Selection: caret after the last letter of the RTL run is valid,
+    // one past it is not.
+    vx_a11y_text_position anchor{0, 1};
+    vx_a11y_text_position focus{1, 4};
+    vx_a11y_text_position got_a{};
+    vx_a11y_text_position got_f{};
+    VX_CHECK(vx_a11y_node_get_text_selection(doc, &got_a, &got_f) == VX_ERROR_NOT_FOUND);
+    VX_CHECK(vx_a11y_node_set_text_selection(doc, anchor, focus) == VX_OK);
+    VX_CHECK(vx_a11y_node_get_text_selection(doc, &got_a, &got_f) == VX_OK);
+    VX_CHECK(got_a.run == 0 && got_a.character == 1 && got_f.run == 1 && got_f.character == 4);
+    VX_CHECK(vx_a11y_node_set_text_selection(doc, anchor, vx_a11y_text_position{1, 5}) == VX_ERROR_INVALID_ARGUMENT);
+    VX_CHECK(vx_a11y_node_set_text_selection(doc, vx_a11y_text_position{2, 0}, focus) == VX_ERROR_INVALID_ARGUMENT);
+
+    // Invalid runs are refused and leave the node as it was.
+    vx_a11y_text_run bad = runs[0];
+    const uint8_t cut[] = {1, 1, 1, 2, 2, 1}; // splits the emoji's UTF-8 sequence
+    bad.char_lengths = cut;
+    bad.char_count = 6;
+    bad.char_positions = nullptr;
+    bad.char_widths = nullptr;
+    VX_CHECK(vx_a11y_node_set_text_runs(doc, &bad, 1) == VX_ERROR_INVALID_ARGUMENT);
+    bad = runs[0];
+    const uint8_t short_sum[] = {1, 1, 1, 4};
+    bad.char_lengths = short_sum;
+    bad.char_count = 4;
+    bad.char_positions = nullptr;
+    bad.char_widths = nullptr;
+    VX_CHECK(vx_a11y_node_set_text_runs(doc, &bad, 1) == VX_ERROR_INVALID_ARGUMENT);
+    bad = runs[0];
+    const uint8_t unordered[] = {3, 0};
+    bad.word_starts = unordered;
+    VX_CHECK(vx_a11y_node_set_text_runs(doc, &bad, 1) == VX_ERROR_INVALID_ARGUMENT);
+    bad = runs[0];
+    const char broken[] = "Hi \xF0\x9F\x91\n\n"; // truncated emoji
+    bad.text_utf8 = broken;
+    VX_CHECK(vx_a11y_node_set_text_runs(doc, &bad, 1) == VX_ERROR_INVALID_ARGUMENT);
+    bad = runs[0];
+    bad.struct_size = 8;
+    VX_CHECK(vx_a11y_node_set_text_runs(doc, &bad, 1) == VX_ERROR_INVALID_ARGUMENT);
+    VX_CHECK(vx_a11y_node_get_text_run_count(doc) == 2);
+    VX_CHECK(vx_a11y_node_get_text_selection(doc, nullptr, nullptr) == VX_OK);
+
+    // Fewer runs: a selection that no longer fits is dropped.
+    VX_CHECK(vx_a11y_node_set_text_runs(doc, runs, 1) == VX_OK);
+    VX_CHECK(vx_a11y_node_get_text_selection(doc, nullptr, nullptr) == VX_ERROR_NOT_FOUND);
+
+    // An empty input is one empty run with a caret at 0.
+    vx_a11y_text_run empty{};
+    empty.struct_size = sizeof(empty);
+    empty.bounds = vx_rect{10.0f, 20.0f, 0.0f, 18.0f};
+    VX_CHECK(vx_a11y_node_set_text_runs(doc, &empty, 1) == VX_OK);
+    VX_CHECK(vx_a11y_node_set_text_selection(doc, vx_a11y_text_position{0, 0}, vx_a11y_text_position{0, 0}) == VX_OK);
+    VX_CHECK(vx_a11y_node_clear_text_selection(doc) == VX_OK);
+    VX_CHECK(vx_a11y_node_set_text_runs(doc, nullptr, 0) == VX_OK);
+    VX_CHECK(vx_a11y_node_get_text_run_count(doc) == 0);
+
+    VX_CHECK(vx_a11y_node_add_action(doc, VX_A11Y_ACTION_SET_TEXT_SELECTION) == VX_OK);
+    VX_CHECK(vx_a11y_node_supports_action(doc, VX_A11Y_ACTION_SET_TEXT_SELECTION));
+    VX_CHECK(vx_a11y_tree_publish(tree) == VX_OK);
+    vx_a11y_tree_destroy(tree);
+}
+
 int main() {
     test_a11y();
     test_dirty_tracking();
     test_validation();
     test_deep_and_wide();
+    test_text_runs();
     VX_TEST_MAIN_END();
 }

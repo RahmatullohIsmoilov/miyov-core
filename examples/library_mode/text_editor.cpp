@@ -372,7 +372,24 @@ struct Editor {
     vx_a11y_node *a11y_clear = nullptr;
     std::atomic<bool> clear_requested{false};
     std::atomic<uint32_t> caption_action{0}; // VX_HIT_* from a screen reader
+    // Selection a screen reader asked for (run << 32 | character), applied
+    // on the UI thread.
+    std::atomic<bool> a11y_select_requested{false};
+    std::atomic<uint64_t> a11y_select_anchor{0};
+    std::atomic<uint64_t> a11y_select_focus{0};
     Chrome chrome;
+
+    // The document as published to screen readers: one text run per
+    // visual line (split every 255 characters), each with the byte offset
+    // where every character starts plus the run's end.
+    struct A11yRun {
+        std::vector<size_t> chars;
+    };
+    std::vector<A11yRun> a11y_runs;
+    uint64_t layout_generation = 0;
+    uint64_t a11y_runs_generation = ~0ULL;
+    float a11y_runs_scroll = -1.0f;
+    float a11y_runs_top = -1.0f;
 
     std::string doc;
     size_t caret = 0;
@@ -408,6 +425,7 @@ struct Editor {
         d.font = font;
         d.max_width = std::max(50.0f, width - 2.0f * kMargin);
         vx_text_layout_create(text, &d, &layout);
+        ++layout_generation;
         update_ime_rect();
         update_a11y();
         vx_window_invalidate_rect(window, nullptr);
@@ -509,6 +527,7 @@ struct Editor {
         vx_a11y_node_set_label(a11y_editor, "Document");
         vx_a11y_node_set_state(a11y_editor, VX_A11Y_STATE_FOCUSABLE);
         vx_a11y_node_add_action(a11y_editor, VX_A11Y_ACTION_FOCUS);
+        vx_a11y_node_add_action(a11y_editor, VX_A11Y_ACTION_SET_TEXT_SELECTION);
         chrome.build_a11y(root);
         vx_a11y_tree_set_focus(a11y, vx_a11y_node_get_id(a11y_editor));
         vx_a11y_tree_set_action_handler(a11y, on_a11y_action, this);
@@ -517,6 +536,17 @@ struct Editor {
     // May run on AccessKit's thread: only flag it and wake the loop.
     static void on_a11y_action(const vx_a11y_action_request *request, void *userdata) {
         auto *self = static_cast<Editor *>(userdata);
+        if (request->action == VX_A11Y_ACTION_SET_TEXT_SELECTION &&
+            request->target == vx_a11y_node_get_id(self->a11y_editor)) {
+            const auto pack = [](const vx_a11y_text_position &p) {
+                return (static_cast<uint64_t>(p.run) << 32U) | p.character;
+            };
+            self->a11y_select_anchor.store(pack(request->anchor));
+            self->a11y_select_focus.store(pack(request->focus));
+            self->a11y_select_requested.store(true);
+            vx_wake_event_loop();
+            return;
+        }
         if (request->action != VX_A11Y_ACTION_CLICK) {
             return;
         }
@@ -543,6 +573,203 @@ struct Editor {
         vx_a11y_node_set_bounds(a11y_clear, &clear);
         chrome.update_a11y();
         vx_a11y_node_set_value(a11y_editor, doc.c_str());
+    }
+
+    // Character boxes of [g0, g1) in window coordinates (several where bidi
+    // splits a cluster; the union is enough here).
+    bool char_box(size_t g0, size_t g1, vx_rect &out) const {
+        vx_rect rects[4];
+        size_t n = 0;
+        const vx_result r = vx_text_layout_selection_rects(layout, g0, g1, rects, 4, &n);
+        if ((r != VX_OK && r != VX_ERROR_LIMIT_REACHED) || n == 0) {
+            return false;
+        }
+        n = std::min<size_t>(n, 4);
+        float x0 = rects[0].x;
+        float x1 = rects[0].x + rects[0].width;
+        for (size_t i = 1; i < n; ++i) {
+            x0 = std::min(x0, rects[i].x);
+            x1 = std::max(x1, rects[i].x + rects[i].width);
+        }
+        out = vx_rect{x0 + kMargin, rects[0].y + top() + kMargin - scroll, x1 - x0, rects[0].height};
+        return true;
+    }
+
+    // Rebuilds the text runs from the layout: what Narrator reads by
+    // character, word and line, and what UI Automation's TextPattern and
+    // AT-SPI's Text interface return.
+    void build_text_runs() {
+        std::vector<vx_text_line> lines;
+        for (uint32_t i = 0;; ++i) {
+            vx_text_line l{};
+            if (vx_text_layout_get_line(layout, i, &l) != VX_OK) {
+                break;
+            }
+            lines.push_back(l);
+        }
+        if (lines.empty()) {
+            vx_text_line l{};
+            l.height = 20.0f;
+            lines.push_back(l);
+        }
+        struct Built {
+            vx_a11y_text_run run{};
+            std::vector<uint8_t> lengths;
+            std::vector<float> positions;
+            std::vector<float> widths;
+            std::vector<uint8_t> words;
+        };
+        std::vector<Built> built;
+        a11y_runs.clear();
+        const float oy = top() + kMargin - scroll;
+        for (size_t li = 0; li < lines.size(); ++li) {
+            const vx_text_line &line = lines[li];
+            const size_t begin = li == 0 ? 0 : std::min(line.byte_start, doc.size());
+            const size_t end = li + 1 < lines.size() ? std::min(lines[li + 1].byte_start, doc.size()) : doc.size();
+            const bool rtl = line.direction == VX_TEXT_DIRECTION_RTL;
+            // Characters: grapheme clusters, cut at code points if one is
+            // longer than 255 bytes (AccessKit stores lengths as bytes).
+            std::vector<size_t> starts;
+            for (size_t g = begin; g < end;) {
+                const size_t next = std::min(std::max(vx_utf8_next_grapheme(doc.data(), doc.size(), g), g + 1), end);
+                for (size_t c = g; c < next;) {
+                    starts.push_back(c);
+                    size_t stop = std::min(next, c + 255);
+                    while (stop < next && (static_cast<unsigned char>(doc[stop]) & 0xC0U) == 0x80U) {
+                        --stop;
+                    }
+                    c = stop;
+                }
+                g = next;
+            }
+            // Runs of at most 255 characters (word starts are bytes too).
+            size_t k = 0;
+            do {
+                const size_t count = std::min<size_t>(starts.size() - k, 255);
+                A11yRun map;
+                Built b;
+                std::vector<vx_rect> boxes;
+                float x0 = 0.0f;
+                float x1 = 0.0f;
+                bool any = false;
+                for (size_t c = k; c < k + count; ++c) {
+                    const size_t c0 = starts[c];
+                    const size_t c1 = c + 1 < starts.size() ? starts[c + 1] : end;
+                    vx_rect box{};
+                    if (doc[c0] == '\n' || !char_box(c0, c1, box)) {
+                        const float edge = kMargin + (rtl ? line.x : line.x + line.width);
+                        box = vx_rect{edge, line.y + oy, 0.0f, line.height};
+                    }
+                    if (!any || box.x < x0) {
+                        x0 = box.x;
+                    }
+                    if (!any || box.x + box.width > x1) {
+                        x1 = box.x + box.width;
+                    }
+                    any = true;
+                    boxes.push_back(box);
+                    map.chars.push_back(c0);
+                    b.lengths.push_back(static_cast<uint8_t>(c1 - c0));
+                    const unsigned char first = static_cast<unsigned char>(doc[c0]);
+                    const bool space = first == ' ' || first == '\t' || first == '\n';
+                    const bool prev_space = c == k || doc[starts[c - 1]] == ' ' || doc[starts[c - 1]] == '\t';
+                    if (!space && prev_space) {
+                        b.words.push_back(static_cast<uint8_t>(c - k));
+                    }
+                }
+                if (!any) {
+                    x0 = kMargin + line.x;
+                    x1 = x0 + line.width;
+                }
+                map.chars.push_back(k + count < starts.size() ? starts[k + count] : end);
+                for (const vx_rect &box : boxes) {
+                    b.positions.push_back(rtl ? x1 - (box.x + box.width) : box.x - x0);
+                    b.widths.push_back(box.width);
+                }
+                const size_t run_begin = count > 0 ? starts[k] : begin;
+                b.run.struct_size = sizeof(vx_a11y_text_run);
+                b.run.direction = rtl ? VX_A11Y_TEXT_RTL : VX_A11Y_TEXT_LTR;
+                b.run.text_length = map.chars.back() - run_begin;
+                b.run.bounds = vx_rect{x0, line.y + oy, x1 - x0, line.height};
+                b.run.char_count = static_cast<uint32_t>(count);
+                b.run.word_count = static_cast<uint32_t>(b.words.size());
+                if (count == 0) {
+                    map.chars.front() = run_begin;
+                }
+                a11y_runs.push_back(std::move(map));
+                built.push_back(std::move(b));
+                k += count;
+            } while (k < starts.size());
+        }
+        std::vector<vx_a11y_text_run> runs;
+        runs.reserve(built.size());
+        for (size_t i = 0; i < built.size(); ++i) {
+            Built &b = built[i];
+            const size_t run_begin = a11y_runs[i].chars.front();
+            b.run.text_utf8 = doc.data() + run_begin;
+            b.run.char_lengths = b.lengths.data();
+            b.run.char_positions = b.positions.data();
+            b.run.char_widths = b.widths.data();
+            b.run.word_starts = b.words.empty() ? nullptr : b.words.data();
+            runs.push_back(b.run);
+        }
+        vx_a11y_node_set_text_runs(a11y_editor, runs.data(), static_cast<uint32_t>(runs.size()));
+    }
+
+    // Byte offset in doc -> (run, character). An offset where one run ends
+    // and the next begins belongs to the next run.
+    vx_a11y_text_position position_of(size_t offset) const {
+        vx_a11y_text_position p{0, 0};
+        for (size_t i = 0; i < a11y_runs.size(); ++i) {
+            const std::vector<size_t> &c = a11y_runs[i].chars;
+            if (offset < c.front()) {
+                break;
+            }
+            p.run = static_cast<uint32_t>(i);
+            const auto it = std::upper_bound(c.begin(), c.end(), offset);
+            p.character = static_cast<uint32_t>(std::max<std::ptrdiff_t>(0, (it - c.begin()) - 1));
+        }
+        return p;
+    }
+
+    bool offset_of(uint64_t packed, size_t &out) const {
+        const auto run = static_cast<size_t>(packed >> 32U);
+        const auto character = static_cast<size_t>(packed & 0xFFFFFFFFULL);
+        if (run >= a11y_runs.size() || character >= a11y_runs[run].chars.size()) {
+            return false;
+        }
+        out = a11y_runs[run].chars[character];
+        return true;
+    }
+
+    // Once per loop iteration, before publishing: text runs when the layout
+    // or its position changed, and the caret or selection.
+    void sync_a11y_text() {
+        if (a11y == nullptr || layout == nullptr || !preedit.empty()) {
+            return; // while composing the layout holds the preedit too
+        }
+        if (a11y_runs_generation != layout_generation || a11y_runs_scroll != scroll || a11y_runs_top != top()) {
+            build_text_runs();
+            a11y_runs_generation = layout_generation;
+            a11y_runs_scroll = scroll;
+            a11y_runs_top = top();
+        }
+        vx_a11y_node_set_text_selection(a11y_editor, position_of(anchor), position_of(caret));
+    }
+
+    // A screen reader moved the caret or selected text (UI Automation
+    // ITextRangeProvider::Select, AT-SPI SetCaretOffset / SetSelection).
+    void apply_a11y_selection() {
+        size_t a = 0;
+        size_t f = 0;
+        if (!preedit.empty() || !offset_of(a11y_select_anchor.load(), a) || !offset_of(a11y_select_focus.load(), f)) {
+            return;
+        }
+        anchor = std::min(a, doc.size());
+        caret = std::min(f, doc.size());
+        update_ime_rect();
+        keep_caret_visible();
+        vx_window_invalidate_rect(window, nullptr);
     }
 
     // ---- chrome -------------------------------------------------------------
@@ -920,6 +1147,10 @@ int main(int argc, char **argv) {
             e.scroll = 0.0f;
             e.relayout();
         }
+        if (e.a11y_select_requested.exchange(false)) {
+            e.apply_a11y_selection();
+        }
+        e.sync_a11y_text();
         vx_a11y_tree_publish(e.a11y); // sends only what changed, if anyone listens
         if (e.close) {
             break;
