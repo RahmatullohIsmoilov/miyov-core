@@ -125,8 +125,10 @@ enum vx_event_type {
     /* The window's place on screen changed: it moved, was resized, or its
      * frame changed (window manager decorations). data.move holds the new
      * client-area origin; read the rest with vx_window_get_screen_bounds().
-     * Coalesced (one per dispatch, carrying the latest position). Sent on
-     * X11 and Windows only: Wayland does not tell clients where they are. */
+     * Coalesced (one per dispatch, carrying the latest position). Currently
+     * sent on X11 only: on Windows, call vx_window_get_screen_bounds()
+     * when you need the position (UI Automation does not need it), and
+     * Wayland does not tell clients where they are. */
     VX_EVENT_MOVE = 14
 };
 
@@ -377,13 +379,15 @@ VX_WINDOW_API vx_result vx_window_get_surface(const vx_window *window,
  *
  * Accessibility on Linux needs it: pass both to
  * vx_a11y_tree_set_window_bounds() (frame = outer, client = inner) after
- * attaching and on every VX_EVENT_MOVE, so AT-SPI reports screen positions
+ * attaching and on every VX_EVENT_MOVE (X11), so AT-SPI reports screen positions
  * (Orca's highlight, magnifier focus tracking). Windows UI Automation does
  * not need it.
  *
- * Kept up to date from window-system events only (no polling): X11
- * ConfigureNotify, ReparentNotify and frame-extent changes; Windows
- * WM_MOVE/WM_SIZE. Reading it makes no round trip to the server.
+ * X11: kept up to date from window-system events only (no polling):
+ * ConfigureNotify, ReparentNotify and frame-extent changes; reading it
+ * makes no round trip to the server. Windows: computed from the HWND on
+ * each call (GetClientRect/ClientToScreen, DWM extended frame bounds);
+ * no VX_EVENT_MOVE is sent there. Call on the UI thread.
  *
  * Returns VX_ERROR_UNSUPPORTED, and zero rectangles, where the position is
  * unknown by design: on Wayland (the compositor hides window positions from

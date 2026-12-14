@@ -47,7 +47,6 @@ namespace vexel::window {
 namespace {
 
 // Defined locally so older SDK / MinGW headers still build.
-constexpr DWORD kDwmaExtendedFrameBounds = 9;
 constexpr DWORD kDwmaUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmaWindowCornerPreference = 33;
 constexpr DWORD kDwmaSystemBackdropType = 38;
@@ -209,7 +208,6 @@ class Win32Window final : public NativeWindow {
         window_->pixel_height = std::max<int32_t>(1, client.bottom - client.top);
         window_->width = to_logical(window_->pixel_width, scale);
         window_->height = to_logical(window_->pixel_height, scale);
-        update_screen_bounds();
 
         if ((window_->flags & VX_WINDOW_HIDDEN) == 0U) {
             ShowWindow(hwnd_, SW_SHOWNORMAL);
@@ -501,36 +499,6 @@ class Win32Window final : public NativeWindow {
         if (in_size_move_) {
             dispatch_now();
         }
-    }
-
-    // vx_window_get_screen_bounds, refreshed on WM_MOVE / WM_SIZE (the
-    // window procedure runs per-monitor v2, so these are physical pixels).
-    // Minimized windows keep their last on-screen position.
-    void update_screen_bounds() {
-        if (hwnd_ == nullptr || IsIconic(hwnd_) != FALSE) {
-            return;
-        }
-        RECT rc{};
-        POINT origin{0, 0};
-        if (GetClientRect(hwnd_, &rc) == FALSE || ClientToScreen(hwnd_, &origin) == FALSE) {
-            return;
-        }
-        const vx_irect client{static_cast<int32_t>(origin.x), static_cast<int32_t>(origin.y),
-                              static_cast<int32_t>(rc.right - rc.left), static_cast<int32_t>(rc.bottom - rc.top)};
-        vx_irect frame = client;
-        if (!borderless_) {
-            // The visible frame (DWM), without the invisible resize borders
-            // that GetWindowRect includes on Windows 10 and 11.
-            RECT fr{};
-            if (DwmGetWindowAttribute(hwnd_, kDwmaExtendedFrameBounds, &fr, sizeof(fr)) != S_OK &&
-                GetWindowRect(hwnd_, &fr) == FALSE) {
-                fr = RECT{static_cast<LONG>(client.x), static_cast<LONG>(client.y),
-                          static_cast<LONG>(client.x + client.width), static_cast<LONG>(client.y + client.height)};
-            }
-            frame = vx_irect{static_cast<int32_t>(fr.left), static_cast<int32_t>(fr.top),
-                             static_cast<int32_t>(fr.right - fr.left), static_cast<int32_t>(fr.bottom - fr.top)};
-        }
-        post_screen_bounds(window_, client, frame);
     }
 
     LRESULT on_button(UINT msg, LPARAM lp) {
@@ -827,16 +795,10 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         post_window_state(window_, maximized, minimized);
         if (!minimized) {
             post_resize(window_, static_cast<int32_t>(LOWORD(lp)), static_cast<int32_t>(HIWORD(lp)));
-            update_screen_bounds();
         }
         after_state_change();
         return 0;
     }
-
-    case WM_MOVE:
-        update_screen_bounds();
-        after_state_change();
-        return 0;
 
     case WM_ENTERSIZEMOVE:
         in_size_move_ = true;
@@ -865,7 +827,6 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         RECT client{};
         GetClientRect(hwnd_, &client);
         post_resize(window_, client.right - client.left, client.bottom - client.top);
-        update_screen_bounds();
         after_state_change();
         return 0;
     }
