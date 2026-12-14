@@ -456,7 +456,7 @@ int main(int argc, char **argv) {
     desc.title = "VexelUI text editor";
     desc.width = 900;
     desc.height = 600;
-    desc.flags = VX_WINDOW_RESIZABLE;
+    desc.flags = VX_WINDOW_RESIZABLE | VX_WINDOW_HIDDEN; // shown after the a11y attach
     vx_result r = vx_window_create(&desc, &e.window);
     if (r != VX_OK) {
         std::fprintf(stderr, "vx_window_create: %s\n", vx_result_string(r));

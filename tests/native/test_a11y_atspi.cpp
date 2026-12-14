@@ -107,6 +107,7 @@ int main(int argc, char **argv) {
     desc.title = kName;
     desc.width = 400;
     desc.height = 240;
+    desc.flags = VX_WINDOW_HIDDEN; // attach first, as Windows requires
     vx_window *window = nullptr;
     if (vx_window_create(&desc, &window) != VX_OK) {
         std::puts("FAIL  vx_window_create");

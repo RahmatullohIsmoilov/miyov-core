@@ -203,6 +203,7 @@ int main() {
     desc.title = "VexelUI a11y test";
     desc.width = 400;
     desc.height = 240;
+    desc.flags = VX_WINDOW_HIDDEN; // AccessKit must attach before the first show
     vx_window *window = nullptr;
     if (vx_window_create(&desc, &window) != VX_OK) {
         std::puts("FAIL  vx_window_create");
@@ -248,7 +249,9 @@ int main() {
         std::printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
         failures += ok ? 0 : 1;
     };
-    local(vx_a11y_tree_attach(tree, &surface) == VX_OK, "attach before the first show (UIA provider)");
+    const vx_result attached = vx_a11y_tree_attach(tree, &surface);
+    std::printf("INFO  attach: %s\n", vx_result_string(attached));
+    local(attached == VX_OK, "attach before the first show (UIA provider)");
     local(vx_a11y_tree_attach(tree, &surface) == VX_ERROR_ALREADY_EXISTS, "second attach is refused");
     vx_window_show(window);
     for (int i = 0; i < 20; ++i) {
