@@ -289,7 +289,7 @@ jobs:
         run: >
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
           libxtst-dev xvfb openbox mutter dbus-daemon weston sway grim mesa-vulkan-drivers vulkan-validationlayers
-          ibus ibus-libpinyin at-spi2-core python3-pyatspi libglib2.0-bin
+          ibus ibus-libpinyin fcitx5 fcitx5-chinese-addons at-spi2-core python3-pyatspi libglib2.0-bin
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
       # Ubuntu does not install pkg-config by default: every backend must

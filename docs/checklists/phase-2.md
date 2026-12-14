@@ -48,7 +48,7 @@ sudo apt install build-essential cmake ninja-build git pkg-config \
     libxkbcommon-dev libvulkan-dev libfontconfig-dev fonts-noto-core fonts-noto-cjk
 # For the native tests (each runs in its own private display and D-Bus):
 sudo apt install xvfb openbox sway grim weston ibus ibus-libpinyin \
-    at-spi2-core python3-pyatspi libglib2.0-bin dbus-daemon
+    fcitx5 fcitx5-chinese-addons at-spi2-core python3-pyatspi libglib2.0-bin dbus-daemon
 cd ~/vexel-core
 git fetch origin && git checkout claude/project-thread-wm5lfz && git pull
 cmake --preset linux-release && cmake --build --preset linux-release
@@ -83,9 +83,12 @@ input is posted only to the test's own window.
 |---|---|
 | `native.text_input.win32` | `WM_CHAR` text (Latin, Cyrillic, CJK, an emoji surrogate pair), no text for control keys, IME attach/detach with text input, an IMM32 composition string shown as `VX_EVENT_IME_COMPOSITION` and committed as text (Japanese IME loaded for the test thread in CI) |
 | `native.text_input.x11` | XIM: Shift, Cyrillic and Katakana keysyms, dead key composition, no text for control keys |
-| `native.ime.ibus.x11` | a private `ibus-daemon` with the libpinyin engine: typing `ni` shows a composition, Space commits a Chinese character, Escape commits nothing, disabling text input ends the composition |
+| `native.ime.ibus.x11` | a private `ibus-daemon` (with its own panel) and the libpinyin engine over XIM: typing `nihao` shows a composition, the candidate popup opens just under the caret, Space commits 你好, Escape commits nothing, disabling text input ends the composition |
+| `native.ime.fcitx5.x11` | the same steps through a private Fcitx 5 with its Pinyin engine (`fcitx5-chinese-addons`) over XIM, including the candidate popup under the caret |
+| `native.ime.fcitx5.wayland.sway` | Fcitx 5 as sway's real Wayland input method (input-method-v2): `nihao` composes, Space commits 你好, keys type directly with text input disabled. Its popup is a surface only the compositor places, so the popup position is checked on X11 |
 | `native.text_input.wayland.sway` | xkbcommon typing (Shift, a Russian layout group, a dead key), key repeat on a timer that stops on release, and text-input-v3 driven by a stand-in input method (activation only while text input is enabled, preedit, commit) |
 | `native.a11y.atspi.x11` | AccessKit to AT-SPI, read by pyatspi like Orca: roles, names, description, states, focus, screen positions at 150%, a text input's Text interface (text, characters, a word, selection, caret, character extents on screen), the click action, an incremental update seen by the client, and the idle budget with AccessKit's threads running |
+| `native.editor.atspi.x11` | the real `text_editor` read like Orca reads it: the window frame, the "Clear" push button and its description, the "Document" multi-line entry, the caption buttons and the reading order; the document's Text interface (the sample text, the caret, lines and words in English, Russian and Arabic, character boxes), the caret and a selection set by the client and applied by the editor; then 10 s idle with the client still connected (CPU at most 0.5%, at most 1 wakeup/s across all threads); Clear empties the document and Close ends the editor with exit code 0 |
 | `native.a11y.uia.win32` | AccessKit to UI Automation, read by an IUIAutomation client thread like Narrator: control types, FullDescription, toggle state, IsEnabled, bounding rectangle at the window's DPI, per-monitor DPI awareness of the threads UI Automation calls the provider on, the Invoke pattern, an incremental update, and the bounding rectangle again after a `WM_DPICHANGED` to another scale and back (what Windows sends when the window moves to another monitor) |
 | `native.editor.uia.win32` | the real `text_editor`, read from another process like Narrator: window name, the "Clear", "Minimize", "Maximize", "Close" buttons and the "Document" edit with the sample text, the reading order Narrator's Caps+Right walks, highlight boxes at the display's scale, keyboard focus in the document, the document's Text pattern (whole text, caret at the end, the first line and word as Narrator reads them, the first line's box on screen, and Select moving the editor's real selection), and Invoke on Clear (empties the document), Maximize (maximizes, renamed "Restore") and Close (exits) |
 | `native.editor.axe.win32` | Axe.Windows, the rules engine behind Accessibility Insights FastPass, on the running editor; every error is printed and fails the test. Uses a .NET 8 SDK when one is installed, else the newest SDK; the first run downloads the Axe.Windows package. Skipped, with the reason, when there is no SDK or when the SDK's compiler cannot start because Windows lacks the CET fixes .NET 9 and later need ("Your Windows doesn't fully support CET": install the .NET 8 SDK or Windows updates) |
@@ -141,21 +144,20 @@ where they are installed, and skips otherwise. What is left needs a person:
 
 **Ubuntu 24.04 (X11 session)**
 
-- [ ] **Orca** (Super+Alt+S, or `orca` in a terminal): focus the editor.
-      Orca reads the window, the "Clear" push button and the "Document"
-      text. Accerciser (`sudo apt install accerciser`) shows the same tree.
-- [ ] **IBus pinyin** (Settings > Keyboard > add "Chinese (Intelligent
-      Pinyin)", Super+Space to switch): type `nihao`, the composition shows
-      inline at the caret, the candidate popup sits under the caret, Space
-      commits 你好.
-- [ ] **Fcitx 5** instead of IBus (`sudo apt install fcitx5 fcitx5-chinese-addons`,
-      `im-config -n fcitx5`, log out and in): the same steps work.
-- [ ] Dead keys: with the "English (US, intl., with dead keys)" layout,
-      `'` then `e` types é.
-- [ ] Idle: leave the editor alone with Orca running; `top -p $(pgrep text_editor)`
-      shows 0.0% CPU.
+The tree Orca reads, IBus and Fcitx 5 Pinyin (with the popup position),
+dead keys and idle with a screen reader client connected are automated
+(see the table above). What is left needs a person:
+
+- [ ] **Orca speech** (Super+Alt+S, or `orca` in a terminal): focus the
+      editor and listen: the window, "Clear push button", "Document" and
+      its text read by line and word with the arrow keys.
+- [ ] **Your own desktop session**: IBus or Fcitx 5 as configured by GNOME
+      (Settings > Keyboard), not the private daemons the tests start.
 
 **Not covered anywhere yet:** macOS (no backend before v0.3), the Wayland
-session on a real GNOME/KDE desktop (the test uses sway with a stand-in
-input method), and the colors of emoji on Linux need a color emoji font
+session on a real GNOME/KDE desktop (the tests use sway, with a stand-in
+input method and with Fcitx 5), the on-screen position of accessibility
+boxes on Linux when a window manager places the window (the editor cannot
+yet tell AT-SPI where its window is: there is no window position API, so
+Accerciser's highlight is offset by the window's position), and the colors of emoji on Linux need a color emoji font
 installed (`fonts-noto-color-emoji`, present on Ubuntu desktops by default).

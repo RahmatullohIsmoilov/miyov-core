@@ -20,7 +20,13 @@ exec dbus-run-session -- sh -c '
     export IBUS_ADDRESS_FILE="$XDG_RUNTIME_DIR/ibus-address"
     export XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config"
     export GSETTINGS_BACKEND=memory
-    ibus-daemon --xim --panel=disable --replace --daemonize --verbose >/dev/null 2>&1
+    # With its own panel (ibus-ui-gtk3), which draws the candidate popup.
+    ibus-daemon --xim --replace --daemonize --verbose >/dev/null 2>&1
+    # Let the panel start first: it applies the default engine list when it
+    # connects, which would replace an engine chosen before that.
+    i=0
+    until ibus engine >/dev/null 2>&1 || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+    sleep 2
     # "ibus engine NAME" can return 1 even when it worked: check by reading back.
     i=0
     until [ "$(ibus engine 2>/dev/null)" = libpinyin ] || [ $i -ge 50 ]; do
