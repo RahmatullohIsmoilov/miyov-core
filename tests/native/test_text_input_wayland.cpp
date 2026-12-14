@@ -85,7 +85,7 @@ uint32_t now_ms() {
 // evdev key codes used below.
 enum : uint32_t {
     KEY_1 = 2, KEY_BACKSPACE = 14, KEY_E = 18, KEY_I = 23, KEY_ENTER = 28, KEY_LEFTCTRL = 29,
-    KEY_A = 30, KEY_H = 35, KEY_Z = 44, KEY_APOSTROPHE = 40, KEY_LEFTSHIFT = 42, KEY_X = 45,
+    KEY_A = 30, KEY_H = 35, KEY_Z = 44, KEY_APOSTROPHE = 40, KEY_LEFTSHIFT = 42, KEY_X = 45, KEY_N = 49, KEY_O = 24,
     KEY_SPACE = 57
 };
 
@@ -260,7 +260,41 @@ std::string composition(vx_window *w, int32_t *cursor = nullptr) {
 
 } // namespace
 
-int main() {
+// --fcitx: a real Fcitx 5 (started by fcitx5_session.sh inside this sway)
+// is the input method instead of the stand-in: "nihao" typed on the
+// virtual keyboard composes, Space commits 你好, and disabling text input
+// lets keys through again. Its candidate popup (an input-popup surface
+// placed by sway) is not visible to other clients, so its position is
+// checked on X11 only.
+int fcitx_test(Helper &helper, vx_window *window, State &st) {
+    vx_window_set_text_input_enabled(window, true);
+    const vx_rect caret{40.0f, 60.0f, 1.0f, 18.0f};
+    vx_window_set_text_input_rect(window, &caret);
+    pump_for(500);
+    st.text.clear();
+    st.compositions = 0;
+    for (uint32_t k : {uint32_t{KEY_N}, uint32_t{KEY_I}, uint32_t{KEY_H}, uint32_t{KEY_A}, uint32_t{KEY_O}}) {
+        tap(helper, k);
+    }
+    pump_for(700);
+    const std::string pre = composition(window);
+    check(st.compositions > 0 && !pre.empty() && st.text.empty(),
+          "Fcitx 5: \"nihao\" is a composition, not committed text (preedit \"" + pre + "\")");
+    tap(helper, KEY_SPACE);
+    pump_for(500);
+    check(st.text == "\xE4\xBD\xA0\xE5\xA5\xBD", "Fcitx 5: Space commits \xE4\xBD\xA0\xE5\xA5\xBD (got \"" + st.text + "\")");
+    check(composition(window).empty(), "Fcitx 5: composition is empty after the commit");
+    vx_window_set_text_input_enabled(window, false);
+    pump_for(300);
+    st.text.clear();
+    tap(helper, KEY_N);
+    pump_for(200);
+    check(st.text == "n", "Fcitx 5: with text input disabled, keys type directly (got \"" + st.text + "\")");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    const bool fcitx = argc > 1 && std::strcmp(argv[1], "--fcitx") == 0;
     if (std::getenv("VEXEL_TEST_PRIVATE_DISPLAY") == nullptr) {
         std::puts("SKIP  run through tests/native/wayland_session.sh (private compositor only)");
         return 77;
@@ -298,6 +332,13 @@ int main() {
     vx_window_show(window);
     pump_for(400);
     check(vx_window_is_focused(window), "window is focused in the private sway");
+    if (fcitx) {
+        fcitx_test(helper, window, st);
+        vx_canvas_destroy(st.canvas);
+        vx_window_destroy(window);
+        std::printf("%d check(s) failed\n", failures);
+        return failures == 0 ? 0 : 1;
+    }
 
     // 1. Plain keys and Shift through the xkb keymap.
     st.text.clear();

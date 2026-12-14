@@ -9,7 +9,9 @@
 //     input method (XIM local compose table) into one character, and the
 //     dead key itself types nothing;
 //   - control characters (Ctrl+A, Enter, Backspace) are not text;
-//   - text input enable/disable and the caret rect are accepted.
+//   - text input enable/disable and the caret rect are accepted;
+//   - with --ibus or --fcitx, Pinyin through that input method (see
+//     pinyin_test below).
 // The test remaps a few spare keycodes of the private server, so the
 // keyboard layout of a real session is never touched.
 
@@ -21,11 +23,14 @@
 #include <X11/keysym.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -104,14 +109,22 @@ class Keyboard {
 
 } // namespace
 
-int ibus_test(vx_window *window, Display *dpy, State &st);
+int pinyin_test(vx_window *window, Display *dpy, State &st, const char *im, Window xid);
 
 int main(int argc, char **argv) {
     if (std::getenv("VEXEL_TEST_PRIVATE_DISPLAY") == nullptr) {
         std::puts("SKIP  run through tests/native/x11_session.sh (private Xvfb only)");
         return 77;
     }
-    const bool ibus = argc > 1 && std::strcmp(argv[1], "--ibus") == 0;
+    // --ibus / --fcitx: Pinyin through that input method (started by
+    // ibus_session.sh / fcitx5_session.sh); otherwise the local XIM.
+    const char *im = nullptr;
+    if (argc > 1 && std::strcmp(argv[1], "--ibus") == 0) {
+        im = "IBus";
+    } else if (argc > 1 && std::strcmp(argv[1], "--fcitx") == 0) {
+        im = "Fcitx 5";
+    }
+    const bool ibus = im != nullptr;
     if (!ibus) {
         // The local compose table, not a session IBus/Fcitx.
         setenv("XMODIFIERS", "@im=none", 1);
@@ -157,7 +170,7 @@ int main(int argc, char **argv) {
     check(vx_window_is_focused(window), "window has keyboard focus on the private server");
 
     if (ibus) {
-        const int rc = ibus_test(window, dpy, st);
+        const int rc = pinyin_test(window, dpy, st, im, xid);
         vx_window_destroy(window);
         XCloseDisplay(dpy);
         return rc;
@@ -223,11 +236,40 @@ int main(int argc, char **argv) {
     return failures == 0 ? 0 : 1;
 }
 
-// Pinyin through IBus (ibus-libpinyin) over XIM, started by
-// tests/native/ibus_session.sh on the private server: "ni" shows up as a
-// composition, Space commits a CJK character, Escape commits nothing,
-// disabling text input drops the composition.
-int ibus_test(vx_window *window, Display *dpy, State &st) {
+// Override-redirect windows mapped on the root (input method popups).
+std::vector<std::pair<Window, XWindowAttributes>> popups(Display *dpy, Window own) {
+    std::vector<std::pair<Window, XWindowAttributes>> out;
+    Window root_return = 0;
+    Window parent = 0;
+    Window *kids = nullptr;
+    unsigned int n = 0;
+    if (XQueryTree(dpy, DefaultRootWindow(dpy), &root_return, &parent, &kids, &n) == 0) {
+        return out;
+    }
+    for (unsigned int i = 0; i < n; ++i) {
+        XWindowAttributes a{};
+        if (kids[i] != own && XGetWindowAttributes(dpy, kids[i], &a) != 0 && a.map_state == IsViewable &&
+            a.override_redirect != False && a.width >= 20 && a.height >= 10) {
+            out.emplace_back(kids[i], a);
+        }
+    }
+    if (kids != nullptr) {
+        XFree(kids);
+    }
+    return out;
+}
+
+// Pinyin through a real input method over XIM: IBus (ibus-libpinyin, via
+// ibus_session.sh) or Fcitx 5 (its Pinyin engine, via fcitx5_session.sh),
+// on the private server:
+//   - "nihao" shows up as a composition, not as text;
+//   - the input method's candidate popup opens just under the caret (the
+//     spot location we send), not at a screen corner;
+//   - Space commits 你好;
+//   - Escape cancels a composition without committing;
+//   - disabling text input drops the composition and keys type directly.
+int pinyin_test(vx_window *window, Display *dpy, State &st, const char *im, Window xid) {
+    const std::string name = im;
     Keyboard kb(dpy);
     vx_window_set_text_input_enabled(window, true);
     const vx_rect caret{40.0f, 60.0f, 1.0f, 18.0f};
@@ -235,20 +277,45 @@ int ibus_test(vx_window *window, Display *dpy, State &st) {
     pump_for(500);
     st.text.clear();
     st.compositions = 0;
-    kb.tap(kb.code(XK_n));
-    kb.tap(kb.code(XK_i));
-    pump_for(500);
+    for (KeySym k : {XK_n, XK_i, XK_h, XK_a, XK_o}) {
+        kb.tap(kb.code(k));
+    }
+    pump_for(700);
     char preedit[64] = {};
     int32_t cursor = -1;
     const size_t length = vx_window_get_ime_composition(window, preedit, sizeof(preedit), &cursor);
-    check(st.compositions > 0, "IBus sends composition updates");
+    check(st.compositions > 0, name + " sends composition updates");
     check(length > 0 && st.text.empty(),
-          std::string("\"ni\" is a composition, not committed text (preedit \"") + preedit + "\")");
+          std::string("\"nihao\" is a composition, not committed text (preedit \"") + preedit + "\")");
     check(cursor >= 0 && static_cast<size_t>(cursor) <= length, "composition caret inside the string");
+
+    // The candidate popup: under the caret's bottom-left corner.
+    int ox = 0;
+    int oy = 0;
+    Window child = 0;
+    XTranslateCoordinates(dpy, xid, DefaultRootWindow(dpy), 0, 0, &ox, &oy, &child);
+    const float s = vx_window_get_dpi_scale(window);
+    const long cx = ox + std::lround(caret.x * s);
+    const long cy = oy + std::lround((caret.y + caret.height) * s);
+    bool found = false;
+    bool near_caret = false;
+    std::string where;
+    for (const auto &w : popups(dpy, xid)) {
+        const XWindowAttributes &a = w.second;
+        found = true;
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "%s%dx%d at %d,%d", where.empty() ? "" : "; ", a.width, a.height, a.x, a.y);
+        where += buf;
+        near_caret = near_caret || (a.x >= cx - 60 && a.x <= cx + 60 && a.y >= cy - 10 && a.y <= cy + 60);
+    }
+    char msg[256];
+    std::snprintf(msg, sizeof(msg), "%s: the candidate popup opens under the caret (caret bottom at %ld,%ld; popups: %s)",
+                  im, cx, cy, found ? where.c_str() : "none");
+    check(found && near_caret, msg);
+
     kb.tap(kb.code(XK_space));
     pump_for(500);
-    const bool cjk = st.text.size() >= 3 && static_cast<unsigned char>(st.text[0]) >= 0xE3U;
-    check(cjk, "Space commits CJK text (got \"" + st.text + "\")");
+    check(st.text == "\xE4\xBD\xA0\xE5\xA5\xBD", "Space commits \xE4\xBD\xA0\xE5\xA5\xBD (got \"" + st.text + "\")");
     check(vx_window_get_ime_composition(window, preedit, sizeof(preedit), nullptr) == 0,
           "composition is empty after the commit");
     // Escape cancels a composition without committing.
@@ -262,7 +329,7 @@ int ibus_test(vx_window *window, Display *dpy, State &st) {
     // ibus-x11 hides the preedit after Escape without telling XIM clients;
     // disabling text input below resets it on our side.
     if (vx_window_get_ime_composition(window, nullptr, 0, nullptr) != 0) {
-        std::puts("NOTE  ibus-x11 did not report the cleared preedit after Escape");
+        std::printf("NOTE  %s did not report the cleared preedit after Escape\n", im);
     }
     // Disabled: the composition is dropped and keys bypass the input method.
     vx_window_set_text_input_enabled(window, false);

@@ -3,7 +3,7 @@
 # Copyright (c) 2026 The VexelUI Authors
 #
 # Runs a Wayland native test under its own headless compositor.
-#   wayland_session.sh sway <test>        two outputs: scale 1 and 1.5
+#   wayland_session.sh sway <test> [args]  two outputs: scale 1 and 1.5
 #   wayland_session.sh weston <scale> <test>
 # Exits 77 (skipped) when the compositor is not installed.
 set -u
@@ -53,7 +53,7 @@ EOF
     wait_for "$runtime/wayland-1" || { echo "FAIL  sway did not start"; cat "$runtime/sway.log"; exit 1; }
     sock="$(ls "$runtime"/sway-ipc.*.sock 2>/dev/null | head -n 1)"
     wait_for "$sock" || { echo "FAIL  no sway IPC socket"; exit 1; }
-    WAYLAND_DISPLAY=wayland-1 VEXEL_WINDOW_BACKEND=wayland VEXEL_TEST_SWAYSOCK="$sock" "$test"
+    WAYLAND_DISPLAY=wayland-1 VEXEL_WINDOW_BACKEND=wayland VEXEL_TEST_SWAYSOCK="$sock" "$@"
     ;;
 weston)
     command -v weston >/dev/null 2>&1 || { echo "SKIP  weston not installed"; exit 77; }

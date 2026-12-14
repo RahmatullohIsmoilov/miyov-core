@@ -284,6 +284,12 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
     add_test(NAME native.ime.ibus.x11
              COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/ibus_session.sh"
                      $<TARGET_FILE:test_text_input_x11> --ibus)
+    # The same Pinyin steps through a private Fcitx 5 (fcitx5-chinese-addons).
+    add_test(NAME native.ime.fcitx5.x11
+             COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/fcitx5_session.sh"
+                     $<TARGET_FILE:test_text_input_x11> --fcitx)
+    set_tests_properties(native.ime.fcitx5.x11 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     set_tests_properties(native.text_input.x11 native.ime.ibus.x11 PROPERTIES
         LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     # Live scale changes through Xft.dpi and XSETTINGS (no VEXEL_SCALE), with
@@ -302,6 +308,17 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
                      $<TARGET_FILE:test_a11y_atspi> "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_check.py")
     set_tests_properties(native.a11y.atspi.x11 PROPERTIES
         LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # The real text_editor read like Orca reads it (window, buttons, the
+    # document's Text interface, actions), its idle CPU and wakeups with the
+    # client connected, and Close. Same private X server and AT-SPI bus.
+    if(TARGET text_editor)
+        add_test(NAME native.editor.atspi.x11
+                 COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/editor_atspi.sh" $<TARGET_FILE:text_editor>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/editor_atspi_check.py")
+        set_tests_properties(native.editor.atspi.x11 PROPERTIES
+            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
 endif()
 
 # Wayland: test_chrome_wayland under a headless compositor started by
@@ -348,6 +365,12 @@ if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
         add_test(NAME native.text_input.wayland.sway
                  COMMAND sh "${wl_session}" sway $<TARGET_FILE:test_text_input_wayland>)
         set_tests_properties(native.text_input.wayland.sway PROPERTIES
+            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+        # Fcitx 5 as the real Wayland input method (input-method-v2) of sway.
+        add_test(NAME native.ime.fcitx5.wayland.sway
+                 COMMAND sh "${wl_session}" sway sh "${CMAKE_CURRENT_SOURCE_DIR}/native/fcitx5_session.sh"
+                         $<TARGET_FILE:test_text_input_wayland> --fcitx)
+        set_tests_properties(native.ime.fcitx5.wayland.sway PROPERTIES
             LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     endif()
 endif()
