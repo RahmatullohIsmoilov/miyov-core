@@ -645,6 +645,39 @@ void test_system_fallback(Fixture &f) {
 
 } // namespace
 
+// A skin-tone modifier the chosen face lacks folds into its base instead
+// of drawing .notdef (the empty box seen after a monochrome thumbs-up when
+// no color emoji font is usable). The test fonts have no emoji modifiers;
+// a modifier after "A" is in the same grapheme (it extends any base), so it
+// takes the same path as one after an emoji in a monochrome emoji font.
+void test_emoji_modifier_without_color_font(Fixture &f) {
+    const std::string plain = "AB";
+    const std::string tone = "A\xF0\x9F\x8F\xBD" "B"; // A U+1F3FD B
+    const std::string tones = "A\xF0\x9F\x8F\xBB\xF0\x9F\x8F\xBF" "B"; // two modifiers
+    vx_text_layout *lp = f.layout(plain);
+    vx_text_layout *lt = f.layout(tone);
+    vx_text_layout *ls = f.layout(tones);
+    const float wp = metrics(lp).width;
+    VX_CHECK(wp > 0.0f);
+    // No box: the modifier adds no width.
+    VX_CHECK(std::fabs(metrics(lt).width - wp) < 0.01f);
+    VX_CHECK(std::fabs(metrics(ls).width - wp) < 0.01f);
+    // Still one grapheme: the caret skips the modifier with its base.
+    VX_CHECK_EQ(move(lt, 0, VX_CARET_NEXT_CHAR), 5U);
+    VX_CHECK_EQ(move(lt, 5, VX_CARET_PREV_CHAR), 0U);
+    VX_CHECK(std::fabs(caret(lt, 5).x - caret(lp, 1).x) < 0.01f);
+    check_caret_round_trip(lt, tone);
+    // Selecting the base selects the whole sequence, at the base's width.
+    const auto rects = selection(lt, 0, 5);
+    VX_CHECK_EQ(rects.size(), 1U);
+    if (rects.size() == 1U) {
+        VX_CHECK(std::fabs(rects[0].width - caret(lp, 1).x) < 0.01f);
+    }
+    vx_text_layout_destroy(ls);
+    vx_text_layout_destroy(lt);
+    vx_text_layout_destroy(lp);
+}
+
 int main() {
     Fixture f;
     test_api_validation(f);
@@ -655,6 +688,7 @@ int main() {
     test_invalid_utf8(f);
     test_multiscript_document(f);
     test_atlas_and_trim(f);
+    test_emoji_modifier_without_color_font(f);
     test_system_fallback(f);
     VX_TEST_MAIN_END();
 }
