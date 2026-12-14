@@ -262,10 +262,20 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
       - name: Build the IME test
         run: cmake --build build --target test_ime_keys_win32 --parallel
-      - name: Type Japanese and Pinyin with real key presses
+      # Each IME in a fresh process, so one cannot leave state for the other.
+      - name: Type Pinyin with real key presses
         env:
           VEXEL_TEST_REQUIRE_IME: "1"
-        run: ctest --test-dir build -R native.ime_keys.win32 --output-on-failure -V
+        run: build/tests/test_ime_keys_win32.exe pinyin
+      - name: Type Japanese with real key presses
+        if: always()
+        env:
+          VEXEL_TEST_REQUIRE_IME: "1"
+        run: build/tests/test_ime_keys_win32.exe japanese
+      - name: Text services running (diagnostics)
+        if: always()
+        shell: powershell
+        run: Get-Process | Where-Object { $_.ProcessName -match 'ChsIME|IME|ctfmon|TextInput' } | Format-Table ProcessName, Id, StartTime
 
   native-linux:
     name: Native Linux windows (X11, Wayland, Vulkan)

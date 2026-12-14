@@ -11,7 +11,8 @@
 //             Enter          -> commits the selected conversion.
 //   Pinyin    n i h a o      -> inline composition;
 //             1              -> commits 你好.
-// Each part runs only when that keyboard language is installed (Settings >
+// Each part runs only when that keyboard language is installed (an
+// argument, "japanese" or "pinyin", runs just one) (Settings >
 // Time & language > Language & region); otherwise it is skipped with a
 // note, and with neither installed the test is skipped (exit code 77).
 //
@@ -267,12 +268,16 @@ void check_ime_placement(const vx_rect &caret, float scale, const char *ime) {
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    // Optional argument: "japanese" or "pinyin" runs only that part.
+    const std::string only = argc > 1 ? argv[1] : "";
+    const bool run_japanese = only.empty() || only == "japanese";
+    const bool run_pinyin = only.empty() || only == "pinyin";
     start_watchdog();
     const HKL japanese = installed_layout(0x0411);
     const HKL chinese = installed_layout(0x0804);
     const bool required = ime_required();
-    if (required && (japanese == nullptr || chinese == nullptr)) {
+    if (required && ((run_japanese && japanese == nullptr) || (run_pinyin && chinese == nullptr))) {
         std::printf("FAIL  VEXEL_TEST_REQUIRE_IME=1 but Japanese %s and Chinese (Simplified) %s\n",
                     japanese != nullptr ? "is installed" : "is NOT installed",
                     chinese != nullptr ? "is installed" : "is NOT installed");
@@ -312,7 +317,7 @@ int main() {
     }
 
     // ---- Japanese ------------------------------------------------------------
-    if (japanese != nullptr) {
+    if (japanese != nullptr && run_japanese) {
         step("Japanese: switch the keyboard");
         check(switch_layout(japanese), "Japanese: keyboard switched to the Microsoft IME");
         step("Japanese: turn the IME on");
@@ -389,12 +394,12 @@ int main() {
             ImmSetOpenStatus(imc, FALSE);
             ImmReleaseContext(g_hwnd, imc);
         }
-    } else {
+    } else if (run_japanese) {
         note("Japanese keyboard language not installed: Japanese part skipped");
     }
 
     // ---- Chinese (Microsoft Pinyin) ---------------------------------------------
-    if (chinese != nullptr) {
+    if (chinese != nullptr && run_pinyin) {
         step("Pinyin: switch the keyboard");
         check(switch_layout(chinese), "Pinyin: keyboard switched to Microsoft Pinyin");
         step("Pinyin: turn the IME on");
@@ -418,7 +423,7 @@ int main() {
             ImmSetOpenStatus(imc, FALSE);
             ImmReleaseContext(g_hwnd, imc);
         }
-    } else {
+    } else if (run_pinyin) {
         note("Chinese (Simplified) keyboard language not installed: Pinyin part skipped");
     }
 
