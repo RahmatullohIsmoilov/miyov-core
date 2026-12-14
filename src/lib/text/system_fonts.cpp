@@ -293,7 +293,8 @@ bool system_find_family(const std::string &family, uint32_t weight, bool italic,
 }
 
 bool system_find_fallback(uint32_t codepoint, uint32_t weight, bool italic,
-                          const std::string &preferred_family, SystemFontMatch &out) {
+                          const std::string &preferred_family, bool emoji, SystemFontMatch &out) {
+    (void)emoji; // DirectWrite's fallback already maps emoji to Segoe UI Emoji (COLR)
     DWrite &dw = dwrite();
     std::lock_guard<std::mutex> lock(dw.mutex);
     if (!dw.init_locked() || dw.fallback == nullptr) {
@@ -393,20 +394,31 @@ bool read_match(FcPattern *font, SystemFontMatch &out) {
     return true;
 }
 
-bool is_color_bitmap_font(FcPattern *font) {
+bool is_color_font(FcPattern *font) {
 #ifdef FC_COLOR
     FcBool color = FcFalse;
-    if (FcPatternGetBool(font, FC_COLOR, 0, &color) == FcResultMatch && color == FcTrue) {
-        // COLR fonts are outline fonts and work; CBDT/sbix fonts are
-        // bitmap-only. fontconfig marks both as color; outline color fonts
-        // also report FC_OUTLINE.
-        FcBool outline = FcFalse;
-        FcPatternGetBool(font, FC_OUTLINE, 0, &outline);
-        return outline == FcFalse;
-    }
-#endif
+    return FcPatternGetBool(font, FC_COLOR, 0, &color) == FcResultMatch && color == FcTrue;
+#else
     (void)font;
     return false;
+#endif
+}
+
+// COLR color fonts are outline fonts and always work; bitmap-only color
+// fonts (CBDT/sbix PNG strikes, which fontconfig marks color but not
+// outline) need the libpng build (VEXEL_WITH_PNG_GLYPHS).
+bool usable_font(FcPattern *font) {
+#if defined(VEXEL_HAVE_PNG_GLYPHS)
+    (void)font;
+    return true;
+#else
+    if (!is_color_font(font)) {
+        return true;
+    }
+    FcBool outline = FcFalse;
+    FcPatternGetBool(font, FC_OUTLINE, 0, &outline);
+    return outline != FcFalse;
+#endif
 }
 
 } // namespace
@@ -458,13 +470,21 @@ bool system_find_family(const std::string &family, uint32_t weight, bool italic,
 }
 
 bool system_find_fallback(uint32_t codepoint, uint32_t weight, bool italic,
-                          const std::string &preferred_family, SystemFontMatch &out) {
+                          const std::string &preferred_family, bool emoji, SystemFontMatch &out) {
     std::lock_guard<std::mutex> lock(fc_mutex());
     FcConfig *config = fc_config_locked();
     if (config == nullptr) {
         return false;
     }
     FcPattern *pattern = FcPatternCreate();
+    if (emoji) {
+        // fontconfig's "emoji" generic family (Noto Color Emoji, Twemoji,
+        // ...), and color fonts first.
+        FcPatternAddString(pattern, FC_FAMILY, reinterpret_cast<const FcChar8 *>("emoji"));
+#ifdef FC_COLOR
+        FcPatternAddBool(pattern, FC_COLOR, FcTrue);
+#endif
+    }
     if (!preferred_family.empty()) {
         FcPatternAddString(pattern, FC_FAMILY,
                            reinterpret_cast<const FcChar8 *>(preferred_family.c_str()));
@@ -482,14 +502,19 @@ bool system_find_fallback(uint32_t codepoint, uint32_t weight, bool italic,
     FcCharSetDestroy(charset);
     bool ok = false;
     if (set != nullptr) {
-        for (int i = 0; i < set->nfont && !ok; ++i) {
-            FcPattern *font = set->fonts[i];
-            FcCharSet *cs = nullptr;
-            if (FcPatternGetCharSet(font, FC_CHARSET, 0, &cs) != FcResultMatch || cs == nullptr ||
-                FcCharSetHasChar(cs, codepoint) == FcFalse || is_color_bitmap_font(font)) {
-                continue;
+        // Emoji: a color font covering the character wins over a
+        // monochrome one ranked higher; otherwise take the first that covers.
+        for (int pass = emoji ? 0 : 1; pass < 2 && !ok; ++pass) {
+            for (int i = 0; i < set->nfont && !ok; ++i) {
+                FcPattern *font = set->fonts[i];
+                FcCharSet *cs = nullptr;
+                if (FcPatternGetCharSet(font, FC_CHARSET, 0, &cs) != FcResultMatch || cs == nullptr ||
+                    FcCharSetHasChar(cs, codepoint) == FcFalse || !usable_font(font) ||
+                    (pass == 0 && !is_color_font(font))) {
+                    continue;
+                }
+                ok = read_match(font, out);
             }
-            ok = read_match(font, out);
         }
         FcFontSetDestroy(set);
     }
@@ -532,7 +557,7 @@ bool system_find_family(const std::string &family, uint32_t, bool, SystemFontMat
     return false;
 }
 
-bool system_find_fallback(uint32_t, uint32_t, bool, const std::string &, SystemFontMatch &) {
+bool system_find_fallback(uint32_t, uint32_t, bool, const std::string &, bool, SystemFontMatch &) {
     return false;
 }
 

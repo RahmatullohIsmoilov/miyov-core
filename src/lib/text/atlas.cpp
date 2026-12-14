@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 #include FT_BITMAP_H
 #include FT_OUTLINE_H
@@ -31,6 +32,79 @@ constexpr int32_t kPadding = 1;
 constexpr size_t kSoftLimitBytes = 8U * 1024U * 1024U;
 
 int32_t bytes_per_pixel(uint32_t format) { return format == VX_PIXEL_A8 ? 1 : 4; }
+
+// Resamples a premultiplied BGRA bitmap to dw x dh RGBA by area averaging
+// (each destination pixel is the coverage-weighted mean of the source
+// pixels under it). Bitmap color fonts (CBDT/sbix: Noto Color Emoji,
+// Apple Color Emoji) carry one large strike, e.g. 136 x 128 at 109 ppem,
+// which is scaled to the requested size here. Premultiplied input keeps
+// transparent edges free of dark fringes.
+std::vector<uint8_t> resample_bgra(const FT_Bitmap &bm, int32_t dw, int32_t dh) {
+    const int32_t sw = static_cast<int32_t>(bm.width);
+    const int32_t sh = static_cast<int32_t>(bm.rows);
+    const float fx = static_cast<float>(sw) / static_cast<float>(dw); // source pixels per destination pixel
+    const float fy = static_cast<float>(sh) / static_cast<float>(dh);
+    // Horizontal pass into floats (RGBA order), then vertical.
+    std::vector<float> rows(static_cast<size_t>(sh) * static_cast<size_t>(dw) * 4U, 0.0f);
+    for (int32_t y = 0; y < sh; ++y) {
+        const uint8_t *src = bm.pitch >= 0 ? bm.buffer + static_cast<ptrdiff_t>(y) * bm.pitch
+                                           : bm.buffer + static_cast<ptrdiff_t>(sh - 1 - y) * -bm.pitch;
+        float *out = rows.data() + static_cast<size_t>(y) * static_cast<size_t>(dw) * 4U;
+        for (int32_t x = 0; x < dw; ++x) {
+            const float a = static_cast<float>(x) * fx;
+            const float b = std::min(static_cast<float>(sw), a + fx);
+            float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            float total = 0.0f;
+            for (int32_t i = static_cast<int32_t>(a); i < sw && static_cast<float>(i) < b; ++i) {
+                const float w = std::min(b, static_cast<float>(i + 1)) - std::max(a, static_cast<float>(i));
+                if (w <= 0.0f) {
+                    continue;
+                }
+                const uint8_t *px = src + static_cast<ptrdiff_t>(i) * 4;
+                acc[0] += w * px[2]; // BGRA -> RGBA
+                acc[1] += w * px[1];
+                acc[2] += w * px[0];
+                acc[3] += w * px[3];
+                total += w;
+            }
+            for (int c = 0; c < 4; ++c) {
+                out[x * 4 + c] = total > 0.0f ? acc[c] / total : 0.0f;
+            }
+        }
+    }
+    std::vector<uint8_t> result(static_cast<size_t>(dw) * static_cast<size_t>(dh) * 4U, 0);
+    for (int32_t y = 0; y < dh; ++y) {
+        const float a = static_cast<float>(y) * fy;
+        const float b = std::min(static_cast<float>(sh), a + fy);
+        for (int32_t x = 0; x < dw; ++x) {
+            float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            float total = 0.0f;
+            for (int32_t j = static_cast<int32_t>(a); j < sh && static_cast<float>(j) < b; ++j) {
+                const float w = std::min(b, static_cast<float>(j + 1)) - std::max(a, static_cast<float>(j));
+                if (w <= 0.0f) {
+                    continue;
+                }
+                const float *px = rows.data() + (static_cast<size_t>(j) * static_cast<size_t>(dw) +
+                                                 static_cast<size_t>(x)) * 4U;
+                for (int c = 0; c < 4; ++c) {
+                    acc[c] += w * px[c];
+                }
+                total += w;
+            }
+            uint8_t *dst = result.data() + (static_cast<size_t>(y) * static_cast<size_t>(dw) +
+                                            static_cast<size_t>(x)) * 4U;
+            for (int c = 0; c < 4; ++c) {
+                const float v = total > 0.0f ? acc[c] / total : 0.0f;
+                dst[c] = static_cast<uint8_t>(std::clamp(std::lround(v), 0L, 255L));
+            }
+            // Premultiplied: no channel may exceed alpha after rounding.
+            dst[0] = std::min(dst[0], dst[3]);
+            dst[1] = std::min(dst[1], dst[3]);
+            dst[2] = std::min(dst[2], dst[3]);
+        }
+    }
+    return result;
+}
 
 } // namespace
 
@@ -164,7 +238,27 @@ const GlyphEntry &GlyphAtlas::get(const FontFace &ff, uint32_t glyph, float pixe
             const FT_Bitmap &bm = slot->bitmap;
             uint32_t format = VX_PIXEL_A8;
             int32_t w = static_cast<int32_t>(bm.width);
-            const int32_t h = static_cast<int32_t>(bm.rows);
+            int32_t h = static_cast<int32_t>(bm.rows);
+            int32_t left = slot->bitmap_left;
+            int32_t top = slot->bitmap_top;
+            // A fixed-size color strike (CBDT/sbix) comes back at the
+            // strike's size: scale it to the requested pixel size.
+            std::vector<uint8_t> scaled;
+            if (bm.pixel_mode == FT_PIXEL_MODE_BGRA && !FT_IS_SCALABLE(face.ft) && face.ft->size != nullptr &&
+                face.ft->size->metrics.y_ppem > 0 && w > 0 && h > 0) {
+                const float f = pixel_size / static_cast<float>(face.ft->size->metrics.y_ppem);
+                if (std::fabs(f - 1.0f) > 1e-3f) {
+                    const int32_t dw = std::max(1, static_cast<int32_t>(std::lround(static_cast<float>(w) * f)));
+                    const int32_t dh = std::max(1, static_cast<int32_t>(std::lround(static_cast<float>(h) * f)));
+                    if (dw + 2 * kPadding <= kPageSize && dh + 2 * kPadding <= kPageSize) {
+                        scaled = resample_bgra(bm, dw, dh);
+                        w = dw;
+                        h = dh;
+                        left = static_cast<int32_t>(std::lround(static_cast<float>(left) * f));
+                        top = static_cast<int32_t>(std::lround(static_cast<float>(top) * f));
+                    }
+                }
+            }
             if (bm.pixel_mode == FT_PIXEL_MODE_LCD) {
                 format = VX_PIXEL_LCD_RGBA;
                 w /= 3;
@@ -181,7 +275,12 @@ const GlyphEntry &GlyphAtlas::get(const FontFace &ff, uint32_t glyph, float pixe
                 const int32_t page_index = allocate(format, w, h, x, y);
                 if (page_index >= 0) {
                     AtlasPage &page = pages_[static_cast<size_t>(page_index)];
-                    for (int32_t row = 0; row < h; ++row) {
+                    for (int32_t row = 0; row < h && !scaled.empty(); ++row) {
+                        std::memcpy(page.pixels.data() + (static_cast<size_t>(y + row) * kPageSize + x) * page.bpp,
+                                    scaled.data() + static_cast<size_t>(row) * static_cast<size_t>(w) * 4U,
+                                    static_cast<size_t>(w) * 4U);
+                    }
+                    for (int32_t row = 0; row < h && scaled.empty(); ++row) {
                         const uint8_t *src =
                             bm.buffer + static_cast<ptrdiff_t>(row) * static_cast<ptrdiff_t>(bm.pitch);
                         if (bm.pitch < 0) {
@@ -225,8 +324,8 @@ const GlyphEntry &GlyphAtlas::get(const FontFace &ff, uint32_t glyph, float pixe
                     entry.y = y;
                     entry.width = w;
                     entry.height = h;
-                    entry.left = slot->bitmap_left;
-                    entry.top = slot->bitmap_top;
+                    entry.left = left;
+                    entry.top = top;
                 }
             }
         }

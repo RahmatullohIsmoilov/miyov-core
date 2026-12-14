@@ -230,9 +230,15 @@ Face *load_face(vx_text_context &ctx, const std::string &key, const std::shared_
         face->ft = nullptr;
         return nullptr;
     }
-    // Scalable outlines (TrueType, CFF) or COLR layers only: bitmap-only
-    // color fonts (CBDT/sbix) would need libpng and fixed-size scaling.
-    if (!FT_IS_SCALABLE(face->ft)) {
+    // Scalable outlines (TrueType, CFF, COLR layers), plus bitmap-only
+    // color fonts (CBDT/sbix PNG strikes) when built with libpng: the atlas
+    // scales their one strike to any size.
+#if defined(VEXEL_HAVE_PNG_GLYPHS)
+    const bool usable = FT_IS_SCALABLE(face->ft) || (FT_HAS_COLOR(face->ft) && FT_HAS_FIXED_SIZES(face->ft));
+#else
+    const bool usable = FT_IS_SCALABLE(face->ft);
+#endif
+    if (!usable) {
         return nullptr;
     }
     FT_Select_Charmap(face->ft, FT_ENCODING_UNICODE);
@@ -385,16 +391,26 @@ vx_result create_font(vx_text_context &ctx, const vx_font_desc &desc, vx_font *&
     return VX_OK;
 }
 
+namespace {
+// Marks the color-emoji lookups in fallback_by_codepoint (code points stay
+// below 0x110000).
+constexpr uint32_t kEmojiLookupBit = 0x80000000U;
+} // namespace
+
 int32_t face_for_cluster(vx_font &font, const std::string &text, size_t begin, size_t end,
                          int32_t preferred) {
     uint32_t cps[16];
     size_t n = 0;
     uint32_t base = 0;
     bool have_base = false;
+    bool vs16 = false; // U+FE0F: emoji presentation requested
+    bool vs15 = false; // U+FE0E: text presentation requested
     for (size_t i = begin; i < end && n < 16;) {
         size_t len = 1;
         const uint32_t cp = decode_utf8(text.data(), text.size(), i, &len);
         i += len;
+        vs16 = vs16 || cp == 0xFE0FU;
+        vs15 = vs15 || cp == 0xFE0EU;
         if (is_default_ignorable(cp) || cp < 0x20U || cp == 0x7FU) {
             continue;
         }
@@ -416,9 +432,50 @@ int32_t face_for_cluster(vx_font &font, const std::string &text, size_t begin, s
         }
         return true;
     };
+    // Emoji show in color when any color font has them: a color face in the
+    // chain, else a system color emoji font (Noto Color Emoji, Segoe UI
+    // Emoji, ...), before any monochrome face that happens to cover them.
+    const bool emoji = !vs15 && (vs16 || is_emoji_presentation(base));
+    if (emoji) {
+        for (size_t i = 0; i < font.faces.size(); ++i) {
+            if (font.faces[i].face->color && covers_all(font.faces[i])) {
+                return static_cast<int32_t>(i);
+            }
+        }
+        for (size_t i = 0; i < font.faces.size(); ++i) {
+            if (font.faces[i].face->color && font.faces[i].face->has_codepoint(base)) {
+                return static_cast<int32_t>(i);
+            }
+        }
+        const uint32_t key = base | kEmojiLookupBit;
+        int32_t chosen = -1;
+        if (auto cached = font.fallback_by_codepoint.find(key); cached != font.fallback_by_codepoint.end()) {
+            chosen = cached->second;
+        } else {
+            SystemFontMatch match;
+            if (system_find_fallback(base, font.weight, font.italic, font.preferred_fallback, true, match)) {
+                if (Face *face = load_system(*font.context, match);
+                    face != nullptr && face->color && face->has_codepoint(base)) {
+                    chosen = add_face(font, face);
+                }
+            }
+            font.fallback_by_codepoint[key] = chosen;
+        }
+        if (chosen >= 0) {
+            return chosen;
+        }
+    }
+    // Text next to an emoji does not stay in the emoji font: its spaces and
+    // digits are much wider than the text font's.
     if (preferred >= 0 && static_cast<size_t>(preferred) < font.faces.size() &&
+        !font.faces[static_cast<size_t>(preferred)].face->color &&
         covers_all(font.faces[static_cast<size_t>(preferred)])) {
         return preferred;
+    }
+    for (size_t i = 0; i < font.faces.size(); ++i) {
+        if (!font.faces[i].face->color && covers_all(font.faces[i])) {
+            return static_cast<int32_t>(i);
+        }
     }
     for (size_t i = 0; i < font.faces.size(); ++i) {
         if (covers_all(font.faces[i])) {
@@ -436,7 +493,7 @@ int32_t face_for_cluster(vx_font &font, const std::string &text, size_t begin, s
     }
     int32_t chosen = -1;
     SystemFontMatch match;
-    if (system_find_fallback(base, font.weight, font.italic, font.preferred_fallback, match)) {
+    if (system_find_fallback(base, font.weight, font.italic, font.preferred_fallback, false, match)) {
         if (Face *face = load_system(*font.context, match); face != nullptr &&
                                                             face->has_codepoint(base)) {
             chosen = add_face(font, face);

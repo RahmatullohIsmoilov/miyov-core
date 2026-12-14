@@ -13,6 +13,8 @@ versions by CMake; their licenses apply to those parts):
   HarfBuzz       MIT (Old MIT) License            https://harfbuzz.github.io
   SheenBidi      Apache License 2.0               https://github.com/Tehreer/SheenBidi
   libunibreak    zlib License                     https://github.com/adah1972/libunibreak
+  libpng         PNG Reference Library License v2  http://www.libpng.org/pub/png/libpng.html
+  zlib           zlib License                     https://zlib.net
   AccessKit C    MIT or Apache License 2.0        https://github.com/AccessKit/accesskit-c
                  (prebuilt static library; includes Rust crates under
                  MIT/Apache-2.0 and the Chromium-derived role list under

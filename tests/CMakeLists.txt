@@ -98,6 +98,9 @@ vexel_add_test(test_text SOURCES test_text.cpp LIBS vexel-text)
 target_compile_definitions(test_text PRIVATE
     VEXEL_TEST_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fonts"
     VEXEL_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+if(VEXEL_HAVE_PNG_GLYPHS)
+    target_compile_definitions(test_text PRIVATE VEXEL_TEST_PNG_GLYPHS)
+endif()
 
 # Frame-time budget (16.7 ms) for a long multi-script document scrolled and
 # edited headless: shaping (vexel-text), layout (vexel-layout) and software

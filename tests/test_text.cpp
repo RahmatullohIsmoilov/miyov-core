@@ -678,6 +678,107 @@ void test_emoji_modifier_without_color_font(Fixture &f) {
     vx_text_layout_destroy(lp);
 }
 
+// Bitmap color emoji (CBDT PNG strike, like Noto Color Emoji): drawn in
+// color, scaled from the font's one 109 ppem strike to the requested size,
+// the skin-tone sequence as one glyph, and spaces next to an emoji keep the
+// text font's width.
+struct QuadLog {
+    struct Quad {
+        uint32_t format;
+        vx_image_quad q;
+        bool colorful; // some pixel with clearly different R, G, B
+    };
+    std::vector<Quad> quads;
+};
+
+void log_quads(const vx_image_view *image, const vx_image_quad *quads, size_t count, void *userdata) {
+    auto &log = *static_cast<QuadLog *>(userdata);
+    for (size_t i = 0; i < count; ++i) {
+        bool colorful = false;
+        if (image->format == VX_PIXEL_RGBA8_PREMUL) {
+            for (int32_t y = 0; y < quads[i].height && !colorful; ++y) {
+                const uint8_t *row = image->pixels + static_cast<size_t>(quads[i].src_y + y) *
+                                                         static_cast<size_t>(image->stride);
+                for (int32_t x = 0; x < quads[i].width; ++x) {
+                    const uint8_t *px = row + static_cast<size_t>(quads[i].src_x + x) * 4U;
+                    if (px[3] > 200 && std::abs(int(px[0]) - int(px[2])) > 60) {
+                        colorful = true;
+                        break;
+                    }
+                }
+            }
+        }
+        log.quads.push_back({image->format, quads[i], colorful});
+    }
+}
+
+void test_color_bitmap_emoji(Fixture &f) {
+#if defined(VEXEL_TEST_PNG_GLYPHS)
+    const std::string path = std::string(VEXEL_TEST_FONT_DIR) + "/VexelTestEmoji.ttf";
+    VX_CHECK_EQ(vx_font_register_file(f.ctx, "Vexel Emoji", path.c_str()), VX_OK);
+    vx_font *font = f.make_font("Vexel Sans, Vexel Emoji", 32.0f);
+    auto draw = [&](const std::string &t, float scale) {
+        QuadLog log;
+        vx_text_layout *l = f.layout(t, 0.0f, VX_TEXT_DIRECTION_AUTO, VX_TEXT_ALIGN_START, font);
+        VX_CHECK_EQ(vx_text_layout_draw(l, vx_point{0.0f, 0.0f}, scale, nullptr, log_quads, &log), VX_OK);
+        vx_text_layout_destroy(l);
+        return log;
+    };
+    auto color_quads = [](const QuadLog &log) {
+        std::vector<QuadLog::Quad> out;
+        for (const auto &q : log.quads) {
+            if (q.format == VX_PIXEL_RGBA8_PREMUL) {
+                out.push_back(q);
+            }
+        }
+        return out;
+    };
+
+    // U+1F600 grinning face between two letters.
+    const QuadLog face = draw("A\xF0\x9F\x98\x80" "B", 1.0f);
+    const auto faces = color_quads(face);
+    VX_CHECK_EQ(faces.size(), 1U);
+    if (faces.size() == 1U) {
+        VX_CHECK(faces[0].colorful);
+        // Scaled from 136 x 128 at 109 ppem to about 32 px, not drawn at
+        // the strike's size.
+        VX_CHECK(faces[0].q.width >= 30 && faces[0].q.width <= 46);
+        VX_CHECK(faces[0].q.height >= 28 && faces[0].q.height <= 44);
+    }
+    VX_CHECK_EQ(face.quads.size(), 3U); // A, emoji, B
+    // At 2x the bitmap doubles.
+    const auto faces2 = color_quads(draw("\xF0\x9F\x98\x80", 2.0f));
+    VX_CHECK_EQ(faces2.size(), 1U);
+    if (faces.size() == 1U && faces2.size() == 1U) {
+        VX_CHECK(std::abs(faces2[0].q.width - 2 * faces[0].q.width) <= 2);
+    }
+
+    // Thumbs up + medium skin tone: the font's ligature, one color glyph.
+    const auto thumbs = color_quads(draw("\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD", 1.0f));
+    VX_CHECK_EQ(thumbs.size(), 1U);
+    if (thumbs.size() == 1U) {
+        VX_CHECK(thumbs[0].colorful);
+    }
+
+    // A space between two emoji is the text font's space, not the emoji
+    // font's much wider one.
+    vx_text_layout *two = f.layout("\xF0\x9F\x98\x80 \xF0\x9F\x98\x80", 0.0f, VX_TEXT_DIRECTION_AUTO,
+                                   VX_TEXT_ALIGN_START, font);
+    vx_text_layout *one = f.layout("\xF0\x9F\x98\x80", 0.0f, VX_TEXT_DIRECTION_AUTO, VX_TEXT_ALIGN_START, font);
+    // The space spans bytes 4..5; at 32 px a text space is about 8 px, the
+    // emoji font's is as wide as an emoji.
+    const float space = caret(two, 5).x - caret(two, 4).x;
+    VX_CHECK(space > 4.0f && space < 14.0f);
+    VX_CHECK(std::fabs(metrics(two).width - (2.0f * metrics(one).width + space)) < 0.5f);
+    vx_text_layout_destroy(one);
+    vx_text_layout_destroy(two);
+    vx_font_destroy(font);
+#else
+    (void)f;
+    std::printf("color bitmap emoji: skipped (built without VEXEL_WITH_PNG_GLYPHS)\n");
+#endif
+}
+
 int main() {
     Fixture f;
     test_api_validation(f);
@@ -689,6 +790,7 @@ int main() {
     test_multiscript_document(f);
     test_atlas_and_trim(f);
     test_emoji_modifier_without_color_font(f);
+    test_color_bitmap_emoji(f);
     test_system_fallback(f);
     VX_TEST_MAIN_END();
 }

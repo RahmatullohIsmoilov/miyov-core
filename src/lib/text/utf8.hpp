@@ -76,6 +76,34 @@ inline bool is_default_ignorable(uint32_t cp) {
            (cp >= 0xE0000U && cp <= 0xE0FFFU);
 }
 
+// Characters shown as color emoji by default (Unicode Emoji_Presentation,
+// approximated by ranges: the pictograph blocks plus the BMP symbols that
+// default to emoji style). A text-style character followed by U+FE0F also
+// asks for emoji presentation; callers check that separately.
+inline bool is_emoji_presentation(uint32_t cp) {
+    if (cp >= 0x1F300U && cp <= 0x1FAFFU) {
+        return cp < 0x1F3FBU || cp > 0x1F3FFU; // skin-tone modifiers are not standalone emoji
+    }
+    if (cp >= 0x1F1E6U && cp <= 0x1F1FFU) {
+        return true; // regional indicators (flags)
+    }
+    switch (cp) {
+    case 0x1F004U: case 0x1F0CFU: case 0x1F18EU: case 0x231AU: case 0x231BU: case 0x23F0U:
+    case 0x23F3U: case 0x25FDU: case 0x25FEU: case 0x2614U: case 0x2615U: case 0x267FU:
+    case 0x2693U: case 0x26A1U: case 0x26AAU: case 0x26ABU: case 0x26BDU: case 0x26BEU:
+    case 0x26C4U: case 0x26C5U: case 0x26CEU: case 0x26D4U: case 0x26EAU: case 0x26F2U:
+    case 0x26F3U: case 0x26F5U: case 0x26FAU: case 0x26FDU: case 0x2705U: case 0x270AU:
+    case 0x270BU: case 0x2728U: case 0x274CU: case 0x274EU: case 0x2757U: case 0x27B0U:
+    case 0x27BFU: case 0x2B1BU: case 0x2B1CU: case 0x2B50U: case 0x2B55U:
+        return true;
+    default:
+        break;
+    }
+    return (cp >= 0x1F191U && cp <= 0x1F19AU) || (cp >= 0x23E9U && cp <= 0x23ECU) ||
+           (cp >= 0x2648U && cp <= 0x2653U) || (cp >= 0x2753U && cp <= 0x2755U) ||
+           (cp >= 0x2795U && cp <= 0x2797U);
+}
+
 inline bool is_space(uint32_t cp) {
     return cp == 0x20U || cp == 0x09U || cp == 0xA0U || cp == 0x3000U || cp == 0x1680U ||
            (cp >= 0x2000U && cp <= 0x200AU) || cp == 0x202FU || cp == 0x205FU;
