@@ -55,7 +55,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <clocale>
 #include <cstring>
+#include <string>
 
 namespace vexel::window {
 namespace {
@@ -74,6 +76,51 @@ constexpr int kMinLogicalWidth = 160;
 constexpr int kMinLogicalHeight = 100;
 
 int ignore_x_errors(Display *, XErrorEvent *) { return 0; }
+
+// Xlib takes every IM callback as XIMProc; route through void(*)() so the
+// cast does not trip -Wcast-function-type.
+template <typename Fn> XIMProc to_xim_proc(Fn fn) {
+    return reinterpret_cast<XIMProc>(reinterpret_cast<void (*)()>(fn));
+}
+
+void append_utf8(std::string &out, char32_t cp) {
+    if (cp < 0x80U) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800U) {
+        out.push_back(static_cast<char>(0xC0U | (cp >> 6U)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else if (cp < 0x10000U) {
+        out.push_back(static_cast<char>(0xE0U | (cp >> 12U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else {
+        out.push_back(static_cast<char>(0xF0U | (cp >> 18U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 12U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    }
+}
+
+std::u32string decode_utf8(const char *text, size_t length) {
+    std::u32string out;
+    for (size_t i = 0; i < length;) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        size_t n = c < 0x80U ? 1U : (c & 0xE0U) == 0xC0U ? 2U : (c & 0xF0U) == 0xE0U ? 3U
+                                    : (c & 0xF8U) == 0xF0U ? 4U : 0U;
+        if (n == 0 || i + n > length) {
+            out.push_back(U'\uFFFD');
+            ++i;
+            continue;
+        }
+        char32_t cp = n == 1 ? c : n == 2 ? (c & 0x1FU) : n == 3 ? (c & 0x0FU) : (c & 0x07U);
+        for (size_t k = 1; k < n; ++k) {
+            cp = (cp << 6U) | (static_cast<unsigned char>(text[i + k]) & 0x3FU);
+        }
+        out.push_back(cp);
+        i += n;
+    }
+    return out;
+}
 
 uint32_t x_modifiers(unsigned int state) {
     uint32_t m = 0;
@@ -132,10 +179,30 @@ class X11Window final : public NativeWindow {
     void maximize() override;
     void restore() override;
     void describe_surface(vx_surface_desc &surface) const override;
+    void set_text_input(bool enabled, const vx_rect &caret) override;
 
     Window xid() const { return xid_; }
+    // Input method (re)connected or gone (XIM server started or died).
+    void create_ic(XIM im);
+    void drop_ic() {
+        ic_ = nullptr;
+        if (!preedit_.empty()) {
+            preedit_.clear();
+            post_composition(window_, std::string(), -1);
+        }
+    }
+    void destroy_ic();
 
   private:
+    void update_ic_focus();
+    void lookup_text(XKeyEvent &key);
+    // On-the-spot preedit callbacks (XIMPreeditCallbacks).
+    static int preedit_start(XIC, XPointer client, XPointer);
+    static void preedit_done(XIC, XPointer client, XPointer);
+    static void preedit_draw(XIC, XPointer client, XPointer call);
+    static void preedit_caret(XIC, XPointer client, XPointer call);
+    void post_preedit();
+
     void set_wm_state(bool add);
     void read_wm_state();
     void update_cursor(uint32_t region);
@@ -150,6 +217,12 @@ class X11Window final : public NativeWindow {
     X11Platform &platform_;
     Window xid_ = 0;
     Colormap colormap_ = 0;
+    long event_mask_ = 0;
+    XIC ic_ = nullptr;
+    bool ime_enabled_ = false;
+    vx_rect caret_{0.0f, 0.0f, 0.0f, 0.0f};
+    std::u32string preedit_;
+    int32_t preedit_caret_ = 0;
     uint32_t cursor_region_ = VX_HIT_CLIENT;
     uint32_t pressed_button_region_ = VX_HIT_CLIENT;
     std::bitset<256> keys_down_;
@@ -178,6 +251,9 @@ class X11Window final : public NativeWindow {
 class X11Platform final : public Platform {
   public:
     ~X11Platform() override {
+        if (display_ != nullptr) {
+            close_im();
+        }
         for (Cursor c : cursors_) {
             if (c != 0) {
                 XFreeCursor(display_, c);
@@ -240,7 +316,99 @@ class X11Platform final : public Platform {
         for (size_t i = 0; i < std::size(shapes); ++i) {
             cursors_[i] = XCreateFontCursor(display_, shapes[i]);
         }
+        open_im();
         return true;
+    }
+
+    // ---- input method (XIM: IBus, Fcitx, the local compose table) ----------
+
+    XIM im() const { return im_; }
+
+    void open_im() {
+        if (im_ != nullptr) {
+            return;
+        }
+        // XIM reads XMODIFIERS (@im=ibus, @im=fcitx) and needs a locale with a
+        // multibyte charset. Apps often leave LC_CTYPE as "C"; switch to the
+        // user's (or C.UTF-8) only while the input method is opened.
+        const char *current = std::setlocale(LC_CTYPE, nullptr);
+        const std::string saved = current != nullptr ? current : "C";
+        const bool plain = saved == "C" || saved == "POSIX";
+        if (plain) {
+            const char *user = std::setlocale(LC_CTYPE, "");
+            if (user == nullptr || std::string(user) == "C" || std::string(user) == "POSIX") {
+                std::setlocale(LC_CTYPE, "C.UTF-8");
+            }
+        }
+        if (XSupportsLocale() != False) {
+            XSetLocaleModifiers("");
+            im_ = XOpenIM(display_, nullptr, nullptr, nullptr);
+            if (im_ == nullptr) {
+                XSetLocaleModifiers("@im=none"); // local compose only
+                im_ = XOpenIM(display_, nullptr, nullptr, nullptr);
+            }
+        }
+        if (im_ != nullptr) {
+            XIMCallback destroy{};
+            destroy.client_data = reinterpret_cast<XPointer>(this);
+            destroy.callback = reinterpret_cast<XIMProc>(&X11Platform::im_destroyed);
+            XSetIMValues(im_, XNDestroyCallback, &destroy, nullptr);
+        } else if (!instantiate_registered_) {
+            // No server yet (IBus/Fcitx may start after the app).
+            instantiate_registered_ =
+                XRegisterIMInstantiateCallback(display_, nullptr, nullptr, nullptr,
+                                               &X11Platform::im_instantiated,
+                                               reinterpret_cast<XPointer>(this)) != False;
+        }
+        if (plain) {
+            std::setlocale(LC_CTYPE, saved.c_str());
+        }
+        if (trace_) {
+            std::fprintf(stderr, "[vexel x11] input method: %s\n",
+                         im_ != nullptr ? XLocaleOfIM(im_) : "none");
+        }
+    }
+
+    static void im_destroyed(XIM, XPointer client, XPointer) {
+        auto *self = reinterpret_cast<X11Platform *>(client);
+        self->im_ = nullptr; // the server is gone: its ICs are already invalid
+        for (X11Window *w : self->windows_) {
+            w->drop_ic();
+        }
+        self->instantiate_registered_ =
+            XRegisterIMInstantiateCallback(self->display_, nullptr, nullptr, nullptr,
+                                           &X11Platform::im_instantiated, client) != False;
+    }
+
+    static void im_instantiated(Display *, XPointer client, XPointer) {
+        auto *self = reinterpret_cast<X11Platform *>(client);
+        if (self->instantiate_registered_) {
+            XUnregisterIMInstantiateCallback(self->display_, nullptr, nullptr, nullptr,
+                                             &X11Platform::im_instantiated, client);
+            self->instantiate_registered_ = false;
+        }
+        self->open_im();
+        if (self->im_ != nullptr) {
+            for (X11Window *w : self->windows_) {
+                w->create_ic(self->im_);
+            }
+        }
+    }
+
+    void close_im() {
+        for (X11Window *w : windows_) {
+            w->destroy_ic();
+        }
+        if (instantiate_registered_) {
+            XUnregisterIMInstantiateCallback(display_, nullptr, nullptr, nullptr,
+                                             &X11Platform::im_instantiated,
+                                             reinterpret_cast<XPointer>(this));
+            instantiate_registered_ = false;
+        }
+        if (im_ != nullptr) {
+            XCloseIM(im_);
+            im_ = nullptr;
+        }
     }
 
     const char *name() const override { return "x11"; }
@@ -271,6 +439,11 @@ class X11Platform final : public Platform {
             XNextEvent(display_, &ev);
             if (trace_) {
                 trace(ev);
+            }
+            // The input method takes the keys it composes with (and its own
+            // protocol messages); everything else is ours.
+            if (XFilterEvent(&ev, None) != False) {
+                continue;
             }
             if (ev.xany.window == root_) {
                 if (ev.type == PropertyNotify && ev.xproperty.atom == resource_manager) {
@@ -362,6 +535,9 @@ class X11Platform final : public Platform {
     Atom manager = 0;
 
   private:
+    XIM im_ = nullptr;
+    bool instantiate_registered_ = false;
+
     void rescale_all() {
         update_root_selection();
         const float s = read_scale();
@@ -574,6 +750,7 @@ class X11Platform final : public Platform {
 
 X11Window::~X11Window() {
     platform_.forget(this);
+    destroy_ic();
     Display *d = platform_.display();
     if (xid_ != 0) {
         XDestroyWindow(d, xid_);
@@ -582,6 +759,234 @@ X11Window::~X11Window() {
         XFreeColormap(d, colormap_);
     }
     XFlush(d);
+}
+
+// ---- input method -----------------------------------------------------------
+
+void X11Window::create_ic(XIM im) {
+    if (im == nullptr || ic_ != nullptr || xid_ == 0) {
+        return;
+    }
+    XIMStyles *styles = nullptr;
+    if (XGetIMValues(im, XNQueryInputStyle, &styles, nullptr) != nullptr || styles == nullptr) {
+        return;
+    }
+    // Prefer on-the-spot (we draw the preedit inline), then root-window
+    // style (the IM shows the preedit in its own popup).
+    XIMStyle chosen = 0;
+    const XIMStyle wanted[] = {XIMPreeditCallbacks | XIMStatusNothing,
+                               XIMPreeditNothing | XIMStatusNothing,
+                               XIMPreeditNone | XIMStatusNone};
+    for (XIMStyle want : wanted) {
+        for (unsigned short i = 0; i < styles->count_styles && chosen == 0; ++i) {
+            if (styles->supported_styles[i] == want) {
+                chosen = want;
+            }
+        }
+    }
+    XFree(styles);
+    if (chosen == 0) {
+        return;
+    }
+    if ((chosen & XIMPreeditCallbacks) != 0) {
+        XIMCallback start{reinterpret_cast<XPointer>(this), to_xim_proc(&X11Window::preedit_start)};
+        XIMCallback done{reinterpret_cast<XPointer>(this), to_xim_proc(&X11Window::preedit_done)};
+        XIMCallback draw{reinterpret_cast<XPointer>(this), to_xim_proc(&X11Window::preedit_draw)};
+        XIMCallback caret{reinterpret_cast<XPointer>(this), to_xim_proc(&X11Window::preedit_caret)};
+        XVaNestedList preedit = XVaCreateNestedList(0, XNPreeditStartCallback, &start, XNPreeditDoneCallback,
+                                                    &done, XNPreeditDrawCallback, &draw,
+                                                    XNPreeditCaretCallback, &caret, nullptr);
+        ic_ = XCreateIC(im, XNInputStyle, chosen, XNClientWindow, xid_, XNFocusWindow, xid_,
+                        XNPreeditAttributes, preedit, nullptr);
+        XFree(preedit);
+    } else {
+        ic_ = XCreateIC(im, XNInputStyle, chosen, XNClientWindow, xid_, XNFocusWindow, xid_, nullptr);
+    }
+    if (ic_ == nullptr) {
+        return;
+    }
+    long filter = 0;
+    if (XGetICValues(ic_, XNFilterEvents, &filter, nullptr) == nullptr) {
+        XSelectInput(platform_.display(), xid_, event_mask_ | filter);
+    }
+    update_ic_focus();
+}
+
+void X11Window::destroy_ic() {
+    if (ic_ != nullptr) {
+        XDestroyIC(ic_);
+        ic_ = nullptr;
+    }
+    preedit_.clear();
+}
+
+void X11Window::update_ic_focus() {
+    if (ic_ == nullptr) {
+        return;
+    }
+    if (window_->focused && ime_enabled_) {
+        XSetICFocus(ic_);
+    } else {
+        XUnsetICFocus(ic_);
+    }
+}
+
+void X11Window::set_text_input(bool enabled, const vx_rect &caret) {
+    caret_ = caret;
+    if (enabled != ime_enabled_) {
+        ime_enabled_ = enabled;
+        if (!enabled && ic_ != nullptr && !preedit_.empty()) {
+            char *rest = XmbResetIC(ic_); // drop the unfinished composition
+            if (rest != nullptr) {
+                XFree(rest);
+            }
+            preedit_.clear();
+        }
+        update_ic_focus();
+    }
+    if (ic_ != nullptr && enabled) {
+        const float s = window_->dpi_scale;
+        XPoint spot{static_cast<short>(std::clamp(std::lround(caret.x * s), -32768L, 32767L)),
+                    static_cast<short>(std::clamp(std::lround((caret.y + caret.height) * s), -32768L, 32767L))};
+        XVaNestedList attrs = XVaCreateNestedList(0, XNSpotLocation, &spot, nullptr);
+        XSetICValues(ic_, XNPreeditAttributes, attrs, nullptr); // ignored by styles without a spot
+        XFree(attrs);
+    }
+    XFlush(platform_.display());
+}
+
+void X11Window::lookup_text(XKeyEvent &key) {
+    char stack[64];
+    std::string heap;
+    char *buffer = stack;
+    int size = static_cast<int>(sizeof(stack));
+    KeySym keysym = 0;
+    int length = 0;
+    if (ic_ != nullptr) {
+        Status status = 0;
+        length = Xutf8LookupString(ic_, &key, buffer, size, &keysym, &status);
+        if (status == XBufferOverflow) {
+            heap.resize(static_cast<size_t>(length) + 1U);
+            buffer = heap.data();
+            size = length + 1;
+            length = Xutf8LookupString(ic_, &key, buffer, size, &keysym, &status);
+        }
+        if (status != XLookupChars && status != XLookupBoth) {
+            return;
+        }
+    } else {
+        // No input method at all: Latin-1 from the core keymap.
+        length = XLookupString(&key, buffer, size, &keysym, nullptr);
+        std::string utf8;
+        for (int i = 0; i < length; ++i) {
+            append_utf8(utf8, static_cast<unsigned char>(buffer[i]));
+        }
+        post_text(window_, utf8.data(), utf8.size());
+        return;
+    }
+    if (length > 0) {
+        // A commit ends the composition; IBus does not always send an
+        // empty preedit draw first.
+        if (!preedit_.empty()) {
+            preedit_.clear();
+            preedit_caret_ = 0;
+            post_composition(window_, std::string(), -1);
+        }
+        post_text(window_, buffer, static_cast<size_t>(length));
+    }
+}
+
+int X11Window::preedit_start(XIC, XPointer client, XPointer) {
+    auto *self = reinterpret_cast<X11Window *>(client);
+    self->preedit_.clear();
+    self->preedit_caret_ = 0;
+    return -1; // no length limit
+}
+
+void X11Window::preedit_done(XIC, XPointer client, XPointer) {
+    auto *self = reinterpret_cast<X11Window *>(client);
+    self->preedit_.clear();
+    self->preedit_caret_ = 0;
+    post_composition(self->window_, std::string(), -1);
+}
+
+void X11Window::preedit_draw(XIC, XPointer client, XPointer call) {
+    auto *self = reinterpret_cast<X11Window *>(client);
+    const auto *draw = reinterpret_cast<const XIMPreeditDrawCallbackStruct *>(call);
+    if (draw == nullptr) {
+        return;
+    }
+    std::u32string &text = self->preedit_;
+    const size_t first = std::min(static_cast<size_t>(std::max(draw->chg_first, 0)), text.size());
+    const size_t count = std::min(static_cast<size_t>(std::max(draw->chg_length, 0)), text.size() - first);
+    std::u32string inserted;
+    if (draw->text != nullptr) {
+        if (draw->text->encoding_is_wchar != False) {
+            const wchar_t *w = draw->text->string.wide_char;
+            for (unsigned short i = 0; w != nullptr && i < draw->text->length; ++i) {
+                inserted.push_back(static_cast<char32_t>(w[i]));
+            }
+        } else if (draw->text->string.multi_byte != nullptr) {
+            // The IM was opened in a UTF-8 locale, so multi_byte is UTF-8.
+            const char *mb = draw->text->string.multi_byte;
+            inserted = decode_utf8(mb, std::strlen(mb));
+        }
+    }
+    try {
+        text.replace(first, count, inserted);
+    } catch (const std::bad_alloc &) {
+        return;
+    }
+    self->preedit_caret_ = std::clamp(draw->caret, 0, static_cast<int>(text.size()));
+    self->post_preedit();
+}
+
+void X11Window::preedit_caret(XIC, XPointer client, XPointer call) {
+    auto *self = reinterpret_cast<X11Window *>(client);
+    auto *caret = reinterpret_cast<XIMPreeditCaretCallbackStruct *>(call);
+    if (caret == nullptr) {
+        return;
+    }
+    const int size = static_cast<int>(self->preedit_.size());
+    switch (caret->direction) {
+    case XIMAbsolutePosition:
+        self->preedit_caret_ = std::clamp(caret->position, 0, size);
+        break;
+    case XIMForwardChar:
+        self->preedit_caret_ = std::min(self->preedit_caret_ + 1, size);
+        break;
+    case XIMBackwardChar:
+        self->preedit_caret_ = std::max(self->preedit_caret_ - 1, 0);
+        break;
+    case XIMLineStart:
+        self->preedit_caret_ = 0;
+        break;
+    case XIMLineEnd:
+        self->preedit_caret_ = size;
+        break;
+    default:
+        break;
+    }
+    caret->position = self->preedit_caret_;
+    self->post_preedit();
+}
+
+void X11Window::post_preedit() {
+    if (!ime_enabled_) {
+        return;
+    }
+    std::string utf8;
+    int32_t cursor = -1;
+    for (size_t i = 0; i < preedit_.size(); ++i) {
+        if (static_cast<int32_t>(i) == preedit_caret_) {
+            cursor = static_cast<int32_t>(utf8.size());
+        }
+        append_utf8(utf8, preedit_[i]);
+    }
+    if (preedit_caret_ >= static_cast<int32_t>(preedit_.size())) {
+        cursor = static_cast<int32_t>(utf8.size());
+    }
+    post_composition(window_, utf8, preedit_.empty() ? -1 : cursor);
 }
 
 vx_result X11Window::create(const vx_window_desc &desc) {
@@ -598,6 +1003,7 @@ vx_result X11Window::create(const vx_window_desc &desc) {
     attrs.event_mask = ExposureMask | StructureNotifyMask | KeyPressMask | KeyReleaseMask |
                        ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask |
                        LeaveWindowMask | FocusChangeMask | PropertyChangeMask;
+    event_mask_ = attrs.event_mask;
     Visual *visual = DefaultVisual(d, platform_.screen());
     int depth = DefaultDepth(d, platform_.screen());
     if ((window_->flags & (VX_WINDOW_TRANSPARENT | VX_WINDOW_ROUNDED)) != 0U) {
@@ -627,6 +1033,7 @@ vx_result X11Window::create(const vx_window_desc &desc) {
     set_title(window_->title);
     apply_size_hints();
     apply_chrome();
+    create_ic(platform_.im());
     if ((window_->flags & VX_WINDOW_HIDDEN) == 0U) {
         XMapWindow(d, xid_);
     }
@@ -849,6 +1256,7 @@ void X11Window::handle(XEvent &ev) {
     case FocusOut:
         if (ev.xfocus.mode == NotifyNormal || ev.xfocus.mode == NotifyWhileGrabbed) {
             post_focus(window_, ev.type == FocusIn);
+            update_ic_focus();
         }
         break;
     case PropertyNotify:
@@ -1000,6 +1408,9 @@ void X11Window::handle(XEvent &ev) {
             keys_down_.set(code, pressed);
         }
         post_event(window_, out);
+        if (pressed) {
+            lookup_text(ev.xkey);
+        }
         break;
     }
     default:

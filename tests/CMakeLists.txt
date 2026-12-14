@@ -73,7 +73,50 @@ set_tests_properties(test_window_standalone.scale150 PROPERTIES
     ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
 vexel_add_test(test_render SOURCES test_render.cpp LIBS vexel-render)
 vexel_add_test(test_layout SOURCES test_layout.cpp LIBS vexel-layout)
-vexel_add_test(test_text_a11y SOURCES test_text_a11y.cpp LIBS vexel-text vexel-a11y)
+
+# Layout fuzzing: random flex/grid trees from a fixed seed sequence, checked
+# for finite frames, determinism and incremental == fresh solves. Run under
+# ASan/UBSan by the sanitizer CI jobs. With clang, -DVEXEL_LIBFUZZER=ON also
+# builds a coverage-guided libFuzzer binary:
+#   ./build/tests/fuzz_layout -max_total_time=300
+vexel_add_test(test_layout_fuzz SOURCES test_layout_fuzz.cpp LIBS vexel-layout)
+set_tests_properties(test_layout_fuzz PROPERTIES TIMEOUT 300)
+option(VEXEL_LIBFUZZER "Build the libFuzzer layout target (clang only)" OFF)
+if(VEXEL_LIBFUZZER AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    add_executable(fuzz_layout test_layout_fuzz.cpp)
+    target_link_libraries(fuzz_layout PRIVATE vexel-layout)
+    target_compile_definitions(fuzz_layout PRIVATE VEXEL_LIBFUZZER)
+    target_compile_options(fuzz_layout PRIVATE -fsanitize=fuzzer,address,undefined)
+    target_link_options(fuzz_layout PRIVATE -fsanitize=fuzzer,address,undefined)
+    vexel_configure_target(fuzz_layout)
+endif()
+vexel_add_test(test_a11y SOURCES test_a11y.cpp LIBS vexel-a11y)
+
+# vexel-text on its own: shaping, wrapping, bidi, carets and selections with
+# the subset fonts in tests/fonts (no window, no renderer).
+vexel_add_test(test_text SOURCES test_text.cpp LIBS vexel-text)
+target_compile_definitions(test_text PRIVATE
+    VEXEL_TEST_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fonts"
+    VEXEL_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+if(VEXEL_HAVE_PNG_GLYPHS)
+    target_compile_definitions(test_text PRIVATE VEXEL_TEST_PNG_GLYPHS)
+endif()
+
+# Frame-time budget (16.7 ms) for a long multi-script document scrolled and
+# edited headless: shaping (vexel-text), layout (vexel-layout) and software
+# painting (vexel-render). Enforced in optimized builds without sanitizers.
+vexel_add_test(bench_long_document SOURCES bench_long_document.cpp LIBS vexel-text vexel-layout vexel-render)
+target_compile_definitions(bench_long_document PRIVATE
+    VEXEL_TEST_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fonts"
+    VEXEL_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+if(NOT VEXEL_ENABLE_SANITIZERS)
+    target_compile_definitions(bench_long_document PRIVATE
+        $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)
+endif()
+set_tests_properties(bench_long_document PROPERTIES LABELS bench TIMEOUT 300)
+add_test(NAME bench_long_document.scale2 COMMAND bench_long_document --scale 2)
+set_tests_properties(bench_long_document.scale2 PROPERTIES LABELS bench TIMEOUT 300
+    ENVIRONMENT "${VEXEL_TEST_ENV}")
 
 if(VEXEL_BUILD_FRAMEWORK)
     vexel_add_test(test_plugins SOURCES test_plugins.cpp LIBS vexel-ui)
@@ -170,6 +213,51 @@ if(WIN32)
     add_test(NAME native.chrome.win32 COMMAND test_chrome_win32)
     set_tests_properties(native.chrome.win32 PROPERTIES
         LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # WM_CHAR and IMM32 compositions, posted to the test's own window only.
+    vexel_add_native_test(test_text_input_win32 SOURCES native/test_text_input_win32.cpp LIBS user32 imm32)
+    add_test(NAME native.text_input.win32 COMMAND test_text_input_win32)
+    set_tests_properties(native.text_input.win32 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # The installed Microsoft Japanese IME and Microsoft Pinyin driven with
+    # real key presses (only into the test's own foreground window). Skipped
+    # where neither language is installed, as on CI runners.
+    vexel_add_native_test(test_ime_keys_win32 SOURCES native/test_ime_keys_win32.cpp LIBS user32 imm32)
+    add_test(NAME native.ime_keys.win32 COMMAND test_ime_keys_win32)
+    set_tests_properties(native.ime_keys.win32 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # AccessKit -> UI Automation, read by a UIA client thread in the test.
+    if(VEXEL_HAVE_ACCESSKIT)
+        vexel_add_native_test(test_a11y_uia_win32 SOURCES native/test_a11y_uia_win32.cpp
+            LIBS vexel-a11y user32 ole32 oleaut32 uuid)
+        add_test(NAME native.a11y.uia.win32 COMMAND test_a11y_uia_win32)
+        set_tests_properties(native.a11y.uia.win32 PROPERTIES
+            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+        # The text_editor example read from another process, like Narrator.
+        if(TARGET text_editor)
+            vexel_add_native_test(test_text_editor_uia_win32 SOURCES native/test_text_editor_uia_win32.cpp
+                LIBS user32 ole32 oleaut32 uuid)
+            add_dependencies(test_text_editor_uia_win32 text_editor)
+            add_test(NAME native.editor.uia.win32
+                     COMMAND test_text_editor_uia_win32 $<TARGET_FILE:text_editor>)
+            set_tests_properties(native.editor.uia.win32 PROPERTIES
+                LABELS native TIMEOUT 120 RUN_SERIAL TRUE)
+            # Axe.Windows, the rules engine of Accessibility Insights FastPass
+            # (needs the .NET SDK; the first run restores its NuGet package).
+            find_program(VEXEL_DOTNET dotnet)
+            if(VEXEL_DOTNET)
+                # run_axe.cmake picks a .NET 8 SDK when installed and skips
+                # (prints "SKIP  <reason>") where no SDK's compiler can run.
+                add_test(NAME native.editor.axe.win32
+                         COMMAND "${CMAKE_COMMAND}" "-DDOTNET=${VEXEL_DOTNET}"
+                                 "-DPROJECT=${CMAKE_CURRENT_SOURCE_DIR}/tools/axe_scan/axe_scan.csproj"
+                                 "-DEDITOR=$<TARGET_FILE:text_editor>"
+                                 "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/axe"
+                                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/axe_scan/run_axe.cmake")
+                set_tests_properties(native.editor.axe.win32 PROPERTIES
+                    LABELS native TIMEOUT 600 RUN_SERIAL TRUE SKIP_REGULAR_EXPRESSION "SKIP  ")
+            endif()
+        endif()
+    endif()
 elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
     vexel_add_native_test(test_chrome_x11 SOURCES native/test_chrome_x11.cpp)
     target_compile_definitions(test_chrome_x11 PRIVATE VEXEL_HAVE_X11)
@@ -186,6 +274,24 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
             ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11;VEXEL_SCALE=${scale}")
     endforeach()
+    # Typed text, non-Latin keysyms and dead-key composition through XIM.
+    vexel_add_native_test(test_text_input_x11 SOURCES native/test_text_input_x11.cpp)
+    target_include_directories(test_text_input_x11 SYSTEM PRIVATE ${X11_INCLUDE_DIR})
+    target_link_libraries(test_text_input_x11 PRIVATE ${X11_LIBRARIES} ${X11_XTest_LIB})
+    add_test(NAME native.text_input.x11
+             COMMAND sh "${x11_session}" nowm $<TARGET_FILE:test_text_input_x11>)
+    # Real CJK composition: a private ibus-daemon (libpinyin) over XIM.
+    add_test(NAME native.ime.ibus.x11
+             COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/ibus_session.sh"
+                     $<TARGET_FILE:test_text_input_x11> --ibus)
+    # The same Pinyin steps through a private Fcitx 5 (fcitx5-chinese-addons).
+    add_test(NAME native.ime.fcitx5.x11
+             COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/fcitx5_session.sh"
+                     $<TARGET_FILE:test_text_input_x11> --fcitx)
+    set_tests_properties(native.ime.fcitx5.x11 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    set_tests_properties(native.text_input.x11 native.ime.ibus.x11 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     # Live scale changes through Xft.dpi and XSETTINGS (no VEXEL_SCALE), with
     # a window manager and with none (the backend's own move/resize).
     foreach(mode wm nowm)
@@ -195,6 +301,24 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
             ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11")
     endforeach()
+    # AccessKit -> AT-SPI read by pyatspi, on a private D-Bus/AT-SPI bus.
+    vexel_add_native_test(test_a11y_atspi SOURCES native/test_a11y_atspi.cpp LIBS vexel-a11y)
+    add_test(NAME native.a11y.atspi.x11
+             COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                     $<TARGET_FILE:test_a11y_atspi> "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_check.py")
+    set_tests_properties(native.a11y.atspi.x11 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # The real text_editor read like Orca reads it (window, buttons, the
+    # document's Text interface, actions), its idle CPU and wakeups with the
+    # client connected, and Close. Same private X server and AT-SPI bus.
+    if(TARGET text_editor)
+        add_test(NAME native.editor.atspi.x11
+                 COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/editor_atspi.sh" $<TARGET_FILE:text_editor>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/editor_atspi_check.py")
+        set_tests_properties(native.editor.atspi.x11 PROPERTIES
+            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
 endif()
 
 # Wayland: test_chrome_wayland under a headless compositor started by
@@ -202,21 +326,22 @@ endif()
 # change, input, screenshots; weston: no xdg-decoration, integer scales).
 # Skipped (77) when sway/grim or weston are not installed.
 if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
-    set(vp_xml "${CMAKE_CURRENT_SOURCE_DIR}/native/protocols/wlr-virtual-pointer-unstable-v1.xml")
+    # Test-only wlroots protocols (MIT): virtual pointer/keyboard, input method.
     set(vp_gen "${CMAKE_CURRENT_BINARY_DIR}/native-protocols")
     file(MAKE_DIRECTORY "${vp_gen}")
-    add_custom_command(OUTPUT "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
-        COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" client-header "${vp_xml}"
-                "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
-        DEPENDS "${vp_xml}" VERBATIM)
-    add_custom_command(OUTPUT "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c"
-        COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" private-code "${vp_xml}"
-                "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c"
-        DEPENDS "${vp_xml}" VERBATIM)
-    set_source_files_properties("${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c" PROPERTIES COMPILE_OPTIONS "-w")
+    foreach(proto wlr-virtual-pointer-unstable-v1 virtual-keyboard-unstable-v1 input-method-unstable-v2)
+        set(xml "${CMAKE_CURRENT_SOURCE_DIR}/native/protocols/${proto}.xml")
+        add_custom_command(OUTPUT "${vp_gen}/${proto}-client-protocol.h"
+            COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" client-header "${xml}" "${vp_gen}/${proto}-client-protocol.h"
+            DEPENDS "${xml}" VERBATIM)
+        add_custom_command(OUTPUT "${vp_gen}/${proto}-protocol.c"
+            COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" private-code "${xml}" "${vp_gen}/${proto}-protocol.c"
+            DEPENDS "${xml}" VERBATIM)
+        set_source_files_properties("${vp_gen}/${proto}-protocol.c" PROPERTIES COMPILE_OPTIONS "-w")
+        set(${proto}_src "${vp_gen}/${proto}-client-protocol.h" "${vp_gen}/${proto}-protocol.c")
+    endforeach()
     vexel_add_native_test(test_chrome_wayland SOURCES native/test_chrome_wayland.cpp
-        "${vp_gen}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
-        "${vp_gen}/wlr-virtual-pointer-unstable-v1-protocol.c")
+        ${wlr-virtual-pointer-unstable-v1_src})
     target_include_directories(test_chrome_wayland SYSTEM PRIVATE "${vp_gen}")
     vexel_link_system(test_chrome_wayland vexel_wayland_client)
     set(wl_session "${CMAKE_CURRENT_SOURCE_DIR}/native/wayland_session.sh")
@@ -228,4 +353,24 @@ if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
     set_tests_properties(native.chrome.wayland.sway native.chrome.wayland.weston.scale1
                          native.chrome.wayland.weston.scale2 PROPERTIES
         LABELS native TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+
+    # Typed text (xkbcommon), key repeat and text-input-v3 IME under sway,
+    # with a virtual keyboard and a stand-in input method.
+    if(VEXEL_HAVE_XKBCOMMON)
+        vexel_add_native_test(test_text_input_wayland SOURCES native/test_text_input_wayland.cpp
+            ${virtual-keyboard-unstable-v1_src} ${input-method-unstable-v2_src})
+        target_include_directories(test_text_input_wayland SYSTEM PRIVATE "${vp_gen}")
+        vexel_link_system(test_text_input_wayland vexel_wayland_client)
+        vexel_link_system(test_text_input_wayland vexel_xkbcommon)
+        add_test(NAME native.text_input.wayland.sway
+                 COMMAND sh "${wl_session}" sway $<TARGET_FILE:test_text_input_wayland>)
+        set_tests_properties(native.text_input.wayland.sway PROPERTIES
+            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+        # Fcitx 5 as the real Wayland input method (input-method-v2) of sway.
+        add_test(NAME native.ime.fcitx5.wayland.sway
+                 COMMAND sh "${wl_session}" sway sh "${CMAKE_CURRENT_SOURCE_DIR}/native/fcitx5_session.sh"
+                         $<TARGET_FILE:test_text_input_wayland> --fcitx)
+        set_tests_properties(native.ime.fcitx5.wayland.sway PROPERTIES
+            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
 endif()

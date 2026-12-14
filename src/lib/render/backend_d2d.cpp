@@ -88,6 +88,7 @@
 #include <cstdio>
 #include <cstring>
 #include <list>
+#include <unordered_map>
 #include <new>
 
 namespace vexel::render {
@@ -208,6 +209,19 @@ struct ShadowEntry {
     ComPtr<ID2D1Bitmap1> bitmap;
     size_t bytes = 0;
 };
+
+// A vx_image_view uploaded to the current device (glyph atlas pages).
+// LCD pages are stored as A8 (their max channel): Direct2D has no
+// per-channel opacity masks, so subpixel atlases draw as grayscale here.
+struct D2DImage {
+    ComPtr<ID2D1Bitmap1> bitmap;
+    uint64_t version = 0;
+    int32_t width = 0;
+    int32_t height = 0;
+    uint32_t format = 0;
+    size_t bytes = 0;
+};
+constexpr size_t kImageCacheBudget = 32U * 1024U * 1024U;
 
 class D2DBackend final : public Backend {
   public:
@@ -546,6 +560,124 @@ class D2DBackend final : public Backend {
     }
 
   public:
+    vx_result draw_image_quads(const vx_image_view &image, const vx_image_quad *quads, size_t count,
+                               const vx_color &color) override {
+        ID2D1Bitmap1 *bitmap = nullptr;
+        if (const vx_result r = upload_image(image, bitmap); r != VX_OK) {
+            return r;
+        }
+        if (image.format == VX_PIXEL_RGBA8_PREMUL) {
+            for (size_t i = 0; i < count; ++i) {
+                const vx_image_quad &q = quads[i];
+                const D2D1_RECT_F dst = to_rectf(vx_irect{q.dst_x, q.dst_y, q.width, q.height});
+                const D2D1_RECT_F src = to_rectf(vx_irect{q.src_x, q.src_y, q.width, q.height});
+                dc_->DrawBitmap(bitmap, &dst, color.a, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &src,
+                                nullptr);
+            }
+            return VX_OK;
+        }
+        brush_->SetColor(to_d2d(color));
+        dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED); // required by FillOpacityMask
+        for (size_t i = 0; i < count; ++i) {
+            const vx_image_quad &q = quads[i];
+            const D2D1_RECT_F dst = to_rectf(vx_irect{q.dst_x, q.dst_y, q.width, q.height});
+            const D2D1_RECT_F src = to_rectf(vx_irect{q.src_x, q.src_y, q.width, q.height});
+            dc_->FillOpacityMask(bitmap, brush_.Get(), &dst, &src);
+        }
+        dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        return VX_OK;
+    }
+
+  private:
+    vx_result upload_image(const vx_image_view &image, ID2D1Bitmap1 *&out) {
+        auto it = image_cache_.find(image.id);
+        if (it != image_cache_.end() &&
+            (it->second.width != image.width || it->second.height != image.height ||
+             it->second.format != image.format)) {
+            image_cache_bytes_ -= it->second.bytes;
+            image_cache_.erase(it);
+            it = image_cache_.end();
+        }
+        const bool color = image.format == VX_PIXEL_RGBA8_PREMUL;
+        const uint32_t bpp = color ? 4U : 1U;
+        bool whole = false;
+        if (it == image_cache_.end()) {
+            const size_t bytes = static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * bpp;
+            if (image_cache_bytes_ + bytes > kImageCacheBudget) {
+                // Bitmaps already used in this frame stay alive: Direct2D
+                // holds its own references until the batch is flushed.
+                image_cache_.clear();
+                image_cache_bytes_ = 0;
+            }
+            D2D1_BITMAP_PROPERTIES1 props{};
+            props.pixelFormat.format = color ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_A8_UNORM;
+            props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+            props.dpiX = 96.0f;
+            props.dpiY = 96.0f;
+            props.bitmapOptions = D2D1_BITMAP_OPTIONS_NONE;
+            D2DImage entry;
+            const HRESULT hr =
+                dc_->CreateBitmap(D2D1_SIZE_U{static_cast<UINT32>(image.width), static_cast<UINT32>(image.height)},
+                                  nullptr, 0, &props, entry.bitmap.GetAddressOf());
+            if (failed(hr)) {
+                return hr == E_OUTOFMEMORY ? VX_ERROR_OUT_OF_MEMORY : VX_ERROR_PLATFORM;
+            }
+            entry.width = image.width;
+            entry.height = image.height;
+            entry.format = image.format;
+            entry.bytes = bytes;
+            image_cache_bytes_ += bytes;
+            it = image_cache_.emplace(image.id, std::move(entry)).first;
+            whole = true;
+        }
+        D2DImage &entry = it->second;
+        if (whole || entry.version != image.version) {
+            vx_irect area{0, 0, image.width, image.height};
+            if (!whole && entry.version == image.dirty_base_version) {
+                const int32_t x0 = std::clamp(image.dirty.x, 0, image.width);
+                const int32_t y0 = std::clamp(image.dirty.y, 0, image.height);
+                const int32_t x1 = std::clamp(image.dirty.x + image.dirty.width, x0, image.width);
+                const int32_t y1 = std::clamp(image.dirty.y + image.dirty.height, y0, image.height);
+                area = vx_irect{x0, y0, x1 - x0, y1 - y0};
+            }
+            if (area.width > 0 && area.height > 0) {
+                const uint8_t *src = image.pixels + static_cast<intptr_t>(area.y) * image.stride +
+                                     static_cast<intptr_t>(area.x) * (image.format == VX_PIXEL_A8 ? 1 : 4);
+                UINT32 pitch = static_cast<UINT32>(image.stride);
+                if (image.format != VX_PIXEL_A8) {
+                    // LCD -> A8 (max channel); RGBA -> BGRA.
+                    staging_.resize(static_cast<size_t>(area.width) * static_cast<size_t>(area.height) * bpp);
+                    for (int32_t y = 0; y < area.height; ++y) {
+                        const uint8_t *row = src + static_cast<intptr_t>(y) * image.stride;
+                        uint8_t *dst_row = staging_.data() + static_cast<size_t>(y) * static_cast<size_t>(area.width) * bpp;
+                        for (int32_t x = 0; x < area.width; ++x) {
+                            if (color) {
+                                dst_row[x * 4 + 0] = row[x * 4 + 2];
+                                dst_row[x * 4 + 1] = row[x * 4 + 1];
+                                dst_row[x * 4 + 2] = row[x * 4 + 0];
+                                dst_row[x * 4 + 3] = row[x * 4 + 3];
+                            } else {
+                                dst_row[x] = row[x * 4 + 3];
+                            }
+                        }
+                    }
+                    src = staging_.data();
+                    pitch = static_cast<UINT32>(area.width) * bpp;
+                }
+                const D2D1_RECT_U dst{static_cast<UINT32>(area.x), static_cast<UINT32>(area.y),
+                                      static_cast<UINT32>(area.x + area.width),
+                                      static_cast<UINT32>(area.y + area.height)};
+                if (failed(entry.bitmap->CopyFromMemory(&dst, src, pitch))) {
+                    return VX_ERROR_PLATFORM;
+                }
+            }
+            entry.version = image.version;
+        }
+        out = entry.bitmap.Get();
+        return VX_OK;
+    }
+
+  public:
     void trim() override {
         if (!device_ready_ || drawing_) {
             return;
@@ -562,6 +694,9 @@ class D2DBackend final : public Backend {
 
   private:
     void trim_caches() {
+        image_cache_.clear();
+        image_cache_bytes_ = 0;
+        staging_ = std::vector<uint8_t>();
         shadow_cache_.clear();
         shadow_cache_bytes_ = 0;
         shadow_effect_.Reset();
@@ -855,6 +990,8 @@ class D2DBackend final : public Backend {
     }
 
     void drop_shadow_tools() {
+        image_cache_.clear(); // bitmaps belong to the old device
+        image_cache_bytes_ = 0;
         shadow_cache_.clear();
         shadow_cache_bytes_ = 0;
         shadow_effect_.Reset();
@@ -1055,6 +1192,8 @@ class D2DBackend final : public Backend {
         device_ready_ = false;
         drawing_ = false;
         clip_pushed_ = false;
+        image_cache_.clear();
+        image_cache_bytes_ = 0;
         shadow_cache_.clear();
         shadow_cache_bytes_ = 0;
         if (dc_) {
@@ -1128,6 +1267,9 @@ class D2DBackend final : public Backend {
     ComPtr<ID2D1Effect> shadow_effect_;
     std::list<ShadowEntry> shadow_cache_;
     size_t shadow_cache_bytes_ = 0;
+    std::unordered_map<uint64_t, D2DImage> image_cache_;
+    size_t image_cache_bytes_ = 0;
+    std::vector<uint8_t> staging_;
 };
 
 } // namespace

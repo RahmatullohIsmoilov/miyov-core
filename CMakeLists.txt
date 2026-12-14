@@ -60,9 +60,13 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(VexelCompilerOptions)
 include(VexelPlatform)
+include(VexelText)
+include(VexelA11y)
 vexel_setup_sanitizers()
-# After the sanitizer flags so the rasterizer is instrumented consistently.
+# After the sanitizer flags so third-party code is instrumented consistently.
 vexel_add_blend2d()
+vexel_add_text_dependencies()
+vexel_add_accesskit()
 
 find_package(Threads REQUIRED)
 
@@ -131,7 +135,7 @@ if(WIN32)
         target_compile_definitions(${t} PRIVATE
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     endforeach()
-    target_link_libraries(vexel-window PRIVATE user32 dwmapi advapi32)
+    target_link_libraries(vexel-window PRIVATE user32 dwmapi advapi32 imm32)
     target_link_libraries(vexel-render PRIVATE user32 gdi32 d2d1 d3d11 dxgi dxguid dcomp)
 endif()
 if(VEXEL_HAVE_X11)
@@ -149,26 +153,62 @@ if(VEXEL_HAVE_WAYLAND)
         target_include_directories(${t} SYSTEM PRIVATE ${vexel_wl_include})
         vexel_link_system(${t} vexel_wayland_client)
     endforeach()
+    if(VEXEL_HAVE_XKBCOMMON)
+        target_compile_definitions(vexel-window PRIVATE VEXEL_HAVE_XKBCOMMON)
+        vexel_link_system(vexel-window vexel_xkbcommon)
+    endif()
 endif()
 if(VEXEL_HAVE_VULKAN)
     target_compile_definitions(vexel-render PRIVATE VEXEL_HAVE_VULKAN)
     vexel_link_system(vexel-render Vulkan::Headers)
     target_link_libraries(vexel-render PRIVATE ${CMAKE_DL_LIBS})
 endif()
-message(STATUS "VexelUI backends: x11=${VEXEL_HAVE_X11} wayland=${VEXEL_HAVE_WAYLAND} "
+message(STATUS "VexelUI backends: x11=${VEXEL_HAVE_X11} wayland=${VEXEL_HAVE_WAYLAND} xkbcommon=${VEXEL_HAVE_XKBCOMMON} "
                "vulkan=${VEXEL_HAVE_VULKAN} direct2d=${WIN32} software=blend2d")
 
 vexel_add_module(vexel-text TEXT "${VEXEL_LIB_DIR}/text"
-    SOURCES "${VEXEL_LIB_DIR}/text/text.cpp"
+    SOURCES
+        "${VEXEL_LIB_DIR}/text/text.cpp"
+        "${VEXEL_LIB_DIR}/text/fonts.cpp"
+        "${VEXEL_LIB_DIR}/text/system_fonts.cpp"
+        "${VEXEL_LIB_DIR}/text/atlas.cpp"
+        "${VEXEL_LIB_DIR}/text/shaper.cpp"
+        "${VEXEL_LIB_DIR}/text/layout_query.cpp"
     DEPENDS vexel-base)
+foreach(dep vexel_harfbuzz vexel_freetype vexel_sheenbidi vexel_libunibreak)
+    vexel_link_system(vexel-text ${dep})
+endforeach()
+if(WIN32)
+    target_compile_definitions(vexel-text PRIVATE
+        WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(vexel-text PRIVATE dwrite)
+elseif(VEXEL_HAVE_FONTCONFIG)
+    target_compile_definitions(vexel-text PRIVATE VEXEL_HAVE_FONTCONFIG)
+    target_link_libraries(vexel-text PRIVATE Fontconfig::Fontconfig)
+endif()
+if(VEXEL_HAVE_PNG_GLYPHS)
+    target_compile_definitions(vexel-text PRIVATE VEXEL_HAVE_PNG_GLYPHS)
+endif()
+message(STATUS "VexelUI text: harfbuzz ${VEXEL_HARFBUZZ_TAG}, freetype ${VEXEL_FREETYPE_TAG}, "
+               "fontconfig=${VEXEL_HAVE_FONTCONFIG}, png glyphs=${VEXEL_HAVE_PNG_GLYPHS}")
 
 vexel_add_module(vexel-layout LAYOUT "${VEXEL_LIB_DIR}/layout"
-    SOURCES "${VEXEL_LIB_DIR}/layout/layout.cpp"
+    SOURCES "${VEXEL_LIB_DIR}/layout/layout.cpp" "${VEXEL_LIB_DIR}/layout/solver.cpp"
     DEPENDS vexel-base)
 
 vexel_add_module(vexel-a11y A11Y "${VEXEL_LIB_DIR}/a11y"
     SOURCES "${VEXEL_LIB_DIR}/a11y/a11y.cpp"
     DEPENDS vexel-base)
+if(VEXEL_HAVE_ACCESSKIT)
+    target_compile_definitions(vexel-a11y PRIVATE VEXEL_HAVE_ACCESSKIT)
+    vexel_link_system(vexel-a11y vexel_accesskit)
+endif()
+if(WIN32)
+    target_compile_definitions(vexel-a11y PRIVATE
+        WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(vexel-a11y PRIVATE user32)
+endif()
+message(STATUS "VexelUI a11y: accesskit=${VEXEL_HAVE_ACCESSKIT} (${VEXEL_ACCESSKIT_VERSION})")
 
 # ---------------------------------------------------------------------------
 # Layer 2: vexel-ui (framework). Builds strictly on the public C11 ABI: its

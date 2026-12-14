@@ -490,6 +490,7 @@ struct App {
     int frames = 0;
     int input_events = 0; // mouse and keyboard, for --measure-idle
     int mouse_moves = 0;
+    Clock::time_point last_frame_at{};
     int mouse_leaves = 0;
     int mouse_buttons = 0;
     int keys = 0;
@@ -750,6 +751,7 @@ void App::paint(const vx_irect &damage) {
         failed = true;
     }
     ++frames;
+    last_frame_at = Clock::now();
     trim_pending = true;
     trim_at = Clock::now() + std::chrono::seconds(1);
     if (gpu_release_after >= 0.0) {
@@ -1164,6 +1166,21 @@ int main(int argc, char **argv) {
                             app.mouse_buttons - idle_buttons_start, app.keys - idle_keys_start);
                 std::printf("  note: the mouse or keyboard was used on the window during the measurement, so it "
                             "was not idle. Run it again with the cursor parked on the taskbar.\n");
+            }
+            if (!ok || idle_input > 0) {
+                // Hover repaints before the measurement restart the GPU
+                // release timer, so a GPU driver's memory can still be in
+                // the process: say so instead of leaving it a mystery.
+                const double since_frame =
+                    std::chrono::duration<double>(Clock::now() - app.last_frame_at).count();
+                const char *renderer_now = vx_canvas_backend_description(app.canvas);
+                std::printf("  last frame %.1f s before the end of the measurement; renderer now: %s\n",
+                            since_frame, renderer_now != nullptr ? renderer_now : "?");
+                if (app.gpu_release_after >= 0.0 && since_frame < app.gpu_release_after + 0.5) {
+                    std::printf("  note: a frame was drawn less than %.0f s ago, so the GPU device (and its driver "
+                                "memory) is still held by design; it is released %.0f s after the last frame.\n",
+                                app.gpu_release_after, app.gpu_release_after);
+                }
             }
             if (mem_report) {
                 print_memory_report();

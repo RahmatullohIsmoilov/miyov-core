@@ -110,11 +110,18 @@ enum vx_event_type {
     VX_EVENT_MOUSE_BUTTON = 7,
     VX_EVENT_MOUSE_WHEEL = 8,
     VX_EVENT_KEY = 9,
-    /* PHASE 0 PLACEHOLDER: never emitted until the Phase 2 IME bridge
-     * (IMM32 / IBus / Fcitx) in vexel-text. */
+    /* Committed text: typed characters, dead-key/compose results and IME
+     * commits (IMM32 on Windows, XIM servers such as IBus and Fcitx on X11,
+     * text-input-v3 on Wayland). Long commits arrive as several events,
+     * split at UTF-8 code point boundaries. */
     VX_EVENT_TEXT_INPUT = 10,
     VX_EVENT_MOUSE_LEAVE = 11,  /* Pointer left the window. No data. */
-    VX_EVENT_WINDOW_STATE = 12  /* Maximized / minimized changed. */
+    VX_EVENT_WINDOW_STATE = 12, /* Maximized / minimized changed. */
+    /* The IME composition (preedit) string changed. Read it with
+     * vx_window_get_ime_composition(); an empty string means composition
+     * ended (committed text, if any, arrives as VX_EVENT_TEXT_INPUT). Only
+     * sent while text input is enabled (vx_window_set_text_input_enabled). */
+    VX_EVENT_IME_COMPOSITION = 13
 };
 
 enum vx_modifier_flags {
@@ -134,7 +141,7 @@ enum vx_mouse_button {
  * Physical key codes (vx_event_key.keycode). Values are USB HID usage IDs
  * (keyboard page 0x07), named after the US layout key at that position, so
  * they are the same on every platform and independent of the active layout.
- * Layout-aware text arrives with the Phase 2 IME bridge.
+ * Layout-aware text arrives separately as VX_EVENT_TEXT_INPUT.
  */
 enum vx_key {
     VX_KEY_UNKNOWN = 0,
@@ -244,6 +251,11 @@ typedef struct vx_event_text {
     char utf8[16]; /* NUL-terminated committed text fragment */
 } vx_event_text;
 
+typedef struct vx_event_ime {
+    uint32_t length; /* bytes of the composition string when it was sent */
+    int32_t cursor;  /* caret as a byte offset in it, -1 if hidden */
+} vx_event_ime;
+
 typedef struct vx_event_window_state {
     bool maximized;
     bool minimized;
@@ -263,6 +275,7 @@ typedef struct vx_event {
         vx_event_key key;
         vx_event_text text;
         vx_event_window_state state;
+        vx_event_ime ime;
     } data;
 } vx_event;
 
@@ -418,6 +431,30 @@ VX_WINDOW_API void vx_wake_event_loop(void);
 
 /* Number of windows that are created and not yet closed. */
 VX_WINDOW_API uint32_t vx_window_open_count(void);
+
+/* Text input / IME --------------------------------------------------------
+ *
+ * Typed text (VX_EVENT_TEXT_INPUT) is always delivered. Input methods that
+ * compose text (Chinese, Japanese, Korean, ...) and dead keys / compose
+ * sequences are guaranteed only while text input is enabled, which an app
+ * does while an editable field has focus (keys then reach the IME first, as
+ * in any native text field). Call these on the thread that runs the event
+ * loop. */
+VX_WINDOW_API vx_result vx_window_set_text_input_enabled(vx_window *window,
+                                                         bool enabled);
+VX_WINDOW_API bool vx_window_is_text_input_enabled(const vx_window *window);
+/* Where the caret (or the composition) is, in logical client coordinates,
+ * so the IME places its candidate window next to it. */
+VX_WINDOW_API vx_result vx_window_set_text_input_rect(vx_window *window,
+                                                      const vx_rect *caret);
+/* Current composition string (UTF-8). Copies up to buffer_size - 1 bytes
+ * (cut at a code point boundary) plus a NUL, and returns the full length in
+ * bytes. `out_cursor` (optional) receives the caret byte offset, -1 if
+ * hidden. Empty when no composition is in progress. */
+VX_WINDOW_API size_t vx_window_get_ime_composition(const vx_window *window,
+                                                   char *buffer,
+                                                   size_t buffer_size,
+                                                   int32_t *out_cursor);
 
 VX_EXTERN_C_END
 

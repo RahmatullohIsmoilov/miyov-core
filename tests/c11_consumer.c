@@ -114,7 +114,9 @@ int main(void) {
     CHECK(vx_layout_node_set_style(root, &style) == VX_OK);
     {
         const vx_size avail = {100.0f, 50.0f};
-        CHECK(vx_layout_compute(root, avail) == VX_ERROR_NOT_IMPLEMENTED); /* Phase 2 */
+        vx_rect frame;
+        CHECK(vx_layout_compute(root, avail) == VX_OK);
+        CHECK(vx_layout_node_get_frame(root, &frame) == VX_OK && frame.width == 100.0f);
     }
     vx_layout_node_destroy(root);
 

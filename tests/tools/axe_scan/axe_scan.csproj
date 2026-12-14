@@ -1,0 +1,21 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Runs Axe.Windows (the rules engine of Accessibility Insights for
+     Windows FastPass) against the text_editor example. Test-only tool; it
+     is not part of any VexelUI build output. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- Runs on the newest runtime installed when .NET 8 is not. -->
+    <RollForward>Major</RollForward>
+    <!-- No CET shadow stacks for this tool's own process, so it also starts
+         on Windows builds without the CET fixes (.NET 9+ runtimes). -->
+    <CETCompat>false</CETCompat>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Axe.Windows" Version="2.4.2" />
+  </ItemGroup>
+</Project>

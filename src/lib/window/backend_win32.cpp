@@ -33,6 +33,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <imm.h>
 
 #include "window_impl.hpp"
 
@@ -195,6 +196,9 @@ class Win32Window final : public NativeWindow {
             AdjustWindowRectExForDpi(&rect, style_, FALSE, ex_style, dpi);
         }
         apply_dwm_attributes();
+        // Composing input methods stay off until an editable field enables
+        // text input (vx_window_set_text_input_enabled). WM_CHAR still flows.
+        ImmAssociateContextEx(hwnd_, nullptr, 0);
         window_->dpi_scale = scale; // before WM_SIZE converts to logical
         SetWindowPos(hwnd_, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -210,6 +214,26 @@ class Win32Window final : public NativeWindow {
             UpdateWindow(hwnd_);
         }
         return VX_OK;
+    }
+
+    void set_text_input(bool enabled, const vx_rect &caret) override {
+        if (enabled != ime_enabled_) {
+            ime_enabled_ = enabled;
+            if (enabled) {
+                ImmAssociateContextEx(hwnd_, nullptr, IACE_DEFAULT);
+            } else {
+                // End any composition before detaching the context.
+                if (HIMC imc = ImmGetContext(hwnd_); imc != nullptr) {
+                    ImmNotifyIME(imc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+                    ImmReleaseContext(hwnd_, imc);
+                }
+                ImmAssociateContextEx(hwnd_, nullptr, 0);
+            }
+        }
+        caret_ = caret;
+        if (enabled) {
+            place_ime_windows();
+        }
     }
 
     void set_title(const std::string &title) override {
@@ -505,6 +529,90 @@ class Win32Window final : public NativeWindow {
         return 0;
     }
 
+    // Candidate and composition windows next to the caret (physical pixels).
+    void place_ime_windows() {
+        HIMC imc = ImmGetContext(hwnd_);
+        if (imc == nullptr) {
+            return;
+        }
+        const float s = window_->dpi_scale;
+        const LONG x = static_cast<LONG>(std::lround(caret_.x * s));
+        const LONG y = static_cast<LONG>(std::lround(caret_.y * s));
+        const LONG h = static_cast<LONG>(std::lround(std::max(caret_.height, 1.0f) * s));
+        const LONG w = static_cast<LONG>(std::lround(std::max(caret_.width, 1.0f) * s));
+        COMPOSITIONFORM cf{};
+        cf.dwStyle = CFS_POINT;
+        cf.ptCurrentPos = POINT{x, y};
+        ImmSetCompositionWindow(imc, &cf);
+        CANDIDATEFORM cand{};
+        cand.dwIndex = 0;
+        cand.dwStyle = CFS_EXCLUDE; // below the caret, never covering it
+        cand.ptCurrentPos = POINT{x, y + h};
+        cand.rcArea = RECT{x, y, x + w, y + h};
+        ImmSetCandidateWindow(imc, &cand);
+        ImmReleaseContext(hwnd_, imc);
+    }
+
+    static std::string ime_string(HIMC imc, DWORD kind) {
+        const LONG bytes = ImmGetCompositionStringW(imc, kind, nullptr, 0);
+        if (bytes <= 0) {
+            return std::string();
+        }
+        std::u16string text(static_cast<size_t>(bytes) / sizeof(char16_t), u'\0');
+        ImmGetCompositionStringW(imc, kind, text.data(), static_cast<DWORD>(bytes));
+        return utf16_to_utf8(text.data(), text.size());
+    }
+
+    LRESULT on_ime_composition(WPARAM wp, LPARAM lp) {
+        HIMC imc = ImmGetContext(hwnd_);
+        if (imc == nullptr) {
+            return DefWindowProcW(hwnd_, WM_IME_COMPOSITION, wp, lp);
+        }
+        if ((lp & GCS_RESULTSTR) != 0) {
+            const std::string result = ime_string(imc, GCS_RESULTSTR);
+            post_composition(window_, std::string(), -1);
+            post_text(window_, result.data(), result.size());
+        }
+        if ((lp & GCS_COMPSTR) != 0) {
+            const LONG bytes = ImmGetCompositionStringW(imc, GCS_COMPSTR, nullptr, 0);
+            std::u16string text(bytes > 0 ? static_cast<size_t>(bytes) / sizeof(char16_t) : 0U, u'\0');
+            if (bytes > 0) {
+                ImmGetCompositionStringW(imc, GCS_COMPSTR, text.data(), static_cast<DWORD>(bytes));
+            }
+            int32_t cursor = -1;
+            if ((lp & CS_NOMOVECARET) == 0) {
+                const LONG units = ImmGetCompositionStringW(imc, GCS_CURSORPOS, nullptr, 0);
+                const size_t prefix = units >= 0 ? std::min(static_cast<size_t>(units), text.size()) : 0U;
+                cursor = static_cast<int32_t>(utf16_to_utf8(text.data(), prefix).size());
+            }
+            post_composition(window_, utf16_to_utf8(text.data(), text.size()), cursor);
+        } else if ((lp & GCS_RESULTSTR) == 0) {
+            post_composition(window_, std::string(), -1); // cancelled
+        }
+        ImmReleaseContext(hwnd_, imc);
+        place_ime_windows();
+        return 0; // handled: no WM_IME_CHAR copies of the result
+    }
+
+    LRESULT on_char(WPARAM wp) {
+        const auto unit = static_cast<char16_t>(wp);
+        if (unit >= 0xD800U && unit <= 0xDBFFU) {
+            high_surrogate_ = unit; // wait for the low half
+            return 0;
+        }
+        char16_t buffer[2] = {unit, 0};
+        size_t count = 1;
+        if (unit >= 0xDC00U && unit <= 0xDFFFU && high_surrogate_ != 0) {
+            buffer[0] = high_surrogate_;
+            buffer[1] = unit;
+            count = 2;
+        }
+        high_surrogate_ = 0;
+        const std::string text = utf16_to_utf8(buffer, count);
+        post_text(window_, text.data(), text.size());
+        return 0;
+    }
+
     LRESULT on_key(UINT msg, WPARAM wp, LPARAM lp) {
         const bool pressed = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         const auto scancode = static_cast<uint32_t>((static_cast<uint64_t>(lp) >> 16U) & 0xFFU);
@@ -558,6 +666,9 @@ class Win32Window final : public NativeWindow {
     bool borderless_ = true;
     bool tracking_leave_ = false;
     bool tracking_nc_leave_ = false;
+    bool ime_enabled_ = false;
+    vx_rect caret_{0.0f, 0.0f, 0.0f, 0.0f};
+    char16_t high_surrogate_ = 0;
     bool in_size_move_ = false;
     int buttons_down_ = 0;
     WPARAM pressed_caption_button_ = HTNOWHERE;
@@ -782,6 +893,24 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSKEYDOWN:
     case WM_SYSKEYUP:
         return on_key(msg, wp, lp);
+
+    case WM_CHAR:
+        return on_char(wp);
+
+    // IME: the app draws the composition inline (VX_EVENT_IME_COMPOSITION),
+    // so the IME's own composition window is hidden; its candidate list is
+    // placed next to the caret.
+    case WM_IME_SETCONTEXT:
+        lp &= ~static_cast<LPARAM>(ISC_SHOWUICOMPOSITIONWINDOW);
+        return DefWindowProcW(hwnd_, msg, wp, lp);
+    case WM_IME_STARTCOMPOSITION:
+        place_ime_windows();
+        return 0;
+    case WM_IME_COMPOSITION:
+        return on_ime_composition(wp, lp);
+    case WM_IME_ENDCOMPOSITION:
+        post_composition(window_, std::string(), -1);
+        return DefWindowProcW(hwnd_, msg, wp, lp);
 
     default:
         break;

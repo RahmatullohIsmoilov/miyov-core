@@ -43,8 +43,12 @@ concurrency:
 
 env:
   VEXEL_MAX_BINARY_BYTES: "5000000"
-  # Headers for the X11, Wayland and Vulkan backends.
-  LINUX_DEV_PACKAGES: libx11-dev libwayland-dev wayland-protocols libvulkan-dev
+  # Headers for the X11, Wayland and Vulkan backends, fontconfig for system
+  # font lookup, and Noto fonts so the font-fallback tests have CJK/Arabic/
+  # Devanagari coverage to find.
+  LINUX_DEV_PACKAGES: >-
+    libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libvulkan-dev
+    libfontconfig-dev fonts-noto-core fonts-noto-cjk
 
 jobs:
   c11-headers:
@@ -91,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install backend headers
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Configure with framework disabled
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_BUILD_FRAMEWORK=OFF -DVEXEL_BUILD_EXAMPLES=OFF -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
       - name: Build only vexel-window and its test
@@ -121,7 +125,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install backend headers
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Set up MSVC developer environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -138,7 +142,23 @@ jobs:
       - name: Build (includes strict C11 header-check targets)
         run: cmake --build build --parallel
       - name: Test
+        env:
+          # Linux has fontconfig + Noto here, Windows always has DirectWrite:
+          # system font fallback must work on both.
+          VEXEL_TEST_REQUIRE_SYSTEM_FALLBACK: "1"
+          # bench_long_document (label "bench") gates every frame at 16.7 ms.
+          VEXEL_BENCH_REPORT: ${{ github.workspace }}/bench.md
         run: ctest --test-dir build --output-on-failure -LE native
+      - name: Frame-time benchmark summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f bench.md ]; then
+            echo "### ${{ matrix.name }}: long document frame times (software renderer)" >> "$GITHUB_STEP_SUMMARY"
+            echo "| case | frames | p50 | p95 | worst | first frame | budget |" >> "$GITHUB_STEP_SUMMARY"
+            echo "|---|---|---|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+            cat bench.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Binary size gate (stripped hello_window < 5 MB)
         shell: bash
         run: |
@@ -172,8 +192,11 @@ jobs:
       # Win+arrow snap, 8-edge resize, minimum size, WM_NCHITTEST at every
       # region, simulated WM_DPICHANGED 100% -> 150% -> 100%, screen pixels,
       # idle repaints and no DWM caption glyphs on translucent windows.
-      - name: Win32 chrome interaction tests (SendInput)
+      - name: Win32 chrome interaction and text input tests (SendInput, IMM32)
         if: runner.os == 'Windows'
+        env:
+          # Load the Japanese IME for the text input test's own thread.
+          VEXEL_TEST_LOAD_IME: "1"
         run: ctest --test-dir build -L native --output-on-failure -V
       - name: Win32 idle, other renderer setups (reported only)
         if: runner.os == 'Windows'
@@ -184,6 +207,79 @@ jobs:
           echo "| ${{ matrix.name }} | direct2d opaque | $(grep "^idle" opaque.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
           echo "| ${{ matrix.name }} | software (gdi) | $(grep "^idle" sw.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
 
+  # Real IME typing: installs the Japanese (Microsoft IME) and Chinese
+  # Simplified (Microsoft Pinyin) keyboards on the runner, then types
+  # nihongo -> 日本語 and nihao -> 你好 with SendInput into the test's own
+  # window, and checks the composition and candidate windows sit at the
+  # caret. VEXEL_TEST_REQUIRE_IME=1 makes any skip a failure here.
+  ime-windows:
+    name: Windows IME typing (Japanese, Pinyin)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install the Japanese and Chinese (Simplified) keyboards
+        # Windows PowerShell: the International module's
+        # Get-WinUserLanguageList does not marshal under PowerShell 7.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Language features (fonts, IME dictionaries). Already present on
+          # some images; on others they come from Windows Update.
+          foreach ($tag in 'ja-JP', 'zh-CN') {
+            $caps = Get-WindowsCapability -Online | Where-Object { $_.Name -like "Language.Basic~~~$tag~*" }
+            foreach ($cap in $caps) {
+              Write-Host "$($cap.Name): $($cap.State)"
+              if ($cap.State -ne 'Installed') {
+                try { Add-WindowsCapability -Online -Name $cap.Name | Out-Null; Write-Host "  installed" }
+                catch { Write-Host "  could not install: $($_.Exception.Message)" }
+              }
+            }
+          }
+          # Keyboards for this user: Microsoft IME (Japanese) and Microsoft
+          # Pinyin, by their input method tips.
+          $list = Get-WinUserLanguageList
+          $tips = @{
+            'ja-JP' = '0411:{03B5835F-F03C-411B-9CE2-AA23E1171E36}{A76C93D9-5523-4E90-AAFA-4DB112F9AC76}'
+            'zh-CN' = '0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'
+          }
+          foreach ($tag in $tips.Keys) {
+            $lang = $list | Where-Object { $_.LanguageTag -eq $tag }
+            if (-not $lang) {
+              $list.Add($tag)
+              $lang = $list | Where-Object { $_.LanguageTag -eq $tag }
+            }
+            if (-not ($lang.InputMethodTips -contains $tips[$tag])) {
+              $lang.InputMethodTips.Add($tips[$tag])
+            }
+          }
+          Set-WinUserLanguageList $list -Force
+          Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+      - name: Build the IME test
+        run: cmake --build build --target test_ime_keys_win32 --parallel
+      # Each IME in a fresh process, so one cannot leave state for the other.
+      # Japanese runs once per job: the IME learns what is committed, and
+      # each job starts from a fresh user profile.
+      - name: Type Pinyin with real key presses
+        if: always()
+        env:
+          VEXEL_TEST_REQUIRE_IME: "1"
+        run: build/tests/test_ime_keys_win32.exe pinyin
+      - name: Type Japanese with real key presses
+        if: always()
+        env:
+          VEXEL_TEST_REQUIRE_IME: "1"
+        run: build/tests/test_ime_keys_win32.exe japanese
+      - name: Text services running (diagnostics)
+        if: always()
+        shell: powershell
+        run: Get-Process | Where-Object { $_.ProcessName -match 'ChsIME|IME|ctfmon|TextInput' } | Format-Table ProcessName, Id, StartTime
+
   native-linux:
     name: Native Linux windows (X11, Wayland, Vulkan)
     runs-on: ubuntu-24.04
@@ -191,8 +287,9 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install backend headers, Xvfb, weston, lavapipe, validation layers
         run: >
-          sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
           libxtst-dev xvfb openbox mutter dbus-daemon weston sway grim mesa-vulkan-drivers vulkan-validationlayers
+          ibus ibus-libpinyin fcitx5 fcitx5-chinese-addons at-spi2-core python3-pyatspi libglib2.0-bin
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
       # Ubuntu does not install pkg-config by default: every backend must
@@ -202,7 +299,7 @@ jobs:
           cmake -S . -B build-nopc -G Ninja -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
           -DVEXEL_REQUIRE_LINUX_BACKENDS=ON -DFETCHCONTENT_BASE_DIR="$PWD/build/_deps" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
       - name: Build
-        run: cmake --build build --parallel --target hello_window test_chrome_x11 test_chrome_wayland
+        run: cmake --build build --parallel --target hello_window text_editor test_chrome_x11 test_chrome_wayland test_text_input_x11 test_text_input_wayland test_a11y_atspi
       - name: Start Xvfb and weston (headless)
         run: |
           set -euo pipefail
@@ -277,7 +374,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install backend headers, Xvfb and weston
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES xvfb weston
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES xvfb weston
       - name: Install Clang sanitizer runtime
         if: matrix.cc == 'clang'
         run: sudo apt-get install -y libclang-rt-18-dev
@@ -328,7 +425,7 @@ jobs:
           python-version: "3.12"
       - name: Install backend headers
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Install nanobind
         run: python -m pip install nanobind
       - name: Set up MSVC developer environment

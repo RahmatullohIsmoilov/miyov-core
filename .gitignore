@@ -8,3 +8,6 @@ compile_commands.json
 __pycache__/
 *.pyc
 *.ppm
+/build-*/
+/tests/tools/axe_scan/bin/
+/tests/tools/axe_scan/obj/

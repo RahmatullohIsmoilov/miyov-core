@@ -50,6 +50,7 @@
 #include <limits>
 #include <iterator>
 #include <string>
+#include <unordered_map>
 
 namespace vexel::render {
 namespace {
@@ -73,7 +74,26 @@ struct GpuStop {
 };
 static_assert(sizeof(GpuStop) == 32, "std430 layout");
 
-enum ShapeKind : uint32_t { kSolid = 0, kShadow = 1, kGradient = 2 };
+enum ShapeKind : uint32_t { kSolid = 0, kShadow = 1, kGradient = 2, kImage = 3 };
+
+// Glyph atlas pages and other vx_image_view images live in one host-visible
+// storage buffer ("image arena", binding 2) that the fragment shader reads
+// bytes from. Images only ever grow by appending (atlas pages are
+// append-only), so in-flight frames never see their pixels change.
+struct ImageSlot {
+    uint64_t version = 0;
+    uint32_t offset = 0; // bytes, 4-aligned
+    uint32_t bytes = 0;
+    int32_t width = 0;
+    int32_t height = 0;
+    int32_t stride = 0;
+    uint32_t format = 0;
+    uint64_t last_frame = 0;
+};
+constexpr VkDeviceSize kArenaResetBytes = 16U * 1024U * 1024U;
+// 64 MB = 2^24 words: every word offset is exact as a float.
+constexpr VkDeviceSize kArenaMaxBytes = 64U * 1024U * 1024U;
+
 
 struct Batch {
     bool clear = false;
@@ -162,8 +182,14 @@ class VulkanBackend final : public Backend {
                                    const StopList &stops) override;
     vx_result draw_shadow(const vx_rect &r, const vx_corner_radii &radii, float sigma, vx_point offset,
                           const vx_color &color) override;
+    vx_result draw_image_quads(const vx_image_view &image, const vx_image_quad *quads, size_t count,
+                               const vx_color &color) override;
+    void trim() override;
 
   private:
+    vx_result upload_image(const vx_image_view &image, ImageSlot *&out);
+    vx_result grow_arena(VkDeviceSize bytes);
+    void reset_arena();
     bool load_loader();
     vx_result create_instance();
     vx_result create_surface();
@@ -237,6 +263,11 @@ class VulkanBackend final : public Backend {
     std::vector<GpuStop> stops_;
     std::vector<Batch> batches_;
     vx_irect clip_{0, 0, 0, 0};
+
+    HostBuffer arena_;
+    VkDeviceSize arena_used_ = 0;
+    std::unordered_map<uint64_t, ImageSlot> slots_;
+    uint64_t frame_counter_ = 0;
 };
 
 bool VulkanBackend::load_loader() {
@@ -467,7 +498,7 @@ vx_result VulkanBackend::create_pipeline() {
         return VX_ERROR_PLATFORM;
     }
 
-    VkDescriptorSetLayoutBinding bindings[2]{};
+    VkDescriptorSetLayoutBinding bindings[3]{};
     bindings[0].binding = 0;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     bindings[0].descriptorCount = 1;
@@ -476,9 +507,13 @@ vx_result VulkanBackend::create_pipeline() {
     bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     bindings[1].descriptorCount = 1;
     bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[2].binding = 2;
+    bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    bindings[2].descriptorCount = 1;
+    bindings[2].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     VkDescriptorSetLayoutCreateInfo dsl{};
     dsl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    dsl.bindingCount = 2;
+    dsl.bindingCount = 3;
     dsl.pBindings = bindings;
     if (vkCreateDescriptorSetLayout(device_, &dsl, nullptr, &set_layout_) != VK_SUCCESS) {
         return VX_ERROR_PLATFORM;
@@ -583,7 +618,7 @@ vx_result VulkanBackend::create_frames() {
     if (vkCreateCommandPool(device_, &pool, nullptr, &command_pool_) != VK_SUCCESS) {
         return VX_ERROR_PLATFORM;
     }
-    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kFramesInFlight};
+    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * kFramesInFlight};
     VkDescriptorPoolCreateInfo dp{};
     dp.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     dp.maxSets = kFramesInFlight;
@@ -618,7 +653,8 @@ vx_result VulkanBackend::create_frames() {
             return VX_ERROR_PLATFORM;
         }
     }
-    return VX_OK;
+    bool grown = false;
+    return ensure_buffer(arena_, 4096, grown) == VX_OK ? VX_OK : VX_ERROR_PLATFORM;
 }
 
 int32_t VulkanBackend::find_memory(uint32_t type_bits, VkMemoryPropertyFlags flags) const {
@@ -857,6 +893,7 @@ void VulkanBackend::destroy_all() {
                 vkDestroySemaphore(device_, f.image_available, nullptr);
             }
         }
+        destroy_buffer(arena_);
         destroy_offscreen();
         destroy_swapchain();
         if (command_pool_ != VK_NULL_HANDLE) {
@@ -938,6 +975,10 @@ vx_result VulkanBackend::resize(const vx_surface_desc &s) {
 }
 
 vx_result VulkanBackend::begin_frame(const vx_irect &) {
+    ++frame_counter_;
+    if (arena_used_ > kArenaResetBytes) {
+        reset_arena(); // nothing of this frame references the arena yet
+    }
     shapes_.clear();
     stops_.clear();
     batches_.clear();
@@ -1090,6 +1131,151 @@ vx_result VulkanBackend::draw_shadow(const vx_rect &r, const vx_corner_radii &ra
     return VX_OK;
 }
 
+void VulkanBackend::reset_arena() {
+    vkDeviceWaitIdle(device_);
+    slots_.clear();
+    arena_used_ = 0;
+}
+
+void VulkanBackend::trim() {
+    vkDeviceWaitIdle(device_);
+    slots_.clear();
+    arena_used_ = 0;
+    if (arena_.capacity > 4096) {
+        destroy_buffer(arena_);
+        bool grown = false;
+        if (ensure_buffer(arena_, 4096, grown) == VX_OK) {
+            for (FrameSlot &f : frames_) {
+                f.set_dirty = true;
+            }
+        }
+    }
+}
+
+// Grows the arena keeping its contents (offsets of this frame's quads stay
+// valid). Waits for the GPU: the old buffer may be in use.
+vx_result VulkanBackend::grow_arena(VkDeviceSize bytes) {
+    if (bytes > kArenaMaxBytes) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    HostBuffer bigger;
+    bool grown = false;
+    if (const vx_result r = ensure_buffer(bigger, std::max(bytes, arena_.capacity * 2), grown); r != VX_OK) {
+        destroy_buffer(bigger);
+        return r;
+    }
+    vkDeviceWaitIdle(device_);
+    std::memcpy(bigger.mapped, arena_.mapped, static_cast<size_t>(arena_used_));
+    destroy_buffer(arena_);
+    arena_ = bigger;
+    for (FrameSlot &f : frames_) {
+        f.set_dirty = true;
+    }
+    return VX_OK;
+}
+
+vx_result VulkanBackend::upload_image(const vx_image_view &image, ImageSlot *&out) {
+    const uint32_t bpp = image.format == VX_PIXEL_A8 ? 1U : 4U;
+    const uint32_t row = static_cast<uint32_t>(image.width) * bpp;
+    const uint32_t stride = (row + 3U) & ~3U;
+    const uint64_t bytes64 = static_cast<uint64_t>(stride) * static_cast<uint64_t>(image.height);
+    if (bytes64 > kArenaMaxBytes) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    const auto bytes = static_cast<uint32_t>(bytes64);
+    auto it = slots_.find(image.id);
+    if (it != slots_.end() && (it->second.width != image.width || it->second.height != image.height ||
+                               it->second.format != image.format)) {
+        slots_.erase(it); // same id, different shape: treat as new (space is reclaimed on reset)
+        it = slots_.end();
+    }
+    if (it == slots_.end()) {
+        if (arena_used_ + bytes > arena_.capacity) {
+            if (const vx_result r = grow_arena(arena_used_ + bytes); r != VX_OK) {
+                return r;
+            }
+        }
+        ImageSlot slot;
+        slot.offset = static_cast<uint32_t>(arena_used_);
+        slot.bytes = bytes;
+        slot.width = image.width;
+        slot.height = image.height;
+        slot.stride = static_cast<int32_t>(stride);
+        slot.format = image.format;
+        arena_used_ += bytes;
+        it = slots_.emplace(image.id, slot).first;
+    }
+    ImageSlot &slot = it->second;
+    if (slot.version != image.version || slot.version == 0) {
+        vx_irect area{0, 0, image.width, image.height};
+        if (slot.version != 0 && slot.version == image.dirty_base_version) {
+            const int32_t x0 = std::clamp(image.dirty.x, 0, image.width);
+            const int32_t y0 = std::clamp(image.dirty.y, 0, image.height);
+            const int32_t x1 = std::clamp(image.dirty.x + image.dirty.width, x0, image.width);
+            const int32_t y1 = std::clamp(image.dirty.y + image.dirty.height, y0, image.height);
+            area = vx_irect{x0, y0, x1 - x0, y1 - y0};
+        }
+        auto *base = static_cast<uint8_t *>(arena_.mapped) + slot.offset;
+        for (int32_t y = area.y; y < area.y + area.height; ++y) {
+            std::memcpy(base + static_cast<size_t>(y) * stride + static_cast<size_t>(area.x) * bpp,
+                        image.pixels + static_cast<intptr_t>(y) * image.stride +
+                            static_cast<intptr_t>(area.x) * bpp,
+                        static_cast<size_t>(area.width) * bpp);
+        }
+        slot.version = image.version;
+    }
+    slot.last_frame = frame_counter_;
+    out = &slot;
+    return VX_OK;
+}
+
+vx_result VulkanBackend::draw_image_quads(const vx_image_view &image, const vx_image_quad *quads,
+                                          size_t count, const vx_color &c) {
+    try {
+        ImageSlot *slot = nullptr;
+        if (const vx_result r = upload_image(image, slot); r != VX_OK) {
+            return r;
+        }
+        GpuShape shape{};
+        // LCD pages are drawn as grayscale here: per-channel coverage needs
+        // dual-source blending, which this pipeline does not use.
+        if (image.format == VX_PIXEL_RGBA8_PREMUL) {
+            shape.color[0] = shape.color[1] = shape.color[2] = shape.color[3] = c.a;
+        } else {
+            shape.color[0] = c.r * c.a;
+            shape.color[1] = c.g * c.a;
+            shape.color[2] = c.b * c.a;
+            shape.color[3] = c.a;
+        }
+        shape.params[0] = static_cast<float>(kImage);
+        shape.params[1] = static_cast<float>(image.format);
+        shape.params[2] = static_cast<float>(slot->offset / 4U);
+        shape.params[3] = static_cast<float>(slot->stride);
+        for (size_t i = 0; i < count; ++i) {
+            const vx_image_quad &q = quads[i];
+            if (q.width <= 0 || q.height <= 0) {
+                continue;
+            }
+            const auto x0 = static_cast<float>(q.dst_x);
+            const auto y0 = static_cast<float>(q.dst_y);
+            shape.quad[0] = x0;
+            shape.quad[1] = y0;
+            shape.quad[2] = x0 + static_cast<float>(q.width);
+            shape.quad[3] = y0 + static_cast<float>(q.height);
+            shape.rect[0] = x0;
+            shape.rect[1] = y0;
+            shape.rect[2] = static_cast<float>(q.width);
+            shape.rect[3] = static_cast<float>(q.height);
+            shape.grad[0] = static_cast<float>(q.src_x);
+            shape.grad[1] = static_cast<float>(q.src_y);
+            push_shape(shape);
+        }
+    } catch (const std::bad_alloc &) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    return VX_OK;
+}
+
 vx_result VulkanBackend::record_and_submit(uint32_t image_index) {
     FrameSlot &f = frames_[frame_];
     bool grown_shapes = false;
@@ -1107,10 +1293,11 @@ vx_result VulkanBackend::record_and_submit(uint32_t image_index) {
         std::memcpy(f.stops.mapped, stops_.data(), stops_.size() * sizeof(GpuStop));
     }
     if (f.set_dirty || grown_shapes || grown_stops) {
-        VkDescriptorBufferInfo infos[2] = {{f.shapes.buffer, 0, VK_WHOLE_SIZE},
-                                           {f.stops.buffer, 0, VK_WHOLE_SIZE}};
-        VkWriteDescriptorSet writes[2]{};
-        for (uint32_t i = 0; i < 2; ++i) {
+        VkDescriptorBufferInfo infos[3] = {{f.shapes.buffer, 0, VK_WHOLE_SIZE},
+                                           {f.stops.buffer, 0, VK_WHOLE_SIZE},
+                                           {arena_.buffer, 0, VK_WHOLE_SIZE}};
+        VkWriteDescriptorSet writes[3]{};
+        for (uint32_t i = 0; i < 3; ++i) {
             writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[i].dstSet = f.set;
             writes[i].dstBinding = i;
@@ -1118,7 +1305,7 @@ vx_result VulkanBackend::record_and_submit(uint32_t image_index) {
             writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             writes[i].pBufferInfo = &infos[i];
         }
-        vkUpdateDescriptorSets(device_, 2, writes, 0, nullptr);
+        vkUpdateDescriptorSets(device_, 3, writes, 0, nullptr);
         f.set_dirty = false;
     }
 
