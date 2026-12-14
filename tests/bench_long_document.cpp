@@ -447,8 +447,11 @@ struct Phase {
 };
 
 // The deterministic script; returns per-frame times and the phase table.
-std::vector<FrameTimes> run_once(const std::vector<std::string> &lines, float scale, std::vector<Phase> &phases,
-                                 size_t &doc_bytes, int &draw_errors) {
+// `divisor` shortens every phase for builds whose numbers are informational
+// (debug and sanitizer builds), so they still walk every code path quickly.
+std::vector<FrameTimes> run_once(const std::vector<std::string> &lines, float scale, int divisor,
+                                 std::vector<Phase> &phases, size_t &doc_bytes, int &draw_errors) {
+    auto count = [divisor](int full) { return std::max(1, full / divisor); };
     Document doc(lines, scale);
     doc_bytes = doc.bytes();
     std::vector<FrameTimes> frames;
@@ -460,19 +463,19 @@ std::vector<FrameTimes> run_once(const std::vector<std::string> &lines, float sc
     phases.back().end = frames.size();
 
     phases.push_back({"scroll (60 px/frame)", frames.size(), 0});
-    for (int i = 0; i < 600; ++i) {
+    for (int i = 0; i < count(600); ++i) {
         frames.push_back(doc.frame(60.0f, none));
     }
     phases.back().end = frames.size();
 
     phases.push_back({"page down (760 px/frame)", frames.size(), 0});
-    for (int i = 0; i < 150; ++i) {
+    for (int i = 0; i < count(150); ++i) {
         frames.push_back(doc.frame(760.0f, none));
     }
     phases.back().end = frames.size();
 
     phases.push_back({"fling up (2400 px/frame)", frames.size(), 0});
-    for (int i = 0; i < 60; ++i) {
+    for (int i = 0; i < count(60); ++i) {
         frames.push_back(doc.frame(-2400.0f, none));
     }
     phases.back().end = frames.size();
@@ -486,7 +489,7 @@ std::vector<FrameTimes> run_once(const std::vector<std::string> &lines, float sc
     }));
     const char *typed[] = {"a", "b", "\xD1\x8F", "\xCE\xB1", "\xD8\xB9", "\xD7\xA9", "\xE0\xA4\x95",
                            "\xE4\xBD\xA0", "\xE3\x81\x82", "\xED\x95\x9C", " ", "1", "\xE2\x80\x94"};
-    for (int i = 0; i < 600; ++i) {
+    for (int i = 0; i < std::max(40, count(600)); ++i) {
         frames.push_back(doc.frame(0.0f, [&](Document &d) {
             const int step = i % 20;
             if (step < 13) {
@@ -525,9 +528,14 @@ int main(int argc, char **argv) {
     }
 #if defined(VEXEL_BENCH_ENFORCE)
     int runs = 3;
+    int divisor = 1;
 #else
-    int runs = 1; // numbers are informational only (debug or sanitizer build)
+    int runs = 1;    // numbers are informational only (debug or sanitizer build)
+    int divisor = 5; // a shorter script keeps ASan/debug runs within the test timeout
 #endif
+    if (vx_test::test_env("VEXEL_BENCH_FULL") == "1") {
+        divisor = 1;
+    }
     const std::string runs_env = vx_test::test_env("VEXEL_BENCH_RUNS");
     if (!runs_env.empty()) {
         runs = std::max(1, std::atoi(runs_env.c_str()));
@@ -551,7 +559,7 @@ int main(int argc, char **argv) {
     size_t doc_bytes = 0;
     int draw_errors = 0;
     for (int r = 0; r < runs; ++r) {
-        std::vector<FrameTimes> frames = run_once(lines, scale, phases, doc_bytes, draw_errors);
+        std::vector<FrameTimes> frames = run_once(lines, scale, divisor, phases, doc_bytes, draw_errors);
         for (const FrameTimes &f : frames) {
             raw_worst = std::max(raw_worst, f.total);
         }
@@ -567,9 +575,9 @@ int main(int argc, char **argv) {
     }
     VX_CHECK_EQ(draw_errors, 0);
 
-    std::printf("long document: %d paragraphs, %zu KB UTF-8, %.0fx%.0f logical at scale %.2f, %d run(s)\n",
+    std::printf("long document: %d paragraphs, %zu KB UTF-8, %.0fx%.0f logical at scale %.2f, %d run(s)%s\n",
                 kParagraphs, doc_bytes / 1024, static_cast<double>(kWidth), static_cast<double>(kHeight),
-                static_cast<double>(scale), runs);
+                static_cast<double>(scale), runs, divisor > 1 ? ", shortened script (informational build)" : "");
     std::printf("%-30s %7s %8s %8s %8s | %8s %8s %8s (max ms)\n", "phase", "frames", "p50", "p95", "max", "shape",
                 "layout", "paint");
     double worst = 0.0;
