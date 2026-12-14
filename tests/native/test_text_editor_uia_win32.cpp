@@ -10,6 +10,9 @@
 //   - the order Narrator's Caps+Right walks them in;
 //   - bounding rectangles at the window's real DPI (what the Narrator and
 //     Accessibility Insights highlight boxes show);
+//   - the document's TextPattern (what Narrator reads by character, word
+//     and line): its text, the caret, line and word ranges, a line's
+//     rectangle on screen, and Select moving the editor's real selection;
 //   - Invoke on "Clear" empties the document, Invoke on "Maximize" maximizes
 //     (and the button becomes "Restore"), Invoke on "Close" exits.
 // Nothing is typed or clicked: every action goes through UI Automation
@@ -90,6 +93,57 @@ std::wstring value_of(IUIAutomationElement *e) {
     }
     SysFreeString(b);
     return out;
+}
+
+std::wstring text_of(IUIAutomationTextRange *r) {
+    BSTR b = nullptr;
+    std::wstring out;
+    if (r != nullptr && SUCCEEDED(r->GetText(-1, &b)) && b != nullptr) {
+        out.assign(b, SysStringLen(b));
+    }
+    SysFreeString(b);
+    return out;
+}
+
+// The current selection's only range, or false.
+bool selection_of(IUIAutomationTextPattern *text, Com<IUIAutomationTextRange> &out) {
+    Com<IUIAutomationTextRangeArray> ranges;
+    int n = 0;
+    if (FAILED(text->GetSelection(ranges.out())) || !ranges || FAILED(ranges->get_Length(&n)) || n != 1) {
+        return false;
+    }
+    return SUCCEEDED(ranges->GetElement(0, out.out())) && out;
+}
+
+// First rectangle of a range, in screen pixels.
+bool first_rect_of(IUIAutomationTextRange *r, RECT &out) {
+    SAFEARRAY *a = nullptr;
+    if (FAILED(r->GetBoundingRectangles(&a)) || a == nullptr) {
+        return false;
+    }
+    bool ok = false;
+    LONG lo = 0;
+    LONG hi = -1;
+    SafeArrayGetLBound(a, 1, &lo);
+    SafeArrayGetUBound(a, 1, &hi);
+    if (hi - lo + 1 >= 4) {
+        double v[4] = {};
+        for (LONG i = 0; i < 4; ++i) {
+            LONG at = lo + i;
+            SafeArrayGetElement(a, &at, &v[i]);
+        }
+        out = RECT{std::lround(v[0]), std::lround(v[1]), std::lround(v[0] + v[2]), std::lround(v[1] + v[3])};
+        ok = true;
+    }
+    SafeArrayDestroy(a);
+    return ok;
+}
+
+std::wstring trim(std::wstring s) {
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'\n' || s.back() == L'\r')) {
+        s.pop_back();
+    }
+    return s;
 }
 
 CONTROLTYPEID type_of(IUIAutomationElement *e) {
@@ -267,8 +321,77 @@ int main(int argc, char **argv) {
                     std::puts("NOTE  the editor is not the foreground window here; focus not checked");
                 }
 
+                // TextPattern: what Narrator reads by character, word and line.
+                Com<IUIAutomationTextPattern> text;
+                doc->GetCurrentPatternAs(UIA_TextPatternId, __uuidof(IUIAutomationTextPattern),
+                                         reinterpret_cast<void **>(text.out()));
+                check(static_cast<bool>(text), "\"Document\" supports the Text pattern");
+                if (text) {
+                    Com<IUIAutomationTextRange> all;
+                    text->get_DocumentRange(all.out());
+                    const std::wstring whole = text_of(all.p);
+                    check(!whole.empty() && whole == value_of(doc.p),
+                          "the text pattern holds the whole document (" + std::to_string(whole.size()) +
+                              " UTF-16 units)");
+                    Com<IUIAutomationTextRange> sel;
+                    int at_end = 1;
+                    check(selection_of(text.p, sel) &&
+                              SUCCEEDED(sel->CompareEndpoints(TextPatternRangeEndpoint_Start, all.p,
+                                                              TextPatternRangeEndpoint_End, &at_end)) &&
+                              at_end == 0 && text_of(sel.p).empty(),
+                          "the caret is at the end of the document");
+
+                    // First line and first word, from a caret at the start.
+                    Com<IUIAutomationTextRange> line;
+                    all->Clone(line.out());
+                    if (line) {
+                        line->MoveEndpointByRange(TextPatternRangeEndpoint_End, line.p,
+                                                  TextPatternRangeEndpoint_Start);
+                        line->ExpandToEnclosingUnit(TextUnit_Line);
+                        const std::wstring first = text_of(line.p);
+                        check(trim(first) == L"VexelUI text editor: type, select, and use your input method here.",
+                              "the first line reads as one line (\"" + narrow(trim(first)) + "\")");
+                        // Its box: x 16, y 32 + 44 + 16 logical, inside the document.
+                        RECT lr{};
+                        POINT origin{0, 0};
+                        ClientToScreen(hwnd, &origin);
+                        const bool have = first_rect_of(line.p, lr);
+                        char msg[200];
+                        std::snprintf(msg, sizeof(msg),
+                                      "the first line's box is where it is drawn (got %ld,%ld %ldx%ld)", lr.left,
+                                      lr.top, lr.right - lr.left, lr.bottom - lr.top);
+                        check(have && std::labs(lr.left - (origin.x + std::lround(16.0f * scale))) <= 3 &&
+                                  std::labs(lr.top - (origin.y + std::lround(92.0f * scale))) <= 3 &&
+                                  lr.right - lr.left > std::lround(200.0f * scale) &&
+                                  lr.bottom - lr.top >= std::lround(10.0f * scale),
+                              msg);
+                    }
+                    Com<IUIAutomationTextRange> word;
+                    all->Clone(word.out());
+                    if (word) {
+                        word->MoveEndpointByRange(TextPatternRangeEndpoint_End, word.p,
+                                                  TextPatternRangeEndpoint_Start);
+                        word->ExpandToEnclosingUnit(TextUnit_Word);
+                        check(trim(text_of(word.p)) == L"VexelUI",
+                              "the first word is \"VexelUI\" (\"" + narrow(text_of(word.p)) + "\")");
+                        // Select moves the editor's own selection there.
+                        check(SUCCEEDED(word->Select()), "Select on the first word");
+                        const std::wstring want_sel = text_of(word.p);
+                        check(wait_for([&] {
+                                  Com<IUIAutomationTextRange> now;
+                                  return selection_of(text.p, now) && text_of(now.p) == want_sel;
+                              }),
+                              "the editor selected the first word");
+                    }
+                }
+
                 check(invoke(clear.p), "Invoke on \"Clear\"");
                 check(wait_for([&] { return value_of(doc.p).empty(); }), "the document is empty after \"Clear\"");
+                if (text) {
+                    Com<IUIAutomationTextRange> all;
+                    text->get_DocumentRange(all.out());
+                    check(all && text_of(all.p).empty(), "the text pattern is empty after \"Clear\"");
+                }
 
                 check(invoke(maximize.p), "Invoke on \"Maximize\"");
                 check(wait_for([&] { return IsZoomed(hwnd) != FALSE; }), "the window is maximized");

@@ -6,7 +6,9 @@
 //   - a window with an accessibility tree (buttons, check box, text input)
 //     is attached through vx_a11y_tree_attach;
 //   - atspi_check.py reads it with pyatspi like a screen reader: roles,
-//     names, description, states, focus, on-screen extents at scale 1.5;
+//     names, description, states, focus, on-screen extents at scale 1.5,
+//     and the text input's text (Text interface: characters, words,
+//     selection, caret, character extents);
 //   - it invokes the button's click action; the action handler runs on
 //     AccessKit's thread, the app renames the button on its own thread and
 //     publishes, and the client sees the new name;
@@ -139,6 +141,26 @@ int main(int argc, char **argv) {
     const vx_rect entry_rect{10.0f, 100.0f, 300.0f, 28.0f};
     vx_a11y_node_set_bounds(entry, &entry_rect);
     vx_a11y_node_set_state(entry, VX_A11Y_STATE_FOCUSABLE);
+    // Its text as one run: 8 characters, two words, "你好" selected.
+    static const char entry_text[] = "\xE4\xBD\xA0\xE5\xA5\xBD world";
+    static const uint8_t entry_lengths[] = {3, 3, 1, 1, 1, 1, 1, 1};
+    static const float entry_positions[] = {0.0f, 14.0f, 28.0f, 34.0f, 44.0f, 52.0f, 58.0f, 62.0f};
+    static const float entry_widths[] = {14.0f, 14.0f, 6.0f, 10.0f, 8.0f, 6.0f, 4.0f, 8.0f};
+    static const uint8_t entry_words[] = {0, 3};
+    vx_a11y_text_run run{};
+    run.struct_size = sizeof(run);
+    run.direction = VX_A11Y_TEXT_LTR;
+    run.text_utf8 = entry_text;
+    run.text_length = sizeof(entry_text) - 1;
+    run.bounds = vx_rect{12.0f, 104.0f, 70.0f, 20.0f};
+    run.char_lengths = entry_lengths;
+    run.char_positions = entry_positions;
+    run.char_widths = entry_widths;
+    run.word_starts = entry_words;
+    run.char_count = 8;
+    run.word_count = 2;
+    vx_a11y_node_set_text_runs(entry, &run, 1);
+    vx_a11y_node_set_text_selection(entry, vx_a11y_text_position{0, 0}, vx_a11y_text_position{0, 2});
     vx_a11y_node *disabled = nullptr;
     vx_a11y_node_add_child(root, VX_A11Y_ROLE_BUTTON, &disabled);
     vx_a11y_node_set_label(disabled, "Disabled");

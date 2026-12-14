@@ -90,8 +90,50 @@ enum vx_a11y_action {
     VX_A11Y_ACTION_DECREMENT = 4,
     VX_A11Y_ACTION_SCROLL_INTO_VIEW = 5,
     VX_A11Y_ACTION_SET_VALUE = 6,
-    VX_A11Y_ACTION_SHOW_CONTEXT_MENU = 7
+    VX_A11Y_ACTION_SHOW_CONTEXT_MENU = 7,
+    VX_A11Y_ACTION_SET_TEXT_SELECTION = 8 /* request.anchor / request.focus */
 };
+
+/* Reading direction of a text run (accesskit_text_direction). */
+enum vx_a11y_text_direction {
+    VX_A11Y_TEXT_LTR = 0,
+    VX_A11Y_TEXT_RTL = 1
+};
+
+/* A caret position inside the text runs of one node: `character` counts
+ * characters (vx_a11y_text_run.char_lengths entries) from the start of
+ * run `run`, and may equal the run's char_count (after its last one). */
+typedef struct vx_a11y_text_position {
+    uint32_t run;
+    uint32_t character;
+} vx_a11y_text_position;
+
+/*
+ * Text content of a text input, document or label, the way screen readers
+ * and UI Automation's TextPattern (AT-SPI Text on Linux) walk it: a list of
+ * runs, normally one per visual line, each split into "characters", the
+ * steps a caret makes (grapheme clusters). Maps to AccessKit TextRun nodes.
+ */
+typedef struct vx_a11y_text_run {
+    uint32_t struct_size;        /* sizeof(vx_a11y_text_run) */
+    uint32_t direction;          /* enum vx_a11y_text_direction */
+    const char *text_utf8;       /* the run's text; ends with "\n" when the
+                                    line ends a paragraph (not when it wraps) */
+    size_t text_length;          /* bytes */
+    vx_rect bounds;              /* logical pixels relative to the window
+                                    client area, like node bounds */
+    const uint8_t *char_lengths; /* bytes of each character; char_count
+                                    entries, each >= 1, summing to
+                                    text_length */
+    const float *char_positions; /* NULL, or the start of each character
+                                    measured from the run's leading edge
+                                    (left for LTR, right for RTL) */
+    const float *char_widths;    /* NULL, or the advance of each character */
+    const uint8_t *word_starts;  /* NULL, or the character index at which
+                                    each word starts, ascending */
+    uint32_t char_count;         /* at most 255 when word_starts is used */
+    uint32_t word_count;
+} vx_a11y_text_run;
 
 /* Node state. Keyboard focus is tree-level (vx_a11y_tree_set_focus), as in
  * AccessKit, so it is not a node flag. */
@@ -108,6 +150,10 @@ typedef struct vx_a11y_action_request {
     uint32_t action;        /* enum vx_a11y_action */
     vx_a11y_node_id target;
     const char *value_utf8; /* VX_A11Y_ACTION_SET_VALUE only, else NULL */
+    /* VX_A11Y_ACTION_SET_TEXT_SELECTION only: the selection to make in the
+     * target's text runs (anchor == focus for a caret). */
+    vx_a11y_text_position anchor;
+    vx_a11y_text_position focus;
 } vx_a11y_action_request;
 
 /* Called by the platform adapter when assistive technology requests an
@@ -168,6 +214,30 @@ VX_A11Y_API vx_result vx_a11y_node_set_value(vx_a11y_node *node,
                                              const char *value_utf8);
 VX_A11Y_API vx_result vx_a11y_node_set_description(vx_a11y_node *node,
                                                    const char *description_utf8);
+
+/* Replaces the node's text runs (copied); count 0 removes them. Give runs
+ * to every TEXT_INPUT, MULTILINE_TEXT_INPUT and DOCUMENT node: without
+ * them it has no text pattern, so screen readers cannot read it by
+ * character, word or line, and Accessibility Insights reports
+ * ControlShouldSupportTextPattern. Returns VX_ERROR_INVALID_ARGUMENT for
+ * invalid UTF-8, lengths that do not add up, a character cut in the middle
+ * of a UTF-8 sequence, or word starts out of order. A selection that no
+ * longer fits is cleared. */
+VX_A11Y_API vx_result vx_a11y_node_set_text_runs(vx_a11y_node *node,
+                                                 const vx_a11y_text_run *runs,
+                                                 uint32_t count);
+VX_A11Y_API uint32_t vx_a11y_node_get_text_run_count(const vx_a11y_node *node);
+
+/* The caret (anchor == focus) or selection inside the node's text runs;
+ * VX_ERROR_INVALID_ARGUMENT if a position is past them. clear removes it. */
+VX_A11Y_API vx_result vx_a11y_node_set_text_selection(vx_a11y_node *node,
+                                                      vx_a11y_text_position anchor,
+                                                      vx_a11y_text_position focus);
+VX_A11Y_API vx_result vx_a11y_node_clear_text_selection(vx_a11y_node *node);
+/* VX_ERROR_NOT_FOUND when the node has no selection. */
+VX_A11Y_API vx_result vx_a11y_node_get_text_selection(const vx_a11y_node *node,
+                                                      vx_a11y_text_position *out_anchor,
+                                                      vx_a11y_text_position *out_focus);
 
 /* Removes `node` and all its descendants from the tree (the root cannot be
  * removed). The handles become invalid. If the focus was inside, it moves
