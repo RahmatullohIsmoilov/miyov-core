@@ -70,11 +70,14 @@ HWND native_handle(vx_ui_window *w) {
 }
 
 void send_key(WORD vk) {
+    // With the scan code, as a keyboard sends it: the backend maps keys by
+    // scan code first (layout independent), so a zero scan code would not
+    // read as Backspace.
     INPUT in[2]{};
     in[0].type = INPUT_KEYBOARD;
     in[0].ki.wVk = vk;
-    in[1].type = INPUT_KEYBOARD;
-    in[1].ki.wVk = vk;
+    in[0].ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+    in[1] = in[0];
     in[1].ki.dwFlags = KEYEVENTF_KEYUP;
     SendInput(2, in, sizeof(INPUT));
 }
@@ -202,6 +205,10 @@ struct Probe {
                 waited_ticks = -20;
             } else if (waited_ticks > 1000) {
                 ++lost;
+                std::printf("NOTE  press %zu (%s) lost: text length %zu -> %zu, frames %llu -> %llu\n",
+                            samples.size() + 1, samples.size() % 2 == 0 ? "a" : "Backspace", length_before,
+                            text_length(), static_cast<unsigned long long>(frames_before),
+                            static_cast<unsigned long long>(frames()));
                 waiting = false;
                 waited_ticks = 0;
                 if (lost > 3) {
