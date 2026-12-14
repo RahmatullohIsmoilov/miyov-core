@@ -70,7 +70,7 @@ function(vexel_add_text_dependencies)
     set(ft_sources
         src/autofit/autofit.c src/base/ftbase.c src/base/ftbbox.c src/base/ftbitmap.c
         src/base/ftdebug.c src/base/ftgasp.c src/base/ftglyph.c src/base/ftinit.c
-        src/base/ftlcdfil.c src/base/ftmm.c src/base/ftsynth.c src/base/ftsystem.c
+        src/base/ftmm.c src/base/ftsynth.c src/base/ftsystem.c
         src/cff/cff.c src/psaux/psaux.c src/pshinter/pshinter.c src/psnames/psnames.c
         src/sfnt/sfnt.c src/smooth/smooth.c src/truetype/truetype.c
         src/gzip/ftgzip.c)
@@ -88,7 +88,11 @@ function(vexel_add_text_dependencies)
     add_library(vexel_harfbuzz STATIC "${hb}/src/harfbuzz.cc")
     target_include_directories(vexel_harfbuzz SYSTEM PUBLIC "${hb}/src")
     target_compile_features(vexel_harfbuzz PRIVATE cxx_std_17)
-    if(NOT MSVC)
+    if(MSVC)
+        # The amalgamated harfbuzz.cc exceeds 2^16 COFF sections under /RTCs
+        # and ASan instrumentation.
+        target_compile_options(vexel_harfbuzz PRIVATE /bigobj)
+    else()
         target_compile_options(vexel_harfbuzz PRIVATE -fno-exceptions -fno-rtti)
     endif()
     _vexel_quiet_third_party(vexel_harfbuzz)
