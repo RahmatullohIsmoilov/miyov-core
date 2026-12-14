@@ -39,10 +39,11 @@
 
 namespace {
 
-constexpr uint32_t kMaxRole = VX_A11Y_ROLE_DOCUMENT;
+constexpr uint32_t kMaxRole = VX_A11Y_ROLE_RADIO_GROUP;
 constexpr uint32_t kMaxAction = VX_A11Y_ACTION_SET_TEXT_SELECTION;
 constexpr uint32_t kAllStates = VX_A11Y_STATE_FOCUSABLE | VX_A11Y_STATE_DISABLED | VX_A11Y_STATE_CHECKED |
-                                VX_A11Y_STATE_EXPANDED | VX_A11Y_STATE_HIDDEN;
+                                VX_A11Y_STATE_EXPANDED | VX_A11Y_STATE_HIDDEN | VX_A11Y_STATE_SELECTED |
+                                VX_A11Y_STATE_MODAL;
 
 // AccessKit converts every string to a Rust &str: invalid UTF-8 must never
 // reach it (a panic across the C boundary aborts the process).
@@ -189,6 +190,10 @@ struct vx_a11y_node {
     vx_rect bounds{0.0f, 0.0f, 0.0f, 0.0f};
     uint32_t state = 0;
     uint32_t actions = 0;                 // bit per enum vx_a11y_action
+    bool has_numeric = false;
+    double numeric[4] = {0.0, 0.0, 0.0, 0.0}; // value, min, max, step
+    uint32_t position_in_set = 0;
+    uint32_t set_size = 0;
     std::vector<vx_a11y_node *> children; // non-owning; the tree owns nodes
     std::vector<TextRun> runs;            // text content, if any
     TextSelection selection;
@@ -278,6 +283,8 @@ accesskit_role to_accesskit(uint32_t role) {
     case VX_A11Y_ROLE_COMBO_BOX: return ACCESSKIT_ROLE_COMBO_BOX;
     case VX_A11Y_ROLE_MULTILINE_TEXT_INPUT: return ACCESSKIT_ROLE_MULTILINE_TEXT_INPUT;
     case VX_A11Y_ROLE_DOCUMENT: return ACCESSKIT_ROLE_DOCUMENT;
+    case VX_A11Y_ROLE_RADIO_BUTTON: return ACCESSKIT_ROLE_RADIO_BUTTON;
+    case VX_A11Y_ROLE_RADIO_GROUP: return ACCESSKIT_ROLE_RADIO_GROUP;
     default: return ACCESSKIT_ROLE_UNKNOWN;
     }
 }
@@ -364,7 +371,25 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
     if ((n.state & VX_A11Y_STATE_HIDDEN) != 0U) {
         accesskit_node_set_hidden(node);
     }
-    if (n.role == VX_A11Y_ROLE_CHECKBOX || n.role == VX_A11Y_ROLE_SWITCH ||
+    if ((n.state & VX_A11Y_STATE_SELECTED) != 0U || n.role == VX_A11Y_ROLE_LIST_ITEM) {
+        accesskit_node_set_selected(node, (n.state & VX_A11Y_STATE_SELECTED) != 0U);
+    }
+    if ((n.state & VX_A11Y_STATE_MODAL) != 0U) {
+        accesskit_node_set_modal(node);
+    }
+    if (n.has_numeric) {
+        accesskit_node_set_numeric_value(node, n.numeric[0]);
+        accesskit_node_set_min_numeric_value(node, n.numeric[1]);
+        accesskit_node_set_max_numeric_value(node, n.numeric[2]);
+        if (n.numeric[3] > 0.0) {
+            accesskit_node_set_numeric_value_step(node, n.numeric[3]);
+        }
+    }
+    if (n.position_in_set > 0) {
+        accesskit_node_set_position_in_set(node, n.position_in_set);
+        accesskit_node_set_size_of_set(node, n.set_size);
+    }
+    if (n.role == VX_A11Y_ROLE_CHECKBOX || n.role == VX_A11Y_ROLE_SWITCH || n.role == VX_A11Y_ROLE_RADIO_BUTTON ||
         (n.state & VX_A11Y_STATE_CHECKED) != 0U) {
         accesskit_node_set_toggled(node, (n.state & VX_A11Y_STATE_CHECKED) != 0U ? ACCESSKIT_TOGGLED_TRUE
                                                                                   : ACCESSKIT_TOGGLED_FALSE);
@@ -852,20 +877,36 @@ vx_result vx_a11y_node_set_description(vx_a11y_node *node, const char *descripti
     return set_text(node, &vx_a11y_node::description, description_utf8);
 }
 
-size_t vx_a11y_node_get_label(const vx_a11y_node *node, char *buffer, size_t buffer_size) {
+namespace {
+
+size_t get_text(const vx_a11y_node *node, std::string vx_a11y_node::*field, char *buffer, size_t buffer_size) {
     if (node == nullptr) {
+        if (buffer != nullptr && buffer_size > 0) {
+            buffer[0] = '\0';
+        }
         return 0;
     }
     std::lock_guard<std::mutex> lock(node->tree->mutex);
+    const std::string &text = node->*field;
     if (buffer != nullptr && buffer_size > 0) {
-        size_t n = std::min(node->label.size(), buffer_size - 1);
-        while (n > 0 && n < node->label.size() && (static_cast<unsigned char>(node->label[n]) & 0xC0U) == 0x80U) {
+        size_t n = std::min(text.size(), buffer_size - 1);
+        while (n > 0 && n < text.size() && (static_cast<unsigned char>(text[n]) & 0xC0U) == 0x80U) {
             --n; // never cut a UTF-8 sequence in half
         }
-        std::memcpy(buffer, node->label.data(), n);
+        std::memcpy(buffer, text.data(), n);
         buffer[n] = '\0';
     }
-    return node->label.size();
+    return text.size();
+}
+
+} // namespace
+
+size_t vx_a11y_node_get_label(const vx_a11y_node *node, char *buffer, size_t buffer_size) {
+    return get_text(node, &vx_a11y_node::label, buffer, buffer_size);
+}
+
+size_t vx_a11y_node_get_value(const vx_a11y_node *node, char *buffer, size_t buffer_size) {
+    return get_text(node, &vx_a11y_node::value, buffer, buffer_size);
 }
 
 vx_result vx_a11y_node_set_bounds(vx_a11y_node *node, const vx_rect *bounds) {
@@ -898,6 +939,74 @@ vx_result vx_a11y_node_set_state(vx_a11y_node *node, uint32_t state_flags) {
         return VX_ERROR_OUT_OF_MEMORY;
     }
     node->state = state_flags;
+    t.mark(node);
+    return VX_OK;
+}
+
+vx_result vx_a11y_node_set_numeric_value(vx_a11y_node *node, double value, double min, double max,
+                                         double step) {
+    if (node == nullptr || !std::isfinite(value) || !std::isfinite(min) || !std::isfinite(max) ||
+        !std::isfinite(step) || min > max || step < 0.0) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vx_a11y_tree &t = *node->tree;
+    std::lock_guard<std::mutex> lock(t.mutex);
+    const double next[4] = {value, min, max, step};
+    if (node->has_numeric && std::memcmp(node->numeric, next, sizeof(next)) == 0) {
+        return VX_OK;
+    }
+    if (!t.reserve_dirty()) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    std::memcpy(node->numeric, next, sizeof(next));
+    node->has_numeric = true;
+    t.mark(node);
+    return VX_OK;
+}
+
+vx_result vx_a11y_node_clear_numeric_value(vx_a11y_node *node) {
+    if (node == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vx_a11y_tree &t = *node->tree;
+    std::lock_guard<std::mutex> lock(t.mutex);
+    if (!node->has_numeric) {
+        return VX_OK;
+    }
+    if (!t.reserve_dirty()) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    node->has_numeric = false;
+    t.mark(node);
+    return VX_OK;
+}
+
+vx_result vx_a11y_node_get_numeric_value(const vx_a11y_node *node, double *out_value) {
+    if (node == nullptr || out_value == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    if (!node->has_numeric) {
+        return VX_ERROR_NOT_FOUND;
+    }
+    *out_value = node->numeric[0];
+    return VX_OK;
+}
+
+vx_result vx_a11y_node_set_position_in_set(vx_a11y_node *node, uint32_t position, uint32_t set_size) {
+    if (node == nullptr || position > set_size || (position == 0) != (set_size == 0)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vx_a11y_tree &t = *node->tree;
+    std::lock_guard<std::mutex> lock(t.mutex);
+    if (node->position_in_set == position && node->set_size == set_size) {
+        return VX_OK;
+    }
+    if (!t.reserve_dirty()) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    node->position_in_set = position;
+    node->set_size = set_size;
     t.mark(node);
     return VX_OK;
 }

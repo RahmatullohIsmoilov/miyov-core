@@ -3,10 +3,37 @@
 The open-source core of **VexelUI**: a dual-mode GUI engine with a C++20
 engine behind a strict C11 ABI. Licensed under [Apache-2.0](LICENSE).
 
-Current state: **Phase 2** of the master plan. On top of the Phase 0
-scaffold (modular CMake targets, C11 ABI headers with plugin hooks, CI
-gates) and Phase 1 (native windows and a hardware-accelerated 2D canvas),
-Layer 1 now has text, layout and accessibility:
+Current state: **Phase 3** of the master plan. Layer 2, the VexelUI
+framework (`vexel-ui`, [`include/vexel/ui.h`](include/vexel/ui.h)), now runs
+on top of the Layer 1 modules, using only their public C11 headers:
+
+- **Framework:** a retained widget tree laid out by `vexel-layout`,
+  reactive signals (number, text, computed, batched, bound two-way to widget
+  properties), a Tab / Shift+Tab focus ring, window and app shortcuts, timers
+  and thread-safe posted tasks, and `vx_app_run()`, which paints only damaged
+  rectangles and sleeps in the OS between frames (0% CPU when idle).
+- **Chrome presets:** `VX_CHROME_MACOS`, `VX_CHROME_WIN11` and
+  `VX_CHROME_LINUX` draw the title bar, traffic lights or caption buttons,
+  set the drag regions and hit testing, and pick matching light and dark
+  theme tokens. `vx_ui_window_set_chrome()` switches them at runtime on the
+  next frame.
+- **12 widgets:** Button, Label, TextInput (caret, selection, clipboard,
+  undo/redo, IME), ScrollView, ListView (only visible rows are shaped,
+  painted and published to screen readers), Checkbox, Toggle, RadioGroup,
+  Slider, Dropdown, Modal and ContextMenu. Each one publishes its
+  accessibility node (role, name, state, value, actions) and works with
+  the keyboard alone. Plugins add more through `vx_register_widget_class`.
+- **Budgets (Section 5.1, CI):** every frame < 16.7 ms with about 550
+  widgets, long multi-script text and a 10,000-row list; input to presented
+  frame <= 16.7 ms (headless, and from a real XTest or SendInput key press);
+  first window painted < 100 ms warm in Library and Framework mode;
+  < 30 MB private with the 10,000-row list scrolled.
+- **examples/framework_mode/widget_gallery.cpp:** all 12 widgets, live
+  chrome and dark-mode switching. `hello_app.cpp` is the smallest Framework
+  app. The Phase 3 manual checks are in
+  [docs/checklists/phase-3.md](docs/checklists/phase-3.md).
+
+Phase 2 recap: Layer 1 has text, layout and accessibility:
 
 - **vexel-text:** HarfBuzz shaping, FreeType glyph atlas (grayscale,
   subpixel and color), font fallback chains (registered fonts, then
@@ -46,7 +73,7 @@ Phase 1 recap:
   caller-owned `while (vx_poll_events())` loop, 120 Hz while animating and
   0% CPU and at most 1 wakeup per second (all threads) when idle.
 
-Nothing from Phase 3 onwards (widget tree, chrome preset drawing) is
+Nothing from Phase 4 onwards (full Python bindings, ABI freeze) is
 implemented.
 
 > **Placeholders:** every entry point whose real implementation belongs to a
@@ -66,11 +93,13 @@ include/vexel/          Public C11 ABI (the only thing consumers and vexel-pro s
   base.h                export macros, vx_api_version(), vx_result error codes, POD types
   window.h  render.h  text.h  layout.h
   a11y.h                accessibility tree, published through AccessKit (UIA / AT-SPI)
-  vexel.h               master header: includes all of the above + vx_app_* + plugin hooks
+  ui.h                  Layer 2: vx_app_run, windows with chrome presets, widgets, signals
+  vexel.h               master header: includes all of the above + plugin hooks
 src/lib/<module>/       Layer 1 (libvexel), C++20, private *_impl.hpp per module
 src/framework/          Layer 2 (vexel-ui), includes only <vexel/*.h>
 bindings/python/        VEXEL_BUILD_PYTHON skeleton (full bindings: Phase 4)
 examples/library_mode/hello_window.cpp, text_editor.cpp
+examples/framework_mode/hello_app.cpp, widget_gallery.cpp
 tests/                  unit tests + generated C11/C++20 header checks
 cmake/                  warnings/sanitizers, size gate, layering gate
 .github/workflows/ci.yml
@@ -90,7 +119,7 @@ public header for the `vexel-a11y` target. `vexel.h` includes both.
 | `vexel-text` | 1 | base (+ FreeType, HarfBuzz, SheenBidi, libunibreak, libpng/zlib; fontconfig or dwrite) | shaping, fallback, wrapping, bidi carets, selections, glyph atlas |
 | `vexel-layout` | 1 | base | Flexbox and Grid solver, incremental, measure callbacks |
 | `vexel-a11y` | 1 | base (+ AccessKit C, prebuilt static) | node tree published to UI Automation and AT-SPI |
-| `vexel-ui` | 2 | all Layer 1 | `vx_app_run` loop, `vx_register_widget_class`, `vx_register_theme` |
+| `vexel-ui` | 2 | all Layer 1 | `vx_app_run` loop, widget tree, signals, focus and shortcuts, chrome presets, 12 widgets, `vx_register_widget_class`, `vx_register_theme` |
 
 Layer 1 modules never link each other (render consumes a `vx_surface_desc`
 instead of a window).
@@ -184,6 +213,13 @@ ASan only.
     IME tests on Win32 (IMM32), X11 (XIM and a real IBus pinyin engine) and
     Wayland (sway with a stand-in input method); AccessKit read back through
     UI Automation and AT-SPI; the 16.7 ms long-document frame budget.
+11. Phase 3: framework unit tests (every widget's keys, focus ring, signals,
+    chrome switching) under the sanitizers too; `bench_framework` (frame and
+    input-to-present budgets at scale 1 and 1.5, scale 2 reported);
+    `bench.startup.*`; idle and 10,000-row memory budgets for
+    `widget_gallery` on headless, Xvfb, weston and Win32; `native.latency.*`
+    (real key press to presented frame); `native.gallery.atspi.x11` (all 12
+    widgets through AT-SPI). Results go to the job summary.
 
 **What CI cannot check:** mouse dragging, Aero Snap, double-click maximize,
 edge resizing, snap layouts and moving between monitors with different DPI.

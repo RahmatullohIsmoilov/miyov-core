@@ -11,3 +11,16 @@ vexel_configure_target(hello_window)
 add_executable(text_editor library_mode/text_editor.cpp)
 target_link_libraries(text_editor PRIVATE vexel-window vexel-render vexel-text vexel-a11y)
 vexel_configure_target(text_editor)
+
+# Framework mode (Layer 2): all 12 core widgets, chrome presets switched at
+# runtime, vx_app_run(). Also the child process of the startup, idle and
+# 10,000-row list memory budgets.
+if(VEXEL_BUILD_FRAMEWORK)
+    add_executable(hello_app framework_mode/hello_app.cpp)
+    target_link_libraries(hello_app PRIVATE vexel-ui)
+    vexel_configure_target(hello_app)
+
+    add_executable(widget_gallery framework_mode/widget_gallery.cpp)
+    target_link_libraries(widget_gallery PRIVATE vexel-ui)
+    vexel_configure_target(widget_gallery)
+endif()

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The VexelUI Authors
 
-set(VEXEL_PUBLIC_HEADERS base window render text layout a11y vexel)
+set(VEXEL_PUBLIC_HEADERS base window render text layout a11y ui vexel)
 set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/header_check")
 
 # ---------------------------------------------------------------------------
@@ -120,6 +120,26 @@ set_tests_properties(bench_long_document.scale2 PROPERTIES LABELS bench TIMEOUT 
 
 if(VEXEL_BUILD_FRAMEWORK)
     vexel_add_test(test_plugins SOURCES test_plugins.cpp LIBS vexel-ui)
+    vexel_add_test(test_framework SOURCES test_framework.cpp LIBS vexel-ui)
+
+    # Section 5.1 budgets for Layer 2 (see bench_framework.cpp): every frame
+    # < 16.7 ms with ~600 widgets, long text and a 10,000-row list; input ->
+    # present <= 16.7 ms. Enforced in optimized builds without sanitizers.
+    vexel_add_test(bench_framework SOURCES bench_framework.cpp LIBS vexel-ui)
+    target_compile_definitions(bench_framework PRIVATE
+        VEXEL_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        target_compile_definitions(bench_framework PRIVATE
+            $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)
+    endif()
+    set_tests_properties(bench_framework PROPERTIES LABELS bench TIMEOUT 300)
+    add_test(NAME bench_framework.scale1_5 COMMAND bench_framework)
+    set_tests_properties(bench_framework.scale1_5 PROPERTIES LABELS bench TIMEOUT 300
+        ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
+    # Reported, not enforced (see bench_framework.cpp).
+    add_test(NAME bench_framework.scale2 COMMAND bench_framework)
+    set_tests_properties(bench_framework.scale2 PROPERTIES LABELS bench TIMEOUT 300
+        ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=2;VEXEL_BENCH_REPORT_ONLY=1")
 
     # A pure C11 program consuming the whole ABI and linking every module.
     vexel_add_test(test_c11_consumer SOURCES c11_consumer.c LIBS vexel-ui)
@@ -188,6 +208,39 @@ if(TARGET hello_window)
     endif()
 endif()
 
+# Framework mode (Layer 2) budgets, on the widget gallery: the same size,
+# idle and memory rules as Library mode, plus memory with the 10,000-row list
+# scrolled (< 30 MB private) and startup to the first presented frame
+# (< 100 ms warm, Library and Framework mode). Like the idle budget they run
+# on the real desktop on Windows and headless on Linux (CI repeats the
+# Linux ones on a real X server, see the native section).
+if(TARGET widget_gallery)
+    if(NOT VEXEL_ENABLE_SANITIZERS AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        add_test(NAME binary_size.hello_app
+            COMMAND ${CMAKE_COMMAND}
+                -DBINARY=$<TARGET_FILE:hello_app>
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hello_app.stripped$<TARGET_FILE_SUFFIX:hello_app>
+                -DSTRIP=${CMAKE_STRIP}
+                -DMAX_BYTES=${VEXEL_MAX_BINARY_BYTES}
+                -P ${PROJECT_SOURCE_DIR}/cmake/CheckBinarySize.cmake)
+    endif()
+    add_test(NAME run.widget_gallery COMMAND widget_gallery --frames 5)
+    add_test(NAME run.hello_app COMMAND hello_app --frames 5)
+    set_tests_properties(run.widget_gallery run.hello_app PROPERTIES TIMEOUT 30 ENVIRONMENT "${VEXEL_TEST_ENV}")
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        add_test(NAME budget.idle.widget_gallery COMMAND widget_gallery --measure-idle 3)
+        add_test(NAME budget.list10k.widget_gallery COMMAND widget_gallery --measure-list 2)
+        set_tests_properties(budget.idle.widget_gallery budget.list10k.widget_gallery PROPERTIES
+            TIMEOUT 60 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        add_test(NAME bench.startup.framework
+                 COMMAND bench_framework --startup $<TARGET_FILE:widget_gallery> --startup)
+        add_test(NAME bench.startup.library
+                 COMMAND bench_framework --startup $<TARGET_FILE:hello_window> --frames 1)
+        set_tests_properties(bench.startup.framework bench.startup.library PROPERTIES
+            LABELS bench TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # Native chrome tests: real OS windows driven by synthetic input (SendInput on
 # Windows, XTest on X11). They move windows on the desktop, so they carry the
@@ -225,6 +278,18 @@ if(WIN32)
     add_test(NAME native.ime_keys.win32 COMMAND test_ime_keys_win32)
     set_tests_properties(native.ime_keys.win32 PROPERTIES
         LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # Framework mode: OS input event (SendInput, only into the test's own
+    # foreground window) to presented frame, <= 16.7 ms.
+    if(VEXEL_BUILD_FRAMEWORK)
+        vexel_add_native_test(test_ui_latency SOURCES native/test_ui_latency.cpp LIBS vexel-ui user32)
+        if(NOT VEXEL_ENABLE_SANITIZERS)
+            target_compile_definitions(test_ui_latency PRIVATE
+                $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)
+        endif()
+        add_test(NAME native.latency.win32 COMMAND test_ui_latency)
+        set_tests_properties(native.latency.win32 PROPERTIES
+            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
     # AccessKit -> UI Automation, read by a UIA client thread in the test.
     if(VEXEL_HAVE_ACCESSKIT)
         vexel_add_native_test(test_a11y_uia_win32 SOURCES native/test_a11y_uia_win32.cpp
@@ -331,6 +396,29 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
             set_tests_properties(native.editor.atspi.x11.scale${scale} PROPERTIES
                 LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE ENVIRONMENT "VEXEL_SCALE=${scale}")
         endforeach()
+    endif()
+    # Framework mode: OS input event (XTest) to presented frame, <= 16.7 ms.
+    if(VEXEL_BUILD_FRAMEWORK)
+        vexel_add_native_test(test_ui_latency SOURCES native/test_ui_latency.cpp LIBS vexel-ui)
+        target_include_directories(test_ui_latency SYSTEM PRIVATE ${X11_INCLUDE_DIR})
+        target_link_libraries(test_ui_latency PRIVATE ${X11_LIBRARIES} ${X11_XTest_LIB})
+        if(NOT VEXEL_ENABLE_SANITIZERS)
+            target_compile_definitions(test_ui_latency PRIVATE
+                $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)
+        endif()
+        add_test(NAME native.latency.x11 COMMAND sh "${x11_session}" nowm $<TARGET_FILE:test_ui_latency>)
+        set_tests_properties(native.latency.x11 PROPERTIES
+            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
+    # Framework mode: the widget gallery's 12 widgets as Orca reads them
+    # (roles, names, states, actions, focus, modal, popups) and Close.
+    if(TARGET widget_gallery)
+        add_test(NAME native.gallery.atspi.x11
+                 COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi.sh" $<TARGET_FILE:widget_gallery>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi_check.py")
+        set_tests_properties(native.gallery.atspi.x11 PROPERTIES
+            LABELS native TIMEOUT 150 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     endif()
 endif()
 

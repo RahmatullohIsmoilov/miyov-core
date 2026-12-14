@@ -84,6 +84,18 @@ class Platform {
     virtual void wait(uint32_t timeout_ms) = 0;
     // Thread-safe.
     virtual void wake() = 0;
+    // System clipboard (UI thread). Return false when the backend has none,
+    // and the process-local clipboard is used instead.
+    virtual bool set_clipboard(vx_window &window, const std::string &utf8) {
+        (void)window;
+        (void)utf8;
+        return false;
+    }
+    virtual bool get_clipboard(vx_window &window, std::string &out_utf8) {
+        (void)window;
+        (void)out_utf8;
+        return false;
+    }
 };
 
 } // namespace vexel::window
@@ -161,6 +173,10 @@ void post_screen_bounds(vx_window *window, const vx_irect &client, const vx_irec
 // screen_bounds_win32.cpp: read-only query of a Win32 window's position,
 // computed on each call (false on other backends and platforms).
 bool query_screen_bounds_win32(const vx_window &window, vx_irect &client, vx_irect &frame);
+// clipboard_win32.cpp: CF_UNICODETEXT through OpenClipboard, apart from the
+// window procedure (false on other platforms or when the clipboard is busy).
+bool set_clipboard_win32(const std::string &utf8);
+bool get_clipboard_win32(std::string &out_utf8);
 void post_focus(vx_window *window, bool focused);
 // Committed text: control characters are dropped and the rest is queued as
 // VX_EVENT_TEXT_INPUT events of at most 15 bytes, split at code points.
