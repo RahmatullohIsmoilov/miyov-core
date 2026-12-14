@@ -2,3 +2,25 @@ VexelUI Core (vexel-core)
 Copyright (c) 2026 The VexelUI Authors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party components linked into vexel-core builds (fetched at pinned
+versions by CMake; their licenses apply to those parts):
+
+  Blend2D        zlib License                     https://blend2d.com
+  FreeType       FreeType License (BSD-style)     https://freetype.org
+                 Portions of this software are copyright (c) The FreeType
+                 Project (www.freetype.org). All rights reserved.
+  HarfBuzz       MIT (Old MIT) License            https://harfbuzz.github.io
+  SheenBidi      Apache License 2.0               https://github.com/Tehreer/SheenBidi
+  libunibreak    zlib License                     https://github.com/adah1972/libunibreak
+  AccessKit C    MIT or Apache License 2.0        https://github.com/AccessKit/accesskit-c
+                 (prebuilt static library; includes Rust crates under
+                 MIT/Apache-2.0 and the Chromium-derived role list under
+                 the BSD license in LICENSE.chromium of that archive)
+
+Test-only files:
+
+  tests/fonts    subsets of Noto fonts, SIL Open Font License 1.1
+                 (tests/fonts/OFL.txt, tests/fonts/OFL-CJK.txt)
+  tests/native/protocols
+                 wlroots Wayland protocol files, MIT License

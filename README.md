@@ -3,10 +3,30 @@
 The open-source core of **VexelUI**: a dual-mode GUI engine with a C++20
 engine behind a strict C11 ABI. Licensed under [Apache-2.0](LICENSE).
 
-Current state: **Phase 1** of the master plan. On top of the Phase 0
+Current state: **Phase 2** of the master plan. On top of the Phase 0
 scaffold (modular CMake targets, C11 ABI headers with plugin hooks, CI
-gates), Layer 1 now has real native windows and a hardware-accelerated 2D
-canvas:
+gates) and Phase 1 (native windows and a hardware-accelerated 2D canvas),
+Layer 1 now has text, layout and accessibility:
+
+- **vexel-text:** HarfBuzz shaping, FreeType glyph atlas (grayscale,
+  subpixel and color), font fallback chains (registered fonts, then
+  fontconfig or DirectWrite per character), Unicode bidi and line breaking,
+  multi-line layout, caret hit testing and movement, selection rects.
+- **IME:** typed text and input method composition on every backend:
+  IMM32 on Windows, XIM (IBus, Fcitx) on X11, text-input-v3 plus
+  xkbcommon on Wayland (`vx_window_set_text_input_enabled`,
+  `VX_EVENT_IME_COMPOSITION`).
+- **vexel-layout:** a standalone Flexbox and Grid solver with incremental
+  relayout and a measure cache, no dependency on widgets or rendering.
+- **vexel-a11y:** an accessibility tree published through AccessKit to
+  Windows UI Automation (Narrator) and Linux AT-SPI (Orca).
+- **Frame budget:** a 2,000-paragraph multi-script document scrolls and
+  edits in under 16.7 ms per frame on the software renderer (CI gate).
+- **examples/library_mode/text_editor.cpp:** a multi-script editor using all
+  of the above. The Phase 2 manual checks are in
+  [docs/checklists/phase-2.md](docs/checklists/phase-2.md).
+
+Phase 1 recap:
 
 - **vexel-window:** Win32 borderless windows with Windows 11 DWM rounded
   corners, DWM drop shadow, a blurred backdrop for translucent windows
@@ -26,8 +46,8 @@ canvas:
   caller-owned `while (vx_poll_events())` loop, 120 Hz while animating and
   0% CPU and at most 1 wakeup per second (all threads) when idle.
 
-Nothing from Phase 2 onwards (text shaping, IME, layout solver, AccessKit,
-widget tree, chrome preset drawing) is implemented.
+Nothing from Phase 3 onwards (widget tree, chrome preset drawing) is
+implemented.
 
 > **Placeholders:** every entry point whose real implementation belongs to a
 > later phase is tagged `PHASE 0 PLACEHOLDER` in its header and source, with
@@ -45,12 +65,12 @@ widget tree, chrome preset drawing) is implemented.
 include/vexel/          Public C11 ABI (the only thing consumers and vexel-pro see)
   base.h                export macros, vx_api_version(), vx_result error codes, POD types
   window.h  render.h  text.h  layout.h
-  a11y.h                accessibility tree, shaped after the AccessKit C bridge (Phase 2)
+  a11y.h                accessibility tree, published through AccessKit (UIA / AT-SPI)
   vexel.h               master header: includes all of the above + vx_app_* + plugin hooks
 src/lib/<module>/       Layer 1 (libvexel), C++20, private *_impl.hpp per module
 src/framework/          Layer 2 (vexel-ui), includes only <vexel/*.h>
 bindings/python/        VEXEL_BUILD_PYTHON skeleton (full bindings: Phase 4)
-examples/library_mode/hello_window.cpp
+examples/library_mode/hello_window.cpp, text_editor.cpp
 tests/                  unit tests + generated C11/C++20 header checks
 cmake/                  warnings/sanitizers, size gate, layering gate
 .github/workflows/ci.yml
@@ -67,9 +87,9 @@ public header for the `vexel-a11y` target. `vexel.h` includes both.
 | `vexel-base` | 1 | nothing | version + error strings, shared by all modules |
 | `vexel-window` | 1 | base (+ user32/dwmapi, libX11, libwayland-client) | Win32, Wayland, X11 and headless backends, caller-owned loop, dirty-rect invalidation, hit testing, DPI |
 | `vexel-render` | 1 | base (+ Blend2D, d2d1/d3d11/dxgi/dcomp) | Direct2D, Blend2D and Vulkan canvases, `vx_register_render_pass` |
-| `vexel-text` | 1 | base | text context + font registry; shaping is Phase 2 |
-| `vexel-layout` | 1 | base | node tree; Flexbox/Grid solver is Phase 2 |
-| `vexel-a11y` | 1 | base | in-memory tree; AccessKit publish is Phase 2 |
+| `vexel-text` | 1 | base (+ FreeType, HarfBuzz, SheenBidi, libunibreak; fontconfig or dwrite) | shaping, fallback, wrapping, bidi carets, selections, glyph atlas |
+| `vexel-layout` | 1 | base | Flexbox and Grid solver, incremental, measure callbacks |
+| `vexel-a11y` | 1 | base (+ AccessKit C, prebuilt static) | node tree published to UI Automation and AT-SPI |
 | `vexel-ui` | 2 | all Layer 1 | `vx_app_run` loop, `vx_register_widget_class`, `vx_register_theme` |
 
 Layer 1 modules never link each other (render consumes a `vx_surface_desc`
@@ -113,6 +133,13 @@ Blend2D (zlib license) is fetched at a pinned commit by CMake
 (`VEXEL_BLEND2D_COMMIT`) unless an installed `blend2d` CMake package is
 found. It is built static and without its JIT.
 
+Phase 2 dependencies, all fetched at pinned versions and linked statically:
+FreeType 2.14.1 (FreeType License), HarfBuzz 15.2.0 (MIT), SheenBidi 3.1.0
+(Apache-2.0), libunibreak 8.0.1 (zlib) and the AccessKit C 0.24.0 release
+archive (MIT or Apache-2.0, prebuilt libraries checked against a pinned
+SHA-256; `VEXEL_WITH_ACCESSKIT=OFF` leaves it out). Offline builds: set
+`FETCHCONTENT_SOURCE_DIR_<NAME>` to a local copy. See [NOTICE](NOTICE).
+
 ## Options
 
 | Option | Default | Effect |
@@ -125,6 +152,8 @@ found. It is built static and without its JIT.
 | `VEXEL_MAX_BINARY_BYTES` | 5000000 | size gate for stripped `hello_window` |
 | `VEXEL_WITH_X11` / `VEXEL_WITH_WAYLAND` / `VEXEL_WITH_VULKAN` | ON | Linux backends; each is skipped with a message if its headers are missing. |
 | `VEXEL_REQUIRE_LINUX_BACKENDS` | OFF | Fail configuration unless X11, Wayland and Vulkan are all found (CI). |
+| `VEXEL_WITH_FONTCONFIG` | ON | Linux system font lookup for fallback (libfontconfig-dev). |
+| `VEXEL_WITH_ACCESSKIT` | ON | Publish accessibility trees through AccessKit (downloads the 72 MB release archive once). |
 
 ### Sanitizer split between Windows and Linux
 
@@ -149,6 +178,10 @@ ASan only.
 7. Vulkan renderer on lavapipe with `VK_LAYER_KHRONOS_validation`: any validation message fails the job.
 8. `layering` test: `src/framework` may include only `<vexel/*.h>`.
 9. `VEXEL_BUILD_PYTHON` builds and imports on Windows and Linux.
+10. Phase 2: text, layout (with a fuzz test) and accessibility unit tests;
+    IME tests on Win32 (IMM32), X11 (XIM and a real IBus pinyin engine) and
+    Wayland (sway with a stand-in input method); AccessKit read back through
+    UI Automation and AT-SPI; the 16.7 ms long-document frame budget.
 
 **What CI cannot check:** mouse dragging, Aero Snap, double-click maximize,
 edge resizing, snap layouts and moving between monitors with different DPI.
@@ -184,7 +217,8 @@ uses `CMakePresets.json`.
 
 ```bash
 sudo apt install build-essential cmake ninja-build git \
-    libx11-dev libwayland-dev wayland-protocols libvulkan-dev
+    libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libvulkan-dev \
+    libfontconfig-dev fonts-noto-core fonts-noto-cjk
 # optional: clang libclang-rt-18-dev (Clang sanitizers), mesa-vulkan-drivers
 cmake --preset linux-release && cmake --build --preset linux-release && ctest --preset linux-release
 ./build/linux-release/examples/hello_window

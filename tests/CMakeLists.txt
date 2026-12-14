@@ -99,6 +99,22 @@ target_compile_definitions(test_text PRIVATE
     VEXEL_TEST_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fonts"
     VEXEL_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 
+# Frame-time budget (16.7 ms) for a long multi-script document scrolled and
+# edited headless: shaping (vexel-text), layout (vexel-layout) and software
+# painting (vexel-render). Enforced in optimized builds without sanitizers.
+vexel_add_test(bench_long_document SOURCES bench_long_document.cpp LIBS vexel-text vexel-layout vexel-render)
+target_compile_definitions(bench_long_document PRIVATE
+    VEXEL_TEST_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fonts"
+    VEXEL_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+if(NOT VEXEL_ENABLE_SANITIZERS)
+    target_compile_definitions(bench_long_document PRIVATE
+        $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)
+endif()
+set_tests_properties(bench_long_document PROPERTIES LABELS bench TIMEOUT 300)
+add_test(NAME bench_long_document.scale2 COMMAND bench_long_document --scale 2)
+set_tests_properties(bench_long_document.scale2 PROPERTIES LABELS bench TIMEOUT 300
+    ENVIRONMENT "${VEXEL_TEST_ENV}")
+
 if(VEXEL_BUILD_FRAMEWORK)
     vexel_add_test(test_plugins SOURCES test_plugins.cpp LIBS vexel-ui)
 

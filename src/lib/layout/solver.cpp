@@ -1447,19 +1447,31 @@ Size compute(Ctx &c, vx_layout_node &n, Size known, Size avail, Size basis, bool
     if (def(known.h)) {
         known.h = std::max(sane(clamp_minmax(known.h, min_h, max_h)), p.v());
     }
+    // With both sizes known, the available space no longer matters: the
+    // node's own size is fixed and its children get their available space
+    // from that size. Ignoring it here keeps the cache warm when an
+    // ancestor's size changes (e.g. a sibling paragraph grew by one line).
+    const bool fixed = def(known.w) && def(known.h);
+    // The percentage basis only feeds this node's own width/height/min/max
+    // (resolved above); children resolve percentages against this node.
+    // Without percentages in an axis it is not part of the key, so a
+    // growing container does not invalidate its fixed-size children.
+    auto pct = [](const vx_dimension &d) { return d.unit == VX_UNIT_PERCENT; };
+    const Size key_basis{pct(s.width) || pct(s.min_width) || pct(s.max_width) ? basis.w : kNaN,
+                         pct(s.height) || pct(s.min_height) || pct(s.max_height) ? basis.h : kNaN};
+    auto matches = [&](const CacheEntry &e) {
+        return same(e.known_w, known.w) && same(e.known_h, known.h) &&
+               (fixed || (same(e.avail_w, avail.w) && same(e.avail_h, avail.h))) && same(e.basis_w, key_basis.w) &&
+               same(e.basis_h, key_basis.h);
+    };
     if (!do_layout) {
         for (const auto &e : n.cache) {
-            if (same(e.known_w, known.w) && same(e.known_h, known.h) && same(e.avail_w, avail.w) &&
-                same(e.avail_h, avail.h) && same(e.basis_w, basis.w) && same(e.basis_h, basis.h) && e.ignore == ignore) {
+            if (e.ignore == ignore && matches(e)) {
                 return Size{e.out_w, e.out_h};
             }
         }
-    } else if (n.has_layout && !n.dirty) {
-        const CacheEntry &e = n.layout_key;
-        if (same(e.known_w, known.w) && same(e.known_h, known.h) && same(e.avail_w, avail.w) &&
-            same(e.avail_h, avail.h) && same(e.basis_w, basis.w) && same(e.basis_h, basis.h)) {
-            return Size{e.out_w, e.out_h};
-        }
+    } else if (n.has_layout && !n.dirty && matches(n.layout_key)) {
+        return Size{n.layout_key.out_w, n.layout_key.out_h};
     }
     ++c.solves;
     Size out{0.0f, 0.0f};
@@ -1499,10 +1511,10 @@ Size compute(Ctx &c, vx_layout_node &n, Size known, Size avail, Size basis, bool
             n.cache.erase(n.cache.begin());
         }
         n.cache.push_back(
-            CacheEntry{known.w, known.h, avail.w, avail.h, basis.w, basis.h, out.w, out.h, ignore});
+            CacheEntry{known.w, known.h, avail.w, avail.h, key_basis.w, key_basis.h, out.w, out.h, ignore});
     } else {
         n.has_layout = true;
-        n.layout_key = CacheEntry{known.w, known.h, avail.w, avail.h, basis.w, basis.h, out.w, out.h, 0U};
+        n.layout_key = CacheEntry{known.w, known.h, avail.w, avail.h, key_basis.w, key_basis.h, out.w, out.h, 0U};
         n.dirty = false;
     }
     return out;
