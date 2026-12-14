@@ -24,8 +24,8 @@
 // foreground window, checked before every key. If another window takes the
 // foreground, nothing more is sent and the test stops with "ABORT". Keep
 // your hands off the keyboard and mouse while it runs (about 10 seconds).
-// The keyboard layout is switched for the test's own thread only and
-// switched back at the end.
+// The keyboard layout is switched for the test's own window only (as the
+// language bar does) and switched back at the end.
 
 #include <vexel/vexel.h>
 
@@ -213,6 +213,24 @@ std::set<HWND> visible_top_level_windows() {
     return out;
 }
 
+// Switches this thread's keyboard the way the language bar does: a
+// WM_INPUTLANGCHANGEREQUEST to our own window, handled by DefWindowProc,
+// while we keep pumping messages. A direct ActivateKeyboardLayout call can
+// block for good on a text service (Microsoft Pinyin on a fresh profile)
+// that needs this thread's message loop to finish switching.
+bool switch_layout(HKL hkl) {
+    PostMessageW(g_hwnd, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(hkl));
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (std::chrono::steady_clock::now() < end) {
+        vx_wait_events(20);
+        if (GetKeyboardLayout(0) == hkl) {
+            pump_for(200);
+            return true;
+        }
+    }
+    return false;
+}
+
 // Turns the IME on in its native mode (hiragana / Chinese).
 void open_ime() {
     HIMC imc = ImmGetContext(g_hwnd);
@@ -295,8 +313,8 @@ int main() {
 
     // ---- Japanese ------------------------------------------------------------
     if (japanese != nullptr) {
-        step("Japanese: activate the keyboard layout");
-        ActivateKeyboardLayout(japanese, 0);
+        step("Japanese: switch the keyboard");
+        check(switch_layout(japanese), "Japanese: keyboard switched to the Microsoft IME");
         step("Japanese: turn the IME on");
         open_ime();
         step("Japanese: type nihongo");
@@ -377,8 +395,8 @@ int main() {
 
     // ---- Chinese (Microsoft Pinyin) ---------------------------------------------
     if (chinese != nullptr) {
-        step("Pinyin: activate the keyboard layout");
-        ActivateKeyboardLayout(chinese, 0);
+        step("Pinyin: switch the keyboard");
+        check(switch_layout(chinese), "Pinyin: keyboard switched to Microsoft Pinyin");
         step("Pinyin: turn the IME on");
         open_ime();
         step("Pinyin: type nihao");
@@ -405,7 +423,7 @@ int main() {
     }
 
     step("restore the original keyboard layout");
-    ActivateKeyboardLayout(original, 0);
+    switch_layout(original);
     step("destroy the window");
     vx_window_destroy(g_window);
     std::printf("%d check(s) failed\n", failures);
