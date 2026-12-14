@@ -95,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install backend headers
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Configure with framework disabled
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_BUILD_FRAMEWORK=OFF -DVEXEL_BUILD_EXAMPLES=OFF -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
       - name: Build only vexel-window and its test
@@ -125,7 +125,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install backend headers
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Set up MSVC developer environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -214,7 +214,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install backend headers, Xvfb, weston, lavapipe, validation layers
         run: >
-          sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
           libxtst-dev xvfb openbox mutter dbus-daemon weston sway grim mesa-vulkan-drivers vulkan-validationlayers
           ibus ibus-libpinyin at-spi2-core python3-pyatspi libglib2.0-bin
       - name: Configure
@@ -301,7 +301,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install backend headers, Xvfb and weston
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES xvfb weston
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES xvfb weston
       - name: Install Clang sanitizer runtime
         if: matrix.cc == 'clang'
         run: sudo apt-get install -y libclang-rt-18-dev
@@ -352,7 +352,7 @@ jobs:
           python-version: "3.12"
       - name: Install backend headers
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Install nanobind
         run: python -m pip install nanobind
       - name: Set up MSVC developer environment
