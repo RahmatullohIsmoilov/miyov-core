@@ -49,7 +49,52 @@ struct Shared {
     POINT client_origin{};
     std::atomic<int> clicks{0};
     std::atomic<bool> client_done{false};
+    // Display scale change, done on the window thread on request.
+    std::atomic<UINT> dpi_request{0};
+    std::atomic<bool> dpi_done{false};
+    // The window's scale as VexelUI sees it. A synthesized WM_DPICHANGED
+    // does not change what GetDpiForWindow reports (the monitor's DPI).
+    std::atomic<float> live_scale{1.0f};
 };
+
+// Asks the window thread for a WM_DPICHANGED to `dpi` (what Windows sends
+// when the window moves to a monitor with another scale) and waits for it.
+bool change_dpi(Shared *s, UINT dpi) {
+    s->dpi_done.store(false);
+    s->dpi_request.store(dpi);
+    vx_wake_event_loop();
+    for (int i = 0; i < 100 && !s->dpi_done.load(); ++i) {
+        Sleep(50);
+    }
+    return s->dpi_done.load();
+}
+
+// The button's bounding rectangle, polled until it matches the window's
+// current DPI and position (the provider answers from the latest tree).
+void check_bounds_at_current_dpi(IUIAutomationElement *button, Shared *s, const char *when) {
+    const float scale = s->live_scale.load();
+    POINT origin{0, 0};
+    ClientToScreen(s->hwnd, &origin);
+    const long ex = origin.x + std::lround(s->button_rect.x * scale);
+    const long ey = origin.y + std::lround(s->button_rect.y * scale);
+    const long ew = std::lround(s->button_rect.width * scale);
+    const long eh = std::lround(s->button_rect.height * scale);
+    RECT r{};
+    bool ok = false;
+    for (int i = 0; i < 50 && !ok; ++i) {
+        button->get_CurrentBoundingRectangle(&r);
+        ok = std::labs(r.left - ex) <= 1 && std::labs(r.top - ey) <= 1 && std::labs((r.right - r.left) - ew) <= 1 &&
+             std::labs((r.bottom - r.top) - eh) <= 1;
+        if (!ok) {
+            Sleep(100);
+        }
+    }
+    char msg[200];
+    std::snprintf(msg, sizeof(msg), "bounding rectangle %s, scale %.2f (got %ld,%ld %ldx%ld, want %ld,%ld %ldx%ld)",
+                  when, static_cast<double>(scale), r.left, r.top, r.right - r.left, r.bottom - r.top, ex, ey, ew,
+                  eh);
+    check(ok, msg);
+}
 
 void on_action(const vx_a11y_action_request *request, void *userdata) {
     auto &s = *static_cast<Shared *>(userdata);
@@ -192,6 +237,17 @@ void client(Shared *s) {
                 }
             }
             check(renamed, "incremental update renames the button to \"Saved\"");
+
+            // Another display scale: the boxes Narrator and Accessibility
+            // Insights draw must follow.
+            const UINT base = static_cast<UINT>(std::lround(s->live_scale.load() * 96.0f));
+            const UINT other = base >= 144 ? 96 : base + 48; // e.g. 100% -> 150%, 125% -> 175%
+            check(change_dpi(s, other) &&
+                      std::fabs(s->live_scale.load() - static_cast<float>(other) / 96.0f) < 0.01f,
+                  "WM_DPICHANGED handled on the window thread: window scale follows");
+            check_bounds_at_current_dpi(button.p, s, "after a DPI change");
+            check(change_dpi(s, base), "WM_DPICHANGED back to the original DPI");
+            check_bounds_at_current_dpi(button.p, s, "after changing back");
         }
     }
     CoUninitialize();
@@ -220,6 +276,7 @@ int main() {
     Shared shared;
     shared.hwnd = static_cast<HWND>(surface.native_window);
     shared.scale = surface.dpi_scale > 0.0f ? surface.dpi_scale : 1.0f;
+    shared.live_scale.store(shared.scale);
     shared.button_rect = vx_rect{10.0f, 20.0f, 120.0f, 30.0f};
 
     vx_a11y_tree *tree = nullptr;
@@ -285,6 +342,22 @@ int main() {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (!shared.client_done.load() && std::chrono::steady_clock::now() < deadline) {
         vx_wait_events(20); // UIA calls arrive as window messages on this thread
+        if (const UINT dpi = shared.dpi_request.exchange(0); dpi != 0) {
+            const UINT old_dpi = static_cast<UINT>(std::lround(shared.live_scale.load() * 96.0f));
+            RECT g{};
+            GetWindowRect(shared.hwnd, &g);
+            RECT suggested{g.left, g.top, g.left + MulDiv(g.right - g.left, static_cast<int>(dpi), static_cast<int>(old_dpi)),
+                           g.top + MulDiv(g.bottom - g.top, static_cast<int>(dpi), static_cast<int>(old_dpi))};
+            SendMessageW(shared.hwnd, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&suggested));
+            for (int i = 0; i < 10; ++i) {
+                vx_wait_events(10);
+            }
+            // What an app does on VX_EVENT_DPI_CHANGED (see text_editor).
+            shared.live_scale.store(vx_window_get_dpi_scale(window));
+            vx_a11y_tree_set_scale(tree, shared.live_scale.load());
+            vx_a11y_tree_publish(tree);
+            shared.dpi_done.store(true);
+        }
         if (!renamed && shared.clicks.load() > 0) {
             renamed = true;
             vx_a11y_node_set_label(button, "Saved");

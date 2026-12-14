@@ -66,7 +66,7 @@ the sanitizers (ASan + UBSan + LeakSanitizer on Linux, ASan on MSVC).
 
 | Test | What it checks |
 |---|---|
-| `test_text` | HarfBuzz shaping, font fallback chains (bundled fonts, then fontconfig / DirectWrite), line wrapping, multi-line measurement, RTL (Arabic, Hebrew) and CJK shaping, bidi caret movement, hit testing, multi-line UTF-8 selection rects, grapheme boundaries, glyph atlas (grayscale, subpixel, color) |
+| `test_text` | HarfBuzz shaping, font fallback chains (bundled fonts, then fontconfig / DirectWrite), line wrapping, multi-line measurement, RTL (Arabic, Hebrew) and CJK shaping, bidi caret movement, hit testing, multi-line UTF-8 selection rects, grapheme boundaries, glyph atlas (grayscale, subpixel, color); the editor's Shift+arrow and mouse-drag selections across its Arabic and Hebrew lines (the highlight covers exactly the selected characters, split into boxes on mixed lines); bitmap color emoji (CBDT, like Noto Color Emoji) scaled from their strike, the skin-tone sequence as one glyph, and a skin tone the font lacks never drawn as an empty box |
 | `test_layout` | Flexbox (grow/shrink with min/max freezing, wrap, alignment, auto margins, automatic minimum size, reverse directions, percentages, aspect ratio, absolute positioning) and Grid (fixed, fr, intrinsic tracks, spans, auto placement), incremental relayout |
 | `test_layout_fuzz` | 2,000 random trees: finite output, determinism, and incremental relayout equal to a fresh solve; failures are reduced to a minimal tree |
 | `test_a11y` | the accessibility tree: change tracking for incremental publishing, removal, UTF-8 validation, a 20,000-deep and 10,000-wide tree |
@@ -86,7 +86,10 @@ input is posted only to the test's own window.
 | `native.ime.ibus.x11` | a private `ibus-daemon` with the libpinyin engine: typing `ni` shows a composition, Space commits a Chinese character, Escape commits nothing, disabling text input ends the composition |
 | `native.text_input.wayland.sway` | xkbcommon typing (Shift, a Russian layout group, a dead key), key repeat on a timer that stops on release, and text-input-v3 driven by a stand-in input method (activation only while text input is enabled, preedit, commit) |
 | `native.a11y.atspi.x11` | AccessKit to AT-SPI, read by pyatspi like Orca: roles, names, description, states, focus, screen positions at 150%, the click action, an incremental update seen by the client, and the idle budget with AccessKit's threads running |
-| `native.a11y.uia.win32` | AccessKit to UI Automation, read by an IUIAutomation client thread like Narrator: control types, FullDescription, toggle state, IsEnabled, bounding rectangle at the window's DPI, per-monitor DPI awareness of the threads UI Automation calls the provider on (hosted CI monitors are at 100%, so this is the check that covers other scales there; run it on a 125% or 150% display too), the Invoke pattern and an incremental update |
+| `native.a11y.uia.win32` | AccessKit to UI Automation, read by an IUIAutomation client thread like Narrator: control types, FullDescription, toggle state, IsEnabled, bounding rectangle at the window's DPI, per-monitor DPI awareness of the threads UI Automation calls the provider on, the Invoke pattern, an incremental update, and the bounding rectangle again after a `WM_DPICHANGED` to another scale and back (what Windows sends when the window moves to another monitor) |
+| `native.editor.uia.win32` | the real `text_editor`, read from another process like Narrator: window name, the "Clear", "Minimize", "Maximize", "Close" buttons and the "Document" edit with the sample text, the reading order Narrator's Caps+Right walks, highlight boxes at the display's scale, keyboard focus in the document, and Invoke on Clear (empties the document), Maximize (maximizes, renamed "Restore") and Close (exits) |
+| `native.editor.axe.win32` | Axe.Windows, the rules engine behind Accessibility Insights FastPass, on the running editor; every error is printed and fails the test. Needs the .NET SDK (`dotnet`); the first run downloads the Axe.Windows package |
+| `native.ime_keys.win32` | the installed Microsoft Japanese IME and Microsoft Pinyin, typed with real key presses: `nihongo` composes にほんご inline at the caret, Space converts to 日本語, a second Space opens the candidate list next to the caret, Enter commits; `nihao` then `1` commits 你好. Keys go only to the test's own foreground window. Runs only where Japanese or Chinese (Simplified) is installed as a keyboard language, so CI skips it |
 
 **Frame-time budget:** `bench_long_document` scrolls and edits a
 2,000-paragraph multi-script document (about 450 KB of UTF-8 cycled from
@@ -116,28 +119,25 @@ whether accessibility was published.
 
 **Windows 11**
 
-- [ ] **Narrator** (Ctrl+Win+Enter): focus the editor window. Narrator
-      reads "VexelUI text editor", then the "Clear" button and the
-      "Document" edit field. Caps+Right moves between them. With the
-      "Clear" button in focus, Caps+Enter clears the text.
-- [ ] **Accessibility Insights for Windows** (free, from Microsoft): hover
-      the window in Live Inspect. The tree shows a window with a button
-      "Clear" and an edit "Document"; the highlight boxes sit on the
-      button and the text area. Run its FastPass: no errors expected
-      except possibly "name/value" notes on the document value.
-- [ ] **Japanese IME** (Settings > Time & language > Language & region > add
-      Japanese, then Win+Space to switch): type `nihongo`, the underlined
-      composition appears inline at the caret, Space shows the candidate
-      window next to the caret (not at the top-left of the screen), Enter
-      commits 日本語.
-- [ ] **Chinese (Microsoft Pinyin)**: type `nihao`, pick 你好 from the
-      candidate list with a number key.
-- [ ] Selection: Shift+arrows and mouse drag across the Arabic and Hebrew
-      lines select the right characters, and the highlight follows the text
-      visually (it may split into several boxes on mixed lines).
-- [ ] Move the window to a monitor with another scale (or change the scale
-      in Settings > Display): text stays sharp, and the Narrator/Accessibility
-      Insights highlight boxes still match.
+Most of the old Windows list is now automated (see the table above). Run
+`ctest --preset windows-native` with Japanese and Chinese (Simplified,
+Microsoft Pinyin) installed as keyboard languages, and keep the keyboard
+and mouse still for the minute it takes. What is left needs a person:
+
+- [ ] **Narrator speech** (Ctrl+Win+Enter): focus the editor. Narrator says
+      "VexelUI text editor", then "Clear, button" and "Document, edit";
+      Caps+Right walks Clear, Document, Minimize, Maximize, Close; with
+      "Clear" in focus, Caps+Enter clears the text. (The test checks the
+      tree, order and actions Narrator reads, not what it says aloud.)
+- [ ] **Look at the boxes**: with Narrator on, its blue focus box sits on the
+      button and on the text area, also after dragging the window to a
+      monitor with another scale (the test covers the numbers with a
+      simulated scale change; a real second monitor is the final word).
+- [ ] **Candidate window**: during the Japanese IME run, glance at the
+      candidate list: next to the caret, not in a screen corner. The test
+      checks this too, but some IME versions open the list inside a window
+      it cannot tell apart.
+- [ ] **Sharp text** after a scale change (only visible to the eye).
 
 **Ubuntu 24.04 (X11 session)**
 
@@ -157,5 +157,5 @@ whether accessibility was published.
 
 **Not covered anywhere yet:** macOS (no backend before v0.3), the Wayland
 session on a real GNOME/KDE desktop (the test uses sway with a stand-in
-input method), and color emoji on Linux without a color emoji font
-installed (`fonts-noto-color-emoji`).
+input method), and the colors of emoji on Linux need a color emoji font
+installed (`fonts-noto-color-emoji`, present on Ubuntu desktops by default).

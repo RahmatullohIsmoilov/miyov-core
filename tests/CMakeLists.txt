@@ -218,6 +218,13 @@ if(WIN32)
     add_test(NAME native.text_input.win32 COMMAND test_text_input_win32)
     set_tests_properties(native.text_input.win32 PROPERTIES
         LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # The installed Microsoft Japanese IME and Microsoft Pinyin driven with
+    # real key presses (only into the test's own foreground window). Skipped
+    # where neither language is installed, as on CI runners.
+    vexel_add_native_test(test_ime_keys_win32 SOURCES native/test_ime_keys_win32.cpp LIBS user32 imm32)
+    add_test(NAME native.ime_keys.win32 COMMAND test_ime_keys_win32)
+    set_tests_properties(native.ime_keys.win32 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     # AccessKit -> UI Automation, read by a UIA client thread in the test.
     if(VEXEL_HAVE_ACCESSKIT)
         vexel_add_native_test(test_a11y_uia_win32 SOURCES native/test_a11y_uia_win32.cpp
@@ -225,6 +232,27 @@ if(WIN32)
         add_test(NAME native.a11y.uia.win32 COMMAND test_a11y_uia_win32)
         set_tests_properties(native.a11y.uia.win32 PROPERTIES
             LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+        # The text_editor example read from another process, like Narrator.
+        if(TARGET text_editor)
+            vexel_add_native_test(test_text_editor_uia_win32 SOURCES native/test_text_editor_uia_win32.cpp
+                LIBS user32 ole32 oleaut32 uuid)
+            add_dependencies(test_text_editor_uia_win32 text_editor)
+            add_test(NAME native.editor.uia.win32
+                     COMMAND test_text_editor_uia_win32 $<TARGET_FILE:text_editor>)
+            set_tests_properties(native.editor.uia.win32 PROPERTIES
+                LABELS native TIMEOUT 120 RUN_SERIAL TRUE)
+            # Axe.Windows, the rules engine of Accessibility Insights FastPass
+            # (needs the .NET SDK; the first run restores its NuGet package).
+            find_program(VEXEL_DOTNET dotnet)
+            if(VEXEL_DOTNET)
+                add_test(NAME native.editor.axe.win32
+                         COMMAND "${VEXEL_DOTNET}" run -c Release
+                                 --project "${CMAKE_CURRENT_SOURCE_DIR}/tools/axe_scan/axe_scan.csproj"
+                                 -- $<TARGET_FILE:text_editor> "${CMAKE_CURRENT_BINARY_DIR}/axe")
+                set_tests_properties(native.editor.axe.win32 PROPERTIES
+                    LABELS native TIMEOUT 600 RUN_SERIAL TRUE)
+            endif()
+        endif()
     endif()
 elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
     vexel_add_native_test(test_chrome_x11 SOURCES native/test_chrome_x11.cpp)
