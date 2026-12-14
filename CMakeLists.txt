@@ -186,8 +186,11 @@ elseif(VEXEL_HAVE_FONTCONFIG)
     target_compile_definitions(vexel-text PRIVATE VEXEL_HAVE_FONTCONFIG)
     target_link_libraries(vexel-text PRIVATE Fontconfig::Fontconfig)
 endif()
+if(VEXEL_HAVE_PNG_GLYPHS)
+    target_compile_definitions(vexel-text PRIVATE VEXEL_HAVE_PNG_GLYPHS)
+endif()
 message(STATUS "VexelUI text: harfbuzz ${VEXEL_HARFBUZZ_TAG}, freetype ${VEXEL_FREETYPE_TAG}, "
-               "fontconfig=${VEXEL_HAVE_FONTCONFIG}")
+               "fontconfig=${VEXEL_HAVE_FONTCONFIG}, png glyphs=${VEXEL_HAVE_PNG_GLYPHS}")
 
 vexel_add_module(vexel-layout LAYOUT "${VEXEL_LIB_DIR}/layout"
     SOURCES "${VEXEL_LIB_DIR}/layout/layout.cpp" "${VEXEL_LIB_DIR}/layout/solver.cpp"

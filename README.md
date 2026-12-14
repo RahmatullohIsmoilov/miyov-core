@@ -87,7 +87,7 @@ public header for the `vexel-a11y` target. `vexel.h` includes both.
 | `vexel-base` | 1 | nothing | version + error strings, shared by all modules |
 | `vexel-window` | 1 | base (+ user32/dwmapi, libX11, libwayland-client) | Win32, Wayland, X11 and headless backends, caller-owned loop, dirty-rect invalidation, hit testing, DPI |
 | `vexel-render` | 1 | base (+ Blend2D, d2d1/d3d11/dxgi/dcomp) | Direct2D, Blend2D and Vulkan canvases, `vx_register_render_pass` |
-| `vexel-text` | 1 | base (+ FreeType, HarfBuzz, SheenBidi, libunibreak; fontconfig or dwrite) | shaping, fallback, wrapping, bidi carets, selections, glyph atlas |
+| `vexel-text` | 1 | base (+ FreeType, HarfBuzz, SheenBidi, libunibreak, libpng/zlib; fontconfig or dwrite) | shaping, fallback, wrapping, bidi carets, selections, glyph atlas |
 | `vexel-layout` | 1 | base | Flexbox and Grid solver, incremental, measure callbacks |
 | `vexel-a11y` | 1 | base (+ AccessKit C, prebuilt static) | node tree published to UI Automation and AT-SPI |
 | `vexel-ui` | 2 | all Layer 1 | `vx_app_run` loop, `vx_register_widget_class`, `vx_register_theme` |
@@ -135,7 +135,8 @@ found. It is built static and without its JIT.
 
 Phase 2 dependencies, all fetched at pinned versions and linked statically:
 FreeType 2.14.1 (FreeType License), HarfBuzz 15.2.0 (MIT), SheenBidi 3.1.0
-(Apache-2.0), libunibreak 8.0.1 (zlib) and the AccessKit C 0.24.0 release
+(Apache-2.0), libunibreak 8.0.1 (zlib), libpng 1.6.59 (libpng License) with
+zlib 1.3.2 (zlib) for bitmap color emoji, and the AccessKit C 0.24.0 release
 archive (MIT or Apache-2.0, prebuilt libraries checked against a pinned
 SHA-256; `VEXEL_WITH_ACCESSKIT=OFF` leaves it out). Offline builds: set
 `FETCHCONTENT_SOURCE_DIR_<NAME>` to a local copy. See [NOTICE](NOTICE).
@@ -153,6 +154,7 @@ SHA-256; `VEXEL_WITH_ACCESSKIT=OFF` leaves it out). Offline builds: set
 | `VEXEL_WITH_X11` / `VEXEL_WITH_WAYLAND` / `VEXEL_WITH_VULKAN` | ON | Linux backends; each is skipped with a message if its headers are missing. |
 | `VEXEL_REQUIRE_LINUX_BACKENDS` | OFF | Fail configuration unless X11, Wayland and Vulkan are all found (CI). |
 | `VEXEL_WITH_FONTCONFIG` | ON | Linux system font lookup for fallback (libfontconfig-dev). |
+| `VEXEL_WITH_PNG_GLYPHS` | ON | Bitmap color emoji fonts (CBDT/sbix PNG strikes such as Noto Color Emoji) through libpng. Off: those fonts are skipped and emoji fall back to monochrome fonts. |
 | `VEXEL_WITH_ACCESSKIT` | ON | Publish accessibility trees through AccessKit (downloads the 72 MB release archive once). |
 
 ### Sanitizer split between Windows and Linux

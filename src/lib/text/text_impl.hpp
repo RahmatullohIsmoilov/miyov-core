@@ -105,8 +105,9 @@ struct SystemFontMatch {
 // from any thread; they serialize internally.
 bool system_find_family(const std::string &family, uint32_t weight, bool italic,
                         SystemFontMatch &out);
+// `emoji`: the character is to be shown as an emoji; prefer a color font.
 bool system_find_fallback(uint32_t codepoint, uint32_t weight, bool italic,
-                          const std::string &preferred_family, SystemFontMatch &out);
+                          const std::string &preferred_family, bool emoji, SystemFontMatch &out);
 // Every text context holds a reference: the platform font database is
 // loaded on first lookup and released with the last context, so it costs
 // nothing once text is no longer used (and leaves no leak reports).

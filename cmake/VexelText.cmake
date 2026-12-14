@@ -11,6 +11,9 @@
 #   SheenBidi 3.1.0   (Apache-2.0)                    Unicode bidi (UAX #9)
 #   libunibreak 8.0.1 (zlib)                          line and grapheme breaks
 #                                                     (UAX #14, UAX #29)
+#   libpng 1.6.59     (libpng License, BSD-style)     PNG color emoji (CBDT,
+#   zlib 1.3.2        (zlib)                          sbix: Noto Color Emoji,
+#                                                     Apple Color Emoji)
 #
 # System font lookup for fallback chains:
 #   Linux    fontconfig (apt install libfontconfig-dev); optional, without it
@@ -21,11 +24,15 @@ include_guard(GLOBAL)
 include(FetchContent)
 
 option(VEXEL_WITH_FONTCONFIG "Use fontconfig for system font lookup (Linux)" ON)
+option(VEXEL_WITH_PNG_GLYPHS
+       "Bitmap color emoji fonts (CBDT/sbix PNG strikes, e.g. Noto Color Emoji) via libpng" ON)
 
 set(VEXEL_FREETYPE_TAG "VER-2-14-1" CACHE STRING "Pinned FreeType tag")
 set(VEXEL_HARFBUZZ_TAG "15.2.0" CACHE STRING "Pinned HarfBuzz tag")
 set(VEXEL_SHEENBIDI_TAG "v3.1.0" CACHE STRING "Pinned SheenBidi tag")
 set(VEXEL_LIBUNIBREAK_TAG "libunibreak_8_0_1" CACHE STRING "Pinned libunibreak tag")
+set(VEXEL_LIBPNG_TAG "v1.6.59" CACHE STRING "Pinned libpng tag")
+set(VEXEL_ZLIB_TAG "v1.3.2" CACHE STRING "Pinned zlib tag")
 
 # Third-party code is never compiled with the project warning policy.
 function(_vexel_quiet_third_party target)
@@ -81,6 +88,55 @@ function(vexel_add_text_dependencies)
         "FT_CONFIG_MODULES_H=<vexel_ftmodule.h>")
     target_include_directories(vexel_freetype PRIVATE "${PROJECT_SOURCE_DIR}/cmake/freetype")
     _vexel_quiet_third_party(vexel_freetype)
+
+    # ---- zlib + libpng for PNG glyph strikes (only the read side ends up
+    # linked: png.c pulls a few write helpers). Built
+    # with hidden symbols and zlib's z_ prefix, so an application or system
+    # library with its own zlib/libpng in the process never collides.
+    set(VEXEL_HAVE_PNG_GLYPHS OFF PARENT_SCOPE)
+    if(VEXEL_WITH_PNG_GLYPHS)
+        FetchContent_Declare(vexel_zlib
+            GIT_REPOSITORY https://github.com/madler/zlib.git
+            GIT_TAG ${VEXEL_ZLIB_TAG}
+            GIT_SHALLOW TRUE
+            SOURCE_SUBDIR _vexel_none)
+        FetchContent_Declare(vexel_libpng
+            GIT_REPOSITORY https://github.com/pnggroup/libpng.git
+            GIT_TAG ${VEXEL_LIBPNG_TAG}
+            GIT_SHALLOW TRUE
+            SOURCE_SUBDIR _vexel_none)
+        FetchContent_MakeAvailable(vexel_zlib vexel_libpng)
+
+        set(zl "${vexel_zlib_SOURCE_DIR}")
+        add_library(vexel_zlib STATIC
+            "${zl}/adler32.c" "${zl}/crc32.c" "${zl}/deflate.c" "${zl}/inffast.c"
+            "${zl}/inflate.c" "${zl}/inftrees.c" "${zl}/trees.c" "${zl}/zutil.c")
+        target_include_directories(vexel_zlib SYSTEM PUBLIC "${zl}")
+        target_compile_definitions(vexel_zlib PUBLIC Z_PREFIX)
+        set_target_properties(vexel_zlib PROPERTIES C_VISIBILITY_PRESET hidden)
+        _vexel_quiet_third_party(vexel_zlib)
+
+        set(lp "${vexel_libpng_SOURCE_DIR}")
+        set(lp_config "${CMAKE_CURRENT_BINARY_DIR}/vexel_libpng_config")
+        configure_file("${lp}/scripts/pnglibconf.h.prebuilt" "${lp_config}/pnglibconf.h" COPYONLY)
+        add_library(vexel_libpng STATIC
+            "${lp}/png.c" "${lp}/pngerror.c" "${lp}/pngget.c" "${lp}/pngmem.c" "${lp}/pngread.c"
+            "${lp}/pngrio.c" "${lp}/pngrtran.c" "${lp}/pngrutil.c" "${lp}/pngset.c"
+            "${lp}/pngtrans.c" "${lp}/pngwio.c" "${lp}/pngwrite.c" "${lp}/pngwtran.c"
+            "${lp}/pngwutil.c")
+        target_include_directories(vexel_libpng SYSTEM PUBLIC "${lp}" "${lp_config}")
+        # Portable C only: no NEON/SSE/VSX/MSA/LSX/RVV files to add per CPU.
+        target_compile_definitions(vexel_libpng PRIVATE
+            PNG_ARM_NEON_OPT=0 PNG_INTEL_SSE_OPT=0 PNG_POWERPC_VSX_OPT=0 PNG_MIPS_MSA_OPT=0
+            PNG_MIPS_MMI_OPT=0 PNG_LOONGARCH_LSX_OPT=0 PNG_RISCV_RVV_OPT=0)
+        target_link_libraries(vexel_libpng PUBLIC vexel_zlib)
+        set_target_properties(vexel_libpng PROPERTIES C_VISIBILITY_PRESET hidden)
+        _vexel_quiet_third_party(vexel_libpng)
+
+        target_compile_definitions(vexel_freetype PRIVATE FT_CONFIG_OPTION_USE_PNG)
+        target_link_libraries(vexel_freetype PRIVATE vexel_libpng)
+        set(VEXEL_HAVE_PNG_GLYPHS ON PARENT_SCOPE)
+    endif()
 
     # ---- HarfBuzz: the amalgamated build with its own OpenType font
     # functions (hb-ot); no FreeType, ICU or GLib integration needed.
