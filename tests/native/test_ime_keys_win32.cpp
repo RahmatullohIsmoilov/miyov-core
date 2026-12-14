@@ -144,8 +144,9 @@ void bring_to_front() {
 }
 
 bool ime_required() {
-    const char *v = std::getenv("VEXEL_TEST_REQUIRE_IME");
-    return v != nullptr && v[0] == '1';
+    char v[4] = {};
+    const DWORD n = GetEnvironmentVariableA("VEXEL_TEST_REQUIRE_IME", v, sizeof(v));
+    return n == 1 && v[0] == '1';
 }
 
 HKL installed_layout(WORD language) {
