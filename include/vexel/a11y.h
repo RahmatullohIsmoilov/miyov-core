@@ -197,6 +197,12 @@ VX_A11Y_API vx_result vx_a11y_tree_set_window_focused(vx_a11y_tree *tree,
  *                       BEFORE the window is first shown (create it with
  *                       VX_WINDOW_HIDDEN, then vx_window_show); returns
  *                       VX_ERROR_INVALID_STATE if it is already visible.
+ *                       UI Automation calls the provider on its own
+ *                       threads, which take the process DPI awareness, so
+ *                       if the process has none yet (no manifest entry)
+ *                       attach makes it per-monitor v2, like the window;
+ *                       otherwise bounds come out virtualized (scaled
+ *                       down) at display scales other than 100%.
  *   VX_SURFACE_X11,
  *   VX_SURFACE_WAYLAND  AT-SPI over D-Bus (one adapter thread that sleeps
  *                       until a screen reader talks to it).

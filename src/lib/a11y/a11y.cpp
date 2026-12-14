@@ -727,6 +727,37 @@ vx_result vx_a11y_tree_set_window_focused(vx_a11y_tree *tree, bool focused) {
     return VX_OK;
 }
 
+#if defined(VEXEL_A11Y_ADAPTER) && defined(_WIN32)
+namespace {
+// AccessKit's UI Automation provider is free-threaded: UI Automation calls
+// it on its own worker threads (or on the client's thread in process), and
+// it converts node bounds to screen pixels with ClientToScreen there. Those
+// threads take the process DPI awareness, so in a process without one the
+// result is virtualized to 96 DPI while UI Automation expects physical
+// pixels from a per-monitor window: rectangles come out shrunk and shifted
+// at any scale but 100%. Make the process per-monitor v2, like every
+// VexelUI window, unless the application already chose (manifest or API).
+void ensure_per_monitor_process() {
+    using GetForProcess = DPI_AWARENESS_CONTEXT(WINAPI *)(HANDLE);
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32 == nullptr) {
+        return;
+    }
+    // GetDpiAwarenessContextForProcess needs Windows 10 1803.
+    const auto get_for_process = reinterpret_cast<GetForProcess>(
+        reinterpret_cast<void *>(GetProcAddress(user32, "GetDpiAwarenessContextForProcess")));
+    if (get_for_process != nullptr) {
+        const DPI_AWARENESS_CONTEXT current = get_for_process(GetCurrentProcess());
+        if (current != nullptr && GetAwarenessFromDpiAwarenessContext(current) == DPI_AWARENESS_PER_MONITOR_AWARE) {
+            return;
+        }
+    }
+    // Fails harmlessly (ERROR_ACCESS_DENIED) if the application set it.
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+}
+} // namespace
+#endif
+
 vx_result vx_a11y_tree_attach(vx_a11y_tree *tree, const vx_surface_desc *surface) {
     if (tree == nullptr || surface == nullptr || surface->struct_size < sizeof(vx_surface_desc)) {
         return VX_ERROR_INVALID_ARGUMENT;
@@ -757,6 +788,7 @@ vx_result vx_a11y_tree_attach(vx_a11y_tree *tree, const vx_surface_desc *surface
     if (GetWindowThreadProcessId(hwnd, &pid) != GetCurrentThreadId()) {
         return VX_ERROR_INVALID_STATE; // must run on the window's thread
     }
+    ensure_per_monitor_process();
     accesskit_windows_subclassing_adapter *adapter =
         accesskit_windows_subclassing_adapter_new(hwnd, full_update, tree, on_action, tree);
     if (adapter == nullptr) {
