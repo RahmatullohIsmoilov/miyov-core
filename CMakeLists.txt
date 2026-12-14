@@ -61,10 +61,12 @@ list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(VexelCompilerOptions)
 include(VexelPlatform)
 include(VexelText)
+include(VexelA11y)
 vexel_setup_sanitizers()
 # After the sanitizer flags so third-party code is instrumented consistently.
 vexel_add_blend2d()
 vexel_add_text_dependencies()
+vexel_add_accesskit()
 
 find_package(Threads REQUIRED)
 
@@ -194,6 +196,16 @@ vexel_add_module(vexel-layout LAYOUT "${VEXEL_LIB_DIR}/layout"
 vexel_add_module(vexel-a11y A11Y "${VEXEL_LIB_DIR}/a11y"
     SOURCES "${VEXEL_LIB_DIR}/a11y/a11y.cpp"
     DEPENDS vexel-base)
+if(VEXEL_HAVE_ACCESSKIT)
+    target_compile_definitions(vexel-a11y PRIVATE VEXEL_HAVE_ACCESSKIT)
+    vexel_link_system(vexel-a11y vexel_accesskit)
+endif()
+if(WIN32)
+    target_compile_definitions(vexel-a11y PRIVATE
+        WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(vexel-a11y PRIVATE user32)
+endif()
+message(STATUS "VexelUI a11y: accesskit=${VEXEL_HAVE_ACCESSKIT} (${VEXEL_ACCESSKIT_VERSION})")
 
 # ---------------------------------------------------------------------------
 # Layer 2: vexel-ui (framework). Builds strictly on the public C11 ABI: its

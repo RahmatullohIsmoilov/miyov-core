@@ -19,8 +19,23 @@
  *   vx_a11y_tree_attach        -> Windows subclassing adapter (HWND) or the
  *                                 Unix AT-SPI adapter
  *
- * PHASE 0 PLACEHOLDER: Phase 0 keeps the tree in memory only; attach/publish return
- * VX_ERROR_NOT_IMPLEMENTED until Phase 2.
+ * Threading: build and change the tree on one thread (normally the UI
+ * thread). Platform adapters read it from their own threads (AT-SPI on
+ * Linux; on Windows, UI Automation calls arrive on the window's thread),
+ * so every function takes the tree's internal lock; none of them calls back
+ * into your code while holding it.
+ *
+ * Typical use:
+ *
+ *   vx_a11y_tree_create(&tree);              before the window is shown
+ *   ... add nodes, labels, bounds ...
+ *   vx_a11y_tree_attach(tree, &surface);     Windows: before vx_window_show
+ *   loop: change nodes, then vx_a11y_tree_publish(tree) once per frame
+ *
+ * Publishing sends only the nodes changed since the last publish, and does
+ * nothing (no allocation, no IPC) while no assistive technology is
+ * listening. Without AccessKit in the build, attach returns
+ * VX_ERROR_UNSUPPORTED and the in-memory tree keeps working.
  */
 #ifndef VEXEL_A11Y_H
 #define VEXEL_A11Y_H
@@ -59,7 +74,9 @@ enum vx_a11y_role {
     VX_A11Y_ROLE_MENU_ITEM = 12,   /* accesskit: MenuItem */
     VX_A11Y_ROLE_DIALOG = 13,      /* accesskit: Dialog */
     VX_A11Y_ROLE_SCROLL_VIEW = 14, /* accesskit: ScrollView */
-    VX_A11Y_ROLE_COMBO_BOX = 15    /* accesskit: ComboBox */
+    VX_A11Y_ROLE_COMBO_BOX = 15,   /* accesskit: ComboBox */
+    VX_A11Y_ROLE_MULTILINE_TEXT_INPUT = 16, /* accesskit: MultilineTextInput */
+    VX_A11Y_ROLE_DOCUMENT = 17     /* accesskit: Document */
 };
 
 /* Actions assistive technology can request (subset of accesskit_action). */
@@ -91,9 +108,11 @@ typedef struct vx_a11y_action_request {
     const char *value_utf8; /* VX_A11Y_ACTION_SET_VALUE only, else NULL */
 } vx_a11y_action_request;
 
-/* PHASE 0 PLACEHOLDER: stored but never called until Phase 2.
- * Called (Phase 2: by the platform adapter) when assistive technology
- * requests an action. May be called from a non-UI thread. */
+/* Called by the platform adapter when assistive technology requests an
+ * action (Narrator "invoke", Orca activating a button, ...). It may run on a
+ * thread other than the UI thread: post the request to your event loop
+ * (your own queue, then vx_wake_event_loop) rather than touching UI
+ * state directly. `request` and its strings are valid only during the call. */
 typedef void (*vx_a11y_action_fn)(const vx_a11y_action_request *request,
                                   void *userdata);
 
@@ -140,14 +159,61 @@ VX_A11Y_API vx_result vx_a11y_tree_set_action_handler(vx_a11y_tree *tree,
                                                       vx_a11y_action_fn handler,
                                                       void *userdata);
 
-/* PHASE 0 PLACEHOLDER. Phase 2: bind the tree to a native window through the AccessKit platform
- * adapter. Returns VX_ERROR_NOT_IMPLEMENTED in Phase 0. */
+/* Optional text of the node: the current value of an input, slider or
+ * combo box (VALUE), and a longer description read after the label
+ * (DESCRIPTION). NULL or "" clears it. */
+VX_A11Y_API vx_result vx_a11y_node_set_value(vx_a11y_node *node,
+                                             const char *value_utf8);
+VX_A11Y_API vx_result vx_a11y_node_set_description(vx_a11y_node *node,
+                                                   const char *description_utf8);
+
+/* Removes `node` and all its descendants from the tree (the root cannot be
+ * removed). The handles become invalid. If the focus was inside, it moves
+ * to the root. */
+VX_A11Y_API vx_result vx_a11y_node_remove(vx_a11y_node *node);
+
+/* Physical pixels per logical pixel (vx_surface_desc.dpi_scale); node
+ * bounds are logical and scaled by this when published. attach takes the
+ * initial value from the surface; call again on VX_EVENT_DPI_CHANGED. */
+VX_A11Y_API vx_result vx_a11y_tree_set_scale(vx_a11y_tree *tree, float dpi_scale);
+
+/* Linux (X11) only, ignored elsewhere: the window's position on screen in
+ * physical pixels, outer = frame included, inner = client area. AT-SPI
+ * reports node positions relative to it. */
+VX_A11Y_API vx_result vx_a11y_tree_set_window_bounds(vx_a11y_tree *tree,
+                                                     const vx_rect *outer,
+                                                     const vx_rect *inner);
+
+/* Linux only, ignored on Windows (the adapter sees WM_SETFOCUS itself):
+ * whether the window has keyboard focus (VX_EVENT_FOCUS). */
+VX_A11Y_API vx_result vx_a11y_tree_set_window_focused(vx_a11y_tree *tree,
+                                                      bool focused);
+
+/* Binds the tree to a native window through the AccessKit platform adapter:
+ *   VX_SURFACE_WIN32    UI Automation provider for the HWND (subclasses
+ *                       its window procedure). Call on the window's thread
+ *                       BEFORE the window is first shown; returns
+ *                       VX_ERROR_INVALID_STATE if it is already visible.
+ *   VX_SURFACE_X11,
+ *   VX_SURFACE_WAYLAND  AT-SPI over D-Bus (one adapter thread that sleeps
+ *                       until a screen reader talks to it).
+ * Returns VX_ERROR_UNSUPPORTED for other kinds or when built without
+ * AccessKit, VX_ERROR_ALREADY_EXISTS if already attached. */
 VX_A11Y_API vx_result vx_a11y_tree_attach(vx_a11y_tree *tree,
                                           const vx_surface_desc *surface);
+/* Unbinds the platform adapter (also done by vx_a11y_tree_destroy). */
+VX_A11Y_API vx_result vx_a11y_tree_detach(vx_a11y_tree *tree);
 
-/* PHASE 0 PLACEHOLDER. Phase 2: push pending changes as an AccessKit tree update. Returns
- * VX_ERROR_NOT_IMPLEMENTED in Phase 0. */
+/* True while an assistive technology is reading the tree. */
+VX_A11Y_API bool vx_a11y_tree_is_active(const vx_a11y_tree *tree);
+
+/* Pushes the nodes changed since the last publish (and focus changes) to
+ * the platform adapter as one AccessKit tree update. Cheap when nothing
+ * changed or nobody listens. VX_OK when not attached. */
 VX_A11Y_API vx_result vx_a11y_tree_publish(vx_a11y_tree *tree);
+
+/* Number of nodes waiting for the next publish (for tests and tooling). */
+VX_A11Y_API size_t vx_a11y_tree_pending_count(const vx_a11y_tree *tree);
 
 VX_EXTERN_C_END
 
