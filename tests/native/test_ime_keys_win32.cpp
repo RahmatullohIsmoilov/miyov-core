@@ -24,6 +24,9 @@
 
 #include <vexel/vexel.h>
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <imm.h>
 
@@ -137,7 +140,7 @@ void bring_to_front() {
 
 HKL installed_layout(WORD language) {
     const int n = GetKeyboardLayoutList(0, nullptr);
-    std::vector<HKL> list(static_cast<size_t>(std::max(n, 0)));
+    std::vector<HKL> list(static_cast<size_t>((std::max)(n, 0)));
     GetKeyboardLayoutList(n, list.data());
     for (HKL h : list) {
         if (LOWORD(reinterpret_cast<UINT_PTR>(h)) == language) {

@@ -15,6 +15,9 @@
 // Nothing is typed or clicked: every action goes through UI Automation
 // patterns to the editor's own window.
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <ole2.h>
 #include <uiautomation.h>
