@@ -660,6 +660,29 @@ int main(int argc, char **argv) {
         report.check(!vx_window_is_maximized(app.window) && near(restored.width, g.width, 2),
                      fmt("second double-click restores (width %.0f)", restored.width));
     }
+    // A quick double-click (both clicks queued before the app or the window
+    // manager reads either): a title-bar click must not give the window
+    // manager a move grab that swallows the second press.
+    auto quick_double_click = [&](int x, int y) {
+        drv.move(x, y);
+        app.pump(50);
+        for (int i = 0; i < 2; ++i) {
+            drv.press();
+            drv.release();
+        }
+        app.pump(400);
+    };
+    g = drv.geometry();
+    quick_double_click(g.x + px(400.0f), g.y + px(kTitleBarHeight / 2.0f));
+    {
+        const Geometry max = drv.geometry();
+        report.check(vx_window_is_maximized(app.window) && max.width >= drv.work_area().width - 4,
+                     fmt("quick double-click maximizes (width %.0f)", max.width));
+        quick_double_click(max.x + px(400.0f), max.y + px(kTitleBarHeight / 2.0f));
+        const Geometry restored = drv.geometry();
+        report.check(!vx_window_is_maximized(app.window) && near(restored.width, g.width, 2),
+                     fmt("quick double-click restores (width %.0f)", restored.width));
+    }
 
     // --- 8-edge resize -------------------------------------------------------------
     struct Edge {
