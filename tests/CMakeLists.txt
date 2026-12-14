@@ -245,12 +245,16 @@ if(WIN32)
             # (needs the .NET SDK; the first run restores its NuGet package).
             find_program(VEXEL_DOTNET dotnet)
             if(VEXEL_DOTNET)
+                # run_axe.cmake picks a .NET 8 SDK when installed and skips
+                # (prints "SKIP  <reason>") where no SDK's compiler can run.
                 add_test(NAME native.editor.axe.win32
-                         COMMAND "${VEXEL_DOTNET}" run -c Release
-                                 --project "${CMAKE_CURRENT_SOURCE_DIR}/tools/axe_scan/axe_scan.csproj"
-                                 -- $<TARGET_FILE:text_editor> "${CMAKE_CURRENT_BINARY_DIR}/axe")
+                         COMMAND "${CMAKE_COMMAND}" "-DDOTNET=${VEXEL_DOTNET}"
+                                 "-DPROJECT=${CMAKE_CURRENT_SOURCE_DIR}/tools/axe_scan/axe_scan.csproj"
+                                 "-DEDITOR=$<TARGET_FILE:text_editor>"
+                                 "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/axe"
+                                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/axe_scan/run_axe.cmake")
                 set_tests_properties(native.editor.axe.win32 PROPERTIES
-                    LABELS native TIMEOUT 600 RUN_SERIAL TRUE)
+                    LABELS native TIMEOUT 600 RUN_SERIAL TRUE SKIP_REGULAR_EXPRESSION "SKIP  ")
             endif()
         endif()
     endif()
