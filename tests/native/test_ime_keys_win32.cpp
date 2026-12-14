@@ -11,6 +11,8 @@
 //             Enter          -> commits the selected conversion.
 //   Pinyin    n i h a o      -> inline composition;
 //             1              -> commits 你好.
+// A keyboard that is listed but composes nothing (its "Basic typing"
+// feature never downloaded) is skipped with that reason, except in CI.
 // Each part runs only when that keyboard language is installed (an
 // argument, "japanese" or "pinyin", runs just one) (Settings >
 // Time & language > Language & region); otherwise it is skipped with a
@@ -382,6 +384,9 @@ int main(int argc, char **argv) {
         return required ? 1 : 77;
     }
 
+    int parts_run = 0;     // IMEs that composed text
+    int parts_skipped = 0; // listed but not usable (outside CI only)
+
     // ---- Chinese (Microsoft Pinyin) ---------------------------------------------
     if (chinese != nullptr && run_pinyin) {
         step("Pinyin: switch the keyboard");
@@ -392,8 +397,19 @@ int main(int argc, char **argv) {
         st = State{};
         type_letters("nihao");
         const std::string pre = composition();
-        check(!pre.empty() && st.committed.empty(),
-              "Pinyin: typing nihao composes inline (got \"" + pre + "\")");
+        if (pre.empty() && !required) {
+            // Listed in Language settings but not usable: typically the
+            // language's "Basic typing" feature never downloaded.
+            std::printf("SKIP  Pinyin: the keyboard is listed but typing nihao composes nothing (got \"%s\"). "
+                        "Its Basic typing feature is probably not installed (Settings > Time & language > "
+                        "Language & region > Chinese (Simplified) > Language options).\n",
+                        st.committed.c_str());
+            ++parts_skipped;
+        } else {
+            ++parts_run;
+            check(!pre.empty() && st.committed.empty(),
+                  "Pinyin: typing nihao composes inline (got \"" + pre + "\")");
+        }
         if (!pre.empty()) {
             check_ime_placement(caret, scale, "Pinyin");
             step("Pinyin: 1 picks the first candidate");
@@ -421,10 +437,21 @@ int main(int argc, char **argv) {
         st = State{};
         type_letters("nihongo");
         const std::string reading = composition();
-        check(reading == "\xE3\x81\xAB\xE3\x81\xBB\xE3\x82\x93\xE3\x81\x94",
-              "Japanese: typing nihongo composes \xE3\x81\xAB\xE3\x81\xBB\xE3\x82\x93\xE3\x81\x94 inline (got \"" +
-                  reading + "\")");
-        check(st.committed.empty(), "Japanese: nothing is committed while composing");
+        if (reading.empty() && !required) {
+            std::printf("SKIP  Japanese: the keyboard is listed but typing nihongo composes nothing (got \"%s\"). "
+                        "Its Basic typing feature is probably not installed (Settings > Time & language > "
+                        "Language & region > Japanese > Language options).\n",
+                        st.committed.c_str());
+            ++parts_skipped;
+        } else {
+            ++parts_run;
+        }
+        if (!reading.empty() || required) {
+            check(reading == "\xE3\x81\xAB\xE3\x81\xBB\xE3\x82\x93\xE3\x81\x94",
+                  "Japanese: typing nihongo composes \xE3\x81\xAB\xE3\x81\xBB\xE3\x82\x93\xE3\x81\x94 inline (got \"" +
+                      reading + "\")");
+            check(st.committed.empty(), "Japanese: nothing is committed while composing");
+        }
         if (!reading.empty()) {
             check_ime_placement(caret, scale, "Japanese");
             step("Japanese: Space converts");
@@ -510,6 +537,7 @@ int main(int argc, char **argv) {
     // typing never returned on the CI runner (Windows Server 2022), so
     // Pinyin runs first and nothing is switched after Japanese.
     std::printf("%d check(s) failed\n", failures);
+    const int exit_code = failures != 0 ? 1 : (parts_run == 0 && parts_skipped > 0 ? 77 : 0);
     std::fflush(stdout);
     if (japanese != nullptr && run_japanese) {
         // After Japanese typing, DestroyWindow never returns on the CI
@@ -519,9 +547,9 @@ int main(int argc, char **argv) {
         // it is the IME, not VexelUI. End the process instead; Windows
         // frees the window with it.
         note("window left to process exit (the Japanese IME can block DestroyWindow)");
-        ExitProcess(failures == 0 ? 0U : 1U);
+        ExitProcess(static_cast<UINT>(exit_code));
     }
     step("destroy the window");
     vx_window_destroy(g_window);
-    return failures == 0 ? 0 : 1;
+    return exit_code;
 }
