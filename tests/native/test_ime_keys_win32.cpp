@@ -26,7 +26,7 @@
 // foreground, nothing more is sent and the test stops with "ABORT". Keep
 // your hands off the keyboard and mouse while it runs (about 10 seconds).
 // The keyboard layout is switched for the test's own window only (as the
-// language bar does) and switched back at the end.
+// language bar does); it ends with the test's thread.
 
 #include <vexel/vexel.h>
 
@@ -307,13 +307,41 @@ int main(int argc, char **argv) {
     vx_window_set_text_input_enabled(g_window, true);
     const vx_rect caret{60.0f, 80.0f, 1.0f, 20.0f};
     vx_window_set_text_input_rect(g_window, &caret);
-    const HKL original = GetKeyboardLayout(0);
     bring_to_front();
     if (GetForegroundWindow() != g_hwnd) {
         std::printf("%s  could not bring the test window to the foreground (is the screen locked?)\n",
                     required ? "FAIL" : "SKIP");
         vx_window_destroy(g_window);
         return required ? 1 : 77;
+    }
+
+    // ---- Chinese (Microsoft Pinyin) ---------------------------------------------
+    if (chinese != nullptr && run_pinyin) {
+        step("Pinyin: switch the keyboard");
+        check(switch_layout(chinese), "Pinyin: keyboard switched to Microsoft Pinyin");
+        step("Pinyin: turn the IME on");
+        open_ime();
+        step("Pinyin: type nihao");
+        st = State{};
+        type_letters("nihao");
+        const std::string pre = composition();
+        check(!pre.empty() && st.committed.empty(),
+              "Pinyin: typing nihao composes inline (got \"" + pre + "\")");
+        if (!pre.empty()) {
+            check_ime_placement(caret, scale, "Pinyin");
+            step("Pinyin: 1 picks the first candidate");
+            key('1');
+            pump_for(400);
+            check(st.committed == "\xE4\xBD\xA0\xE5\xA5\xBD" && composition().empty(),
+                  "Pinyin: 1 picks \xE4\xBD\xA0\xE5\xA5\xBD from the candidate list (got \"" + st.committed + "\")");
+        }
+        step("Pinyin: turn the IME off");
+        if (HIMC imc = ImmGetContext(g_hwnd); imc != nullptr) {
+            ImmSetOpenStatus(imc, FALSE);
+            ImmReleaseContext(g_hwnd, imc);
+        }
+    } else if (run_pinyin) {
+        note("Chinese (Simplified) keyboard language not installed: Pinyin part skipped");
     }
 
     // ---- Japanese ------------------------------------------------------------
@@ -398,37 +426,10 @@ int main(int argc, char **argv) {
         note("Japanese keyboard language not installed: Japanese part skipped");
     }
 
-    // ---- Chinese (Microsoft Pinyin) ---------------------------------------------
-    if (chinese != nullptr && run_pinyin) {
-        step("Pinyin: switch the keyboard");
-        check(switch_layout(chinese), "Pinyin: keyboard switched to Microsoft Pinyin");
-        step("Pinyin: turn the IME on");
-        open_ime();
-        step("Pinyin: type nihao");
-        st = State{};
-        type_letters("nihao");
-        const std::string pre = composition();
-        check(!pre.empty() && st.committed.empty(),
-              "Pinyin: typing nihao composes inline (got \"" + pre + "\")");
-        if (!pre.empty()) {
-            check_ime_placement(caret, scale, "Pinyin");
-            step("Pinyin: 1 picks the first candidate");
-            key('1');
-            pump_for(400);
-            check(st.committed == "\xE4\xBD\xA0\xE5\xA5\xBD" && composition().empty(),
-                  "Pinyin: 1 picks \xE4\xBD\xA0\xE5\xA5\xBD from the candidate list (got \"" + st.committed + "\")");
-        }
-        step("Pinyin: turn the IME off");
-        if (HIMC imc = ImmGetContext(g_hwnd); imc != nullptr) {
-            ImmSetOpenStatus(imc, FALSE);
-            ImmReleaseContext(g_hwnd, imc);
-        }
-    } else if (run_pinyin) {
-        note("Chinese (Simplified) keyboard language not installed: Pinyin part skipped");
-    }
-
-    step("restore the original keyboard layout");
-    switch_layout(original);
+    // The keyboard stays as it is: the layout belongs to this thread and
+    // ends with it. Switching away from the Microsoft Japanese IME after
+    // typing never returned on the CI runner (Windows Server 2022), so
+    // Pinyin runs first and nothing is switched after Japanese.
     step("destroy the window");
     vx_window_destroy(g_window);
     std::printf("%d check(s) failed\n", failures);
