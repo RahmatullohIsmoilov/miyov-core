@@ -757,14 +757,31 @@ vx_result vx_window_get_screen_bounds(const vx_window *window, vx_irect *out_cli
     if (window == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     const vx_irect none{0, 0, 0, 0};
-    const bool known = window->has_screen_bounds;
+    vx_irect client = none;
+    vx_irect frame = none;
+    bool known = false;
+    {
+        // X11: kept up to date from events.
+        std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
+        known = window->has_screen_bounds;
+        if (known) {
+            client = window->screen_client;
+            frame = window->screen_frame;
+        }
+    }
+    if (!known) {
+        // Win32: asked of the window now (no lock: plain OS queries).
+        known = vexel::window::query_screen_bounds_win32(*window, client, frame);
+        if (!known) {
+            client = frame = none;
+        }
+    }
     if (out_client != nullptr) {
-        *out_client = known ? window->screen_client : none;
+        *out_client = client;
     }
     if (out_frame != nullptr) {
-        *out_frame = known ? window->screen_frame : none;
+        *out_frame = frame;
     }
     return known ? VX_OK : VX_ERROR_UNSUPPORTED;
 }

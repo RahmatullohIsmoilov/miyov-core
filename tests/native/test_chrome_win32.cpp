@@ -289,8 +289,9 @@ void check_hitboxes(Report &report, const App &app, HWND hwnd, const char *when)
                                  when + fmt(", scale %.2f)", static_cast<double>(s)));
 }
 
-// vx_window_get_screen_bounds matches what Windows says about the client
-// area (physical pixels; borderless, so the frame is the client area).
+// vx_window_get_screen_bounds (queried on each call) matches what Windows
+// says about the client area (physical pixels; borderless, so the frame is
+// the client area).
 void check_screen_bounds(Report &report, const App &app, HWND hwnd, const char *when) {
     RECT client{};
     GetClientRect(hwnd, &client);
@@ -749,7 +750,7 @@ int main() {
                          width(after) == width(before),
                      fmt("title bar drag moves window by (120,60) (got %.0f,%.0f)", after.left - before.left,
                          after.top - before.top));
-        report.check(app.moves > moves_before, "the drag sent VX_EVENT_MOVE");
+        report.check(app.moves == moves_before, "no VX_EVENT_MOVE on Windows (the position is queried)");
         check_screen_bounds(report, app, hwnd, "after the drag");
     }
 

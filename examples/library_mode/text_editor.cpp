@@ -566,6 +566,7 @@ struct Editor {
     // Linux: AT-SPI reports positions relative to the window's place on
     // screen (X11; unknown on Wayland, where they stay window-relative).
     void update_a11y_window_bounds() {
+#if defined(__linux__)
         vx_irect client{};
         vx_irect frame{};
         if (a11y != nullptr && vx_window_get_screen_bounds(window, &client, &frame) == VX_OK) {
@@ -577,6 +578,7 @@ struct Editor {
             const vx_rect inner = to_rect(client);
             vx_a11y_tree_set_window_bounds(a11y, &outer, &inner);
         }
+#endif
     }
 
     void update_a11y() {

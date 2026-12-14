@@ -116,6 +116,7 @@ vexel_add_module(vexel-window WINDOW "${VEXEL_LIB_DIR}/window"
         "${VEXEL_LIB_DIR}/window/keymap.cpp"
         "${VEXEL_LIB_DIR}/window/backend_headless.cpp"
         "${VEXEL_LIB_DIR}/window/backend_win32.cpp"
+        "${VEXEL_LIB_DIR}/window/screen_bounds_win32.cpp"
         "${VEXEL_LIB_DIR}/window/backend_x11.cpp"
         "${VEXEL_LIB_DIR}/window/backend_wayland.cpp"
     DEPENDS vexel-base Threads::Threads)
