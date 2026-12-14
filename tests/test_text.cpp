@@ -779,6 +779,155 @@ void test_color_bitmap_emoji(Fixture &f) {
 #endif
 }
 
+// The editor's selection, scripted: Shift+arrows and mouse drags across
+// the Arabic and Hebrew lines of the text_editor sample. Whatever the
+// motion, the highlight must cover exactly the graphemes of the logical
+// selection (it may split into several boxes on mixed lines), and nothing
+// else.
+struct Box {
+    float x0, x1, y0, y1;
+};
+
+std::vector<Box> boxes_of(const std::vector<vx_rect> &rects) {
+    std::vector<Box> out;
+    for (const vx_rect &r : rects) {
+        out.push_back(Box{r.x, r.x + r.width, r.y, r.y + r.height});
+    }
+    return out;
+}
+
+bool inside(const std::vector<Box> &boxes, float x, float y) {
+    for (const Box &b : boxes) {
+        if (x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Checks the highlight of [a, b) against each grapheme's own box.
+bool highlight_matches(const vx_text_layout *l, const std::string &t, size_t a, size_t b) {
+    const size_t lo = std::min(a, b);
+    const size_t hi = std::max(a, b);
+    const std::vector<Box> sel = boxes_of(selection(l, lo, hi));
+    const std::vector<size_t> g = graphemes(t);
+    bool ok = true;
+    for (size_t i = 0; i + 1 < g.size(); ++i) {
+        if (t[g[i]] == '\n') {
+            continue;
+        }
+        const std::vector<Box> own = boxes_of(selection(l, g[i], g[i + 1]));
+        for (const Box &o : own) {
+            if (o.x1 - o.x0 < 1.0f) {
+                continue; // zero-width (marks, controls)
+            }
+            const float cx = (o.x0 + o.x1) * 0.5f;
+            const float cy = (o.y0 + o.y1) * 0.5f;
+            const bool selected = g[i] >= lo && g[i + 1] <= hi;
+            if (inside(sel, cx, cy) != selected) {
+                std::fprintf(stderr, "highlight [%zu,%zu): grapheme at %zu (x %.1f..%.1f) %s\n", lo, hi, g[i],
+                             static_cast<double>(o.x0), static_cast<double>(o.x1),
+                             selected ? "selected but not highlighted" : "highlighted but not selected");
+                ok = false;
+            }
+        }
+    }
+    // Boxes never overlap (no double-drawn highlight).
+    for (size_t i = 0; i < sel.size(); ++i) {
+        for (size_t j = i + 1; j < sel.size(); ++j) {
+            const float ox = std::min(sel[i].x1, sel[j].x1) - std::max(sel[i].x0, sel[j].x0);
+            const float oy = std::min(sel[i].y1, sel[j].y1) - std::max(sel[i].y0, sel[j].y0);
+            if (ox > 0.5f && oy > 0.5f) {
+                std::fprintf(stderr, "highlight [%zu,%zu): boxes %zu and %zu overlap\n", lo, hi, i, j);
+                ok = false;
+            }
+        }
+    }
+    return ok;
+}
+
+void test_bidi_selection_editing(Fixture &f) {
+    const std::string doc =
+        "Hello editor.\n"
+        "\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9 \xD9\x85\xD9\x86 "
+        "\xD8\xA7\xD9\x84\xD9\x8A\xD9\x85\xD9\x8A\xD9\x86 with English 2026 inside.\n"
+        "\xD7\xA2\xD7\x91\xD7\xA8\xD7\x99\xD7\xAA \xD7\x95\xD7\x92\xD7\x9D VexelUI.\n"
+        "End.";
+    vx_text_layout *l = f.layout(doc, 700.0f);
+    const size_t arabic = doc.find('\n') + 1;
+    const size_t hebrew = doc.find('\n', arabic) + 1;
+    const size_t hebrew_end = doc.find('\n', hebrew);
+    VX_CHECK_EQ(line_at(l, 1).direction, static_cast<uint32_t>(VX_TEXT_DIRECTION_RTL));
+    VX_CHECK_EQ(line_at(l, 2).direction, static_cast<uint32_t>(VX_TEXT_DIRECTION_RTL));
+
+    int bad = 0;
+    // Shift+Left from the start of the Arabic line (its right edge): every
+    // step moves the caret left on screen until the line's left end, and the
+    // highlight is always the logical selection.
+    {
+        size_t caret_at = arabic;
+        float x = caret(l, caret_at).x;
+        int steps = 0;
+        for (; steps < 80; ++steps) {
+            const size_t next = move(l, caret_at, VX_CARET_VISUAL_LEFT);
+            if (next == caret_at || caret(l, next).y > caret(l, arabic).y + 1.0f) {
+                break;
+            }
+            caret_at = next;
+            const float nx = caret(l, caret_at).x;
+            if (!(nx < x + 0.01f)) {
+                std::fprintf(stderr, "Shift+Left step %d: caret went right (%.1f -> %.1f)\n", steps,
+                             static_cast<double>(x), static_cast<double>(nx));
+                ++bad;
+            }
+            x = nx;
+            bad += highlight_matches(l, doc, arabic, caret_at) ? 0 : 1;
+        }
+        VX_CHECK(steps > 20); // walked the whole line, through the English words
+    }
+    // Shift+Right from the end of the Hebrew line (its left edge) back to its start.
+    {
+        size_t caret_at = hebrew_end;
+        for (int steps = 0; steps < 40; ++steps) {
+            const size_t next = move(l, caret_at, VX_CARET_VISUAL_RIGHT);
+            if (next == caret_at || next < hebrew || next > hebrew_end) {
+                break;
+            }
+            caret_at = next;
+            bad += highlight_matches(l, doc, hebrew_end, caret_at) ? 0 : 1;
+        }
+    }
+    // Mouse drags: press at one point, move through others; the anchor is
+    // the hit-tested press, the caret the hit-tested pointer.
+    {
+        const vx_rect ar_line = caret(l, arabic);
+        const vx_rect he_line = caret(l, hebrew);
+        const float ay = ar_line.y + ar_line.height * 0.5f;
+        const float hy = he_line.y + he_line.height * 0.5f;
+        // Points across the Arabic line's ink, right to left.
+        const vx_text_line ar = line_at(l, 1);
+        const float xs[] = {ar.x + ar.width - 2.0f, ar.x + ar.width * 0.8f, ar.x + ar.width * 0.6f,
+                            ar.x + ar.width * 0.45f, ar.x + ar.width * 0.3f, ar.x + 2.0f};
+        for (float px : xs) {
+            const size_t anchor = hit(l, px, ay);
+            for (float qx : xs) {
+                bad += highlight_matches(l, doc, anchor, hit(l, qx, ay)) ? 0 : 1; // within the Arabic line
+                bad += highlight_matches(l, doc, anchor, hit(l, qx, hy)) ? 0 : 1; // down into the Hebrew line
+            }
+            // The hit-tested caret lands where the pointer is (within one
+            // grapheme of it).
+            const vx_rect c = caret(l, anchor);
+            if (!(std::fabs(c.x - px) < 24.0f)) {
+                std::fprintf(stderr, "drag press at x %.1f put the caret at x %.1f\n", static_cast<double>(px),
+                             static_cast<double>(c.x));
+                ++bad;
+            }
+        }
+    }
+    VX_CHECK_EQ(bad, 0);
+    vx_text_layout_destroy(l);
+}
+
 int main() {
     Fixture f;
     test_api_validation(f);
@@ -791,6 +940,7 @@ int main() {
     test_atlas_and_trim(f);
     test_emoji_modifier_without_color_font(f);
     test_color_bitmap_emoji(f);
+    test_bidi_selection_editing(f);
     test_system_fallback(f);
     VX_TEST_MAIN_END();
 }
