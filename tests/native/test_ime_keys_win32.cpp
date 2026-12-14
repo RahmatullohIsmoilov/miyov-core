@@ -36,12 +36,14 @@
 #include <imm.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -52,6 +54,43 @@ void check(bool ok, const std::string &what) {
     std::printf("%s  %s\n", ok ? "PASS" : "FAIL", what.c_str());
     std::fflush(stdout);
     failures += ok ? 0 : 1;
+}
+
+// Watchdog: an IME call that never returns (a text service waiting on
+// something) would otherwise only show up as a ctest timeout. Each step
+// names itself; if one takes over 30 s the watchdog prints it and ends the
+// process.
+std::atomic<const char *> g_step{"start"};
+std::atomic<long long> g_step_at{0};
+
+long long now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+void step(const char *name) {
+    g_step.store(name);
+    g_step_at.store(now_ms());
+}
+
+void start_watchdog() {
+    step("start");
+    std::thread([] {
+        for (;;) {
+            Sleep(1000);
+            if (now_ms() - g_step_at.load() > 30000) {
+                wchar_t cls[128] = {};
+                if (HWND fg = GetForegroundWindow(); fg != nullptr) {
+                    GetClassNameW(fg, cls, 128);
+                }
+                std::printf("FAIL  stuck for 30 s in step \"%s\" (foreground window class \"%ls\")\n",
+                            g_step.load(), cls);
+                std::fflush(stdout);
+                ExitProcess(1);
+            }
+        }
+    }).detach();
 }
 
 void note(const std::string &what) {
@@ -211,6 +250,7 @@ void check_ime_placement(const vx_rect &caret, float scale, const char *ime) {
 } // namespace
 
 int main() {
+    start_watchdog();
     const HKL japanese = installed_layout(0x0411);
     const HKL chinese = installed_layout(0x0804);
     const bool required = ime_required();
@@ -255,8 +295,11 @@ int main() {
 
     // ---- Japanese ------------------------------------------------------------
     if (japanese != nullptr) {
+        step("Japanese: activate the keyboard layout");
         ActivateKeyboardLayout(japanese, 0);
+        step("Japanese: turn the IME on");
         open_ime();
+        step("Japanese: type nihongo");
         st = State{};
         type_letters("nihongo");
         const std::string reading = composition();
@@ -266,6 +309,7 @@ int main() {
         check(st.committed.empty(), "Japanese: nothing is committed while composing");
         if (!reading.empty()) {
             check_ime_placement(caret, scale, "Japanese");
+            step("Japanese: Space converts");
             key(VK_SPACE);
             pump_for(300);
             const std::string converted = composition();
@@ -315,12 +359,14 @@ int main() {
                      "may show it later or inside another window); look at it by hand");
             }
             const std::string selected = composition();
+            step("Japanese: Enter commits");
             key(VK_RETURN);
             pump_for(400);
             check(!st.committed.empty() && st.committed == selected && composition().empty(),
                   "Japanese: Enter commits the selected conversion (got \"" + st.committed + "\")");
         }
         // Leave the IME off so the next part starts clean.
+        step("Japanese: turn the IME off");
         if (HIMC imc = ImmGetContext(g_hwnd); imc != nullptr) {
             ImmSetOpenStatus(imc, FALSE);
             ImmReleaseContext(g_hwnd, imc);
@@ -331,8 +377,11 @@ int main() {
 
     // ---- Chinese (Microsoft Pinyin) ---------------------------------------------
     if (chinese != nullptr) {
+        step("Pinyin: activate the keyboard layout");
         ActivateKeyboardLayout(chinese, 0);
+        step("Pinyin: turn the IME on");
         open_ime();
+        step("Pinyin: type nihao");
         st = State{};
         type_letters("nihao");
         const std::string pre = composition();
@@ -340,11 +389,13 @@ int main() {
               "Pinyin: typing nihao composes inline (got \"" + pre + "\")");
         if (!pre.empty()) {
             check_ime_placement(caret, scale, "Pinyin");
+            step("Pinyin: 1 picks the first candidate");
             key('1');
             pump_for(400);
             check(st.committed == "\xE4\xBD\xA0\xE5\xA5\xBD" && composition().empty(),
                   "Pinyin: 1 picks \xE4\xBD\xA0\xE5\xA5\xBD from the candidate list (got \"" + st.committed + "\")");
         }
+        step("Pinyin: turn the IME off");
         if (HIMC imc = ImmGetContext(g_hwnd); imc != nullptr) {
             ImmSetOpenStatus(imc, FALSE);
             ImmReleaseContext(g_hwnd, imc);
@@ -353,7 +404,9 @@ int main() {
         note("Chinese (Simplified) keyboard language not installed: Pinyin part skipped");
     }
 
+    step("restore the original keyboard layout");
     ActivateKeyboardLayout(original, 0);
+    step("destroy the window");
     vx_window_destroy(g_window);
     std::printf("%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
