@@ -1114,17 +1114,21 @@ int main(int argc, char **argv) {
     // Accessibility: attach before the window is first shown (required on
     // Windows). Without AccessKit in the build this reports UNSUPPORTED.
     e.build_a11y();
+    e.caret = e.anchor = e.doc.size();
+    vx_window_set_event_callback(e.window, Editor::on_event, &e);
+    vx_window_set_text_input_enabled(e.window, true);
+    e.relayout();
+    // The document's text runs exist before the adapter is attached: on
+    // Linux it can send its first snapshot right away, and AT-SPI clients
+    // keep the interfaces (Text among them) an object had when they first
+    // saw it.
+    e.sync_a11y_text();
     vx_surface_desc surface{};
     surface.struct_size = sizeof(surface);
     vx_window_get_surface(e.window, &surface);
     r = vx_a11y_tree_attach(e.a11y, &surface);
     std::printf("accessibility: %s\n", r == VX_OK ? "published (UI Automation / AT-SPI)" : vx_result_string(r));
     std::fflush(stdout);
-
-    e.caret = e.anchor = e.doc.size();
-    vx_window_set_event_callback(e.window, Editor::on_event, &e);
-    vx_window_set_text_input_enabled(e.window, true);
-    e.relayout();
     vx_window_show(e.window);
 
     while (vx_poll_events()) {
