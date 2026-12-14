@@ -199,6 +199,14 @@ if(WIN32)
     add_test(NAME native.text_input.win32 COMMAND test_text_input_win32)
     set_tests_properties(native.text_input.win32 PROPERTIES
         LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # AccessKit -> UI Automation, read by a UIA client thread in the test.
+    if(VEXEL_HAVE_ACCESSKIT)
+        vexel_add_native_test(test_a11y_uia_win32 SOURCES native/test_a11y_uia_win32.cpp
+            LIBS vexel-a11y user32 ole32 oleaut32 uuid)
+        add_test(NAME native.a11y.uia.win32 COMMAND test_a11y_uia_win32)
+        set_tests_properties(native.a11y.uia.win32 PROPERTIES
+            LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
 elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
     vexel_add_native_test(test_chrome_x11 SOURCES native/test_chrome_x11.cpp)
     target_compile_definitions(test_chrome_x11 PRIVATE VEXEL_HAVE_X11)
@@ -236,6 +244,13 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
             ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11")
     endforeach()
+    # AccessKit -> AT-SPI read by pyatspi, on a private D-Bus/AT-SPI bus.
+    vexel_add_native_test(test_a11y_atspi SOURCES native/test_a11y_atspi.cpp LIBS vexel-a11y)
+    add_test(NAME native.a11y.atspi.x11
+             COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                     $<TARGET_FILE:test_a11y_atspi> "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_check.py")
+    set_tests_properties(native.a11y.atspi.x11 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 endif()
 
 # Wayland: test_chrome_wayland under a headless compositor started by
