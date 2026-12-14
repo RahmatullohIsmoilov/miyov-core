@@ -7,7 +7,7 @@
 // attached before it is shown; a UI Automation client on a second thread
 // (UIA must not be called from the provider's own UI thread):
 //   - finds the window's element from its HWND and the nodes by name;
-//   - checks control types, the description (HelpText), the toggle state,
+//   - checks control types, the description (FullDescription), the toggle state,
 //     IsEnabled, IsKeyboardFocusable and the on-screen bounding rectangle
 //     (client origin + logical bounds x DPI scale);
 //   - invokes the button: the action handler runs, the app renames the
@@ -143,11 +143,15 @@ void client(Shared *s) {
             entry->get_CurrentControlType(&type);
             check(type == UIA_EditControlTypeId, "text input is an Edit control");
 
-            BSTR help = nullptr;
-            entry->get_CurrentHelpText(&help);
-            check(help != nullptr && std::wstring(help, SysStringLen(help)) == L"Find in document",
-                  "description is exposed as HelpText");
-            SysFreeString(help);
+            // AccessKit maps the description to FullDescription (HelpText
+            // carries the placeholder), which is what Narrator reads.
+            VARIANT desc;
+            VariantInit(&desc);
+            entry->GetCurrentPropertyValue(UIA_FullDescriptionPropertyId, &desc);
+            check(desc.vt == VT_BSTR && desc.bstrVal != nullptr &&
+                      std::wstring(desc.bstrVal, SysStringLen(desc.bstrVal)) == L"Find in document",
+                  "description is exposed as FullDescription");
+            VariantClear(&desc);
 
             Com<IUIAutomationTogglePattern> toggle;
             box->GetCurrentPatternAs(UIA_TogglePatternId, __uuidof(IUIAutomationTogglePattern),
