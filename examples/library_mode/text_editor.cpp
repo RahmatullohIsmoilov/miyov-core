@@ -19,7 +19,12 @@
 // The loop blocks in vx_wait_events(VX_WAIT_FOREVER) whenever nothing
 // changes, and only invalidated areas are repainted, so idle stays at 0%.
 //
+// Window chrome: borderless with a drawn title bar (Windows 11 caption
+// buttons on Windows, a GNOME-style header bar on Linux); --chrome picks
+// another style or the OS frame.
+//
 // Usage: text_editor [--frames N] [--file PATH] [--font "Family, ..."]
+//                    [--chrome win11|linux|macos|native]
 //   --frames N   close after N painted frames (smoke test)
 //   --file PATH  open a UTF-8 text file instead of the built-in sample
 
@@ -56,6 +61,304 @@ constexpr float kToolbarHeight = 44.0f;
 constexpr float kMargin = 16.0f;
 const vx_rect kClearButton{12.0f, 8.0f, 88.0f, 28.0f};
 
+bool contains(const vx_rect &r, vx_point p) {
+    return p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
+}
+
+struct TextColor {
+    vx_canvas *canvas;
+    vx_color color;
+};
+
+void draw_glyph_batch(const vx_image_view *atlas, const vx_image_quad *quads, size_t count, void *userdata) {
+    const auto *tc = static_cast<const TextColor *>(userdata);
+    vx_canvas_draw_image_quads(tc->canvas, atlas, quads, count, tc->color);
+}
+
+void draw_text(vx_canvas *canvas, const vx_text_layout *layout, vx_point at, float scale, vx_color color,
+               const vx_rect *clip = nullptr) {
+    TextColor tc{canvas, color};
+    vx_text_layout_draw(layout, at, scale, clip, draw_glyph_batch, &tc);
+}
+
+// ---- custom window chrome ----------------------------------------------------
+//
+// The window is borderless (VX_WINDOW_BORDERLESS) and the app draws its own
+// title bar in one of three styles; vexel-window does the platform part:
+// drag and double-click on the title bar, the 8 resize edges, DWM rounded
+// corners and shadow, snap layouts on the Windows 11 maximize button, and
+// the caption button actions (vx_hit_region). Phase 3's Layer 2 chrome
+// presets will draw this for you; until then this is the reference.
+
+enum class ChromeStyle { Native, Win11, Linux, MacOS };
+
+// Caption button glyphs (close, minimize, maximize, restore) rendered at the
+// window's DPI as an A8 strip, drawn like text with vx_canvas_draw_image_quads.
+class IconStrip {
+  public:
+    enum Icon { Close = 0, Minimize = 1, Maximize = 2, Restore = 3 };
+
+    void build(float scale, float logical_size) {
+        if (scale == built_scale_ && logical_size == built_size_) {
+            return;
+        }
+        built_scale_ = scale;
+        built_size_ = logical_size;
+        const float s = logical_size * scale;          // icon box, physical
+        cell_ = static_cast<int32_t>(std::ceil(s)) + 2; // + 1 px of anti-aliasing each side
+        const float hw = 0.5f * std::max(1.0f, scale);  // half the stroke width
+        pixels_.assign(static_cast<size_t>(cell_) * 4U * static_cast<size_t>(cell_), 0);
+        const float o = (static_cast<float>(cell_) - s) * 0.5f;
+        for (int icon = 0; icon < 4; ++icon) {
+            std::vector<Seg> segs;
+            const float a = o + hw;      // stroke centers stay inside the box
+            const float b = o + s - hw;
+            switch (icon) {
+            case Close:
+                segs = {{a, a, b, b}, {b, a, a, b}};
+                break;
+            case Minimize:
+                segs = {{a, o + s * 0.5f, b, o + s * 0.5f}};
+                break;
+            case Maximize:
+                segs = {{a, a, b, a}, {b, a, b, b}, {b, b, a, b}, {a, b, a, a}};
+                break;
+            default: { // restore: a front window and the edge of one behind it
+                const float d = s * 0.22f;
+                segs = {{a, a + d, b - d, a + d}, {b - d, a + d, b - d, b}, {b - d, b, a, b}, {a, b, a, a + d},
+                        {a + d, a, b, a},         {b, a, b, b - d},         {a + d, a, a + d, a + d},
+                        {b - d, b - d, b, b - d}};
+                break;
+            }
+            }
+            for (int32_t y = 0; y < cell_; ++y) {
+                for (int32_t x = 0; x < cell_; ++x) {
+                    const float px = static_cast<float>(x) + 0.5f;
+                    const float py = static_cast<float>(y) + 0.5f;
+                    float d = 1e9f;
+                    for (const Seg &g : segs) {
+                        d = std::min(d, distance(g, px, py));
+                    }
+                    const float cover = std::clamp(hw + 0.5f - d, 0.0f, 1.0f);
+                    pixels_[static_cast<size_t>(y) * static_cast<size_t>(cell_) * 4U +
+                            static_cast<size_t>(icon * cell_ + x)] = static_cast<uint8_t>(std::lround(cover * 255.0f));
+                }
+            }
+        }
+        view_ = vx_image_view{};
+        view_.struct_size = sizeof(view_);
+        view_.format = VX_PIXEL_A8;
+        view_.width = cell_ * 4;
+        view_.height = cell_;
+        view_.stride = cell_ * 4;
+        view_.pixels = pixels_.data();
+        view_.id = next_id(); // a new image whenever the size changes
+        view_.version = 1;
+        view_.dirty_base_version = 0;
+        view_.dirty = vx_irect{0, 0, view_.width, view_.height};
+    }
+
+    // Draw `icon` centered on a logical point.
+    void draw(vx_canvas *canvas, Icon icon, vx_point center, float scale, vx_color color) const {
+        if (cell_ == 0) {
+            return;
+        }
+        vx_image_quad q{};
+        q.dst_x = static_cast<int32_t>(std::lround(center.x * scale)) - cell_ / 2;
+        q.dst_y = static_cast<int32_t>(std::lround(center.y * scale)) - cell_ / 2;
+        q.src_x = static_cast<int32_t>(icon) * cell_;
+        q.src_y = 0;
+        q.width = cell_;
+        q.height = cell_;
+        vx_canvas_draw_image_quads(canvas, &view_, &q, 1, color);
+    }
+
+  private:
+    struct Seg {
+        float x0, y0, x1, y1;
+    };
+    static float distance(const Seg &g, float px, float py) {
+        const float dx = g.x1 - g.x0;
+        const float dy = g.y1 - g.y0;
+        const float len2 = dx * dx + dy * dy;
+        const float t = len2 > 0.0f ? std::clamp(((px - g.x0) * dx + (py - g.y0) * dy) / len2, 0.0f, 1.0f) : 0.0f;
+        const float ex = g.x0 + t * dx - px;
+        const float ey = g.y0 + t * dy - py;
+        return std::sqrt(ex * ex + ey * ey);
+    }
+    static uint64_t next_id() {
+        static uint64_t counter = 0x1C0A000000000000ULL; // apart from the glyph atlas ids
+        return ++counter;
+    }
+
+    std::vector<uint8_t> pixels_;
+    vx_image_view view_{};
+    int32_t cell_ = 0;
+    float built_scale_ = 0.0f;
+    float built_size_ = 0.0f;
+};
+
+struct Chrome {
+    ChromeStyle style = ChromeStyle::Native;
+    float height = 0.0f; // logical title bar height, 0 with the OS frame
+    bool maximized = false;
+    int hovered = -1; // index into buttons
+    vx_text_layout *title = nullptr;
+    IconStrip icons;
+
+    struct Button {
+        vx_rect hit;      // hit-test area (logical)
+        uint32_t region;  // VX_HIT_MINIMIZE / MAXIMIZE / CLOSE
+        vx_a11y_node *a11y = nullptr;
+    };
+    Button buttons[3]{}; // minimize, maximize, close
+    int button_count = 0;
+
+    static const char *name(ChromeStyle st) {
+        switch (st) {
+        case ChromeStyle::Win11: return "win11";
+        case ChromeStyle::Linux: return "linux";
+        case ChromeStyle::MacOS: return "macos";
+        default: return "native";
+        }
+    }
+
+    void set_style(ChromeStyle st) {
+        style = st;
+        height = st == ChromeStyle::Native ? 0.0f : st == ChromeStyle::Linux ? 46.0f : 32.0f;
+        button_count = st == ChromeStyle::Native ? 0 : 3;
+        buttons[0].region = VX_HIT_MINIMIZE;
+        buttons[1].region = VX_HIT_MAXIMIZE;
+        buttons[2].region = VX_HIT_CLOSE;
+    }
+
+    // Lay the caption buttons out for a window `width` logical pixels wide.
+    void layout(float width) {
+        for (int i = 0; i < button_count; ++i) {
+            vx_rect &r = buttons[i].hit;
+            switch (style) {
+            case ChromeStyle::Win11: // 46 x 32 rectangles at the top right
+                r = vx_rect{width - 46.0f * static_cast<float>(3 - i), 0.0f, 46.0f, height};
+                break;
+            case ChromeStyle::Linux: { // 24 px circles at the right of the header bar
+                const float cx = width - 23.0f - 34.0f * static_cast<float>(2 - i);
+                r = vx_rect{cx - 15.0f, height * 0.5f - 15.0f, 30.0f, 30.0f};
+                break;
+            }
+            case ChromeStyle::MacOS: { // traffic lights at the top left: close, minimize, zoom
+                static const int order[3] = {1, 2, 0}; // minimize, maximize, close -> slot
+                const float cx = 20.0f + 20.0f * static_cast<float>(order[i]);
+                r = vx_rect{cx - 8.0f, height * 0.5f - 8.0f, 16.0f, 16.0f};
+                break;
+            }
+            default:
+                break;
+            }
+        }
+    }
+
+    vx_rect bar(float width) const { return vx_rect{0.0f, 0.0f, width, height}; }
+
+    uint32_t hit_test(vx_point p) const {
+        for (int i = 0; i < button_count; ++i) {
+            if (contains(buttons[i].hit, p)) {
+                return buttons[i].region;
+            }
+        }
+        return VX_HIT_CLIENT;
+    }
+
+    // Returns true if the hovered button changed (repaint the bar).
+    bool hover(vx_point p) {
+        int now = -1;
+        for (int i = 0; i < button_count; ++i) {
+            if (contains(buttons[i].hit, p)) {
+                now = i;
+            }
+        }
+        if (now == hovered) {
+            return false;
+        }
+        hovered = now;
+        return true;
+    }
+
+    void paint(vx_canvas *canvas, float width, float scale, bool active) {
+        if (style == ChromeStyle::Native) {
+            return;
+        }
+        const vx_color bg = style == ChromeStyle::Linux ? vx_color{0.92f, 0.92f, 0.93f, 1.0f}
+                                                         : vx_color{0.95f, 0.95f, 0.96f, 1.0f};
+        const vx_rect b = bar(width);
+        vx_canvas_fill_rect(canvas, &b, bg);
+        const vx_color ink = active ? vx_color{0.12f, 0.12f, 0.14f, 1.0f} : vx_color{0.55f, 0.55f, 0.58f, 1.0f};
+        icons.build(scale, style == ChromeStyle::Linux ? 8.0f : 10.0f);
+        for (int i = 0; i < button_count; ++i) {
+            const vx_rect &r = buttons[i].hit;
+            const vx_point c{r.x + r.width * 0.5f, r.y + r.height * 0.5f};
+            const IconStrip::Icon icon = i == 0   ? IconStrip::Minimize
+                                         : i == 2 ? IconStrip::Close
+                                         : maximized ? IconStrip::Restore
+                                                     : IconStrip::Maximize;
+            const bool hot = hovered == i;
+            if (style == ChromeStyle::Win11) {
+                if (hot) {
+                    const vx_color fill = i == 2 ? vx_color{0.77f, 0.17f, 0.11f, 1.0f} : vx_color{0.88f, 0.88f, 0.9f, 1.0f};
+                    vx_canvas_fill_rect(canvas, &r, fill);
+                }
+                icons.draw(canvas, icon, c, scale, hot && i == 2 ? vx_color{1.0f, 1.0f, 1.0f, 1.0f} : ink);
+            } else if (style == ChromeStyle::Linux) {
+                const vx_rect circle{c.x - 12.0f, c.y - 12.0f, 24.0f, 24.0f};
+                const vx_corner_radii round{12.0f, 12.0f, 12.0f, 12.0f};
+                vx_canvas_fill_rounded_rect(canvas, &circle, &round,
+                                            hot ? vx_color{0.80f, 0.80f, 0.82f, 1.0f} : vx_color{0.86f, 0.86f, 0.87f, 1.0f});
+                icons.draw(canvas, icon, c, scale, ink);
+            } else { // macOS traffic lights; symbols appear on hover
+                static const vx_color lights[3] = {{0.996f, 0.737f, 0.180f, 1.0f},  // minimize: yellow
+                                                   {0.157f, 0.784f, 0.251f, 1.0f},  // zoom: green
+                                                   {1.0f, 0.373f, 0.341f, 1.0f}};   // close: red
+                const vx_rect circle{c.x - 6.0f, c.y - 6.0f, 12.0f, 12.0f};
+                const vx_corner_radii round{6.0f, 6.0f, 6.0f, 6.0f};
+                vx_canvas_fill_rounded_rect(canvas, &circle, &round,
+                                            active || hovered >= 0 ? lights[i] : vx_color{0.82f, 0.82f, 0.83f, 1.0f});
+            }
+        }
+        if (title != nullptr) {
+            vx_text_metrics m{};
+            vx_text_layout_get_metrics(title, &m);
+            float x = style == ChromeStyle::Win11 ? 14.0f : (width - m.width) * 0.5f;
+            if (style == ChromeStyle::MacOS) {
+                x = std::max(x, 80.0f);
+            }
+            const vx_rect clip{0.0f, 0.0f, button_count > 0 && style != ChromeStyle::MacOS ? buttons[0].hit.x - 8.0f : width,
+                               height};
+            draw_text(canvas, title, vx_point{x, (height - m.height) * 0.5f}, scale, ink, &clip);
+        }
+        const vx_rect line{0.0f, height - 1.0f, width, 1.0f};
+        vx_canvas_fill_rect(canvas, &line, vx_color{0.84f, 0.84f, 0.86f, 1.0f});
+    }
+
+    void build_a11y(vx_a11y_node *root) {
+        static const char *labels[3] = {"Minimize", "Maximize", "Close"};
+        for (int i = 0; i < button_count; ++i) {
+            vx_a11y_node_add_child(root, VX_A11Y_ROLE_BUTTON, &buttons[i].a11y);
+            vx_a11y_node_set_label(buttons[i].a11y, labels[i]);
+            vx_a11y_node_add_action(buttons[i].a11y, VX_A11Y_ACTION_CLICK);
+        }
+    }
+
+    void update_a11y() {
+        for (int i = 0; i < button_count; ++i) {
+            if (buttons[i].a11y != nullptr) {
+                vx_a11y_node_set_bounds(buttons[i].a11y, &buttons[i].hit);
+                if (i == 1) {
+                    vx_a11y_node_set_label(buttons[i].a11y, maximized ? "Restore" : "Maximize");
+                }
+            }
+        }
+    }
+};
+
 struct Editor {
     vx_window *window = nullptr;
     vx_canvas *canvas = nullptr;
@@ -68,6 +371,8 @@ struct Editor {
     vx_a11y_node *a11y_editor = nullptr;
     vx_a11y_node *a11y_clear = nullptr;
     std::atomic<bool> clear_requested{false};
+    std::atomic<uint32_t> caption_action{0}; // VX_HIT_* from a screen reader
+    Chrome chrome;
 
     std::string doc;
     size_t caret = 0;
@@ -83,6 +388,11 @@ struct Editor {
     int frames = 0;
     int max_frames = 0;
     bool close = false;
+
+    float top() const { return chrome.height + kToolbarHeight; } // first document pixel
+    vx_rect clear_button() const {
+        return vx_rect{kClearButton.x, chrome.height + kClearButton.y, kClearButton.width, kClearButton.height};
+    }
 
     // ---- text ---------------------------------------------------------------
 
@@ -117,7 +427,7 @@ struct Editor {
             vx_text_layout_caret_rect(layout, shown_caret(), &r);
         }
         r.x += kMargin;
-        r.y += kToolbarHeight + kMargin - scroll;
+        r.y += top() + kMargin - scroll;
         return r;
     }
 
@@ -128,9 +438,9 @@ struct Editor {
 
     void keep_caret_visible() {
         const vx_rect r = caret_rect();
-        const float top = kToolbarHeight;
-        if (r.y < top) {
-            scroll -= top - r.y;
+        const float t = top();
+        if (r.y < t) {
+            scroll -= t - r.y;
         } else if (r.y + r.height > height) {
             scroll += r.y + r.height - height;
         }
@@ -142,7 +452,7 @@ struct Editor {
         if (layout != nullptr) {
             vx_text_layout_get_metrics(layout, &m);
         }
-        const float max_scroll = std::max(0.0f, m.height + 2.0f * kMargin - (height - kToolbarHeight));
+        const float max_scroll = std::max(0.0f, m.height + 2.0f * kMargin - (height - top()));
         scroll = std::clamp(scroll, 0.0f, max_scroll);
     }
 
@@ -179,7 +489,7 @@ struct Editor {
     size_t hit(vx_point p) const {
         size_t out = 0;
         if (layout != nullptr) {
-            vx_text_layout_hit_test(layout, vx_point{p.x - kMargin, p.y - kToolbarHeight - kMargin + scroll}, &out);
+            vx_text_layout_hit_test(layout, vx_point{p.x - kMargin, p.y - top() - kMargin + scroll}, &out);
         }
         return std::min(out, doc.size());
     }
@@ -193,13 +503,13 @@ struct Editor {
         vx_a11y_node_add_child(root, VX_A11Y_ROLE_BUTTON, &a11y_clear);
         vx_a11y_node_set_label(a11y_clear, "Clear");
         vx_a11y_node_set_description(a11y_clear, "Delete all text");
-        vx_a11y_node_set_bounds(a11y_clear, &kClearButton);
         vx_a11y_node_set_state(a11y_clear, VX_A11Y_STATE_FOCUSABLE);
         vx_a11y_node_add_action(a11y_clear, VX_A11Y_ACTION_CLICK);
         vx_a11y_node_add_child(root, VX_A11Y_ROLE_MULTILINE_TEXT_INPUT, &a11y_editor);
         vx_a11y_node_set_label(a11y_editor, "Document");
         vx_a11y_node_set_state(a11y_editor, VX_A11Y_STATE_FOCUSABLE);
         vx_a11y_node_add_action(a11y_editor, VX_A11Y_ACTION_FOCUS);
+        chrome.build_a11y(root);
         vx_a11y_tree_set_focus(a11y, vx_a11y_node_get_id(a11y_editor));
         vx_a11y_tree_set_action_handler(a11y, on_a11y_action, this);
     }
@@ -207,9 +517,19 @@ struct Editor {
     // May run on AccessKit's thread: only flag it and wake the loop.
     static void on_a11y_action(const vx_a11y_action_request *request, void *userdata) {
         auto *self = static_cast<Editor *>(userdata);
-        if (request->action == VX_A11Y_ACTION_CLICK && request->target == vx_a11y_node_get_id(self->a11y_clear)) {
+        if (request->action != VX_A11Y_ACTION_CLICK) {
+            return;
+        }
+        if (request->target == vx_a11y_node_get_id(self->a11y_clear)) {
             self->clear_requested.store(true);
             vx_wake_event_loop();
+        }
+        for (int i = 0; i < self->chrome.button_count; ++i) {
+            if (self->chrome.buttons[i].a11y != nullptr &&
+                request->target == vx_a11y_node_get_id(self->chrome.buttons[i].a11y)) {
+                self->caption_action.store(self->chrome.buttons[i].region);
+                vx_wake_event_loop();
+            }
         }
     }
 
@@ -217,38 +537,59 @@ struct Editor {
         if (a11y == nullptr) {
             return;
         }
-        const vx_rect editor{0.0f, kToolbarHeight, width, std::max(0.0f, height - kToolbarHeight)};
+        const vx_rect editor{0.0f, top(), width, std::max(0.0f, height - top())};
         vx_a11y_node_set_bounds(a11y_editor, &editor);
+        const vx_rect clear = clear_button();
+        vx_a11y_node_set_bounds(a11y_clear, &clear);
+        chrome.update_a11y();
         vx_a11y_node_set_value(a11y_editor, doc.c_str());
     }
 
-    // ---- painting -----------------------------------------------------------
+    // ---- chrome -------------------------------------------------------------
 
-    static void draw_glyphs(const vx_image_view *atlas, const vx_image_quad *quads, size_t count, void *userdata) {
-        auto *self = static_cast<Editor *>(userdata);
-        vx_canvas_draw_image_quads(self->canvas, atlas, quads, count, vx_color{0.08f, 0.08f, 0.1f, 1.0f});
+    void layout_chrome() {
+        chrome.layout(width);
+        if (chrome.style != ChromeStyle::Native) {
+            const vx_rect bar = chrome.bar(width);
+            vx_window_set_drag_regions(window, &bar, 1); // drag, double-click to maximize
+        }
     }
+
+    void invalidate_chrome() {
+        const vx_rect bar = chrome.bar(width);
+        vx_window_invalidate_rect(window, &bar);
+    }
+
+    // Caption buttons first, then vexel-window's resize edges and drag region.
+    static uint32_t hit_test(vx_window *window, vx_point p, void *userdata) {
+        const auto &self = *static_cast<const Editor *>(userdata);
+        const uint32_t button = self.chrome.hit_test(p);
+        return button != VX_HIT_CLIENT ? button : vx_window_default_hit_test(window, p);
+    }
+
+    // ---- painting -----------------------------------------------------------
 
     void paint(const vx_irect &damage) {
         if (vx_canvas_begin_frame(canvas, &damage) != VX_OK) {
             return;
         }
         vx_canvas_clear(canvas, vx_color{1.0f, 1.0f, 1.0f, 1.0f});
-        const vx_rect toolbar{0.0f, 0.0f, width, kToolbarHeight};
+        chrome.paint(canvas, width, scale, focused);
+        const vx_rect toolbar{0.0f, chrome.height, width, kToolbarHeight};
         vx_canvas_fill_rect(canvas, &toolbar, vx_color{0.94f, 0.94f, 0.96f, 1.0f});
         const vx_corner_radii round{6.0f, 6.0f, 6.0f, 6.0f};
-        vx_canvas_fill_rounded_rect(canvas, &kClearButton, &round, vx_color{0.85f, 0.87f, 0.92f, 1.0f});
+        const vx_rect clear = clear_button();
+        vx_canvas_fill_rounded_rect(canvas, &clear, &round, vx_color{0.85f, 0.87f, 0.92f, 1.0f});
         if (button_label != nullptr) {
             vx_text_metrics m{};
             vx_text_layout_get_metrics(button_label, &m);
-            const vx_point at{kClearButton.x + (kClearButton.width - m.width) * 0.5f,
-                              kClearButton.y + (kClearButton.height - m.height) * 0.5f};
-            vx_text_layout_draw(button_label, at, scale, nullptr, draw_glyphs, this);
+            const vx_point at{clear.x + (clear.width - m.width) * 0.5f, clear.y + (clear.height - m.height) * 0.5f};
+            draw_text(canvas, button_label, at, scale, vx_color{0.08f, 0.08f, 0.1f, 1.0f});
         }
 
-        const vx_rect view{0.0f, kToolbarHeight, width, std::max(0.0f, height - kToolbarHeight)};
+        const vx_rect view{0.0f, top(), width, std::max(0.0f, height - top())};
         vx_canvas_push_clip(canvas, &view);
-        const vx_point origin{kMargin, kToolbarHeight + kMargin - scroll};
+        const vx_point origin{kMargin, top() + kMargin - scroll};
         if (layout != nullptr) {
             // Selection (in document offsets; no preedit while selecting).
             if (caret != anchor && preedit.empty()) {
@@ -267,7 +608,7 @@ struct Editor {
                                         focused ? vx_color{0.65f, 0.78f, 1.0f, 1.0f} : vx_color{0.85f, 0.85f, 0.88f, 1.0f});
                 }
             }
-            vx_text_layout_draw(layout, origin, scale, &view, draw_glyphs, this);
+            draw_text(canvas, layout, origin, scale, vx_color{0.08f, 0.08f, 0.1f, 1.0f}, &view);
             // Preedit underline: one rect per line piece of the composition.
             if (!preedit.empty()) {
                 vx_rect rects[16];
@@ -364,6 +705,7 @@ struct Editor {
             vx_canvas_resize(e.canvas, &surface);
             e.width = static_cast<float>(ev->data.resize.width);
             e.height = static_cast<float>(ev->data.resize.height);
+            e.layout_chrome();
             e.relayout();
             e.clamp_scroll();
             break;
@@ -379,6 +721,17 @@ struct Editor {
             vx_window_invalidate_rect(e.window, nullptr);
             break;
         case VX_EVENT_PAINT: e.paint(ev->data.paint.damage); break;
+        case VX_EVENT_WINDOW_STATE:
+            e.chrome.maximized = ev->data.state.maximized;
+            e.update_a11y();
+            e.invalidate_chrome();
+            break;
+        case VX_EVENT_MOUSE_LEAVE:
+            if (e.chrome.hovered >= 0) {
+                e.chrome.hovered = -1;
+                e.invalidate_chrome();
+            }
+            break;
         case VX_EVENT_TEXT_INPUT:
             e.preedit.clear();
             e.replace_selection(ev->data.text.utf8);
@@ -390,9 +743,9 @@ struct Editor {
             if (m.button != VX_MOUSE_LEFT) {
                 break;
             }
-            if (m.pressed && App_contains(kClearButton, m.position)) {
+            if (m.pressed && contains(e.clear_button(), m.position)) {
                 e.clear_requested.store(true);
-            } else if (m.pressed && m.position.y > kToolbarHeight && e.preedit.empty()) {
+            } else if (m.pressed && m.position.y > e.top() && e.preedit.empty()) {
                 e.caret = e.hit(m.position);
                 if ((m.modifiers & VX_MOD_SHIFT) == 0U) {
                     e.anchor = e.caret;
@@ -406,6 +759,9 @@ struct Editor {
             break;
         }
         case VX_EVENT_MOUSE_MOVE:
+            if (e.chrome.hover(ev->data.mouse.position)) {
+                e.invalidate_chrome();
+            }
             if (e.dragging) {
                 e.caret = e.hit(ev->data.mouse.position);
                 e.update_ime_rect();
@@ -423,9 +779,6 @@ struct Editor {
         return true;
     }
 
-    static bool App_contains(const vx_rect &r, vx_point p) {
-        return p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
-    }
 };
 
 std::string read_file(const char *path) {
@@ -441,6 +794,13 @@ int main(int argc, char **argv) {
     Editor e;
     e.doc = kSample;
     const char *family = "sans-serif";
+#if defined(_WIN32)
+    ChromeStyle style = ChromeStyle::Win11;
+#elif defined(__APPLE__)
+    ChromeStyle style = ChromeStyle::MacOS;
+#else
+    ChromeStyle style = ChromeStyle::Linux;
+#endif
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             e.max_frames = std::atoi(argv[++i]);
@@ -448,6 +808,13 @@ int main(int argc, char **argv) {
             e.doc = read_file(argv[++i]);
         } else if (std::strcmp(argv[i], "--font") == 0 && i + 1 < argc) {
             family = argv[++i];
+        } else if (std::strcmp(argv[i], "--chrome") == 0 && i + 1 < argc) {
+            const char *v = argv[++i];
+            style = std::strcmp(v, "native") == 0  ? ChromeStyle::Native
+                    : std::strcmp(v, "win11") == 0 ? ChromeStyle::Win11
+                    : std::strcmp(v, "macos") == 0 ? ChromeStyle::MacOS
+                    : std::strcmp(v, "linux") == 0 ? ChromeStyle::Linux
+                                                   : style;
         }
     }
 
@@ -457,10 +824,28 @@ int main(int argc, char **argv) {
     desc.width = 900;
     desc.height = 600;
     desc.flags = VX_WINDOW_RESIZABLE | VX_WINDOW_HIDDEN; // shown after the a11y attach
+    if (style != ChromeStyle::Native) {
+        desc.flags |= VX_WINDOW_BORDERLESS | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW;
+    }
+    desc.chrome = style == ChromeStyle::Win11   ? VX_CHROME_WIN11
+                  : style == ChromeStyle::Linux ? VX_CHROME_LINUX
+                  : style == ChromeStyle::MacOS ? VX_CHROME_MACOS
+                                                : VX_CHROME_NATIVE;
     vx_result r = vx_window_create(&desc, &e.window);
     if (r != VX_OK) {
         std::fprintf(stderr, "vx_window_create: %s\n", vx_result_string(r));
         return 1;
+    }
+    // A Wayland compositor may insist on drawing its own frame: then draw
+    // no second title bar.
+    if (style != ChromeStyle::Native && vx_window_has_system_frame(e.window)) {
+        style = ChromeStyle::Native;
+    }
+    e.chrome.set_style(style);
+    e.chrome.maximized = vx_window_is_maximized(e.window);
+    std::printf("chrome: %s\n", Chrome::name(style));
+    if (style != ChromeStyle::Native) {
+        vx_window_set_hit_test_callback(e.window, Editor::hit_test, &e);
     }
     vx_canvas_desc cdesc{};
     cdesc.struct_size = sizeof(cdesc);
@@ -494,6 +879,10 @@ int main(int argc, char **argv) {
     ld.utf8_length = 5;
     ld.font = e.ui_font;
     vx_text_layout_create(e.text, &ld, &e.button_label);
+    ld.utf8 = desc.title;
+    ld.utf8_length = std::strlen(desc.title);
+    vx_text_layout_create(e.text, &ld, &e.chrome.title);
+    e.layout_chrome();
 
     // Accessibility: attach before the window is first shown (required on
     // Windows). Without AccessKit in the build this reports UNSUPPORTED.
@@ -512,6 +901,18 @@ int main(int argc, char **argv) {
     vx_window_show(e.window);
 
     while (vx_poll_events()) {
+        switch (e.caption_action.exchange(0)) { // caption buttons pressed from a screen reader
+        case VX_HIT_MINIMIZE: vx_window_minimize(e.window); break;
+        case VX_HIT_MAXIMIZE:
+            if (vx_window_is_maximized(e.window)) {
+                vx_window_restore(e.window);
+            } else {
+                vx_window_maximize(e.window);
+            }
+            break;
+        case VX_HIT_CLOSE: e.close = true; break;
+        default: break;
+        }
         if (e.clear_requested.exchange(false)) {
             e.doc.clear();
             e.preedit.clear();
@@ -527,6 +928,7 @@ int main(int argc, char **argv) {
     }
 
     vx_a11y_tree_destroy(e.a11y);
+    vx_text_layout_destroy(e.chrome.title);
     vx_text_layout_destroy(e.button_label);
     vx_text_layout_destroy(e.layout);
     vx_font_destroy(e.ui_font);
