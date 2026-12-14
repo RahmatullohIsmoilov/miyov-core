@@ -25,7 +25,7 @@ when each wakeup does almost nothing.
 |---|---|---|
 | Frame time while scrolling and editing a long multi-script document | every frame <= 16.7 ms (60 Hz) after the first | ctest `bench_long_document` (scale 1) and `bench_long_document.scale2` |
 | First frame of that document (cold glyph atlas, system font fallback) | <= 100 ms (part of the startup budget below) | same |
-| Idle wakeups with the accessibility adapter attached and a screen reader bus active | at most 1 per second, all threads | `native.a11y.atspi.x11` |
+| Idle wakeups with the accessibility adapter attached and a screen reader bus active | at most 1 per second, all threads | `native.a11y.atspi.x11.*` |
 
 What a frame is: input handling, shaping of changed or newly visible
 paragraphs (vexel-text, HarfBuzz), layout (vexel-layout: a scroll view with

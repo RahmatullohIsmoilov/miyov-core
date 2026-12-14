@@ -57,6 +57,7 @@
 #include <cstdlib>
 #include <clocale>
 #include <cstring>
+#include <iterator>
 #include <string>
 
 namespace vexel::window {
@@ -205,6 +206,10 @@ class X11Window final : public NativeWindow {
 
     void set_wm_state(bool add);
     void read_wm_state();
+    // Screen position (vx_window_get_screen_bounds), from events only.
+    void query_origin();
+    void read_frame_extents();
+    void publish_screen_bounds();
     void update_cursor(uint32_t region);
     void begin_wm_drag(uint32_t region, const XButtonEvent &e);
     void apply_size_hints();
@@ -218,6 +223,12 @@ class X11Window final : public NativeWindow {
     Window xid_ = 0;
     Colormap colormap_ = 0;
     long event_mask_ = 0;
+    // Client-area origin on the root window, and the window manager's frame
+    // around it (_NET_FRAME_EXTENTS: left, right, top, bottom).
+    bool reparented_ = false;
+    int origin_x_ = 0;
+    int origin_y_ = 0;
+    long frame_[4] = {0, 0, 0, 0};
     XIC ic_ = nullptr;
     bool ime_enabled_ = false;
     vx_rect caret_{0.0f, 0.0f, 0.0f, 0.0f};
@@ -231,6 +242,10 @@ class X11Window final : public NativeWindow {
     uint32_t last_press_button_ = 99;
     int last_press_x_ = 0;
     int last_press_y_ = 0;
+    // Title-bar press waiting for the pointer to move before the window
+    // manager is asked to move the window (see ButtonPress).
+    bool pending_wm_move_ = false;
+    XButtonEvent pending_press_{};
     // Fallback drag without a window manager.
     bool manual_drag_ = false;
     uint32_t manual_region_ = VX_HIT_CLIENT;
@@ -292,6 +307,7 @@ class X11Platform final : public Platform {
         net_wm_state_hidden = atom("_NET_WM_STATE_HIDDEN");
         net_wm_moveresize = atom("_NET_WM_MOVERESIZE");
         net_supporting_wm_check = atom("_NET_SUPPORTING_WM_CHECK");
+        net_frame_extents = atom("_NET_FRAME_EXTENTS");
         resource_manager = atom("RESOURCE_MANAGER");
         char selection[32];
         std::snprintf(selection, sizeof(selection), "_XSETTINGS_S%d", screen_);
@@ -529,6 +545,7 @@ class X11Platform final : public Platform {
     Atom net_wm_state_hidden = 0;
     Atom net_wm_moveresize = 0;
     Atom net_supporting_wm_check = 0;
+    Atom net_frame_extents = 0;
     Atom resource_manager = 0;
     Atom xsettings_selection = 0;
     Atom xsettings_settings = 0;
@@ -1034,6 +1051,7 @@ vx_result X11Window::create(const vx_window_desc &desc) {
     apply_size_hints();
     apply_chrome();
     create_ic(platform_.im());
+    publish_screen_bounds(); // created at (0, 0) on the root window
     if ((window_->flags & VX_WINDOW_HIDDEN) == 0U) {
         XMapWindow(d, xid_);
     }
@@ -1199,6 +1217,51 @@ void X11Window::read_wm_state() {
     post_window_state(window_, vert && horz, hidden);
 }
 
+// Where the client area is on the root window. One round trip; only called
+// for events that can move it (map, reparent, a real ConfigureNotify while
+// inside a window manager frame, whose x/y are frame-relative).
+void X11Window::query_origin() {
+    Window child = 0;
+    int x = 0;
+    int y = 0;
+    if (XTranslateCoordinates(platform_.display(), xid_, platform_.root(), 0, 0, &x, &y, &child) != False) {
+        origin_x_ = x;
+        origin_y_ = y;
+    }
+}
+
+void X11Window::read_frame_extents() {
+    Atom type = 0;
+    int format = 0;
+    unsigned long count = 0;
+    unsigned long after = 0;
+    unsigned char *data = nullptr;
+    long extents[4] = {0, 0, 0, 0};
+    if (XGetWindowProperty(platform_.display(), xid_, platform_.net_frame_extents, 0, 4, False, XA_CARDINAL,
+                           &type, &format, &count, &after, &data) == Success &&
+        data != nullptr) {
+        if (format == 32 && count == 4) {
+            const auto *values = reinterpret_cast<const long *>(data); // format 32 = long
+            for (int i = 0; i < 4; ++i) {
+                extents[i] = std::clamp(values[i], 0L, 4096L);
+            }
+        }
+        XFree(data);
+    }
+    std::copy(std::begin(extents), std::end(extents), std::begin(frame_));
+}
+
+void X11Window::publish_screen_bounds() {
+    const vx_irect client{origin_x_, origin_y_, window_->pixel_width, window_->pixel_height};
+    const auto left = static_cast<int32_t>(frame_[0]);
+    const auto right = static_cast<int32_t>(frame_[1]);
+    const auto top = static_cast<int32_t>(frame_[2]);
+    const auto bottom = static_cast<int32_t>(frame_[3]);
+    const vx_irect frame{client.x - left, client.y - top, client.width + left + right,
+                         client.height + top + bottom};
+    post_screen_bounds(window_, client, frame);
+}
+
 void X11Window::update_cursor(uint32_t region) {
     const uint32_t shape = region <= VX_HIT_BOTTOM_RIGHT ? region : static_cast<uint32_t>(VX_HIT_CLIENT);
     if (shape != cursor_region_) {
@@ -1241,6 +1304,23 @@ void X11Window::handle(XEvent &ev) {
     switch (ev.type) {
     case ConfigureNotify:
         post_resize(window_, ev.xconfigure.width, ev.xconfigure.height);
+        if (ev.xconfigure.send_event != False || !reparented_) {
+            // Synthetic (ICCCM 4.1.5: the window manager moved the frame,
+            // root coordinates) or a direct child of the root: x/y are
+            // already root-relative, no round trip needed.
+            origin_x_ = ev.xconfigure.x + ev.xconfigure.border_width;
+            origin_y_ = ev.xconfigure.y + ev.xconfigure.border_width;
+        } else {
+            query_origin(); // frame-relative x/y
+        }
+        publish_screen_bounds();
+        break;
+    case ReparentNotify:
+        // Window managers reparent into a frame on map (and back to the
+        // root when they exit).
+        reparented_ = ev.xreparent.parent != platform_.root();
+        query_origin();
+        publish_screen_bounds();
         break;
     case Expose:
         post_damage(window_, vx_irect{ev.xexpose.x, ev.xexpose.y, ev.xexpose.width,
@@ -1248,6 +1328,8 @@ void X11Window::handle(XEvent &ev) {
         break;
     case MapNotify:
         post_window_state(window_, window_->maximized, false);
+        query_origin(); // placed by the window manager
+        publish_screen_bounds();
         break;
     case UnmapNotify:
         post_window_state(window_, window_->maximized, true);
@@ -1262,6 +1344,9 @@ void X11Window::handle(XEvent &ev) {
     case PropertyNotify:
         if (ev.xproperty.atom == platform_.net_wm_state) {
             read_wm_state();
+        } else if (ev.xproperty.atom == platform_.net_frame_extents) {
+            read_frame_extents();
+            publish_screen_bounds();
         }
         break;
     case ClientMessage:
@@ -1276,6 +1361,19 @@ void X11Window::handle(XEvent &ev) {
         }
         break;
     case MotionNotify: {
+        if (pending_wm_move_) {
+            const int slop = std::max(2, to_physical(4, window_->dpi_scale));
+            if ((ev.xmotion.state & Button1Mask) == 0U) {
+                pending_wm_move_ = false; // released outside our view
+            } else if (std::abs(ev.xmotion.x_root - pending_press_.x_root) > slop ||
+                       std::abs(ev.xmotion.y_root - pending_press_.y_root) > slop) {
+                // A real drag: hand it to the window manager from where it
+                // started, so the window keeps its offset to the pointer.
+                pending_wm_move_ = false;
+                begin_wm_drag(VX_HIT_CAPTION, pending_press_);
+                break;
+            }
+        }
         if (manual_drag_) {
             const int dx = ev.xmotion.x_root - drag_root_x_;
             const int dy = ev.xmotion.y_root - drag_root_y_;
@@ -1341,6 +1439,10 @@ void X11Window::handle(XEvent &ev) {
                 manual_drag_ = false;
                 break;
             }
+            if (pending_wm_move_ && button == VX_MOUSE_LEFT) {
+                pending_wm_move_ = false; // a click on the title bar, not a drag
+                break;                    // its press was not delivered either
+            }
             const uint32_t pressed_region = pressed_button_region_;
             pressed_button_region_ = VX_HIT_CLIENT;
             if (button == VX_MOUSE_LEFT && pressed_region >= VX_HIT_MINIMIZE &&
@@ -1369,8 +1471,19 @@ void X11Window::handle(XEvent &ev) {
             if (button == VX_MOUSE_LEFT) {
                 const uint32_t region = hit_test(window_, p);
                 if (region == VX_HIT_CAPTION) {
+                    pending_wm_move_ = false;
                     if (clicks == 2U && (window_->flags & VX_WINDOW_RESIZABLE) != 0U) {
                         window_->maximized ? restore() : maximize();
+                    } else if (platform_.has_wm()) {
+                        // Ask the window manager to move the window only
+                        // once the pointer drags (as GTK does). Sent on the
+                        // press, _NET_WM_MOVERESIZE gives the window manager
+                        // a pointer grab even for a plain click, and the
+                        // second press of a quick double-click could then
+                        // reach the window manager instead of us (seen with
+                        // openbox on a slow VM: maximize one click behind).
+                        pending_wm_move_ = true;
+                        pending_press_ = e;
                     } else {
                         begin_wm_drag(region, e);
                     }

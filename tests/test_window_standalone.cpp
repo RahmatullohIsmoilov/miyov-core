@@ -14,6 +14,7 @@
 #include <vexel/window.h>
 
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -185,6 +186,15 @@ void test_hit_test_and_state() {
     VX_CHECK_EQ(lh, 300);
     VX_CHECK_EQ(pw, phys(400));
     VX_CHECK_EQ(ph, phys(300));
+    // Headless windows are nowhere on screen: unknown, not (0, 0).
+    vx_irect client{1, 2, 3, 4};
+    vx_irect frame{1, 2, 3, 4};
+    VX_CHECK_EQ(vx_window_get_screen_bounds(w, &client, &frame), VX_ERROR_UNSUPPORTED);
+    VX_CHECK(client.x == 0 && client.y == 0 && client.width == 0 && client.height == 0);
+    VX_CHECK(frame.x == 0 && frame.y == 0 && frame.width == 0 && frame.height == 0);
+    VX_CHECK_EQ(vx_window_get_screen_bounds(nullptr, &client, &frame), VX_ERROR_INVALID_ARGUMENT);
+    VX_CHECK(std::none_of(rec.events.begin(), rec.events.end(),
+                          [](const vx_event &e) { return e.type == VX_EVENT_MOVE; }));
     vx_surface_desc s{};
     VX_CHECK_EQ(vx_window_get_surface(w, &s), VX_OK);
     VX_CHECK_EQ(s.pixel_width, pw);

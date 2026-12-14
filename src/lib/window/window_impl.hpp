@@ -119,6 +119,11 @@ struct vx_window {
     bool closed = false;
     std::string composition; // IME preedit, UTF-8
     int32_t composition_cursor = -1;
+    // Screen position (vx_window_get_screen_bounds), tracked on X11.
+    bool has_screen_bounds = false;
+    bool pending_move = false;
+    vx_irect screen_client{0, 0, 0, 0};
+    vx_irect screen_frame{0, 0, 0, 0};
 
     std::unique_ptr<vexel::window::NativeWindow> native;
 };
@@ -149,6 +154,13 @@ void post_scale(vx_window *window, float scale, int32_t pixel_width, int32_t pix
 void post_damage(vx_window *window, const vx_irect &physical);
 void post_close_request(vx_window *window);
 void post_window_state(vx_window *window, bool maximized, bool minimized);
+// Where the window now is on screen (physical pixels; frame = client plus
+// system decorations). Queues a coalesced VX_EVENT_MOVE when it changed.
+// X11 only: it tracks the position from events.
+void post_screen_bounds(vx_window *window, const vx_irect &client, const vx_irect &frame);
+// screen_bounds_win32.cpp: read-only query of a Win32 window's position,
+// computed on each call (false on other backends and platforms).
+bool query_screen_bounds_win32(const vx_window &window, vx_irect &client, vx_irect &frame);
 void post_focus(vx_window *window, bool focused);
 // Committed text: control characters are dropped and the rest is queued as
 // VX_EVENT_TEXT_INPUT events of at most 15 bytes, split at code points.
