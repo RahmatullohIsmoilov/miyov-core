@@ -290,7 +290,6 @@ int plain_japanese(HKL japanese) {
     wc.lpfnWndProc = plain_proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"VexelImePlainWindow";
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     RegisterClassW(&wc);
     g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"Plain IME control window", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                              100, 100, 520, 220, nullptr, nullptr, wc.hInstance, nullptr);
