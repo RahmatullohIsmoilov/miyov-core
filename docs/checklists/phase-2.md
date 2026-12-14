@@ -81,7 +81,7 @@ input is posted only to the test's own window.
 | `native.ime.ibus.x11` | a private `ibus-daemon` with the libpinyin engine: typing `ni` shows a composition, Space commits a Chinese character, Escape commits nothing, disabling text input ends the composition |
 | `native.text_input.wayland.sway` | xkbcommon typing (Shift, a Russian layout group, a dead key), key repeat on a timer that stops on release, and text-input-v3 driven by a stand-in input method (activation only while text input is enabled, preedit, commit) |
 | `native.a11y.atspi.x11` | AccessKit to AT-SPI, read by pyatspi like Orca: roles, names, description, states, focus, screen positions at 150%, the click action, an incremental update seen by the client, and the idle budget with AccessKit's threads running |
-| `native.a11y.uia.win32` | AccessKit to UI Automation, read by an IUIAutomation client thread like Narrator: control types, HelpText, toggle state, IsEnabled, bounding rectangle at the window's DPI, the Invoke pattern and an incremental update |
+| `native.a11y.uia.win32` | AccessKit to UI Automation, read by an IUIAutomation client thread like Narrator: control types, FullDescription, toggle state, IsEnabled, bounding rectangle at the window's DPI, the Invoke pattern and an incremental update |
 
 **Frame-time budget:** `bench_long_document` scrolls and edits a
 2,000-paragraph multi-script document (about 450 KB of UTF-8 cycled from
