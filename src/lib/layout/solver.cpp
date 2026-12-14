@@ -564,8 +564,15 @@ Size Flex::run(bool do_layout) {
 
     // Hypothetical cross sizes.
     for (auto &it : items_) {
+        const bool stretched_single_line = !def(it.cross_size_style) && it.align == VX_ALIGN_STRETCH &&
+                                           !it.auto_cs && !it.auto_ce && def(inner_cross) && !wrap;
         if (def(it.cross_size_style)) {
             it.hypo_cross = it.cross_size_style;
+        } else if (stretched_single_line) {
+            // A single line in a definite cross size is exactly that size,
+            // and a stretched item takes the line's size, so measuring the
+            // content here could never change the result.
+            it.hypo_cross = it.cross_for_measure;
         } else {
             const Size k = make(it.target, kNaN);
             const Size a = make(it.target, max0(avail_cross_ - it.cs - it.ce));
