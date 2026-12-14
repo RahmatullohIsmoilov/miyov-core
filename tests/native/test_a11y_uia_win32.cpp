@@ -257,6 +257,17 @@ int main() {
     std::printf("INFO  attach: %s\n", vx_result_string(attached));
     local(attached == VX_OK, "attach before the first show (UIA provider)");
     local(vx_a11y_tree_attach(tree, &surface) == VX_ERROR_ALREADY_EXISTS, "second attach is refused");
+    {
+        // UI Automation runs the provider on its own threads; they must
+        // report physical pixels like the window, at any display scale.
+        // (CI monitors are at 100%, where a DPI-unaware process would pass
+        // the bounds check below by accident, so check the cause directly.)
+        const DPI_AWARENESS awareness = GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext());
+        std::printf("INFO  display scale %.2f, thread DPI awareness %d\n", static_cast<double>(shared.scale),
+                    static_cast<int>(awareness));
+        local(awareness == DPI_AWARENESS_PER_MONITOR_AWARE,
+              "process is per-monitor DPI aware after attach (UIA threads report physical pixels)");
+    }
     vx_window_show(window);
     for (int i = 0; i < 20; ++i) {
         vx_wait_events(10);
