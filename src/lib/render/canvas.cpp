@@ -144,6 +144,29 @@ using vexel::render::StopList;
 
 extern "C" {
 
+vx_result vx_render_prewarm(uint32_t backend) {
+    if (backend > VX_RENDER_BACKEND_METAL) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    if (backend == VX_RENDER_BACKEND_AUTO) {
+        const std::string forced = vexel::render::get_env("VEXEL_RENDER_BACKEND");
+        if (forced == "direct2d") {
+            backend = VX_RENDER_BACKEND_DIRECT2D;
+        } else if (!forced.empty()) {
+            return VX_OK; // another backend forced: nothing to prepare
+        }
+    }
+    // A headless (or other non-native) window gets the software canvas.
+    const std::string window_backend = vexel::render::get_env("VEXEL_WINDOW_BACKEND");
+    if (!window_backend.empty() && window_backend != "win32") {
+        return VX_OK;
+    }
+    if (backend == VX_RENDER_BACKEND_AUTO || backend == VX_RENDER_BACKEND_DIRECT2D) {
+        vexel::render::start_d2d_prewarm(); // Windows only; elsewhere a no-op
+    }
+    return VX_OK;
+}
+
 vx_result vx_canvas_create(const vx_canvas_desc *desc, vx_canvas **out_canvas) {
     if (out_canvas == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;

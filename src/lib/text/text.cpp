@@ -286,6 +286,52 @@ vx_result vx_text_layout_hit_test(const vx_text_layout *layout, vx_point point,
     return vexel::text::layout_hit_test(*layout, point, *out_byte_offset);
 }
 
+vx_result vx_text_layout_get_line_clusters(const vx_text_layout *layout, uint32_t line_index,
+                                          vx_text_cluster *clusters, size_t capacity, size_t *out_count) {
+    if (layout == nullptr || out_count == nullptr || (clusters == nullptr && capacity != 0)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    *out_count = 0;
+    if (line_index >= layout->lines.size()) {
+        return VX_ERROR_NOT_FOUND;
+    }
+    const auto &units = layout->lines[line_index].units; // visual order
+    const size_t n = units.size();
+    *out_count = n;
+    if (clusters == nullptr || capacity == 0) {
+        return n == 0 ? VX_OK : VX_ERROR_LIMIT_REACHED;
+    }
+    // Logical order: sort the unit indexes by their first byte. Units of a
+    // left-to-right line are already in order, so check before sorting.
+    std::vector<uint32_t> order;
+    try {
+        order.resize(n);
+    } catch (const std::bad_alloc &) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    bool sorted = true;
+    for (size_t i = 0; i < n; ++i) {
+        order[i] = static_cast<uint32_t>(i);
+        if (i > 0 && units[i].start < units[i - 1].start) {
+            sorted = false;
+        }
+    }
+    if (!sorted) {
+        std::sort(order.begin(), order.end(),
+                  [&units](uint32_t a, uint32_t b) { return units[a].start < units[b].start; });
+    }
+    const size_t m = std::min(n, capacity);
+    for (size_t i = 0; i < m; ++i) {
+        const auto &u = units[order[i]];
+        clusters[i].byte_start = u.start;
+        clusters[i].byte_end = u.end;
+        clusters[i].x = std::min(u.x0, u.x1);
+        clusters[i].width = std::fabs(u.x1 - u.x0);
+        clusters[i].direction = u.rtl ? VX_TEXT_DIRECTION_RTL : VX_TEXT_DIRECTION_LTR;
+    }
+    return m < n ? VX_ERROR_LIMIT_REACHED : VX_OK;
+}
+
 vx_result vx_text_layout_caret_rect(const vx_text_layout *layout, size_t byte_offset,
                                     vx_rect *out_rect) {
     if (layout == nullptr || out_rect == nullptr) {

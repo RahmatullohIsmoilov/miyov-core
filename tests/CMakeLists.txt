@@ -121,6 +121,7 @@ set_tests_properties(bench_long_document.scale2 PROPERTIES LABELS bench TIMEOUT 
 if(VEXEL_BUILD_FRAMEWORK)
     vexel_add_test(test_plugins SOURCES test_plugins.cpp LIBS vexel-ui)
     vexel_add_test(test_framework SOURCES test_framework.cpp LIBS vexel-ui)
+    vexel_add_test(test_widget_pack SOURCES test_widget_pack.cpp LIBS vexel-ui)
 
     # Section 5.1 budgets for Layer 2 (see bench_framework.cpp): every frame
     # < 16.7 ms with ~600 widgets, long text and a 10,000-row list; input ->
@@ -140,6 +141,19 @@ if(VEXEL_BUILD_FRAMEWORK)
     add_test(NAME bench_framework.scale2 COMMAND bench_framework)
     set_tests_properties(bench_framework.scale2 PROPERTIES LABELS bench TIMEOUT 300
         ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=2;VEXEL_BENCH_REPORT_ONLY=1")
+
+    # Phase 4: the same budgets for each of the 12 widgets of the core widget
+    # pack (see bench_widget_pack.cpp), per widget: worst frame < 16.7 ms and
+    # input -> present <= 16.7 ms, at scale 1 and 1.5.
+    vexel_add_test(bench_widget_pack SOURCES bench_widget_pack.cpp LIBS vexel-ui)
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        target_compile_definitions(bench_widget_pack PRIVATE
+            $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)
+    endif()
+    set_tests_properties(bench_widget_pack PROPERTIES LABELS bench TIMEOUT 300)
+    add_test(NAME bench_widget_pack.scale1_5 COMMAND bench_widget_pack)
+    set_tests_properties(bench_widget_pack.scale1_5 PROPERTIES LABELS bench TIMEOUT 300
+        ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
 
     # A pure C11 program consuming the whole ABI and linking every module.
     vexel_add_test(test_c11_consumer SOURCES c11_consumer.c LIBS vexel-ui)
@@ -249,6 +263,34 @@ if(TARGET widget_gallery)
     endif()
 endif()
 
+# Phase 4: the same budgets on the widget pack gallery (all 12 pack widgets,
+# a 2,000-node tree, a 100,000-row table): < 20 MB private and ~0% CPU,
+# <= 1 wakeup/s idle; after using every widget with the keyboard (menus,
+# tree expanded and paged, table paged to the end, text typed and undone,
+# calendar and palette, splitter, tabs, tooltip) < 30 MB private and idle
+# again (0% CPU, <= 1 wakeup/s); first frame < 100 ms warm. Per-widget frame
+# time and input latency are bench_widget_pack.
+if(TARGET widget_pack_gallery)
+    add_test(NAME run.widget_pack_gallery COMMAND widget_pack_gallery --frames 5)
+    set_tests_properties(run.widget_pack_gallery PROPERTIES TIMEOUT 30 ENVIRONMENT "${VEXEL_TEST_ENV}")
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        # Startup first: right after the 50 s load test the CPU is hot and
+        # its clock lower, which is not what a user starting the app sees.
+        if(TARGET bench_framework)
+            add_test(NAME bench.startup.widget_pack
+                     COMMAND bench_framework --startup $<TARGET_FILE:widget_pack_gallery> --startup)
+            set_tests_properties(bench.startup.widget_pack PROPERTIES
+                LABELS bench TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        endif()
+        add_test(NAME budget.idle.widget_pack_gallery
+                 COMMAND widget_pack_gallery --measure-idle ${VEXEL_IDLE_SECONDS})
+        add_test(NAME budget.load.widget_pack_gallery
+                 COMMAND widget_pack_gallery --measure-load ${VEXEL_IDLE_SECONDS})
+        set_tests_properties(budget.idle.widget_pack_gallery budget.load.widget_pack_gallery PROPERTIES
+            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # Native chrome tests: real OS windows driven by synthetic input (SendInput on
 # Windows, XTest on X11). They move windows on the desktop, so they carry the
@@ -315,6 +357,17 @@ if(WIN32)
             add_test(NAME native.gallery.win32
                      COMMAND test_gallery_win32 $<TARGET_FILE:widget_gallery>)
             set_tests_properties(native.gallery.win32 PROPERTIES
+                LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
+        endif()
+        # docs/checklists/phase-4.md: the 12 pack widgets read and operated
+        # the way Narrator does, through UI Automation and SendInput.
+        if(TARGET widget_pack_gallery)
+            vexel_add_native_test(test_pack_gallery_win32 SOURCES native/test_pack_gallery_win32.cpp
+                LIBS user32 ole32 oleaut32 uuid psapi advapi32)
+            add_dependencies(test_pack_gallery_win32 widget_pack_gallery)
+            add_test(NAME native.pack.win32
+                     COMMAND test_pack_gallery_win32 $<TARGET_FILE:widget_pack_gallery>)
+            set_tests_properties(native.pack.win32 PROPERTIES
                 LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
         endif()
         # The text_editor example read from another process, like Narrator.
@@ -453,6 +506,17 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
                          sh "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi.sh" $<TARGET_FILE:widget_gallery>
                          "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_checklist_x11.py" --pinyin)
         set_tests_properties(native.gallery.checklist.x11 native.gallery.pinyin.x11 PROPERTIES
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
+    # Phase 4: the 12 pack widgets read and operated like Orca does, with
+    # real key presses and clicks (XTest), then the idle budget with the
+    # screen reader client connected (docs/checklists/phase-4.md).
+    if(TARGET widget_pack_gallery)
+        add_test(NAME native.pack.x11
+                 COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi.sh" $<TARGET_FILE:widget_pack_gallery>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/pack_check_x11.py")
+        set_tests_properties(native.pack.x11 PROPERTIES
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     endif()
 endif()

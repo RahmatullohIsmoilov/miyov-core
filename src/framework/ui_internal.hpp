@@ -20,6 +20,15 @@
 //   widget_text_input.cpp TextInput
 //   widgets_scroll.cpp    ScrollView, ListView
 //   widgets_popup.cpp     Dropdown, Modal, ContextMenu
+//
+// Phase 4 widget pack:
+//   widgets_pack.cpp      ProgressBar, Tooltip, Image, Splitter, TabView
+//   widget_tree_view.cpp  TreeView
+//   widget_table.cpp      Table
+//   widgets_menu.cpp      MenuBar, Menu
+//   widget_spin_box.cpp   SpinBox (NumberInput)
+//   widget_text_area.cpp  TextArea
+//   widgets_pickers.cpp   DatePicker, ColorPicker
 
 #pragma once
 
@@ -44,6 +53,11 @@ struct App;
 
 using Clock = std::chrono::steady_clock;
 uint64_t now_ns();
+
+// Start-up trace (VEXEL_STARTUP_TRACE=1): each mark records the time since the
+// OS created the process; the list goes to stderr when the first frame is
+// presented. Off (one cached flag test) unless the variable is set.
+void startup_mark(const char *what);
 
 // ---- small helpers ----------------------------------------------------------
 
@@ -145,7 +159,18 @@ class TextBlock {
 
 // ---- drawing ---------------------------------------------------------------------
 
-enum class Icon : int { Check = 0, ChevronDown, Close, Minimize, Maximize, Restore, Count };
+enum class Icon : int {
+    Check = 0,
+    ChevronDown,
+    Close,
+    Minimize,
+    Maximize,
+    Restore,
+    ChevronRight,
+    ChevronLeft,
+    ChevronUp,
+    Count
+};
 
 // Procedural line icons rasterized at the window's scale into one A8 strip.
 class IconStrip {
@@ -186,6 +211,8 @@ class Painter {
     void shadow(const vx_rect &r, float radius, float blur, vx_point offset, vx_color c) const;
     void text(const TextBlock &block, vx_point at, vx_color color, const vx_rect *clip = nullptr) const;
     void icon(Icon i, vx_point center, vx_color color) const;
+    // A 1 px outline of `r` (inside it).
+    void outline(const vx_rect &r, vx_color c, float width = 1.0f) const;
     void push_clip(const vx_rect &r) const { vx_canvas_push_clip(canvas, &r); }
     void pop_clip() const { vx_canvas_pop_clip(canvas); }
 };
@@ -214,6 +241,55 @@ struct MouseEvent {
     uint32_t clicks = 1;
     uint32_t modifiers = 0;
 };
+
+constexpr uint32_t kModMask = VX_MOD_SHIFT | VX_MOD_CTRL | VX_MOD_ALT | VX_MOD_SUPER;
+constexpr float kWheelStep = 48.0f;
+constexpr float kScrollBarWidth = 6.0f;
+constexpr float kScrollBarHit = 12.0f;
+
+// Vertical scroll state and the overlay scroll bar of scrolling widgets
+// (ScrollView, ListView, TreeView, Table, TextArea).
+class Scroller {
+  public:
+    float offset = 0.0f;
+    float content = 0.0f;  // total height
+    float viewport = 0.0f; // visible height
+    bool dragging = false;
+    float drag_start_y = 0.0f;
+    float drag_start_offset = 0.0f;
+
+    float max_offset() const { return content > viewport ? content - viewport : 0.0f; }
+    bool clamp() {
+        float c = offset < 0.0f ? 0.0f : offset;
+        c = c > max_offset() ? max_offset() : c;
+        const bool changed = c != offset;
+        offset = c;
+        return changed;
+    }
+    bool can_scroll() const { return content > viewport + 0.5f; }
+    vx_rect thumb(const vx_rect &frame) const;
+    bool over_bar(const vx_rect &frame, vx_point p) const {
+        return can_scroll() && p.x >= frame.x + frame.width - kScrollBarHit && contains(frame, p);
+    }
+    void paint(Painter &p, const vx_rect &frame, bool hot) const;
+    // Pointer y -> offset while dragging the thumb.
+    void drag(const vx_rect &frame, float y);
+    // Mouse down on the bar: starts a thumb drag (true) or pages toward the
+    // pointer (false, offset changed).
+    bool press(const vx_rect &frame, vx_point p, float page);
+};
+
+// Calendar helpers (DatePicker): days since 1970-01-01 <-> civil dates.
+int64_t days_from_civil(int32_t year, uint32_t month, uint32_t day);
+void civil_from_days(int64_t days, int32_t &year, uint32_t &month, uint32_t &day);
+bool valid_date(int32_t year, uint32_t month, uint32_t day);
+uint32_t days_in_month(int32_t year, uint32_t month);
+
+// "Ctrl+Shift+S" for a key and modifiers (menu shortcuts, a11y).
+std::string shortcut_text(uint32_t key, uint32_t modifiers);
+// "&File" -> "File", the mnemonic's key (VX_KEY_F, or 0) and the byte of
+// the underlined letter in the result. "&&" is a literal "&".
+std::string strip_mnemonic(const std::string &text, uint32_t *out_key, size_t *out_underline_byte);
 
 } // namespace vexel::ui
 
@@ -310,6 +386,8 @@ struct vx_widget {
     virtual void on_hover(bool inside);
     virtual void on_focus(bool focused);
     virtual void on_theme_changed() {}
+    // Initial layout style of a new widget (after the kind's defaults).
+    virtual void default_style(vx_layout_style &style) { (void)style; }
     virtual void activate() {} // Space / Enter / a11y click
 
     // Value (see vx_widget_set_value).
@@ -337,6 +415,25 @@ struct vx_widget {
     // Called when ancestors scroll so it is visible.
     virtual void scroll_to_show(const vx_rect &r) { (void)r; }
     virtual bool is_scroller() const { return false; }
+    // An in-flow widget whose popup (dropdown list, calendar, palette) it
+    // paints and hit-tests itself while it is an open overlay.
+    virtual bool popup_in_self() const { return false; }
+    // Context menus and menus: while open, screen readers follow their
+    // highlighted item, and closing returns focus.
+    virtual bool is_menu() const { return false; }
+    // A key the focused descendant did not handle (Ctrl+Tab in a TabView).
+    virtual bool on_ancestor_key(const vx_event_key &key) {
+        (void)key;
+        return false;
+    }
+    // Window-wide keys for registered widgets (UiWindow::key_hooks): menu
+    // shortcuts, F10 and Alt+mnemonic for menu bars.
+    virtual bool on_window_key(const vx_event_key &key) {
+        (void)key;
+        return false;
+    }
+    // Alt pressed and released alone (menu bars).
+    virtual bool on_alt_tap() { return false; }
 
     // ---- helpers ------------------------------------------------------------
     void invalidate();           // repaint this widget's visible area
@@ -369,6 +466,50 @@ std::unique_ptr<vx_widget> make_list_view(UiWindow *window);
 std::unique_ptr<vx_widget> make_dropdown(UiWindow *window);
 std::unique_ptr<vx_widget> make_modal(UiWindow *window);
 std::unique_ptr<vx_widget> make_context_menu(UiWindow *window);
+// Phase 4 widget pack.
+std::unique_ptr<vx_widget> make_tab_view(UiWindow *window);
+std::unique_ptr<vx_widget> make_tab_page(UiWindow *window);
+std::unique_ptr<vx_widget> make_progress_bar(UiWindow *window);
+std::unique_ptr<vx_widget> make_tooltip(UiWindow *window);
+std::unique_ptr<vx_widget> make_image(UiWindow *window);
+std::unique_ptr<vx_widget> make_splitter(UiWindow *window);
+std::unique_ptr<vx_widget> make_tree_view(UiWindow *window);
+std::unique_ptr<vx_widget> make_table(UiWindow *window);
+std::unique_ptr<vx_widget> make_menu_bar(UiWindow *window);
+std::unique_ptr<vx_widget> make_menu(UiWindow *window);
+std::unique_ptr<vx_widget> make_spin_box(UiWindow *window);
+std::unique_ptr<vx_widget> make_text_area(UiWindow *window);
+std::unique_ptr<vx_widget> make_date_picker(UiWindow *window);
+std::unique_ptr<vx_widget> make_color_picker(UiWindow *window);
+// Attach a new widget under `parent` (layout node, a11y node, theme).
+vx_result attach_widget(vx_widget *parent, std::unique_ptr<vx_widget> w, vx_widget **out);
+// Widget pack APIs (each in its widget's file).
+vx_result tab_view_add_page(vx_widget *tabs, const char *title, vx_widget **out_page);
+vx_result tree_view_add_node(vx_widget *tree, uint32_t parent, const char *text, uint32_t *out_id);
+vx_result tree_view_remove_node(vx_widget *tree, uint32_t id);
+vx_result tree_view_clear(vx_widget *tree);
+vx_result tree_view_set_node_text(vx_widget *tree, uint32_t id, const char *text);
+size_t tree_view_get_node_text(const vx_widget *tree, uint32_t id, char *buffer, size_t size);
+vx_result tree_view_set_expanded(vx_widget *tree, uint32_t id, bool expanded);
+bool tree_view_is_expanded(const vx_widget *tree, uint32_t id);
+size_t tree_view_node_count(const vx_widget *tree);
+vx_result tree_view_scroll_to(vx_widget *tree, uint32_t id);
+vx_result menu_bar_add_menu(vx_widget *bar, const char *title, vx_widget **out_menu);
+vx_result menu_add_item(vx_widget *menu, const char *text, uint32_t key, uint32_t mods, uint32_t flags,
+                        bool separator, uint32_t *out_index);
+vx_result menu_set_item_flag(vx_widget *menu, uint32_t index, uint32_t flag, bool on);
+bool menu_item_has_flag(const vx_widget *menu, uint32_t index, uint32_t flag);
+vx_result splitter_set_vertical(vx_widget *splitter, bool vertical);
+vx_result image_set_pixels(vx_widget *image, int32_t width, int32_t height, int32_t stride, const void *pixels,
+                           bool premultiplied);
+vx_result image_set_fit(vx_widget *image, uint32_t fit);
+vx_result table_add_column(vx_widget *table, const char *title, float width);
+size_t table_column_count(const vx_widget *table);
+vx_result table_set_source(vx_widget *table, size_t rows, vx_table_text_fn fn, void *userdata);
+vx_result table_scroll_to(vx_widget *table, size_t row);
+size_t table_current_column(const vx_widget *table);
+vx_result color_picker_set(vx_widget *picker, vx_color color);
+vx_result color_picker_get(const vx_widget *picker, vx_color *out);
 // ListView API (widgets_scroll.cpp).
 vx_result list_view_set_source(vx_widget *list, size_t count, vx_list_text_fn fn, void *userdata);
 vx_result list_view_scroll_to(vx_widget *list, size_t row);
@@ -398,6 +539,8 @@ class UiWindow {
 
     vx_result init(const vx_ui_window_desc &desc);
     vx_result show();
+    vx_result show_native(); // a11y attach and the OS show
+    void finish_show();      // bounds, focus, first damage
     void destroy_resources(); // OS window closed
     void release_native();    // after close: drop the OS window and canvas; widgets stay valid
 
@@ -444,9 +587,33 @@ class UiWindow {
     std::vector<Shortcut> shortcuts;
     uint32_t next_shortcut_id = 1;
 
+    // Widgets that see window-wide keys (menu bars, menus).
+    std::vector<vx_widget *> key_hooks;
+    bool alt_armed = false; // Alt is down and nothing else happened since
+
+    // Access-key underlines in menu bars and menus, drawn the native way:
+    // hidden until Alt is held or a menu is used from the keyboard, always
+    // on when the OS says so (Windows "Underline access keys").
+    bool alt_held = false;
+    bool keyboard_cues = false; // menus opened or driven from the keyboard
+    bool show_access_keys() const;
+    void set_access_key_cues(bool alt, bool cues); // repaints menus on change
+    bool menu_open() const;
+
+    // Tooltips: at most one is shown; one may wait for its hover delay.
+    vx_widget *tooltip_shown = nullptr;
+    vx_widget *tooltip_pending = nullptr;
+    uint32_t tooltip_timer = 0;
+    vx_widget *tooltip_of(vx_widget *w) const; // nearest TOOLTIP child of w or its ancestors
+    void hover_tooltip(vx_widget *hovered);
+    void show_tooltip(vx_widget *tip);
+    void hide_tooltip();
+    void cancel_tooltip_timer();
+
     // Event handling.
     bool handle_event(const vx_event &ev);
     bool handle_key(const vx_event_key &key);
+    bool route_key(const vx_event_key &key); // focus, overlays, hooks, shortcuts
     void handle_mouse_move(vx_point p);
     void handle_mouse_button(const vx_event_mouse &m);
     void handle_wheel(const vx_event_wheel &w);
@@ -456,6 +623,11 @@ class UiWindow {
     bool layout_dirty = true;
     vx_rect pending_damage{0.0f, 0.0f, 0.0f, 0.0f}; // logical, since the last flush
     vx_rect flushed_damage{0.0f, 0.0f, 0.0f, 0.0f}; // sent to the OS, not painted yet
+    // A modal just opened: the next frame dims what is already on screen
+    // instead of repainting every widget under it (only the parts that
+    // changed are repainted, then the overlays are drawn over all of it).
+    bool dim_pending = false;
+    void request_dim();
     void request_layout();
     void damage(const vx_rect &r);
     void flush(); // layout if needed, then push damage to vexel-window
@@ -549,6 +721,7 @@ struct App {
     bool trim_pending = false;
     Clock::time_point trim_at{};
     bool long_trim_pending = false;
+    bool first_frame_presented = false; // for the start-up trace
     Clock::time_point long_trim_at{};
     double gpu_release_after = 10.0;
     void frame_presented();

@@ -14,13 +14,20 @@
 //
 // bench_framework --startup EXE [ARGS...] instead times process start to
 // exit of a child that exits as soon as its first frame is presented
-// (widget_gallery --startup, hello_window --frames 1): one cold run, then
+// (widget_gallery --startup, hello_window --startup): one cold run, then
 // the median and worst of warm runs; warm median < 100 ms.
 //
 // Budgets are enforced with VEXEL_BENCH_ENFORCE (optimized builds without
 // sanitizers) unless VEXEL_BENCH_REPORT_ONLY is set; otherwise the numbers
 // are only printed. VEXEL_SCALE sets the display scale (headless backend);
 // VEXEL_BENCH_VERBOSE lists every frame over 4 ms with its cause.
+//
+// Frames the OS took the thread away from (Linux): a frame over budget whose
+// thread CPU time (user + kernel, page faults included) is under budget and
+// during which the thread was switched out is not the framework's cost but
+// the machine's (VM preemption, writeback after a rebuild). Such frames are
+// listed with their evidence and left out of the enforced worst; more than
+// kMaxStalls of them still fails, and CPU over budget always fails.
 //
 // Scales 1 and 1.5 are enforced. At 2 (a 2560x1800 surface) the CPU
 // fallback renderer (Blend2D's portable pipeline, built without its JIT to
@@ -51,9 +58,13 @@
 #include <windows.h>
 #else
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char **environ;
+#endif
+#if defined(__linux__)
+#include <ctime>
 #endif
 
 namespace {
@@ -63,6 +74,28 @@ using Clock = std::chrono::steady_clock;
 constexpr double kFrameBudgetMs = 16.7;
 constexpr double kLatencyBudgetMs = 16.7;
 constexpr double kStartupBudgetMs = 100.0;
+constexpr size_t kMaxStalls = 3;
+
+// What the calling thread used so far: CPU time and how often it left the CPU.
+struct ThreadUse {
+    double cpu_ms = -1.0; // -1: not measured on this platform
+    long switches = 0;    // voluntary + involuntary context switches
+    long major_faults = 0;
+};
+
+ThreadUse thread_use() {
+    ThreadUse u;
+#if defined(__linux__)
+    timespec ts{};
+    rusage ru{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 && getrusage(RUSAGE_THREAD, &ru) == 0) {
+        u.cpu_ms = static_cast<double>(ts.tv_sec) * 1.0e3 + static_cast<double>(ts.tv_nsec) / 1.0e6;
+        u.switches = ru.ru_nvcsw + ru.ru_nivcsw;
+        u.major_faults = ru.ru_majflt;
+    }
+#endif
+    return u;
+}
 
 // A function, not a constant: MSVC /W4 rejects "if (constant && ...)".
 bool enforced() {
@@ -138,8 +171,18 @@ class Bench {
     vx_widget *modal = nullptr;
     vx_widget *menu = nullptr;
     vx_widget *doc = nullptr;
-    Series frames;
+    Series frames;  // every frame
     Series latency;
+    Series own_frames; // without the frames the OS stalled (enforced)
+    Series own_latency;
+    struct Stall {
+        const char *phase;
+        double wall_ms;
+        double cpu_ms;
+        long switches;
+        long major_faults;
+    };
+    std::vector<Stall> stalls;
     double first_frame_ms = 0.0;
     size_t widgets = 0;
 
@@ -233,16 +276,35 @@ class Bench {
         vx_ui_frame_stats before{};
         before.struct_size = sizeof(before);
         vx_ui_window_get_frame_stats(win, &before);
+        const ThreadUse u0 = thread_use();
         const uint64_t t0 = now_ns();
         if (e != nullptr) {
             vx_ui_window_dispatch_event(win, e);
         }
         vx_ui_window_update(win);
+        const uint64_t t1 = now_ns();
+        const ThreadUse u1 = thread_use();
         vx_ui_frame_stats after{};
         after.struct_size = sizeof(after);
         vx_ui_window_get_frame_stats(win, &after);
         if (after.frames == before.frames) {
             return; // nothing changed on screen
+        }
+        const double wall_ms = static_cast<double>(t1 - t0) / 1.0e6;
+        const double cpu_ms = u0.cpu_ms >= 0.0 && u1.cpu_ms >= 0.0 ? u1.cpu_ms - u0.cpu_ms : -1.0;
+        const long switched = u1.switches - u0.switches;
+        const long faulted = u1.major_faults - u0.major_faults;
+        const double lat_ms = static_cast<double>(after.last_present_ns - t0) / 1.0e6;
+        const bool over = after.last_frame_ms >= kFrameBudgetMs || (count_latency && lat_ms > kLatencyBudgetMs);
+        const bool stalled = over && cpu_ms >= 0.0 && cpu_ms < kFrameBudgetMs * 0.5 &&
+                             wall_ms - cpu_ms > kFrameBudgetMs * 0.5 && (switched > 0 || faulted > 0);
+        if (stalled) {
+            stalls.push_back(Stall{phase_, wall_ms, cpu_ms, switched, faulted});
+        } else {
+            own_frames.add(after.last_frame_ms);
+            if (count_latency) {
+                own_latency.add(lat_ms);
+            }
         }
         frames.add(after.last_frame_ms);
         if (verbose_ && after.last_frame_ms > 4.0) {
@@ -255,7 +317,7 @@ class Bench {
             worst_phase_ = phase_;
         }
         if (count_latency) {
-            latency.add(static_cast<double>(after.last_present_ns - t0) / 1.0e6);
+            latency.add(lat_ms);
         }
     }
 
@@ -379,6 +441,11 @@ class Bench {
                     name, latency.ms.size(), latency.pct(0.5), latency.pct(0.99), latency.worst(),
                     kLatencyBudgetMs);
         std::printf("%s: worst frame during: %s\n", name, worst_phase_);
+        for (const Stall &st : stalls) {
+            std::printf("%s: stalled by the OS during %s: %.2f ms wall, %.2f ms on the CPU, %ld context "
+                        "switch(es), %ld major fault(s); not enforced\n",
+                        name, st.phase, st.wall_ms, st.cpu_ms, st.switches, st.major_faults);
+        }
         const std::string path = vx_test::test_env("VEXEL_BENCH_REPORT");
         if (!path.empty()) {
             // Same columns as bench_long_document's rows (p99 in the p95
@@ -397,8 +464,9 @@ class Bench {
         VX_CHECK(frames.ms.size() > 200U);
         VX_CHECK(latency.ms.size() > 200U);
         if (enforced() && vx_test::test_env("VEXEL_BENCH_REPORT_ONLY").empty()) {
-            VX_CHECK(frames.worst() < kFrameBudgetMs);
-            VX_CHECK(latency.worst() <= kLatencyBudgetMs);
+            VX_CHECK(own_frames.worst() < kFrameBudgetMs);
+            VX_CHECK(own_latency.worst() <= kLatencyBudgetMs);
+            VX_CHECK(stalls.size() <= kMaxStalls);
         }
     }
 

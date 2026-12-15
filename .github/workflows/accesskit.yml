@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The VexelUI Authors
+#
+# Builds VexelUI's patched AccessKit (third_party/accesskit) for every
+# target cmake/VexelA11y.cmake links, and publishes it as one release
+# asset of this repository:
+#
+#   releases/download/accesskit-c-<version>-<build>/accesskit-c-<version>-<build>.zip
+#
+# The archive has accesskit-c's own layout (include/, lib/<os>/<arch>/...),
+# so CMake downloads it pinned by SHA-256 and no Rust toolchain is needed to
+# build VexelUI. A release, once published, is never replaced: change the
+# patches, bump BUILD below and VEXEL_ACCESSKIT_BUILD in VexelA11y.cmake,
+# then put the new SHA-256 (in this run's summary) into VexelA11y.cmake.
+
+name: AccessKit (patched build)
+
+on:
+  push:
+    paths:
+      - third_party/accesskit/**
+      - .github/workflows/accesskit.yml
+      - .gitattributes
+  workflow_dispatch:
+
+env:
+  VERSION: "0.24.0"
+  BUILD: "vexel.2"
+  RUST_TOOLCHAIN: "1.97.0"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: Linux and MinGW
+            os: ubuntu-24.04
+            targets: x86_64-unknown-linux-gnu i686-unknown-linux-gnu x86_64-pc-windows-gnu i686-pc-windows-gnu
+          - name: Windows MSVC
+            os: windows-2022
+            targets: x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rust toolchain and targets
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          rustup target add ${{ matrix.targets }}
+      - name: Cross linkers (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib mingw-w64
+      - name: Build
+        shell: bash
+        run: |
+          args=()
+          for t in ${{ matrix.targets }}; do args+=(--target "$t"); done
+          python third_party/accesskit/build_accesskit.py --out out "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: accesskit-${{ runner.os }}
+          path: out
+          retention-days: 7
+
+  publish:
+    name: Package and publish
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Package
+        id: package
+        run: |
+          name="accesskit-c-${VERSION}-${BUILD}"
+          python3 third_party/accesskit/build_accesskit.py --zip "$name.zip" \
+            --merge parts/accesskit-Linux --merge parts/accesskit-Windows
+          unzip -l "$name.zip" | grep -E "lib/|include/"
+          sha=$(sha256sum "$name.zip" | cut -d' ' -f1)
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $name.zip"
+            echo
+            echo "SHA-256: \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.name }}.zip
+          retention-days: 30
+      - name: Publish the release (once per build)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.package.outputs.name }}
+          SHA: ${{ steps.package.outputs.sha }}
+        run: |
+          if gh release view "$NAME" >/dev/null 2>&1; then
+            echo "Release $NAME already exists; it is pinned and is not replaced. Bump BUILD to publish a new one."
+            exit 0
+          fi
+          gh release create "$NAME" "$NAME.zip" \
+            --title "Patched AccessKit $VERSION ($BUILD)" \
+            --target "$GITHUB_SHA" \
+            --notes "accesskit-c $VERSION with VexelUI's patches (third_party/accesskit): menu access keys and keyboard shortcuts, table row and column counts, for Narrator (UI Automation) and Orca (AT-SPI). Static libraries for Linux x86_64/x86, Windows x86_64/x86/arm64 (MSVC) and x86_64/x86 (MinGW). SHA-256: $SHA. Licensed MIT OR Apache-2.0, as AccessKit."

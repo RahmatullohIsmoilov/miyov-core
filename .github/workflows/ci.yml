@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The VexelUI Authors
 #
-# CI gates (Phases 0-3):
+# CI gates (Phases 0-4):
 #   1. Public headers compile as strict ISO C11 (-std=c11 -Werror) and C++20.
 #   2. vexel-window builds and tests with the framework (vexel-ui) disabled.
 #   3. Windows (MSVC) + Linux (GCC, Clang) build and test, -Werror / /WX.
@@ -35,6 +35,14 @@
 #      widget_gallery stays < 20 MB idle (0% CPU, <= 1 wakeup/s) and < 30 MB
 #      private with its 10,000-row list scrolled, on headless, Xvfb, weston and
 #      Win32. native.gallery.atspi.x11 reads all 12 widgets through AT-SPI.
+#  11. Phase 4 (core widget pack): bench_widget_pack keeps every frame
+#      < 16.7 ms and input -> present <= 16.7 ms for each of the 12 pack
+#      widgets (scale 1 and 1.5); widget_pack_gallery stays < 20 MB idle
+#      (0% CPU, <= 1 wakeup/s) and, after every widget was used, < 30 MB and
+#      idle again, on headless, Xvfb, weston and Win32; bench.startup.
+#      widget_pack < 100 ms warm. native.pack.x11 and
+#      native.pack.win32 read and operate the pack the way Orca and
+#      Narrator do; the Python job drives all 12 from Python.
 
 name: CI
 
@@ -217,6 +225,18 @@ jobs:
           ./build/examples/widget_gallery.exe --measure-list 5 | tee gallery-list.txt
           echo "| ${{ matrix.name }} | widget_gallery idle | $(grep "^idle" gallery-idle.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
           echo "| ${{ matrix.name }} | widget_gallery 10,000-row list | $(grep "^list10k" gallery-list.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
+      # Phase 4: the widget pack gallery on a real Win32 window: idle, then
+      # every pack widget used with the keyboard and idle again (< 30 MB).
+      - name: Win32 widget pack gallery, idle and under-load budgets
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build/examples/widget_pack_gallery.exe --frames 30
+          ./build/examples/widget_pack_gallery.exe --measure-idle 10 | tee pack-idle.txt
+          ./build/examples/widget_pack_gallery.exe --measure-load 10 | tee pack-load.txt
+          echo "| ${{ matrix.name }} | widget_pack_gallery idle | $(grep "^idle" pack-idle.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ${{ matrix.name }} | widget_pack_gallery after using every widget | $(grep "^load" pack-load.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
       # Automated checklist on a real desktop: SendInput drags, double-click,
       # Win+arrow snap, 8-edge resize, minimum size, WM_NCHITTEST at every
       # region, simulated WM_DPICHANGED 100% -> 150% -> 100%, screen pixels,
@@ -331,6 +351,7 @@ jobs:
         run: >
           cmake --build build --parallel --target hello_window text_editor test_chrome_x11 test_chrome_wayland
           test_text_input_x11 test_text_input_wayland test_a11y_atspi widget_gallery hello_app test_ui_latency
+          widget_pack_gallery
       - name: Start Xvfb and weston (headless)
         run: |
           set -euo pipefail
@@ -353,7 +374,7 @@ jobs:
           ./build/examples/hello_window --exercise --measure-idle 5
           echo "| X11 (Xvfb) | $(grep "^idle" x11-idle.txt || true) | $(tail -n 1 x11-fps.txt) |" >> "$GITHUB_STEP_SUMMARY"
       # Framework mode: the widget gallery on X11 and Wayland windows.
-      - name: Widget gallery on X11 and Wayland, idle and 10,000-row list budgets
+      - name: Widget gallery and widget pack on X11 and Wayland, idle, 10,000-row list and load budgets
         run: |
           set -euo pipefail
           for b in x11 wayland; do
@@ -364,6 +385,11 @@ jobs:
             ./build/examples/widget_gallery --measure-idle 5 | tee gallery-$b-idle.txt
             ./build/examples/widget_gallery --measure-list 5 | tee gallery-$b-list.txt
             echo "| widget_gallery $b | $(grep "^idle" gallery-$b-idle.txt || true) | $(grep "^list10k" gallery-$b-list.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
+            # Phase 4: the widget pack, idle and after using every widget.
+            ./build/examples/widget_pack_gallery --frames 30
+            ./build/examples/widget_pack_gallery --measure-idle 5 | tee pack-$b-idle.txt
+            ./build/examples/widget_pack_gallery --measure-load 5 | tee pack-$b-load.txt
+            echo "| widget_pack_gallery $b | $(grep "^idle" pack-$b-idle.txt || true) | $(grep "^load" pack-$b-load.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
           done
       # Automated checklist: drag, double-click maximize, 8-edge resize,
       # minimum size, traffic lights, pixels and idle repaints, driven with
@@ -456,9 +482,11 @@ jobs:
           WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/hello_window --frames 30
           DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/examples/widget_gallery --frames 30
           WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/widget_gallery --frames 30
+          DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/examples/widget_pack_gallery --frames 30
+          WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/widget_pack_gallery --frames 30
 
   python:
-    name: Python skeleton (${{ matrix.os }})
+    name: Python bindings (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -487,5 +515,5 @@ jobs:
           -DPython_EXECUTABLE=${{ runner.os == 'Windows' && 'python' || 'python3' }}
       - name: Build
         run: cmake --build build --parallel
-      - name: Test (includes python.bindings import smoke test)
+      - name: Test (includes python.bindings, the widget pack from Python)
         run: ctest --test-dir build --output-on-failure -LE native

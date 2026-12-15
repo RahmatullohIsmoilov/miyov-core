@@ -88,6 +88,8 @@
 #include <cstdio>
 #include <cstring>
 #include <list>
+#include <mutex>
+#include <system_error>
 #include <unordered_map>
 #include <new>
 
@@ -238,6 +240,13 @@ class D2DBackend final : public Backend {
     vx_result init() {
         if (hwnd_ == nullptr || !IsWindow(hwnd_)) {
             return VX_ERROR_INVALID_ARGUMENT;
+        }
+        // A device prepared by vx_render_prewarm while the window was made.
+        ComPtr<ID2D1Factory1> factory;
+        Prebuilt device;
+        if (take_prewarm(factory, device)) {
+            factory_ = std::move(factory);
+            return create_device(&device);
         }
         D2D1_FACTORY_OPTIONS options{};
         options.debugLevel = D2D1_DEBUG_LEVEL_NONE;
@@ -954,6 +963,82 @@ class D2DBackend final : public Backend {
         return hr;
     }
 
+  public:
+    // ---- vx_render_prewarm ------------------------------------------------
+    // Creating the D3D device is most of a window's start-up on Windows
+    // (30-40 ms on a discrete GPU). vx_render_prewarm starts it on a thread
+    // while the caller creates the window and loads fonts; the first canvas
+    // adopts it. The swap chain needs the window's size, so it is made then.
+    struct Prewarm {
+        std::mutex mutex;
+        std::thread thread;
+        bool started = false;
+        bool taken = false;
+        ComPtr<ID2D1Factory1> factory; // written by the thread, read after join
+        Prebuilt device;
+        Prewarm() = default;
+        Prewarm(const Prewarm &) = delete;
+        Prewarm &operator=(const Prewarm &) = delete;
+        ~Prewarm() {
+            if (thread.joinable()) {
+                thread.join();
+            }
+        }
+    };
+    static Prewarm &prewarm_state() {
+        static Prewarm p;
+        return p;
+    }
+    static void start_prewarm() {
+        Prewarm &p = prewarm_state();
+        const std::lock_guard<std::mutex> lock(p.mutex);
+        if (p.started) {
+            return;
+        }
+        p.started = true;
+        try {
+            p.thread = std::thread([&p] {
+                D2D1_FACTORY_OPTIONS options{};
+                options.debugLevel = D2D1_DEBUG_LEVEL_NONE;
+                ComPtr<ID2D1Factory1> factory;
+                if (failed(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, __uuidof(ID2D1Factory1), &options,
+                                             reinterpret_cast<void **>(factory.GetAddressOf())))) {
+                    return;
+                }
+                Prebuilt device;
+                if (failed(prebuild(factory.Get(), false, false, 0, 0, device))) {
+                    return; // the canvas tries again itself and reports why
+                }
+                p.factory = std::move(factory);
+                p.device = std::move(device);
+            });
+        } catch (const std::system_error &) {
+            p.taken = true; // no thread: the canvas creates its own device
+        }
+    }
+    // The prewarmed factory and device, waiting for them if needed. False
+    // when there was no prewarm, it failed, or a canvas already took it.
+    static bool take_prewarm(ComPtr<ID2D1Factory1> &factory, Prebuilt &device) {
+        Prewarm &p = prewarm_state();
+        const std::lock_guard<std::mutex> lock(p.mutex);
+        if (!p.started || p.taken) {
+            return false;
+        }
+        p.taken = true;
+        if (p.thread.joinable()) {
+            p.thread.join();
+        }
+        if (!p.factory || !p.device.d3d || !p.device.dc || !p.device.brush) {
+            p.factory.Reset();
+            p.device = Prebuilt{};
+            return false;
+        }
+        factory = std::move(p.factory);
+        device = std::move(p.device);
+        return true;
+    }
+
+  private:
     struct DeviceObjects {
         ComPtr<ID3D11Device> d3d;
         ComPtr<ID2D1Device> d2d_device;
@@ -1114,10 +1199,13 @@ class D2DBackend final : public Backend {
         return true;
     }
 
-    vx_result create_device() {
+    // `ready`: a device already made (prewarm); built here when null.
+    vx_result create_device(Prebuilt *ready = nullptr) {
         release_device();
         Prebuilt device;
-        if (failed(prebuild(factory_.Get(), false, transparent_, width(), height(), device))) {
+        if (ready != nullptr) {
+            device = std::move(*ready);
+        } else if (failed(prebuild(factory_.Get(), false, transparent_, width(), height(), device))) {
             return device.d3d ? VX_ERROR_PLATFORM : VX_ERROR_UNSUPPORTED;
         }
         vx_result r = build_objects(std::move(device));
@@ -1274,6 +1362,8 @@ class D2DBackend final : public Backend {
 
 } // namespace
 
+void start_d2d_prewarm() { D2DBackend::start_prewarm(); }
+
 BackendResult create_d2d_backend(const vx_surface_desc &surface) {
     if (surface.kind != VX_SURFACE_WIN32) {
         return BackendResult{nullptr, VX_ERROR_UNSUPPORTED};
@@ -1295,6 +1385,8 @@ BackendResult create_d2d_backend(const vx_surface_desc &surface) {
 #else // !_WIN32
 
 namespace vexel::render {
+
+void start_d2d_prewarm() {}
 
 BackendResult create_d2d_backend(const vx_surface_desc &surface) {
     (void)surface;

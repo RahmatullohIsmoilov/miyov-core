@@ -928,6 +928,54 @@ void test_bidi_selection_editing(Fixture &f) {
     vx_text_layout_destroy(l);
 }
 
+// vx_text_layout_get_line_clusters: one entry per grapheme in logical
+// order, matching the selection box of that grapheme, for LTR, RTL and
+// wrapped text; argument and capacity handling.
+void test_line_clusters(Fixture &f) {
+    for (const std::string &t : {std::string("Hello, w\xC3\xB6rld"), std::string("مرحبا بالعالم"),
+                                 std::string("one two three four five six seven")}) {
+        vx_text_layout *l = f.layout(t, 90.0f);
+        const vx_text_metrics m = metrics(l);
+        size_t total = 0;
+        for (uint32_t li = 0; li < m.line_count; ++li) {
+            const vx_text_line line = line_at(l, li);
+            size_t n = 0;
+            const vx_result probe = vx_text_layout_get_line_clusters(l, li, nullptr, 0, &n);
+            VX_CHECK(probe == VX_ERROR_LIMIT_REACHED || (probe == VX_OK && n == 0));
+            std::vector<vx_text_cluster> cs(n);
+            size_t again = 0;
+            VX_CHECK_EQ(vx_text_layout_get_line_clusters(l, li, cs.data(), cs.size(), &again), VX_OK);
+            VX_CHECK_EQ(again, n);
+            for (size_t i = 0; i < cs.size(); ++i) {
+                VX_CHECK(cs[i].byte_start >= line.byte_start && cs[i].byte_end <= line.byte_end + 1);
+                VX_CHECK(cs[i].byte_end > cs[i].byte_start && cs[i].width >= 0.0f);
+                if (i > 0) {
+                    VX_CHECK_EQ(cs[i].byte_start, cs[i - 1].byte_end); // logical order, no gaps
+                }
+                VX_CHECK_EQ(vx_utf8_next_grapheme(t.data(), t.size(), cs[i].byte_start), cs[i].byte_end);
+                const auto r = selection(l, cs[i].byte_start, cs[i].byte_end);
+                if (!r.empty() && cs[i].width > 0.0f) {
+                    VX_CHECK(std::fabs(r[0].x - cs[i].x) < 0.01f);
+                    VX_CHECK(std::fabs(r[0].width - cs[i].width) < 0.01f);
+                }
+            }
+            if (n > 1) {
+                vx_text_cluster one{};
+                VX_CHECK_EQ(vx_text_layout_get_line_clusters(l, li, &one, 1, &again), VX_ERROR_LIMIT_REACHED);
+                VX_CHECK_EQ(one.byte_start, cs[0].byte_start);
+            }
+            total += n;
+        }
+        VX_CHECK(total + 8 >= graphemes(t).size() - 1); // spaces at wraps may hang
+        size_t n = 0;
+        VX_CHECK_EQ(vx_text_layout_get_line_clusters(l, m.line_count, nullptr, 0, &n), VX_ERROR_NOT_FOUND);
+        VX_CHECK_EQ(vx_text_layout_get_line_clusters(nullptr, 0, nullptr, 0, &n), VX_ERROR_INVALID_ARGUMENT);
+        VX_CHECK_EQ(vx_text_layout_get_line_clusters(l, 0, nullptr, 0, nullptr), VX_ERROR_INVALID_ARGUMENT);
+        VX_CHECK_EQ(vx_text_layout_get_line_clusters(l, 0, nullptr, 3, &n), VX_ERROR_INVALID_ARGUMENT);
+        vx_text_layout_destroy(l);
+    }
+}
+
 int main() {
     Fixture f;
     test_api_validation(f);
@@ -941,6 +989,7 @@ int main() {
     test_emoji_modifier_without_color_font(f);
     test_color_bitmap_emoji(f);
     test_bidi_selection_editing(f);
+    test_line_clusters(f);
     test_system_fallback(f);
     VX_TEST_MAIN_END();
 }

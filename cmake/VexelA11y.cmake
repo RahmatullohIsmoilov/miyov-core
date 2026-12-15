@@ -4,10 +4,14 @@
 # AccessKit (accesskit-c 0.24.0, MIT OR Apache-2.0) for vexel-a11y: exposes
 # the vexel accessibility tree to Windows UI Automation and Linux AT-SPI.
 #
-# The release archive ships prebuilt static libraries (Rust), so no Rust
-# toolchain is needed. It is downloaded once per build tree, pinned by
-# SHA-256. Offline builds: set FETCHCONTENT_SOURCE_DIR_VEXEL_ACCESSKIT to an
-# unpacked accesskit-c-0.24.0 directory.
+# VexelUI uses accesskit-c 0.24.0 with the patches in third_party/accesskit
+# (menu access keys and shortcuts, table row and column counts, for
+# Narrator and Orca). .github/workflows/accesskit.yml builds it and
+# publishes the static libraries as a release asset of this repository, in
+# accesskit-c's own archive layout, so no Rust toolchain is needed here. It
+# is downloaded once per build tree, pinned by SHA-256. Offline builds: set
+# FETCHCONTENT_SOURCE_DIR_VEXEL_ACCESSKIT to an unpacked archive, or to the
+# output of third_party/accesskit/build_accesskit.py.
 #
 # Defines target vexel_accesskit and VEXEL_HAVE_ACCESSKIT. Without it
 # (VEXEL_WITH_ACCESSKIT=OFF, or a platform the archive does not cover),
@@ -18,9 +22,14 @@ include(FetchContent)
 
 option(VEXEL_WITH_ACCESSKIT "Publish accessibility trees through AccessKit (UIA / AT-SPI)" ON)
 
-set(VEXEL_ACCESSKIT_VERSION "0.24.0" CACHE STRING "Pinned accesskit-c release")
-set(VEXEL_ACCESSKIT_SHA256 "648da01c966ad94aef91d15b3af3ffb1f988c137368608b441e3ca4e949cc186"
-    CACHE STRING "SHA-256 of the pinned accesskit-c release archive")
+# Plain variables, not cache entries: an existing build folder must pick up
+# a new pin (a cached SHA-256 would keep the old one and fail the download).
+# For a local build of the library use FETCHCONTENT_SOURCE_DIR_VEXEL_ACCESSKIT.
+set(VEXEL_ACCESSKIT_VERSION "0.24.0")
+set(VEXEL_ACCESSKIT_BUILD "vexel.2")
+set(VEXEL_ACCESSKIT_URL
+    "https://github.com/RahmatullohIsmoilov/vexel-core/releases/download/accesskit-c-${VEXEL_ACCESSKIT_VERSION}-${VEXEL_ACCESSKIT_BUILD}/accesskit-c-${VEXEL_ACCESSKIT_VERSION}-${VEXEL_ACCESSKIT_BUILD}.zip")
+set(VEXEL_ACCESSKIT_SHA256 "8ddfc9706f569c1b3d3cde551b90c692c74e70fbaedddfd1c74ddad865748631")
 
 set(VEXEL_HAVE_ACCESSKIT OFF)
 
@@ -65,9 +74,10 @@ function(vexel_add_accesskit)
     endif()
 
     FetchContent_Declare(vexel_accesskit
-        URL "https://github.com/AccessKit/accesskit-c/releases/download/${VEXEL_ACCESSKIT_VERSION}/accesskit-c-${VEXEL_ACCESSKIT_VERSION}.zip"
+        URL "${VEXEL_ACCESSKIT_URL}"
         URL_HASH SHA256=${VEXEL_ACCESSKIT_SHA256}
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        # Extraction time, not the archive's: a new pin must relink everything.
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
         SOURCE_SUBDIR _vexel_none) # download only: the archive's CMakeLists builds from Rust source
     FetchContent_MakeAvailable(vexel_accesskit)
     FetchContent_GetProperties(vexel_accesskit SOURCE_DIR src)

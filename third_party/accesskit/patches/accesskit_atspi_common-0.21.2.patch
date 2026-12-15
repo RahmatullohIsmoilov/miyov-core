@@ -1,0 +1,571 @@
+diff --git a/src/node.rs b/src/node.rs
+index cfcc46a..80865a2 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -34,6 +34,117 @@ use crate::{
+ 
+ pub(crate) struct NodeWrapper<'a>(pub(crate) &'a NodeRef<'a>);
+ 
++fn is_table_role(role: Role) -> bool {
++    matches!(role, Role::Table | Role::Grid | Role::TreeGrid | Role::ListGrid)
++}
++
++fn is_table_cell_role(role: Role) -> bool {
++    matches!(
++        role,
++        Role::Cell | Role::GridCell | Role::ColumnHeader | Role::RowHeader
++    )
++}
++
++fn to_i32(value: usize) -> i32 {
++    value.try_into().unwrap_or(i32::MAX)
++}
++
++// The nearest table or grid above a cell.
++fn containing_table<'a>(node: &NodeRef<'a>) -> Option<NodeRef<'a>> {
++    let mut parent = node.parent();
++    while let Some(p) = parent {
++        if is_table_role(p.role()) {
++            return Some(p);
++        }
++        parent = p.parent();
++    }
++    None
++}
++
++// Published cells (and headers) of a table, depth first, not entering
++// nested tables. Virtualized tables publish only the rows on screen.
++fn table_cells<'a>(table: &NodeRef<'a>, out: &mut Vec<NodeRef<'a>>) {
++    for child in table.children() {
++        if filter(&child) == FilterResult::ExcludeSubtree {
++            continue;
++        }
++        if is_table_cell_role(child.role()) {
++            out.push(child);
++        } else if !is_table_role(child.role()) {
++            table_cells(&child, out);
++        }
++    }
++}
++
++// Published rows of a table (for row selection), not entering nested tables.
++fn table_rows<'a>(table: &NodeRef<'a>, out: &mut Vec<NodeRef<'a>>) {
++    for child in table.children() {
++        if filter(&child) == FilterResult::ExcludeSubtree {
++            continue;
++        }
++        if child.role() == Role::Row {
++            out.push(child);
++        } else if !is_table_role(child.role()) && !is_table_cell_role(child.role()) {
++            table_rows(&child, out);
++        }
++    }
++}
++
++// A (non-editable) combo box's value as read-only text, the way Chromium
++// exposes <select>: Orca reads a combo box's value from its Text interface.
++fn value_text(node: &NodeRef) -> Option<String> {
++    if node.supports_text_ranges() || node.role() != Role::ComboBox {
++        return None;
++    }
++    node.value().filter(|value| !value.is_empty())
++}
++
++fn char_slice(text: &str, start: i32, end: i32) -> String {
++    let count = text.chars().count() as i32;
++    let end = if end < 0 || end > count { count } else { end };
++    let start = start.clamp(0, end);
++    text.chars().skip(start as usize).take((end - start) as usize).collect()
++}
++
++fn cell_covers(cell: &NodeRef, row: usize, column: usize) -> bool {
++    let data = cell.data();
++    let r = data.row_index().unwrap_or(usize::MAX);
++    let c = data.column_index().unwrap_or(usize::MAX);
++    let rs = data.row_span().unwrap_or(1).max(1);
++    let cs = data.column_span().unwrap_or(1).max(1);
++    row >= r && row < r.saturating_add(rs) && column >= c && column < c.saturating_add(cs)
++}
++
++// "Ctrl+Shift+N" -> "<Control><Shift>n", the GTK accelerator form screen
++// readers parse from an action's key binding.
++fn gtk_accelerator(shortcut: &str) -> String {
++    let parts: Vec<&str> = shortcut.split('+').map(str::trim).collect();
++    let (key, modifiers) = match parts.split_last() {
++        Some((key, modifiers)) if !key.is_empty() => (*key, modifiers),
++        // "Ctrl++": the key itself is a plus sign.
++        _ if shortcut.ends_with("++") => ("plus", &parts[..parts.len().saturating_sub(2)]),
++        _ => return String::new(),
++    };
++    let mut out = String::new();
++    for modifier in modifiers {
++        let name = match modifier.to_ascii_lowercase().as_str() {
++            "ctrl" | "control" => "<Control>",
++            "shift" => "<Shift>",
++            "alt" | "option" => "<Alt>",
++            "super" | "win" | "windows" | "cmd" | "command" => "<Super>",
++            "meta" => "<Meta>",
++            _ => continue,
++        };
++        out.push_str(name);
++    }
++    let mut chars = key.chars();
++    match (chars.next(), chars.next()) {
++        (Some(c), None) => out.extend(c.to_lowercase()),
++        _ => out.push_str(key),
++    }
++    out
++}
++
+ impl NodeWrapper<'_> {
+     pub(crate) fn name(&self) -> Option<String> {
+         if self.0.label_comes_from_value() {
+@@ -302,6 +413,10 @@ impl NodeWrapper<'_> {
+         let state = self.0;
+         let atspi_role = self.role();
+         let mut atspi_state = StateSet::empty();
++        if let Some(expanded) = state.data().is_expanded() {
++            atspi_state.insert(State::Expandable);
++            atspi_state.insert(if expanded { State::Expanded } else { State::Collapsed });
++        }
+         if is_window_focused
+             && ((state.parent_id().is_none() && state.role() == Role::Window)
+                 || (state.is_dialog()
+@@ -474,7 +589,7 @@ impl NodeWrapper<'_> {
+     }
+ 
+     fn supports_text(&self) -> bool {
+-        self.0.supports_text_ranges()
++        self.0.supports_text_ranges() || value_text(self.0).is_some()
+     }
+ 
+     fn supports_value(&self) -> bool {
+@@ -510,6 +625,12 @@ impl NodeWrapper<'_> {
+         if self.supports_value() {
+             interfaces.insert(Interface::Value);
+         }
++        if self.supports_table() {
++            interfaces.insert(Interface::Table);
++        }
++        if self.supports_table_cell() {
++            interfaces.insert(Interface::TableCell);
++        }
+         interfaces
+     }
+ 
+@@ -522,6 +643,32 @@ impl NodeWrapper<'_> {
+         }
+     }
+ 
++    fn supports_table(&self) -> bool {
++        is_table_role(self.0.role())
++            && self.0.data().row_count().is_some()
++            && self.0.data().column_count().is_some()
++    }
++
++    fn supports_table_cell(&self) -> bool {
++        is_table_cell_role(self.0.role())
++            && self.0.data().row_index().is_some()
++            && self.0.data().column_index().is_some()
++            && containing_table(self.0).is_some()
++    }
++
++    // "mnemonic;sequence;accelerator", as GTK publishes it: "<Alt>f;;" for
++    // a menu title, "n;;<Control>n" for a menu item.
++    fn key_binding(&self) -> String {
++        let data = self.0.data();
++        let mnemonic = data.access_key().map(gtk_accelerator).unwrap_or_default();
++        let accelerator = data.keyboard_shortcut().map(gtk_accelerator).unwrap_or_default();
++        if mnemonic.is_empty() && accelerator.is_empty() {
++            String::new()
++        } else {
++            format!("{mnemonic};;{accelerator}")
++        }
++    }
++
+     fn n_actions(&self) -> i32 {
+         if self.0.is_clickable(&filter) { 1 } else { 0 }
+     }
+@@ -660,6 +807,24 @@ impl NodeWrapper<'_> {
+                 ObjectEvent::PropertyChanged(Property::Role(role)),
+             );
+         }
++        let new_text = value_text(self.0);
++        let old_text = value_text(old.0);
++        if new_text != old_text {
++            if let Some(content) = old_text {
++                let length = content.chars().count().try_into().unwrap_or(i32::MAX);
++                adapter.emit_object_event(
++                    self.id(),
++                    ObjectEvent::TextRemoved { start_index: 0, length, content },
++                );
++            }
++            if let Some(content) = new_text {
++                let length = content.chars().count().try_into().unwrap_or(i32::MAX);
++                adapter.emit_object_event(
++                    self.id(),
++                    ObjectEvent::TextInserted { start_index: 0, length, content },
++                );
++            }
++        }
+         if let Some(value) = self.current_value() {
+             if Some(value) != old.current_value() {
+                 adapter.emit_object_event(
+@@ -814,6 +979,11 @@ impl PlatformNode {
+         })
+     }
+ 
++    /// The value text of a combo box published through Text (see value_text).
++    fn value_text(&self) -> Result<Option<String>> {
++        self.resolve(|node| Ok(value_text(&node)))
++    }
++
+     fn resolve_for_text<F, T>(&self, f: F) -> Result<T>
+     where
+         for<'a> F: FnOnce(NodeRef<'a>) -> Result<T>,
+@@ -1110,13 +1280,159 @@ impl PlatformNode {
+                 actions.push(AtspiAction {
+                     localized_name: wrapper.get_action_name(i as i32),
+                     description: "".into(),
+-                    key_binding: "".into(),
++                    key_binding: if i == 0 { wrapper.key_binding() } else { String::new() },
+                 });
+             }
+             Ok(actions)
+         })
+     }
+ 
++    pub fn key_binding(&self, index: i32) -> Result<String> {
++        self.resolve(|node| {
++            let wrapper = NodeWrapper(&node);
++            Ok(if index == 0 { wrapper.key_binding() } else { String::new() })
++        })
++    }
++
++    fn resolve_for_table<F, T>(&self, f: F) -> Result<T>
++    where
++        for<'a> F: FnOnce(NodeRef<'a>) -> Result<T>,
++    {
++        self.resolve(|node| {
++            if NodeWrapper(&node).supports_table() {
++                f(node)
++            } else {
++                Err(Error::UnsupportedInterface)
++            }
++        })
++    }
++
++    fn resolve_for_table_cell<F, T>(&self, f: F) -> Result<T>
++    where
++        for<'a> F: FnOnce(NodeRef<'a>) -> Result<T>,
++    {
++        self.resolve(|node| {
++            if NodeWrapper(&node).supports_table_cell() {
++                f(node)
++            } else {
++                Err(Error::UnsupportedInterface)
++            }
++        })
++    }
++
++    pub fn table_row_count(&self) -> Result<i32> {
++        self.resolve_for_table(|node| Ok(to_i32(node.data().row_count().unwrap_or(0))))
++    }
++
++    pub fn table_column_count(&self) -> Result<i32> {
++        self.resolve_for_table(|node| Ok(to_i32(node.data().column_count().unwrap_or(0))))
++    }
++
++    /// The published cell covering (row, column); `None` when that row is
++    /// not on screen in a virtualized table.
++    pub fn table_cell_at(&self, row: usize, column: usize) -> Result<Option<FullNodeId>> {
++        self.resolve_for_table(|node| {
++            let mut cells = Vec::new();
++            table_cells(&node, &mut cells);
++            Ok(cells
++                .iter()
++                .find(|cell| cell_covers(cell, row, column))
++                .map(|cell| cell.id()))
++        })
++    }
++
++    /// The header of a row (`Role::RowHeader`) or column (`Role::ColumnHeader`).
++    pub fn table_header(&self, column_header: bool, index: usize) -> Result<Option<FullNodeId>> {
++        self.resolve_for_table(|node| {
++            let mut cells = Vec::new();
++            table_cells(&node, &mut cells);
++            Ok(cells
++                .iter()
++                .find(|cell| {
++                    if column_header {
++                        cell.role() == Role::ColumnHeader && cell.data().column_index() == Some(index)
++                    } else {
++                        cell.role() == Role::RowHeader && cell.data().row_index() == Some(index)
++                    }
++                })
++                .map(|cell| cell.id()))
++        })
++    }
++
++    /// Rows whose row node is selected.
++    pub fn table_selected_rows(&self) -> Result<Vec<i32>> {
++        self.resolve_for_table(|node| {
++            let mut rows = Vec::new();
++            table_rows(&node, &mut rows);
++            Ok(rows
++                .iter()
++                .filter(|row| row.is_selected() == Some(true))
++                .filter_map(|row| row.data().row_index())
++                .map(to_i32)
++                .collect())
++        })
++    }
++
++    pub fn table_is_row_selected(&self, row: usize) -> Result<bool> {
++        self.resolve_for_table(|node| {
++            let mut rows = Vec::new();
++            table_rows(&node, &mut rows);
++            Ok(rows
++                .iter()
++                .any(|r| r.data().row_index() == Some(row) && r.is_selected() == Some(true)))
++        })
++    }
++
++    /// (row, column) of a cell.
++    pub fn cell_position(&self) -> Result<(i32, i32)> {
++        self.resolve_for_table_cell(|node| {
++            let data = node.data();
++            Ok((
++                to_i32(data.row_index().unwrap_or(0)),
++                to_i32(data.column_index().unwrap_or(0)),
++            ))
++        })
++    }
++
++    /// (row span, column span) of a cell.
++    pub fn cell_spans(&self) -> Result<(i32, i32)> {
++        self.resolve_for_table_cell(|node| {
++            let data = node.data();
++            Ok((
++                to_i32(data.row_span().unwrap_or(1).max(1)),
++                to_i32(data.column_span().unwrap_or(1).max(1)),
++            ))
++        })
++    }
++
++    pub fn cell_table(&self) -> Result<Option<FullNodeId>> {
++        self.resolve_for_table_cell(|node| Ok(containing_table(&node).map(|table| table.id())))
++    }
++
++    /// The headers over a cell's column (`column_headers`) or beside its row.
++    pub fn cell_headers(&self, column_headers: bool) -> Result<Vec<FullNodeId>> {
++        self.resolve_for_table_cell(|node| {
++            let Some(table) = containing_table(&node) else {
++                return Ok(Vec::new());
++            };
++            let mut cells = Vec::new();
++            table_cells(&table, &mut cells);
++            let data = node.data();
++            Ok(cells
++                .iter()
++                .filter(|cell| cell.id() != node.id())
++                .filter(|cell| {
++                    if column_headers {
++                        cell.role() == Role::ColumnHeader && cell.data().column_index() == data.column_index()
++                    } else {
++                        cell.role() == Role::RowHeader && cell.data().row_index() == data.row_index()
++                    }
++                })
++                .map(|cell| cell.id())
++                .collect())
++        })
++    }
++
+     pub fn do_action(&self, index: i32) -> Result<bool> {
+         if index != 0 {
+             return Ok(false);
+@@ -1413,6 +1729,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn character_count(&self) -> Result<i32> {
++        if let Some(text) = self.value_text()? {
++            return Ok(text.chars().count().try_into().unwrap_or(i32::MAX));
++        }
+         self.resolve_for_text(|node| {
+             node.document_range()
+                 .end()
+@@ -1423,6 +1742,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn caret_offset(&self) -> Result<i32> {
++        if let Some(text) = self.value_text()? {
++            let _ = text; return Ok(-1);
++        }
+         self.resolve_for_text(|node| {
+             node.text_selection_focus().map_or(Ok(-1), |focus| {
+                 focus
+@@ -1438,6 +1760,9 @@ impl PlatformNode {
+         offset: i32,
+         granularity: Granularity,
+     ) -> Result<(String, i32, i32)> {
++        if let Some(text) = self.value_text()? {
++            let length: i32 = text.chars().count().try_into().unwrap_or(i32::MAX); let _ = granularity; return Ok(if (0..=length).contains(&offset) { (text, 0, length) } else { (String::new(), 0, 0) });
++        }
+         self.resolve_for_text(|node| {
+             let range = text_range_from_offset(&node, offset, granularity)?;
+             let text = range.text();
+@@ -1457,6 +1782,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn text(&self, start_offset: i32, end_offset: i32) -> Result<String> {
++        if let Some(text) = self.value_text()? {
++            return Ok(char_slice(&text, start_offset, end_offset));
++        }
+         self.resolve_for_text(|node| {
+             let range = text_range_from_offsets(&node, start_offset, end_offset)
+                 .ok_or(Error::IndexOutOfRange)?;
+@@ -1465,6 +1793,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn set_caret_offset(&self, offset: i32) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, offset); return Ok(false);
++        }
+         self.resolve_for_text_with_context(|node, tree, context| {
+             let offset = text_position_from_offset(&node, offset).ok_or(Error::IndexOutOfRange)?;
+             let (target_node, target_tree) =
+@@ -1482,6 +1813,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn text_attribute_value(&self, offset: i32, attribute_name: &str) -> Result<String> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, offset, attribute_name); return Ok(String::new());
++        }
+         self.resolve_for_text(|node| {
+             let pos = text_position_from_offset(&node, offset).ok_or(Error::IndexOutOfRange)?;
+             Ok(ATTRIBUTE_GETTERS
+@@ -1495,10 +1829,16 @@ impl PlatformNode {
+         &self,
+         offset: i32,
+     ) -> Result<(HashMap<&'static str, String>, i32, i32)> {
++        if let Some(text) = self.value_text()? {
++            let _ = offset; return Ok((HashMap::new(), 0, text.chars().count().try_into().unwrap_or(i32::MAX)));
++        }
+         self.text_attribute_run(offset, false)
+     }
+ 
+     pub fn default_text_attributes(&self) -> Result<HashMap<&'static str, String>> {
++        if let Some(text) = self.value_text()? {
++            let _ = text; return Ok(HashMap::new());
++        }
+         self.resolve_for_text(|node| {
+             let mut result = HashMap::with_capacity(ATTRIBUTE_GETTERS.len());
+             for (name, getter) in ATTRIBUTE_GETTERS.entries() {
+@@ -1511,6 +1851,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn character_extents(&self, offset: i32, coord_type: CoordType) -> Result<AtspiRect> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, offset, coord_type); return Ok(AtspiRect::INVALID);
++        }
+         self.resolve_for_text_with_context(|node, _, context| {
+             let range = text_range_from_offset(&node, offset, Granularity::Char)?;
+             if let Some(bounds) = range.bounding_boxes().first() {
+@@ -1528,6 +1871,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn offset_at_point(&self, x: i32, y: i32, coord_type: CoordType) -> Result<i32> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, x, y, coord_type); return Ok(-1);
++        }
+         self.resolve_for_text_with_context(|node, _, context| {
+             let window_bounds = context.read_root_window_bounds();
+             let point = window_bounds.atspi_point_to_accesskit_point(
+@@ -1544,6 +1890,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn n_selections(&self) -> Result<i32> {
++        if let Some(text) = self.value_text()? {
++            let _ = text; return Ok(0);
++        }
+         self.resolve_for_text(|node| {
+             match node.text_selection().filter(|range| !range.is_degenerate()) {
+                 Some(_) => Ok(1),
+@@ -1553,6 +1902,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn selection(&self, selection_num: i32) -> Result<(i32, i32)> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, selection_num); return Ok((0, 0));
++        }
+         if selection_num != 0 {
+             return Ok((-1, -1));
+         }
+@@ -1578,11 +1930,17 @@ impl PlatformNode {
+     }
+ 
+     pub fn add_selection(&self, start_offset: i32, end_offset: i32) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, start_offset, end_offset); return Ok(false);
++        }
+         // We only support one selection.
+         self.set_selection(0, start_offset, end_offset)
+     }
+ 
+     pub fn remove_selection(&self, selection_num: i32) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, selection_num); return Ok(false);
++        }
+         if selection_num != 0 {
+             return Ok(false);
+         }
+@@ -1613,6 +1971,9 @@ impl PlatformNode {
+         start_offset: i32,
+         end_offset: i32,
+     ) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, selection_num, start_offset, end_offset); return Ok(false);
++        }
+         if selection_num != 0 {
+             return Ok(false);
+         }
+@@ -1638,6 +1999,9 @@ impl PlatformNode {
+         end_offset: i32,
+         coord_type: CoordType,
+     ) -> Result<AtspiRect> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, start_offset, end_offset, coord_type); return Ok(AtspiRect::INVALID);
++        }
+         self.resolve_for_text_with_context(|node, _, context| {
+             if let Some(rect) = text_range_bounds_from_offsets(&node, start_offset, end_offset) {
+                 let window_bounds = context.read_root_window_bounds();
+@@ -1658,6 +2022,9 @@ impl PlatformNode {
+         offset: i32,
+         include_defaults: bool,
+     ) -> Result<(HashMap<&'static str, String>, i32, i32)> {
++        if let Some(text) = self.value_text()? {
++            let _ = (offset, include_defaults); return Ok((HashMap::new(), 0, text.chars().count().try_into().unwrap_or(i32::MAX)));
++        }
+         self.resolve_for_text(|node| {
+             let pos = text_position_from_offset(&node, offset).ok_or(Error::IndexOutOfRange)?;
+             let mut result = HashMap::with_capacity(ATTRIBUTE_GETTERS.len());
+@@ -1698,6 +2065,9 @@ impl PlatformNode {
+         end_offset: i32,
+         scroll_type: ScrollType,
+     ) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, start_offset, end_offset, scroll_type); return Ok(false);
++        }
+         self.resolve_for_text_with_context(|node, tree, context| {
+             if let Some(range) = text_range_from_offsets(&node, start_offset, end_offset) {
+                 let position = if matches!(
+@@ -1733,6 +2103,9 @@ impl PlatformNode {
+         x: i32,
+         y: i32,
+     ) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, start_offset, end_offset, coord_type, x, y); return Ok(false);
++        }
+         self.resolve_for_text_with_context(|node, tree, context| {
+             let window_bounds = context.read_root_window_bounds();
+             let target_point = window_bounds.atspi_point_to_accesskit_point(

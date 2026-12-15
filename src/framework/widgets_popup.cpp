@@ -25,7 +25,6 @@ namespace vexel::ui {
 
 namespace {
 
-constexpr uint32_t kModMask = VX_MOD_SHIFT | VX_MOD_CTRL | VX_MOD_ALT | VX_MOD_SUPER;
 constexpr size_t kMaxPopupRows = 8;
 
 vx_size ceil_size(vx_size s) { return vx_size{std::ceil(s.width), std::ceil(s.height)}; }
@@ -120,6 +119,7 @@ class Dropdown final : public vx_widget {
 
     uint32_t a11y_role() const override { return VX_A11Y_ROLE_COMBO_BOX; }
     bool focusable() const override { return true; }
+    bool popup_in_self() const override { return true; }
     bool measures() const override { return true; }
     vx_size measure(vx_size available) override {
         (void)available;
@@ -576,8 +576,12 @@ class Modal final : public vx_widget {
             return true;
         }
         open_ = true;
+        opening_ = true;
         window->open_overlay(this);
-        window->damage(vx_rect{0.0f, 0.0f, window->width, window->height});
+        opening_ = false;
+        // What is on screen is dimmed as it is; only what changes under
+        // the dialog (the focus leaving it) is repainted.
+        window->request_dim();
         // Focus moves into the dialog.
         std::vector<vx_widget *> ring;
         for (auto &c : children) {
@@ -628,7 +632,11 @@ class Modal final : public vx_widget {
         const vx_rect f{std::round(area.x + (area.width - want_w) * 0.5f),
                         std::round(area.y + std::max(24.0f, (area.height - h) * 0.4f)), want_w, h};
         if (!placed || !same_rect(f, frame)) {
-            window->damage(vx_rect{0.0f, 0.0f, window->width, window->height});
+            if (opening_) {
+                window->request_dim(); // nothing was dimmed before: dim in place
+            } else {
+                window->damage(vx_rect{0.0f, 0.0f, window->width, window->height});
+            }
             frame = f;
             visible = f;
             placed = true;
@@ -722,6 +730,7 @@ class Modal final : public vx_widget {
     }
 
     LayoutPtr content_;
+    bool opening_ = false; // inside open(): its first placement dims in place
     TextBlock title_;
     bool open_ = false;
 };
@@ -739,6 +748,7 @@ class ContextMenu final : public vx_widget {
     }
 
     uint32_t a11y_role() const override { return VX_A11Y_ROLE_MENU; }
+    bool is_menu() const override { return true; }
     bool has_value() const override { return true; }
     double get_value() const override { return static_cast<double>(chosen_); }
     void set_value(double v, bool from_user) override {

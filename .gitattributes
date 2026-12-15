@@ -1,0 +1,2 @@
+# Patches apply byte for byte on every OS (no CRLF conversion on Windows).
+third_party/accesskit/patches/*.patch -text

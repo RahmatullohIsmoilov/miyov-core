@@ -39,11 +39,11 @@
 
 namespace {
 
-constexpr uint32_t kMaxRole = VX_A11Y_ROLE_RADIO_GROUP;
-constexpr uint32_t kMaxAction = VX_A11Y_ACTION_SET_TEXT_SELECTION;
+constexpr uint32_t kMaxRole = VX_A11Y_ROLE_MENU_ITEM_CHECKBOX;
+constexpr uint32_t kMaxAction = VX_A11Y_ACTION_COLLAPSE;
 constexpr uint32_t kAllStates = VX_A11Y_STATE_FOCUSABLE | VX_A11Y_STATE_DISABLED | VX_A11Y_STATE_CHECKED |
                                 VX_A11Y_STATE_EXPANDED | VX_A11Y_STATE_HIDDEN | VX_A11Y_STATE_SELECTED |
-                                VX_A11Y_STATE_MODAL;
+                                VX_A11Y_STATE_MODAL | VX_A11Y_STATE_EXPANDABLE;
 
 // AccessKit converts every string to a Rust &str: invalid UTF-8 must never
 // reach it (a panic across the C boundary aborts the process).
@@ -194,6 +194,14 @@ struct vx_a11y_node {
     double numeric[4] = {0.0, 0.0, 0.0, 0.0}; // value, min, max, step
     uint32_t position_in_set = 0;
     uint32_t set_size = 0;
+    uint32_t level = 0;
+    std::string keyboard_shortcut;
+    std::string access_key;
+    uint32_t row_count = 0;   // tables and grids
+    uint32_t column_count = 0;
+    uint32_t row_index = VX_A11Y_NO_INDEX;
+    uint32_t column_index = VX_A11Y_NO_INDEX;
+    uint32_t orientation = VX_A11Y_ORIENTATION_NONE;
     std::vector<vx_a11y_node *> children; // non-owning; the tree owns nodes
     std::vector<TextRun> runs;            // text content, if any
     TextSelection selection;
@@ -285,6 +293,24 @@ accesskit_role to_accesskit(uint32_t role) {
     case VX_A11Y_ROLE_DOCUMENT: return ACCESSKIT_ROLE_DOCUMENT;
     case VX_A11Y_ROLE_RADIO_BUTTON: return ACCESSKIT_ROLE_RADIO_BUTTON;
     case VX_A11Y_ROLE_RADIO_GROUP: return ACCESSKIT_ROLE_RADIO_GROUP;
+    case VX_A11Y_ROLE_TAB_LIST: return ACCESSKIT_ROLE_TAB_LIST;
+    case VX_A11Y_ROLE_TAB: return ACCESSKIT_ROLE_TAB;
+    case VX_A11Y_ROLE_TAB_PANEL: return ACCESSKIT_ROLE_TAB_PANEL;
+    case VX_A11Y_ROLE_PROGRESS_BAR: return ACCESSKIT_ROLE_PROGRESS_INDICATOR;
+    case VX_A11Y_ROLE_TOOLTIP: return ACCESSKIT_ROLE_TOOLTIP;
+    case VX_A11Y_ROLE_TREE: return ACCESSKIT_ROLE_TREE;
+    case VX_A11Y_ROLE_TREE_ITEM: return ACCESSKIT_ROLE_TREE_ITEM;
+    case VX_A11Y_ROLE_MENU_BAR: return ACCESSKIT_ROLE_MENU_BAR;
+    case VX_A11Y_ROLE_SPIN_BUTTON: return ACCESSKIT_ROLE_SPIN_BUTTON;
+    case VX_A11Y_ROLE_SPLITTER: return ACCESSKIT_ROLE_SPLITTER;
+    case VX_A11Y_ROLE_IMAGE: return ACCESSKIT_ROLE_IMAGE;
+    case VX_A11Y_ROLE_TABLE: return ACCESSKIT_ROLE_TABLE;
+    case VX_A11Y_ROLE_ROW: return ACCESSKIT_ROLE_ROW;
+    case VX_A11Y_ROLE_CELL: return ACCESSKIT_ROLE_CELL;
+    case VX_A11Y_ROLE_COLUMN_HEADER: return ACCESSKIT_ROLE_COLUMN_HEADER;
+    case VX_A11Y_ROLE_GRID: return ACCESSKIT_ROLE_GRID;
+    case VX_A11Y_ROLE_GRID_CELL: return ACCESSKIT_ROLE_GRID_CELL;
+    case VX_A11Y_ROLE_MENU_ITEM_CHECKBOX: return ACCESSKIT_ROLE_MENU_ITEM_CHECK_BOX;
     default: return ACCESSKIT_ROLE_UNKNOWN;
     }
 }
@@ -299,6 +325,8 @@ accesskit_action to_accesskit_action(uint32_t action) {
     case VX_A11Y_ACTION_SCROLL_INTO_VIEW: return ACCESSKIT_ACTION_SCROLL_INTO_VIEW;
     case VX_A11Y_ACTION_SET_VALUE: return ACCESSKIT_ACTION_SET_VALUE;
     case VX_A11Y_ACTION_SET_TEXT_SELECTION: return ACCESSKIT_ACTION_SET_TEXT_SELECTION;
+    case VX_A11Y_ACTION_EXPAND: return ACCESSKIT_ACTION_EXPAND;
+    case VX_A11Y_ACTION_COLLAPSE: return ACCESSKIT_ACTION_COLLAPSE;
     default: return ACCESSKIT_ACTION_SHOW_CONTEXT_MENU;
     }
 }
@@ -314,8 +342,94 @@ bool from_accesskit_action(accesskit_action action, uint32_t &out) {
     case ACCESSKIT_ACTION_SET_VALUE: out = VX_A11Y_ACTION_SET_VALUE; return true;
     case ACCESSKIT_ACTION_SHOW_CONTEXT_MENU: out = VX_A11Y_ACTION_SHOW_CONTEXT_MENU; return true;
     case ACCESSKIT_ACTION_SET_TEXT_SELECTION: out = VX_A11Y_ACTION_SET_TEXT_SELECTION; return true;
+    case ACCESSKIT_ACTION_EXPAND: out = VX_A11Y_ACTION_EXPAND; return true;
+    case ACCESSKIT_ACTION_COLLAPSE: out = VX_A11Y_ACTION_COLLAPSE; return true;
     default: return false;
     }
+}
+
+// AccessKit's adapters (UIA and AT-SPI) read an item's set size from its
+// container, not from the item ("src, 1 of 40"). A flat container whose
+// items belong to different sets, such as a virtualized tree (folders of 40
+// with their 50 files in between), therefore gets one synthetic Group per
+// run of consecutive items of the same set and level, the way ARIA trees
+// nest role=group, each carrying its own set size. Containers whose items
+// share one set are published as before, without groups.
+struct SetGroup {
+    size_t first = 0;
+    size_t count = 0;
+    uint32_t set_size = 0; // 0: items outside any set, published unwrapped
+};
+
+uint64_t group_id(uint64_t owner, size_t index) {
+    return run_id(owner, kMaxRuns - 1U - static_cast<uint32_t>(index));
+}
+
+std::vector<SetGroup> set_groups(const vx_a11y_node &n) {
+    std::vector<SetGroup> out;
+    if (!n.runs.empty() || n.children.size() < 2) {
+        return out;
+    }
+    bool mixed = false;
+    const vx_a11y_node *seen = nullptr;
+    for (const vx_a11y_node *c : n.children) {
+        if (c->position_in_set == 0) {
+            continue;
+        }
+        if (seen != nullptr && (c->set_size != seen->set_size || c->level != seen->level)) {
+            mixed = true;
+            break;
+        }
+        seen = c;
+    }
+    if (!mixed) {
+        return out;
+    }
+    const vx_a11y_node *prev = nullptr;
+    for (size_t i = 0; i < n.children.size(); ++i) {
+        const vx_a11y_node *c = n.children[i];
+        const uint32_t size = c->position_in_set > 0 ? c->set_size : 0U;
+        if (prev != nullptr && !out.empty() && out.back().set_size == size &&
+            (size == 0U || prev->level == c->level)) {
+            ++out.back().count;
+        } else {
+            out.push_back(SetGroup{i, 1, size});
+        }
+        prev = c;
+    }
+    return out;
+}
+
+accesskit_node *build_group(const vx_a11y_node &n, const SetGroup &g) {
+    accesskit_node *node = accesskit_node_new(ACCESSKIT_ROLE_GROUP);
+    bool have = false;
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double x1 = 0.0;
+    double y1 = 0.0;
+    for (size_t i = g.first; i < g.first + g.count; ++i) {
+        const vx_a11y_node &c = *n.children[i];
+        accesskit_node_push_child(node, c.id);
+        if (c.bounds.width > 0.0f || c.bounds.height > 0.0f) {
+            const double cx1 = static_cast<double>(c.bounds.x) + c.bounds.width;
+            const double cy1 = static_cast<double>(c.bounds.y) + c.bounds.height;
+            x0 = have ? std::min(x0, static_cast<double>(c.bounds.x)) : c.bounds.x;
+            y0 = have ? std::min(y0, static_cast<double>(c.bounds.y)) : c.bounds.y;
+            x1 = have ? std::max(x1, cx1) : cx1;
+            y1 = have ? std::max(y1, cy1) : cy1;
+            have = true;
+        }
+    }
+    if (have) {
+        accesskit_rect r{};
+        r.x0 = x0;
+        r.y0 = y0;
+        r.x1 = x1;
+        r.y1 = y1;
+        accesskit_node_set_bounds(node, r);
+    }
+    accesskit_node_set_size_of_set(node, g.set_size);
+    return node;
 }
 
 // One AccessKit node from one vexel node. Pure: no adapter callbacks.
@@ -347,11 +461,23 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
         accesskit_node_push_child(node, run_id(n.id, i));
     }
     uint32_t items_in_set = 0;
+    const std::vector<SetGroup> groups = set_groups(n);
+    for (size_t g = 0; g < groups.size(); ++g) {
+        if (groups[g].set_size > 0) {
+            accesskit_node_push_child(node, group_id(n.id, g));
+        } else {
+            for (size_t i = groups[g].first; i < groups[g].first + groups[g].count; ++i) {
+                accesskit_node_push_child(node, n.children[i]->id);
+            }
+        }
+    }
     for (const vx_a11y_node *child : n.children) {
-        accesskit_node_push_child(node, child->id);
+        if (groups.empty()) {
+            accesskit_node_push_child(node, child->id);
+        }
         items_in_set = std::max(items_in_set, child->set_size);
     }
-    if (items_in_set > 0 && n.position_in_set == 0) {
+    if (items_in_set > 0 && n.position_in_set == 0 && groups.empty()) {
         // AccessKit's adapters read an item's set size from its container
         // ("row 5 of 10000"): give the list, menu or group the size its
         // items carry.
@@ -379,7 +505,12 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
     if ((n.state & VX_A11Y_STATE_HIDDEN) != 0U) {
         accesskit_node_set_hidden(node);
     }
-    if ((n.state & VX_A11Y_STATE_SELECTED) != 0U || n.role == VX_A11Y_ROLE_LIST_ITEM) {
+    // Items that can be selected say so even when they are not, so screen
+    // readers find their SelectionItem pattern ("tab 2 of 3, not selected").
+    const bool selectable = n.role == VX_A11Y_ROLE_LIST_ITEM || n.role == VX_A11Y_ROLE_TAB ||
+                            n.role == VX_A11Y_ROLE_TREE_ITEM || n.role == VX_A11Y_ROLE_ROW ||
+                            n.role == VX_A11Y_ROLE_GRID_CELL;
+    if ((n.state & VX_A11Y_STATE_SELECTED) != 0U || selectable) {
         accesskit_node_set_selected(node, (n.state & VX_A11Y_STATE_SELECTED) != 0U);
     }
     if ((n.state & VX_A11Y_STATE_MODAL) != 0U) {
@@ -399,13 +530,38 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
         accesskit_node_set_size_of_set(node, n.set_size);
     }
     if (n.role == VX_A11Y_ROLE_CHECKBOX || n.role == VX_A11Y_ROLE_SWITCH || n.role == VX_A11Y_ROLE_RADIO_BUTTON ||
-        (n.state & VX_A11Y_STATE_CHECKED) != 0U) {
+        n.role == VX_A11Y_ROLE_MENU_ITEM_CHECKBOX || (n.state & VX_A11Y_STATE_CHECKED) != 0U) {
         accesskit_node_set_toggled(node, (n.state & VX_A11Y_STATE_CHECKED) != 0U ? ACCESSKIT_TOGGLED_TRUE
                                                                                   : ACCESSKIT_TOGGLED_FALSE);
     }
     if (n.role == VX_A11Y_ROLE_COMBO_BOX || n.role == VX_A11Y_ROLE_MENU_ITEM ||
-        (n.state & VX_A11Y_STATE_EXPANDED) != 0U) {
+        (n.state & (VX_A11Y_STATE_EXPANDED | VX_A11Y_STATE_EXPANDABLE)) != 0U) {
         accesskit_node_set_expanded(node, (n.state & VX_A11Y_STATE_EXPANDED) != 0U);
+    }
+    if (n.level > 0) {
+        // AccessKit's level counts from 0 (UIA adds 1); ours from 1.
+        accesskit_node_set_level(node, n.level - 1U);
+    }
+    if (!n.keyboard_shortcut.empty()) {
+        accesskit_node_set_keyboard_shortcut(node, n.keyboard_shortcut.c_str());
+    }
+    if (!n.access_key.empty()) {
+        accesskit_node_set_access_key(node, n.access_key.c_str());
+    }
+    if (n.row_count > 0 || n.column_count > 0) {
+        accesskit_node_set_row_count(node, n.row_count);
+        accesskit_node_set_column_count(node, n.column_count);
+    }
+    if (n.row_index != VX_A11Y_NO_INDEX) {
+        accesskit_node_set_row_index(node, n.row_index);
+    }
+    if (n.column_index != VX_A11Y_NO_INDEX) {
+        accesskit_node_set_column_index(node, n.column_index);
+    }
+    if (n.orientation == VX_A11Y_ORIENTATION_HORIZONTAL) {
+        accesskit_node_set_orientation(node, ACCESSKIT_ORIENTATION_HORIZONTAL);
+    } else if (n.orientation == VX_A11Y_ORIENTATION_VERTICAL) {
+        accesskit_node_set_orientation(node, ACCESSKIT_ORIENTATION_VERTICAL);
     }
     return node;
 }
@@ -441,6 +597,16 @@ void push_runs(accesskit_tree_update *update, const vx_a11y_node &n) {
     }
 }
 
+// The synthetic set groups go out with their container, every time it does.
+void push_groups(accesskit_tree_update *update, const vx_a11y_node &n) {
+    const std::vector<SetGroup> groups = set_groups(n);
+    for (size_t g = 0; g < groups.size(); ++g) {
+        if (groups[g].set_size > 0) {
+            accesskit_tree_update_push_node(update, group_id(n.id, g), build_group(n, groups[g]));
+        }
+    }
+}
+
 size_t run_count(const vx_a11y_tree &t) {
     size_t total = 0;
     for (const auto &entry : t.nodes) {
@@ -473,6 +639,7 @@ accesskit_tree_update *full_update(void *userdata) {
         for (const vx_a11y_node *n : order) {
             accesskit_tree_update_push_node(update, n->id, build_node(t, *n));
             push_runs(update, *n);
+            push_groups(update, *n);
         }
         ordered = true;
     } catch (const std::bad_alloc &) {
@@ -482,6 +649,7 @@ accesskit_tree_update *full_update(void *userdata) {
             if (entry.second.get() == t.root || entry.second->parent != nullptr) {
                 accesskit_tree_update_push_node(update, entry.first, build_node(t, *entry.second));
                 push_runs(update, *entry.second);
+                push_groups(update, *entry.second);
             }
         }
     }
@@ -512,6 +680,7 @@ accesskit_tree_update *incremental_update(void *userdata) {
             if (it->second->runs_dirty) {
                 push_runs(update, *it->second); // dropped runs vanish the same way
             }
+            push_groups(update, *it->second);
         }
     }
     t.clear_dirty();
@@ -637,6 +806,25 @@ vx_result set_text(vx_a11y_node *node, std::string vx_a11y_node::*field, const c
     } catch (const std::bad_alloc &) {
         return VX_ERROR_OUT_OF_MEMORY;
     }
+    t.mark(node);
+    return VX_OK;
+}
+
+} // namespace
+
+namespace {
+
+// Sets one plain field under the lock; marks the node only when it changed.
+template <typename T> vx_result set_field(vx_a11y_node *node, T vx_a11y_node::*field, const T &value) {
+    vx_a11y_tree &t = *node->tree;
+    std::lock_guard<std::mutex> lock(t.mutex);
+    if (node->*field == value) {
+        return VX_OK;
+    }
+    if (!t.reserve_dirty()) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    node->*field = value;
     t.mark(node);
     return VX_OK;
 }
@@ -918,6 +1106,10 @@ size_t vx_a11y_node_get_value(const vx_a11y_node *node, char *buffer, size_t buf
     return get_text(node, &vx_a11y_node::value, buffer, buffer_size);
 }
 
+size_t vx_a11y_node_get_description(const vx_a11y_node *node, char *buffer, size_t buffer_size) {
+    return get_text(node, &vx_a11y_node::description, buffer, buffer_size);
+}
+
 vx_result vx_a11y_node_set_bounds(vx_a11y_node *node, const vx_rect *bounds) {
     if (node == nullptr || bounds == nullptr || !finite_rect(*bounds)) {
         return VX_ERROR_INVALID_ARGUMENT;
@@ -932,6 +1124,9 @@ vx_result vx_a11y_node_set_bounds(vx_a11y_node *node, const vx_rect *bounds) {
     }
     node->bounds = *bounds;
     t.mark(node);
+    if (node->position_in_set > 0 && node->parent != nullptr) {
+        t.mark(node->parent); // its set group's bounds
+    }
     return VX_OK;
 }
 
@@ -1014,7 +1209,7 @@ vx_result vx_a11y_node_set_position_in_set(vx_a11y_node *node, uint32_t position
     if (!t.reserve_dirty()) {
         return VX_ERROR_OUT_OF_MEMORY;
     }
-    const bool size_changed = node->set_size != set_size;
+    const bool size_changed = node->set_size != set_size || (node->position_in_set == 0) != (position == 0);
     node->position_in_set = position;
     node->set_size = set_size;
     t.mark(node);
@@ -1022,6 +1217,105 @@ vx_result vx_a11y_node_set_position_in_set(vx_a11y_node *node, uint32_t position
         t.mark(node->parent); // the container carries the set size (below)
     }
     return VX_OK;
+}
+
+vx_result vx_a11y_node_set_level(vx_a11y_node *node, uint32_t level) {
+    if (node == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vx_a11y_tree &t = *node->tree;
+    std::lock_guard<std::mutex> lock(t.mutex);
+    if (node->level == level) {
+        return VX_OK;
+    }
+    if (!t.reserve_dirty()) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    node->level = level;
+    t.mark(node);
+    if (node->parent != nullptr) {
+        t.mark(node->parent); // set groups split by level
+    }
+    return VX_OK;
+}
+
+uint32_t vx_a11y_node_get_level(const vx_a11y_node *node) {
+    if (node == nullptr) {
+        return 0U;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    return node->level;
+}
+
+vx_result vx_a11y_node_set_keyboard_shortcut(vx_a11y_node *node, const char *shortcut_utf8) {
+    return set_text(node, &vx_a11y_node::keyboard_shortcut, shortcut_utf8);
+}
+
+vx_result vx_a11y_node_set_access_key(vx_a11y_node *node, const char *key_utf8) {
+    return set_text(node, &vx_a11y_node::access_key, key_utf8);
+}
+
+size_t vx_a11y_node_get_keyboard_shortcut(const vx_a11y_node *node, char *buffer, size_t buffer_size) {
+    return get_text(node, &vx_a11y_node::keyboard_shortcut, buffer, buffer_size);
+}
+
+size_t vx_a11y_node_get_access_key(const vx_a11y_node *node, char *buffer, size_t buffer_size) {
+    return get_text(node, &vx_a11y_node::access_key, buffer, buffer_size);
+}
+
+vx_result vx_a11y_node_set_table_size(vx_a11y_node *node, uint32_t row_count, uint32_t column_count) {
+    if (node == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vx_a11y_tree &t = *node->tree;
+    std::lock_guard<std::mutex> lock(t.mutex);
+    if (node->row_count == row_count && node->column_count == column_count) {
+        return VX_OK;
+    }
+    if (!t.reserve_dirty()) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    node->row_count = row_count;
+    node->column_count = column_count;
+    t.mark(node);
+    return VX_OK;
+}
+
+vx_result vx_a11y_node_set_table_index(vx_a11y_node *node, uint32_t row_index, uint32_t column_index) {
+    if (node == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vx_a11y_tree &t = *node->tree;
+    std::lock_guard<std::mutex> lock(t.mutex);
+    if (node->row_index == row_index && node->column_index == column_index) {
+        return VX_OK;
+    }
+    if (!t.reserve_dirty()) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    node->row_index = row_index;
+    node->column_index = column_index;
+    t.mark(node);
+    return VX_OK;
+}
+
+vx_result vx_a11y_node_get_table_index(const vx_a11y_node *node, uint32_t *out_row_index,
+                                       uint32_t *out_column_index) {
+    if (node == nullptr || out_row_index == nullptr || out_column_index == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    *out_row_index = node->row_index;
+    *out_column_index = node->column_index;
+    return node->row_index == VX_A11Y_NO_INDEX && node->column_index == VX_A11Y_NO_INDEX ? VX_ERROR_NOT_FOUND
+                                                                                          : VX_OK;
+}
+
+vx_result vx_a11y_node_set_orientation(vx_a11y_node *node, uint32_t orientation) {
+    if (node == nullptr || orientation > VX_A11Y_ORIENTATION_VERTICAL) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return set_field(node, &vx_a11y_node::orientation, orientation);
 }
 
 uint32_t vx_a11y_node_get_state(const vx_a11y_node *node) {
@@ -1038,6 +1332,39 @@ size_t vx_a11y_tree_node_count(const vx_a11y_tree *tree) {
     }
     std::lock_guard<std::mutex> lock(tree->mutex);
     return tree->nodes.size();
+}
+
+vx_a11y_node *vx_a11y_tree_find(const vx_a11y_tree *tree, vx_a11y_node_id id) {
+    if (tree == nullptr) {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(tree->mutex);
+    const auto it = tree->nodes.find(id);
+    return it != tree->nodes.end() ? it->second.get() : nullptr;
+}
+
+vx_a11y_node *vx_a11y_node_parent(const vx_a11y_node *node) {
+    if (node == nullptr) {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    return node->parent;
+}
+
+size_t vx_a11y_node_child_count(const vx_a11y_node *node) {
+    if (node == nullptr) {
+        return 0U;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    return node->children.size();
+}
+
+vx_a11y_node *vx_a11y_node_child_at(const vx_a11y_node *node, size_t index) {
+    if (node == nullptr) {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    return index < node->children.size() ? node->children[index] : nullptr;
 }
 
 vx_result vx_a11y_node_add_action(vx_a11y_node *node, uint32_t action) {
@@ -1086,6 +1413,28 @@ vx_a11y_node_id vx_a11y_tree_get_focus(const vx_a11y_tree *tree) {
     }
     std::lock_guard<std::mutex> lock(tree->mutex);
     return tree->focus;
+}
+
+vx_result vx_a11y_tree_dispatch_action(vx_a11y_tree *tree, const vx_a11y_action_request *request) {
+    if (tree == nullptr || request == nullptr || request->struct_size < sizeof(vx_a11y_action_request) ||
+        request->action > kMaxAction) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vx_a11y_action_fn handler = nullptr;
+    void *userdata = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(tree->mutex);
+        if (tree->nodes.find(request->target) == tree->nodes.end()) {
+            return VX_ERROR_NOT_FOUND;
+        }
+        handler = tree->action_handler;
+        userdata = tree->action_userdata;
+    }
+    if (handler == nullptr) {
+        return VX_ERROR_INVALID_STATE;
+    }
+    handler(request, userdata); // outside the lock, as from AccessKit
+    return VX_OK;
 }
 
 vx_result vx_a11y_tree_set_action_handler(vx_a11y_tree *tree, vx_a11y_action_fn handler, void *userdata) {

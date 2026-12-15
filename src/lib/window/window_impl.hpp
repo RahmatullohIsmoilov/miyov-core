@@ -52,6 +52,8 @@ class NativeWindow {
     virtual bool paint_throttled() const { return false; }
     // The system draws a frame around a borderless window (vx_window_has_system_frame).
     virtual bool has_system_frame() const { return false; }
+    // The system asks for access-key underlines at all times (Windows' keyboard cues).
+    virtual bool access_keys_always_underlined() const { return false; }
     // The OS blurs what is behind translucent pixels (vx_window_has_blur_backdrop).
     virtual bool has_blur_backdrop() const { return false; }
     // What the backdrop is and why, for diagnostics (--verbose).

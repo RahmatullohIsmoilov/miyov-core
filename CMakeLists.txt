@@ -210,7 +210,7 @@ if(WIN32)
         WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(vexel-a11y PRIVATE user32)
 endif()
-message(STATUS "VexelUI a11y: accesskit=${VEXEL_HAVE_ACCESSKIT} (${VEXEL_ACCESSKIT_VERSION})")
+message(STATUS "VexelUI a11y: accesskit=${VEXEL_HAVE_ACCESSKIT} (${VEXEL_ACCESSKIT_VERSION}-${VEXEL_ACCESSKIT_BUILD})")
 
 # ---------------------------------------------------------------------------
 # Layer 2: vexel-ui (framework). Builds strictly on the public C11 ABI: its
@@ -229,6 +229,13 @@ if(VEXEL_BUILD_FRAMEWORK)
             "${PROJECT_SOURCE_DIR}/src/framework/widget_text_input.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/widgets_basic.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/widgets_popup.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widgets_pack.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_tree_view.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_table.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widgets_menu.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_spin_box.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_text_area.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widgets_pickers.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/widgets_scroll.cpp"
         DEPENDS vexel-window vexel-render vexel-text vexel-layout vexel-a11y)
 endif()

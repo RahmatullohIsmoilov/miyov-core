@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <new>
 
 using vexel::ui::App;
@@ -291,14 +292,15 @@ void vx_widget::apply_style_defaults() {
     default:
         break;
     }
+    default_style(st);
     vx_layout_node_set_style(node, &st);
 }
 
 // ---- C API ---------------------------------------------------------------------------
 
-namespace {
+namespace vexel::ui {
 
-vx_result attach(vx_widget *parent, std::unique_ptr<vx_widget> w, vx_widget **out) {
+vx_result attach_widget(vx_widget *parent, std::unique_ptr<vx_widget> w, vx_widget **out) {
     UiWindow &win = *parent->window;
     vx_widget *raw = w.get();
     raw->parent = parent;
@@ -339,6 +341,21 @@ vx_result attach(vx_widget *parent, std::unique_ptr<vx_widget> w, vx_widget **ou
     return VX_OK;
 }
 
+} // namespace vexel::ui
+
+using vexel::ui::attach_widget;
+
+namespace {
+
+bool is_kind(const vx_widget *w, std::initializer_list<uint32_t> kinds) {
+    return w != nullptr && std::find(kinds.begin(), kinds.end(), w->kind) != kinds.end();
+}
+
+bool opens(const vx_widget *w) {
+    return is_kind(w, {VX_WIDGET_MODAL, VX_WIDGET_CONTEXT_MENU, VX_WIDGET_DROPDOWN, VX_WIDGET_MENU,
+                       VX_WIDGET_DATE_PICKER, VX_WIDGET_COLOR_PICKER, VX_WIDGET_TOOLTIP});
+}
+
 } // namespace
 
 extern "C" {
@@ -347,7 +364,7 @@ vx_result vx_widget_create(vx_widget *parent, uint32_t kind, vx_widget **out_wid
     if (out_widget != nullptr) {
         *out_widget = nullptr;
     }
-    if (parent == nullptr || out_widget == nullptr || kind == VX_WIDGET_CUSTOM || kind > VX_WIDGET_RADIO_GROUP) {
+    if (parent == nullptr || out_widget == nullptr || kind == VX_WIDGET_CUSTOM || kind > VX_WIDGET_COLOR_PICKER) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
     std::unique_ptr<vx_widget> w;
@@ -359,7 +376,7 @@ vx_result vx_widget_create(vx_widget *parent, uint32_t kind, vx_widget **out_wid
     if (!w) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    return attach(parent, std::move(w), out_widget);
+    return attach_widget(parent, std::move(w), out_widget);
 }
 
 vx_result vx_widget_create_custom(vx_widget *parent, vx_widget_class_id class_id, vx_widget **out_widget) {
@@ -382,7 +399,7 @@ vx_result vx_widget_create_custom(vx_widget *parent, vx_widget_class_id class_id
     if (!w) {
         return VX_ERROR_UNKNOWN; // the class's create() failed
     }
-    return attach(parent, std::move(w), out_widget);
+    return attach_widget(parent, std::move(w), out_widget);
 }
 
 void vx_widget_destroy(vx_widget *widget) {
@@ -481,7 +498,7 @@ vx_result vx_widget_set_range(vx_widget *widget, double min, double max, double 
         step < 0.0) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    if (widget->kind != VX_WIDGET_SLIDER) {
+    if (!is_kind(widget, {VX_WIDGET_SLIDER, VX_WIDGET_SPIN_BOX, VX_WIDGET_PROGRESS_BAR})) {
         return VX_ERROR_UNSUPPORTED;
     }
     widget->set_range(min, max, step);
@@ -677,29 +694,30 @@ vx_result vx_widget_open(vx_widget *widget, const vx_point *at) {
     if (widget == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    if (widget->kind != VX_WIDGET_MODAL && widget->kind != VX_WIDGET_CONTEXT_MENU &&
-        widget->kind != VX_WIDGET_DROPDOWN) {
+    if (!opens(widget)) {
         return VX_ERROR_UNSUPPORTED;
     }
-    return widget->open(at) ? VX_OK : VX_ERROR_INVALID_STATE;
+    const bool ok = widget->open(at);
+    widget->window->flush();
+    return ok ? VX_OK : VX_ERROR_INVALID_STATE;
 }
 
 vx_result vx_widget_close(vx_widget *widget) {
     if (widget == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    if (widget->kind != VX_WIDGET_MODAL && widget->kind != VX_WIDGET_CONTEXT_MENU &&
-        widget->kind != VX_WIDGET_DROPDOWN) {
+    if (!opens(widget)) {
         return VX_ERROR_UNSUPPORTED;
     }
     widget->close();
+    widget->window->flush();
     return VX_OK;
 }
 
 bool vx_widget_is_open(const vx_widget *widget) { return widget != nullptr && widget->is_open(); }
 
 vx_result vx_widget_set_context_menu(vx_widget *widget, vx_widget *menu) {
-    if (widget == nullptr || (menu != nullptr && menu->kind != VX_WIDGET_CONTEXT_MENU)) {
+    if (widget == nullptr || (menu != nullptr && !is_kind(menu, {VX_WIDGET_CONTEXT_MENU, VX_WIDGET_MENU}))) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
     widget->context_menu = menu;
@@ -780,6 +798,217 @@ vx_result vx_widget_scroll_into_view(vx_widget *widget) {
         }
     }
     return VX_OK;
+}
+
+// ---- Phase 4 widget pack ------------------------------------------------------------------
+
+vx_result vx_widget_set_tooltip(vx_widget *widget, const char *text_utf8) {
+    if (widget == nullptr || widget->kind == VX_WIDGET_TOOLTIP) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vx_widget *tip = nullptr;
+    for (auto &c : widget->children) {
+        if (c->kind == VX_WIDGET_TOOLTIP) {
+            tip = c.get();
+            break;
+        }
+    }
+    if (text_utf8 == nullptr || text_utf8[0] == '\0') {
+        if (tip != nullptr) {
+            vx_widget_destroy(tip);
+        }
+        return VX_OK;
+    }
+    if (tip == nullptr) {
+        if (const vx_result r = vx_widget_create(widget, VX_WIDGET_TOOLTIP, &tip); r != VX_OK) {
+            return r;
+        }
+    }
+    return vx_widget_set_text(tip, text_utf8);
+}
+
+vx_result vx_tab_view_add_page(vx_widget *tabs, const char *title_utf8, vx_widget **out_page) {
+    if (out_page != nullptr) {
+        *out_page = nullptr;
+    }
+    if (!is_kind(tabs, {VX_WIDGET_TAB_VIEW})) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::tab_view_add_page(tabs, title_utf8 != nullptr ? title_utf8 : "", out_page);
+}
+
+vx_result vx_tree_view_add_node(vx_widget *tree, uint32_t parent_id, const char *text_utf8, uint32_t *out_id) {
+    if (out_id != nullptr) {
+        *out_id = 0;
+    }
+    if (!is_kind(tree, {VX_WIDGET_TREE_VIEW})) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::tree_view_add_node(tree, parent_id, text_utf8 != nullptr ? text_utf8 : "", out_id);
+}
+
+vx_result vx_tree_view_remove_node(vx_widget *tree, uint32_t id) {
+    return is_kind(tree, {VX_WIDGET_TREE_VIEW}) ? vexel::ui::tree_view_remove_node(tree, id)
+                                                : VX_ERROR_INVALID_ARGUMENT;
+}
+
+vx_result vx_tree_view_clear(vx_widget *tree) {
+    return is_kind(tree, {VX_WIDGET_TREE_VIEW}) ? vexel::ui::tree_view_clear(tree) : VX_ERROR_INVALID_ARGUMENT;
+}
+
+vx_result vx_tree_view_set_node_text(vx_widget *tree, uint32_t id, const char *text_utf8) {
+    return is_kind(tree, {VX_WIDGET_TREE_VIEW})
+               ? vexel::ui::tree_view_set_node_text(tree, id, text_utf8 != nullptr ? text_utf8 : "")
+               : VX_ERROR_INVALID_ARGUMENT;
+}
+
+size_t vx_tree_view_get_node_text(const vx_widget *tree, uint32_t id, char *buffer, size_t buffer_size) {
+    if (!is_kind(tree, {VX_WIDGET_TREE_VIEW})) {
+        return vexel::ui::copy_out(std::string(), buffer, buffer_size);
+    }
+    return vexel::ui::tree_view_get_node_text(tree, id, buffer, buffer_size);
+}
+
+vx_result vx_tree_view_set_expanded(vx_widget *tree, uint32_t id, bool expanded) {
+    return is_kind(tree, {VX_WIDGET_TREE_VIEW}) ? vexel::ui::tree_view_set_expanded(tree, id, expanded)
+                                                : VX_ERROR_INVALID_ARGUMENT;
+}
+
+bool vx_tree_view_is_expanded(const vx_widget *tree, uint32_t id) {
+    return is_kind(tree, {VX_WIDGET_TREE_VIEW}) && vexel::ui::tree_view_is_expanded(tree, id);
+}
+
+size_t vx_tree_view_node_count(const vx_widget *tree) {
+    return is_kind(tree, {VX_WIDGET_TREE_VIEW}) ? vexel::ui::tree_view_node_count(tree) : 0U;
+}
+
+vx_result vx_tree_view_scroll_to(vx_widget *tree, uint32_t id) {
+    return is_kind(tree, {VX_WIDGET_TREE_VIEW}) ? vexel::ui::tree_view_scroll_to(tree, id)
+                                                : VX_ERROR_INVALID_ARGUMENT;
+}
+
+vx_result vx_menu_bar_add_menu(vx_widget *bar, const char *title_utf8, vx_widget **out_menu) {
+    if (out_menu != nullptr) {
+        *out_menu = nullptr;
+    }
+    if (!is_kind(bar, {VX_WIDGET_MENU_BAR})) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::menu_bar_add_menu(bar, title_utf8 != nullptr ? title_utf8 : "", out_menu);
+}
+
+vx_result vx_menu_add_item(vx_widget *menu, const char *text_utf8, uint32_t key, uint32_t modifiers, uint32_t flags,
+                           uint32_t *out_index) {
+    if (!is_kind(menu, {VX_WIDGET_MENU}) ||
+        (flags & ~static_cast<uint32_t>(VX_MENU_ITEM_DISABLED | VX_MENU_ITEM_CHECKABLE | VX_MENU_ITEM_CHECKED)) !=
+            0U) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::menu_add_item(menu, text_utf8 != nullptr ? text_utf8 : "", key, modifiers, flags, false,
+                                    out_index);
+}
+
+vx_result vx_menu_add_separator(vx_widget *menu, uint32_t *out_index) {
+    if (!is_kind(menu, {VX_WIDGET_MENU})) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::menu_add_item(menu, "", 0, 0, 0, true, out_index);
+}
+
+vx_result vx_menu_set_item_enabled(vx_widget *menu, uint32_t index, bool enabled) {
+    return is_kind(menu, {VX_WIDGET_MENU}) ? vexel::ui::menu_set_item_flag(menu, index, VX_MENU_ITEM_DISABLED, !enabled)
+                                           : VX_ERROR_INVALID_ARGUMENT;
+}
+
+vx_result vx_menu_set_item_checked(vx_widget *menu, uint32_t index, bool checked) {
+    return is_kind(menu, {VX_WIDGET_MENU}) ? vexel::ui::menu_set_item_flag(menu, index, VX_MENU_ITEM_CHECKED, checked)
+                                           : VX_ERROR_INVALID_ARGUMENT;
+}
+
+bool vx_menu_is_item_checked(const vx_widget *menu, uint32_t index) {
+    return is_kind(menu, {VX_WIDGET_MENU}) && vexel::ui::menu_item_has_flag(menu, index, VX_MENU_ITEM_CHECKED);
+}
+
+vx_result vx_splitter_set_vertical(vx_widget *splitter, bool vertical) {
+    return is_kind(splitter, {VX_WIDGET_SPLITTER}) ? vexel::ui::splitter_set_vertical(splitter, vertical)
+                                                   : VX_ERROR_INVALID_ARGUMENT;
+}
+
+vx_result vx_image_set_pixels(vx_widget *image, int32_t width, int32_t height, int32_t stride, const void *pixels,
+                              bool premultiplied) {
+    if (!is_kind(image, {VX_WIDGET_IMAGE}) || width < 0 || height < 0 ||
+        ((width > 0 && height > 0) && (pixels == nullptr || stride < width * 4)) || width > 16384 ||
+        height > 16384) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::image_set_pixels(image, width, height, stride, pixels, premultiplied);
+}
+
+vx_result vx_image_set_fit(vx_widget *image, uint32_t fit) {
+    if (!is_kind(image, {VX_WIDGET_IMAGE}) || fit > VX_IMAGE_FIT_NONE) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::image_set_fit(image, fit);
+}
+
+vx_result vx_table_add_column(vx_widget *table, const char *title_utf8, float width) {
+    if (!is_kind(table, {VX_WIDGET_TABLE}) || !std::isfinite(width)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::table_add_column(table, title_utf8 != nullptr ? title_utf8 : "", width);
+}
+
+size_t vx_table_column_count(const vx_widget *table) {
+    return is_kind(table, {VX_WIDGET_TABLE}) ? vexel::ui::table_column_count(table) : 0U;
+}
+
+vx_result vx_table_set_source(vx_widget *table, size_t row_count, vx_table_text_fn text_fn, void *userdata) {
+    if (!is_kind(table, {VX_WIDGET_TABLE}) || (row_count > 0 && text_fn == nullptr)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::table_set_source(table, row_count, text_fn, userdata);
+}
+
+vx_result vx_table_scroll_to(vx_widget *table, size_t row) {
+    return is_kind(table, {VX_WIDGET_TABLE}) ? vexel::ui::table_scroll_to(table, row) : VX_ERROR_INVALID_ARGUMENT;
+}
+
+size_t vx_table_current_column(const vx_widget *table) {
+    return is_kind(table, {VX_WIDGET_TABLE}) ? vexel::ui::table_current_column(table) : 0U;
+}
+
+vx_result vx_date_picker_set_date(vx_widget *picker, int32_t year, uint32_t month, uint32_t day) {
+    if (!is_kind(picker, {VX_WIDGET_DATE_PICKER}) || !vexel::ui::valid_date(year, month, day)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    picker->set_value(static_cast<double>(vexel::ui::days_from_civil(year, month, day)), false);
+    return VX_OK;
+}
+
+vx_result vx_date_picker_get_date(const vx_widget *picker, int32_t *out_year, uint32_t *out_month,
+                                  uint32_t *out_day) {
+    if (!is_kind(picker, {VX_WIDGET_DATE_PICKER}) || out_year == nullptr || out_month == nullptr ||
+        out_day == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    vexel::ui::civil_from_days(static_cast<int64_t>(std::llround(picker->get_value())), *out_year, *out_month,
+                               *out_day);
+    return VX_OK;
+}
+
+vx_result vx_color_picker_set_color(vx_widget *picker, vx_color color) {
+    if (!is_kind(picker, {VX_WIDGET_COLOR_PICKER}) || !std::isfinite(color.r) || !std::isfinite(color.g) ||
+        !std::isfinite(color.b)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::color_picker_set(picker, color);
+}
+
+vx_result vx_color_picker_get_color(const vx_widget *picker, vx_color *out_color) {
+    if (!is_kind(picker, {VX_WIDGET_COLOR_PICKER}) || out_color == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return vexel::ui::color_picker_get(picker, out_color);
 }
 
 } // extern "C"
