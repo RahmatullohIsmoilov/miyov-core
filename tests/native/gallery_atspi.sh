@@ -10,6 +10,7 @@
 set -u
 gallery="$1"
 check="$2"
+shift 2 # the rest goes to the check script (e.g. --pinyin)
 [ -x "$gallery" ] || { echo "FAIL  $gallery is not built (cmake --build ... --target widget_gallery)"; exit 1; }
 py=""
 for p in python3 python3.12 /usr/bin/python3 /usr/bin/python3.12; do
@@ -19,7 +20,7 @@ done
 
 "$gallery" --chrome linux &
 pid=$!
-"$py" -I "$check" "$pid"
+"$py" -I "$check" "$pid" "$@"
 rc=$?
 i=0
 while kill -0 "$pid" 2>/dev/null && [ $i -lt 50 ]; do

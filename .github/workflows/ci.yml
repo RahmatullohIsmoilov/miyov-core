@@ -374,10 +374,10 @@ jobs:
       - name: X11 and Wayland chrome interaction tests (private Xvfb + openbox, sway, weston)
         run: env -u DISPLAY -u WAYLAND_DISPLAY ctest --test-dir build -L native --output-on-failure -V
       # The same X11 tests under mutter, GNOME's window manager.
-      - name: X11 chrome interaction tests under mutter (GNOME's window manager)
+      - name: X11 chrome and gallery checklist tests under mutter (GNOME's window manager)
         run: >
           env -u DISPLAY -u WAYLAND_DISPLAY VEXEL_TEST_X11_WM="mutter --x11 --replace"
-          ctest --test-dir build -L native -R "native[.]chrome[.]x11" --output-on-failure -V
+          ctest --test-dir build -L native -R "native[.](chrome[.]x11|gallery[.]checklist[.]x11)" --output-on-failure -V
       - name: Wayland window (software renderer)
         run: |
           set -euo pipefail

@@ -346,8 +346,16 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
     for (uint32_t i = 0; i < n.runs.size(); ++i) {
         accesskit_node_push_child(node, run_id(n.id, i));
     }
+    uint32_t items_in_set = 0;
     for (const vx_a11y_node *child : n.children) {
         accesskit_node_push_child(node, child->id);
+        items_in_set = std::max(items_in_set, child->set_size);
+    }
+    if (items_in_set > 0 && n.position_in_set == 0) {
+        // AccessKit's adapters read an item's set size from its container
+        // ("row 5 of 10000"): give the list, menu or group the size its
+        // items carry.
+        accesskit_node_set_size_of_set(node, items_in_set);
     }
     if (n.has_selection && n.fits(n.selection.anchor) && n.fits(n.selection.focus)) {
         accesskit_text_selection sel{};
@@ -386,7 +394,8 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
         }
     }
     if (n.position_in_set > 0) {
-        accesskit_node_set_position_in_set(node, n.position_in_set);
+        // AccessKit counts from 0 (its adapters add 1 for UIA and AT-SPI); ours from 1.
+        accesskit_node_set_position_in_set(node, n.position_in_set - 1U);
         accesskit_node_set_size_of_set(node, n.set_size);
     }
     if (n.role == VX_A11Y_ROLE_CHECKBOX || n.role == VX_A11Y_ROLE_SWITCH || n.role == VX_A11Y_ROLE_RADIO_BUTTON ||
@@ -1005,9 +1014,13 @@ vx_result vx_a11y_node_set_position_in_set(vx_a11y_node *node, uint32_t position
     if (!t.reserve_dirty()) {
         return VX_ERROR_OUT_OF_MEMORY;
     }
+    const bool size_changed = node->set_size != set_size;
     node->position_in_set = position;
     node->set_size = set_size;
     t.mark(node);
+    if (size_changed && node->parent != nullptr) {
+        t.mark(node->parent); // the container carries the set size (below)
+    }
     return VX_OK;
 }
 

@@ -529,7 +529,8 @@ class TextInput final : public vx_widget {
             }
         }
         if (!buf.empty()) {
-            last_edit_ = Edit::Other;
+            // A paste is its own undo step, also right after typing.
+            last_edit_ = Edit::None;
             insert(buf, Edit::Other);
             last_edit_ = Edit::None;
         }

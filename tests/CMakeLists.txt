@@ -427,6 +427,21 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
                          "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi_check.py")
         set_tests_properties(native.gallery.atspi.x11 PROPERTIES
             LABELS native TIMEOUT 150 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+        # docs/checklists/phase-3.md steps 1-12, driven like a person would:
+        # XTest clicks, drags and key presses on the real gallery under a
+        # window manager, checked through AT-SPI, screen pixels and /proc.
+        add_test(NAME native.gallery.checklist.x11
+                 COMMAND sh "${x11_session}" wm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi.sh" $<TARGET_FILE:widget_gallery>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_checklist_x11.py")
+        # Step 6 with real Pinyin: a private ibus-daemon (libpinyin) types 你好.
+        add_test(NAME native.gallery.pinyin.x11
+                 COMMAND sh "${x11_session}" wm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/ibus_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi.sh" $<TARGET_FILE:widget_gallery>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_checklist_x11.py" --pinyin)
+        set_tests_properties(native.gallery.checklist.x11 native.gallery.pinyin.x11 PROPERTIES
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     endif()
 endif()
 

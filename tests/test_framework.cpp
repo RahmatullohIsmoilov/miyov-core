@@ -426,6 +426,10 @@ void test_widgets_keyboard() {
     key(f.win, VX_KEY_V, VX_MOD_CTRL);
     VX_CHECK(text_of(input).rfind("hello world", 0) == 0);
     VX_CHECK(text_of(input).size() > std::strlen("hello world"));
+    key(f.win, VX_KEY_Z, VX_MOD_CTRL); // the paste alone is undone
+    VX_CHECK(text_of(input) == "hello world");
+    key(f.win, VX_KEY_Y, VX_MOD_CTRL);
+    VX_CHECK(text_of(input).size() > std::strlen("hello world"));
     key(f.win, VX_KEY_A, VX_MOD_CTRL);
     key(f.win, VX_KEY_X, VX_MOD_CTRL);
     VX_CHECK(text_of(input).empty());
