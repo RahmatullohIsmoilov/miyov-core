@@ -227,6 +227,11 @@ bool dispatch_pending(bool pump) {
         }
     }
 
+    // A drag between two windows of the process queues DROP on the target
+    // and DRAG_FINISHED on the source together: the target hears of the drop
+    // before the source hears that its drag ended, whatever the window order.
+    std::stable_partition(events.begin(), events.end(),
+                          [](const vx_event &ev) { return ev.type != VX_EVENT_DRAG_FINISHED; });
     for (const vx_event &ev : events) {
         vx_event_fn callback = nullptr;
         void *userdata = nullptr;

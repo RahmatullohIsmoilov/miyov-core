@@ -847,10 +847,33 @@ using vexel::ui::UiWindow;
 
 extern "C" {
 
-size_t vx_app_window_count(const vx_app *app) { return app != nullptr ? app->windows.size() : 0U; }
+// Open windows only: a closed window (its close button, a docked pop-out,
+// an answered built-in dialog) is gone for the app even before vx_app_run
+// frees it.
+size_t vx_app_window_count(const vx_app *app) {
+    if (app == nullptr) {
+        return 0U;
+    }
+    size_t n = 0;
+    for (const auto &w : app->windows) {
+        n += w->closed ? 0U : 1U;
+    }
+    return n;
+}
 
 vx_ui_window *vx_app_window_at(const vx_app *app, size_t index) {
-    return app != nullptr && index < app->windows.size() ? app->windows[index].get() : nullptr;
+    if (app == nullptr) {
+        return nullptr;
+    }
+    for (const auto &w : app->windows) {
+        if (!w->closed) {
+            if (index == 0) {
+                return w.get();
+            }
+            --index;
+        }
+    }
+    return nullptr;
 }
 
 vx_result vx_app_set_quit_on_last_window_closed(vx_app *app, bool quit) {

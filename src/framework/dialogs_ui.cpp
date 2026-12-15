@@ -173,7 +173,7 @@ struct MsgBox : Builtin {
     void dismiss() {
         switch (spec.buttons) {
         case VX_MESSAGE_BUTTONS_OK: answer(VX_MESSAGE_BUTTON_OK, VX_OK); break;
-        case VX_MESSAGE_BUTTONS_YES_NO: answer(VX_MESSAGE_BUTTON_NONE, VX_ERROR_CANCELLED); break;
+        case VX_MESSAGE_BUTTONS_YES_NO: answer(VX_MESSAGE_BUTTON_NO, VX_OK); break; // as desktop.h says
         default: answer(VX_MESSAGE_BUTTON_CANCEL, VX_OK); break;
         }
     }
@@ -273,9 +273,6 @@ vx_result show_message_box(App &app, UiWindow *parent, MessageSpec spec, vx_dial
     vx_ui_window_add_shortcut(
         static_cast<vx_ui_window *>(win), VX_KEY_ESCAPE, 0,
         [](vx_ui_window *, uint32_t, void *u) {
-            if (static_cast<MsgBox *>(u)->spec.buttons == VX_MESSAGE_BUTTONS_YES_NO) {
-                return false; // must answer Yes or No
-            }
             static_cast<MsgBox *>(u)->dismiss();
             return true;
         },

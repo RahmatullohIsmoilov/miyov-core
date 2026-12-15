@@ -257,6 +257,16 @@ void App::themes_changed() {
 App::~App() {
     drag = WidgetDrag{};
     popouts.clear();
+    // Built-in dialogs still open are dismissed (file dialogs report
+    // VX_ERROR_CANCELLED, message boxes what Escape answers): every dialog
+    // callback runs exactly once. (Index loop: a callback may open windows.)
+    for (size_t i = 0; i < windows.size(); ++i) {
+        if (windows[i]->on_close) {
+            const std::function<void()> fn = std::move(windows[i]->on_close);
+            windows[i]->on_close = nullptr;
+            fn();
+        }
+    }
     closing_popouts.clear();
     for (auto &w : windows) {
         w->closed = true;

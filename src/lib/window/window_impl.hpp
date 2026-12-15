@@ -185,6 +185,7 @@ struct vx_window {
     uint32_t drop_action = 0;      // vx_window_set_drop_action (the answer)
     uint32_t drag_allowed = 0;     // the current drag's source actions
     bool drag_inside = false;      // between DRAG_ENTER and LEAVE / DROP
+    uint32_t simulated_formats = 0; // vx_window_simulate_drop: the ENTER's data
     vexel::window::DragPayload drop_data; // data of the latest drop
 
     std::unique_ptr<vexel::window::NativeWindow> native;

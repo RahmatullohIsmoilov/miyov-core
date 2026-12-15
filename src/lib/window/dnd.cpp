@@ -394,11 +394,19 @@ vx_result vx_window_simulate_drop(vx_window *window, uint32_t type, vx_point pos
     if (allowed_actions == 0U) {
         allowed_actions = self.active ? self.allowed : static_cast<uint32_t>(VX_DRAG_ACTION_COPY);
     }
-    const uint32_t formats = payload.formats();
+    uint32_t formats = payload.formats();
+    if (data != nullptr && type == VX_EVENT_DRAG_ENTER) {
+        window->simulated_formats = formats;
+    } else if (data == nullptr && !self.active && type != VX_EVENT_DRAG_ENTER) {
+        formats = window->simulated_formats; // OVER / LEAVE of a simulated drag: the ENTER's data
+    }
     if (type == VX_EVENT_DRAG_ENTER || type == VX_EVENT_DROP) {
         if ((formats & window->drop_formats) == 0U) {
             return VX_ERROR_INVALID_STATE;
         }
+    }
+    if ((type == VX_EVENT_DRAG_OVER || type == VX_EVENT_DRAG_LEAVE) && !window->drag_inside) {
+        return VX_ERROR_INVALID_STATE;
     }
     if (type == VX_EVENT_DROP) {
         if (!window->drag_inside) {

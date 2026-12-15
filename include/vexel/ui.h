@@ -601,6 +601,8 @@ typedef uint32_t (*vx_drop_fn)(vx_widget *target, const vx_drop_event *event, vo
 
 VX_EXTERN_C_BEGIN
 
+/* The app's open windows (pop-outs and built-in dialogs included), in
+ * creation order. */
 VX_UI_API size_t vx_app_window_count(const vx_app *app);
 VX_UI_API vx_ui_window *vx_app_window_at(const vx_app *app, size_t index);
 /* By default vx_app_run returns when the last window closes (unless a tray

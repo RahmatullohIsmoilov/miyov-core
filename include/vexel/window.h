@@ -688,7 +688,8 @@ VX_WINDOW_API vx_result vx_window_start_drag(vx_window *window, const vx_drag_da
  * the action last set with vx_window_set_drop_action(), or none (then
  * the app sees DRAG_LEAVE, as for a refused OS drop). With `data` NULL the
  * payload of this process's running drag (vx_window_start_drag) is used,
- * and a DROP ends that drag (VX_EVENT_DRAG_FINISHED to its source). The
+ * and a DROP ends that drag (VX_EVENT_DRAG_FINISHED to its source); with no
+ * such drag, an OVER or LEAVE keeps the formats of the ENTER's data. The
  * event is queued like an OS event. VX_ERROR_INVALID_STATE when the window
  * is not a drop target for any format of the data, or for a DROP, OVER or
  * LEAVE without an ENTER first.

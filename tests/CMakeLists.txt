@@ -149,6 +149,9 @@ set_tests_properties(bench_long_document.scale2 PROPERTIES LABELS bench TIMEOUT 
 if(VEXEL_BUILD_FRAMEWORK)
     vexel_add_test(test_plugins SOURCES test_plugins.cpp LIBS vexel-ui)
     vexel_add_test(test_framework SOURCES test_framework.cpp LIBS vexel-ui)
+    # Phase 5 in Framework mode: windows, reparenting, pop-outs, widget drag
+    # and drop (pointer, keyboard, OS), built-in dialogs, last-window quit.
+    vexel_add_test(test_desktop_ui SOURCES test_desktop_ui.cpp LIBS vexel-ui)
     vexel_add_test(test_widget_pack SOURCES test_widget_pack.cpp LIBS vexel-ui)
 
     # Section 5.1 budgets for Layer 2 (see bench_framework.cpp): every frame
