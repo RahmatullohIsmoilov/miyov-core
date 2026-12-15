@@ -1490,7 +1490,18 @@ void pump_messages(int ms) {
     } while (std::chrono::steady_clock::now() < end);
 }
 
-// Control windows: kind 0 standard frame, 1 custom, 2 custom + TrackMouseEvent.
+// Control windows. `features` (bits) says what each one does; 0 is a
+// normal-frame window, and each bit adds one thing VexelUI's Win32 backend
+// does, so the first window without a flyout names the culprit.
+enum ControlFeature : int {
+    kCustom = 1,      // WM_NCCALCSIZE 0 + HTMAXBUTTON (Microsoft's guide)
+    kTrackLeave = 2,  // TrackMouseEvent(TME_LEAVE | TME_NONCLIENT) on WM_NCMOUSEMOVE
+    kExtendFrame = 4, // DwmExtendFrameIntoClientArea 1 px (keeps the DWM shadow)
+    kRounded = 8,     // DWMWA_WINDOW_CORNER_PREFERENCE = round
+    kStyles = 16,     // WS_CLIPCHILDREN, WS_EX_APPWINDOW, CS_DBLCLKS
+    kNcActivate = 32, // WM_NCACTIVATE answered with DefWindowProc(..., -1)
+};
+
 constexpr int kCaptionHeight = 32;
 constexpr int kButtonWidth = 46;
 
@@ -1504,15 +1515,16 @@ RECT max_button_client(HWND h) {
 }
 
 LRESULT CALLBACK control_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    const auto kind = static_cast<int>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    const auto f = static_cast<int>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    const bool custom = (f & kCustom) != 0;
     switch (msg) {
     case WM_NCCALCSIZE:
-        if (kind != 0 && wp == TRUE) {
+        if (custom && wp == TRUE) {
             return 0;
         }
         break;
     case WM_NCHITTEST:
-        if (kind != 0) {
+        if (custom) {
             POINT p{static_cast<SHORT>(LOWORD(lp)), static_cast<SHORT>(HIWORD(lp))};
             ScreenToClient(h, &p);
             const RECT b = max_button_client(h);
@@ -1525,8 +1537,13 @@ LRESULT CALLBACK control_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return HTCLIENT;
         }
         break;
+    case WM_NCACTIVATE:
+        if ((f & kNcActivate) != 0) {
+            return DefWindowProcW(h, msg, wp, -1);
+        }
+        break;
     case WM_NCMOUSEMOVE:
-        if (kind == 2) {
+        if ((f & kTrackLeave) != 0) {
             TRACKMOUSEEVENT t{};
             t.cbSize = sizeof(t);
             t.dwFlags = TME_LEAVE | TME_NONCLIENT;
@@ -1536,7 +1553,7 @@ LRESULT CALLBACK control_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_NCLBUTTONDOWN:
     case WM_NCLBUTTONUP:
-        if (kind != 0 && wp == HTMAXBUTTON) {
+        if (custom && wp == HTMAXBUTTON) {
             return 0;
         }
         break;
@@ -1546,7 +1563,7 @@ LRESULT CALLBACK control_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         RECT c{};
         GetClientRect(h, &c);
         FillRect(dc, &c, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
-        if (kind != 0) {
+        if (custom) {
             const RECT b = max_button_client(h);
             FillRect(dc, &b, static_cast<HBRUSH>(GetStockObject(LTGRAY_BRUSH)));
         }
@@ -1581,53 +1598,68 @@ POINT away_in(HWND h) {
     return POINT{r.left + width(r) / 8, r.bottom - height(r) / 8};
 }
 
-// Hover the maximize button of one control window; "" when no flyout.
-std::string hover_control(int kind, const RECT &place, DWORD gallery_pid, bool &hovered) {
+std::string hover_window(HWND h, POINT button, DWORD gallery_pid, bool &hovered) {
+    hovered = GetAncestor(WindowFromPoint(button), GA_ROOT) == h;
+    return hovered ? hover_for_flyout(button, away_in(h), gallery_pid, pump_messages) : std::string();
+}
+
+// Hover the maximize button of a control window with these features.
+std::string hover_control(int features, const RECT &place, DWORD gallery_pid, bool &hovered) {
     hovered = false;
-    std::string found;
-    if (kind <= 2) {
-        static bool registered = false;
-        if (!registered) {
-            WNDCLASSEXW wc{};
-            wc.cbSize = sizeof(wc);
-            wc.lpfnWndProc = control_proc;
-            wc.hInstance = GetModuleHandleW(nullptr);
-            wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
-            wc.lpszClassName = L"VexelSnapControl";
-            RegisterClassExW(&wc);
-            registered = true;
-        }
-        HWND h = CreateWindowExW(0, L"VexelSnapControl", L"VexelUI snap layouts control", WS_OVERLAPPEDWINDOW,
-                                 place.left, place.top, width(place), height(place), nullptr, nullptr,
-                                 GetModuleHandleW(nullptr), nullptr);
-        if (h == nullptr) {
-            return found;
-        }
-        SetWindowLongPtrW(h, GWLP_USERDATA, kind);
-        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-        bring_to_front(h);
-        pump_messages(400);
-        POINT button{};
-        if (kind == 0) {
-            TITLEBARINFOEX tb{};
-            tb.cbSize = sizeof(tb);
-            SendMessageW(h, WM_GETTITLEBARINFOEX, 0, reinterpret_cast<LPARAM>(&tb));
-            const RECT &b = tb.rgrect[3]; // the maximize button
-            button = POINT{(b.left + b.right) / 2, (b.top + b.bottom) / 2};
-        } else {
-            const RECT b = max_button_client(h);
-            button = POINT{(b.left + b.right) / 2, (b.top + b.bottom) / 2};
-            ClientToScreen(h, &button);
-        }
-        if (GetAncestor(WindowFromPoint(button), GA_ROOT) == h) {
-            hovered = true;
-            found = hover_for_flyout(button, away_in(h), gallery_pid, pump_messages);
-        }
-        DestroyWindow(h);
-        pump_messages(200);
-        return found;
+    const bool styles = (features & kStyles) != 0;
+    const wchar_t *cls = styles ? L"VexelSnapControlDbl" : L"VexelSnapControl";
+    static bool registered[2] = {false, false};
+    if (!registered[styles ? 1 : 0]) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.style = styles ? static_cast<UINT>(CS_DBLCLKS) : 0U;
+        wc.lpfnWndProc = control_proc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
+        wc.lpszClassName = cls;
+        RegisterClassExW(&wc);
+        registered[styles ? 1 : 0] = true;
     }
-    // kind 3: a plain Library-mode VexelUI window.
+    const DWORD style = WS_OVERLAPPEDWINDOW | (styles ? static_cast<DWORD>(WS_CLIPCHILDREN) : 0U);
+    const DWORD ex_style = styles ? static_cast<DWORD>(WS_EX_APPWINDOW) : 0U;
+    HWND h = CreateWindowExW(ex_style, cls, L"VexelUI snap layouts control", style, place.left, place.top,
+                             width(place), height(place), nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (h == nullptr) {
+        return {};
+    }
+    SetWindowLongPtrW(h, GWLP_USERDATA, features);
+    if ((features & kRounded) != 0) {
+        const int round = 2; // DWMWCP_ROUND
+        DwmSetWindowAttribute(h, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round, sizeof(round));
+    }
+    if ((features & kExtendFrame) != 0) {
+        const MARGINS m{1, 1, 1, 1};
+        DwmExtendFrameIntoClientArea(h, &m);
+    }
+    SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    bring_to_front(h);
+    pump_messages(400);
+    POINT button{};
+    if ((features & kCustom) == 0) {
+        TITLEBARINFOEX tb{};
+        tb.cbSize = sizeof(tb);
+        SendMessageW(h, WM_GETTITLEBARINFOEX, 0, reinterpret_cast<LPARAM>(&tb));
+        const RECT &b = tb.rgrect[3]; // the maximize button
+        button = POINT{(b.left + b.right) / 2, (b.top + b.bottom) / 2};
+    } else {
+        const RECT b = max_button_client(h);
+        button = POINT{(b.left + b.right) / 2, (b.top + b.bottom) / 2};
+        ClientToScreen(h, &button);
+    }
+    const std::string found = hover_window(h, button, gallery_pid, hovered);
+    DestroyWindow(h);
+    pump_messages(200);
+    return found;
+}
+
+// The same with a plain Library-mode VexelUI window.
+std::string hover_vexel_control(const RECT &place, DWORD gallery_pid, bool &hovered) {
+    hovered = false;
     const float s = static_cast<float>(GetDpiForSystem()) / 96.0f;
     vx_window_desc d{};
     d.struct_size = sizeof(d);
@@ -1637,7 +1669,7 @@ std::string hover_control(int kind, const RECT &place, DWORD gallery_pid, bool &
     d.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW;
     vx_window *w = nullptr;
     if (vx_window_create(&d, &w) != VX_OK) {
-        return found;
+        return {};
     }
     vx_window_set_hit_test_callback(w, vexel_control_hit, nullptr);
     vx_window_show(w);
@@ -1658,10 +1690,7 @@ std::string hover_control(int kind, const RECT &place, DWORD gallery_pid, bool &
     if (ht != HTMAXBUTTON) {
         note(fmt("the plain VexelUI window answers %u at its maximize button", ht));
     }
-    if (GetAncestor(WindowFromPoint(button), GA_ROOT) == h) {
-        hovered = true;
-        found = hover_for_flyout(button, away_in(h), gallery_pid, pump_messages);
-    }
+    const std::string found = hover_window(h, button, gallery_pid, hovered);
     vx_window_destroy(w);
     pump_messages(200);
     return found;
@@ -1682,28 +1711,50 @@ void step2b_snap_layouts(Gallery &g) {
     const RECT gr = g.rect();
     const RECT place{gr.left + 40, gr.top + 40, gr.left + 40 + std::min(width(gr) - 80, 700L),
                      gr.top + 40 + std::min(height(gr) - 80, 420L)};
-    const char *names[4] = {"a window with the normal Windows frame", "a minimal custom title bar (Microsoft's guide)",
-                            "the same, tracking the non-client mouse leave like VexelUI",
-                            "a plain Library-mode VexelUI window"};
-    bool got[4] = {false, false, false, false};
-    for (int kind = 0; kind < 4; ++kind) {
+    struct Control {
+        int features;
+        const char *what;
+    };
+    const Control controls[] = {
+        {0, "a window with the normal Windows frame"},
+        {kCustom, "a minimal custom title bar (Microsoft's guide)"},
+        {kCustom | kTrackLeave, "+ non-client mouse-leave tracking"},
+        {kCustom | kTrackLeave | kExtendFrame, "+ DWM frame extended 1 px (shadow)"},
+        {kCustom | kTrackLeave | kRounded, "+ rounded corners"},
+        {kCustom | kTrackLeave | kStyles, "+ WS_CLIPCHILDREN, WS_EX_APPWINDOW, CS_DBLCLKS"},
+        {kCustom | kTrackLeave | kNcActivate, "+ WM_NCACTIVATE without repaint"},
+        {kCustom | kTrackLeave | kExtendFrame | kRounded | kStyles | kNcActivate, "+ all of these together"},
+    };
+    bool got_normal = false;
+    bool got_minimal = false;
+    std::string lost_by;
+    for (const Control &c : controls) {
         bool hovered = false;
-        const std::string found = hover_control(kind, place, gpid, hovered);
-        got[kind] = !found.empty();
-        note(fmt("%s: %s", names[kind],
+        const std::string found = hover_control(c.features, place, gpid, hovered);
+        if (c.features == 0) {
+            got_normal = !found.empty();
+        } else if (c.features == kCustom) {
+            got_minimal = !found.empty();
+        } else if (hovered && found.empty() && lost_by.empty()) {
+            lost_by = c.what;
+        }
+        note(fmt("%s: %s", c.what,
                  !hovered ? "could not hover its maximize button (another window was on top)"
-                 : got[kind] ? ("flyout (" + found + ")").c_str()
-                             : "no flyout"));
+                 : !found.empty() ? ("flyout (" + found + ")").c_str()
+                                  : "no flyout"));
     }
+    bool vexel_hovered = false;
+    const bool got_vexel = !hover_vexel_control(place, gpid, vexel_hovered).empty();
+    note(fmt("a plain Library-mode VexelUI window: %s",
+             !vexel_hovered ? "could not hover its maximize button" : got_vexel ? "flyout" : "no flyout"));
     g.front();
     g.pick_style(L"Windows 11");
     const POINT max = center_of(g.caption(L"Maximize"));
     require_target(g.hwnd, max.x, max.y);
     const std::string found =
         hover_for_flyout(max, away_in(g.hwnd), gpid, [](int ms) { Sleep(static_cast<DWORD>(ms)); });
-    if (!got[0]) {
-        note(found.empty() ? "no flyout on the gallery either"
-                           : "the gallery got a flyout (" + found + ")");
+    if (!got_normal) {
+        note(found.empty() ? "no flyout on the gallery either" : "the gallery got a flyout (" + found + ")");
         note("no flyout on the normal window either: snap layouts are off here (Settings > System > Multitasking > "
              "Snap windows) or the shell does not show them to synthetic input; nothing to compare, skipped");
         ++skipped_steps;
@@ -1711,13 +1762,15 @@ void step2b_snap_layouts(Gallery &g) {
     }
     check(!found.empty(), "hovering the gallery's maximize button (Windows 11 style) shows the snap layouts flyout" +
                               (found.empty() ? std::string() : " (" + found + ")"));
-    if (found.empty()) {
-        const char *lost = !got[1] ? "already the minimal custom title bar has none: Windows does not offer it to "
-                                     "custom title bars on this build"
-                           : !got[2] ? "lost by tracking the non-client mouse leave (TrackMouseEvent)"
-                           : !got[3] ? "lost inside the VexelUI window backend"
-                                     : "lost in the framework (the plain VexelUI window has it)";
-        note(std::string("where the flyout is lost: ") + lost);
+    if (found.empty() || !got_vexel) {
+        const std::string lost = !got_minimal ? std::string("already the minimal custom title bar has none: Windows "
+                                                            "does not offer it to custom title bars on this build")
+                                 : !lost_by.empty() ? "first lost with: " + lost_by
+                                 : !got_vexel       ? std::string("lost inside the VexelUI window backend, by "
+                                                                  "something not in the controls above")
+                                                    : std::string("lost in the framework (the plain VexelUI window "
+                                                                  "has it)");
+        note("where the flyout is lost: " + lost);
     }
 }
 
