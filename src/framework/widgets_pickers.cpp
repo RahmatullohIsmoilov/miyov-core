@@ -700,12 +700,27 @@ class DatePicker final : public GridPicker {
     void choose(long i) override { set_value(static_cast<double>(day_of(i)), true); }
     void step_value(int dir) override { set_value(static_cast<double>(value_ + dir), true); }
     bool parse_value(const std::string &s) override {
-        int y = 0;
-        unsigned m = 0;
-        unsigned d = 0;
-        char tail = 0;
-        if (std::sscanf(s.c_str(), "%d-%u-%u%c", &y, &m, &d, &tail) != 3 || !valid_date(y, m, d) || y < 1 ||
-            y > 9999) {
+        // YYYY-MM-DD (1 to 4 digit year, 1 or 2 digit month and day).
+        unsigned fields[3] = {0, 0, 0};
+        size_t field = 0;
+        size_t digits = 0;
+        for (const char ch : s) {
+            if (ch >= '0' && ch <= '9') {
+                if (++digits > (field == 0 ? 4U : 2U)) {
+                    return false;
+                }
+                fields[field] = fields[field] * 10U + static_cast<unsigned>(ch - '0');
+            } else if (ch == '-' && digits > 0 && field < 2) {
+                ++field;
+                digits = 0;
+            } else {
+                return false;
+            }
+        }
+        const int y = static_cast<int>(fields[0]);
+        const unsigned m = fields[1];
+        const unsigned d = fields[2];
+        if (field != 2 || digits == 0 || y < 1 || !valid_date(y, m, d)) {
             return false;
         }
         set_value(static_cast<double>(days_from_civil(y, m, d)), true);
