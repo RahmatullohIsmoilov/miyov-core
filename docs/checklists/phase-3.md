@@ -95,18 +95,23 @@ gallery is the foreground window; otherwise it sends nothing and stops with
 `ABORT`. It copies "mat" in step 6 and then puts back text you had copied
 (an image or files on the clipboard are not kept). If your keyboard is
 Microsoft Pinyin, it switches the gallery to a plain keyboard and back.
+For the scale check your whole screen goes to the next scale (125% ->
+150%) for a few seconds and comes back; if the test is stopped in between,
+set it back in Settings > System > Display > Scale. For the snap layouts
+check it opens four small white test windows over the gallery, one at a
+time.
 
 | Step | Ubuntu (`native.gallery.checklist.x11`) | Windows (`native.gallery.win32`) |
 |---|---|---|
 | 1 Chrome switch | automated | automated |
-| 2 Drag, double-click, resize | automated | automated; the snap layouts flyout is checked by its precondition (the maximize button answers `HTMAXBUTTON`), not by looking at it |
+| 2 Drag, double-click, resize | automated | automated; the snap layouts flyout too: the test hovers the maximize button and looks for the shell's flyout window (Windows 11), after hovering a normal window, a minimal custom title bar and a plain VexelUI window, so a missing flyout says where it is lost |
 | 3 Caption buttons | automated (the window comes back the way a taskbar asks) | automated (`SW_RESTORE`, as the taskbar does) |
 | 4 Dark mode | automated (screen pixels) | automated (screen pixels) |
 | 5 Keyboard only | automated | automated |
 | 6 Typing, clipboard, undo | automated; Pinyin in `native.gallery.pinyin.x11` | automated (plain keyboard; Microsoft Pinyin is covered by `native.ime_keys.win32`) |
 | 7 Context menu | automated | automated |
 | 8 Dialog | automated | automated |
-| 9 DPI | automated (Xft.dpi 96 -> 144 -> 96) | automated when a monitor with another scale is connected, otherwise skipped with a NOTE (`native.chrome.win32` checks `WM_DPICHANGED`) |
+| 9 DPI | automated (Xft.dpi 96 -> 144 -> 96) | automated: the display scale goes one step up (125% -> 150%) the way Settings changes it and back, and with a second monitor at another scale the gallery is moved there and back |
 | 10 Narrator | - | automated: names, control types, toggle states, slider value, "row 5 of 10000" |
 | 11 Orca / Accerciser | automated (interfaces, roles, "1 of 10000") | - |
 | 12 Idle | automated (`/proc`) | automated (process counters, as Task Manager) |
@@ -115,11 +120,8 @@ What still needs a person, once per release:
 
 - **Hearing** Narrator and Orca speak: the tests read exactly what the
   screen readers read, but not their voice output.
-- **Seeing** the Windows 11 snap layouts flyout when hovering maximize.
 - **Looking**: text is sharp, nothing is clipped, dark mode looks right,
   on your real displays (125% on Windows).
-- **A second monitor** with another scale on Windows, or changing the scale
-  in Settings, if you have no such monitor.
 
 ## Manual checks
 

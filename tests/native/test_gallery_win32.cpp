@@ -25,9 +25,17 @@
 //   7  Right-click and Shift+F10 open the Name field's menu, Escape closes it.
 //   8  Open dialog: the window dims, focus on "Keep editing", Tab stays in
 //      the dialog, Escape closes it.
+//   2b Snap layouts: hover the maximize button and look for the shell's
+//      flyout window next to it. A normal-frame window, a minimal custom
+//      title bar, the same with VexelUI's mouse tracking and a plain
+//      VexelUI window are hovered first, so a missing flyout says where it
+//      is lost (Windows 11 only).
 //   9  Where a monitor with another scale is connected, the gallery is moved
-//      there and back: the title bar and widgets scale with it. (One scale
-//      only: skipped with a note; native.chrome.win32 covers WM_DPICHANGED.)
+//      there and back: the title bar and widgets scale with it.
+//   9b Settings > Display > Scale: the display scale goes one step up (125%
+//      -> 150%) through the same call Settings makes, the gallery follows
+//      (title bar and widgets grow, never stretched by Windows), and the
+//      scale is put back, also if the test stops early.
 //  10  What Narrator reads: names, control types, toggle states, the slider
 //      value, the selected Files row as "N of 10000".
 //  12  Idle: 0% CPU, at most 1 wakeup per second across all threads, under
@@ -43,6 +51,9 @@
 //   - Keyboard: if the active keyboard has a Chinese, Japanese or Korean
 //     input method, the gallery's window is switched to an installed plain
 //     keyboard (US English when installed) and back at the end.
+//   - Display scale: step 9b changes it for a few seconds and puts it back.
+//   - Snap layouts: step 2b shows four small test windows on top of the
+//     gallery, one at a time, and only moves the mouse over them.
 //   - Clipboard: step 6 copies "mat". Text you had copied is put back at
 //     the end; other clipboard contents (images, files) are not kept.
 
@@ -50,9 +61,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dwmapi.h>
 #include <ole2.h>
 #include <psapi.h>
 #include <uiautomation.h>
+
+#include <vexel/window.h>
 
 #include <algorithm>
 #include <chrono>
@@ -62,7 +76,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -355,7 +371,14 @@ struct Session {
     HKL test_layout = nullptr;
     bool have_clipboard_text = false;
     std::wstring clipboard_text;
+    // Display scale changed by step 9 (put back on every exit).
+    bool scale_changed = false;
+    LUID scale_adapter{};
+    UINT32 scale_source = 0;
+    int scale_original = 0;
 };
+
+bool set_display_scale(const LUID &adapter, UINT32 source, int percent);
 
 Session *g_session = nullptr;
 
@@ -446,6 +469,11 @@ void restore_clipboard(const Session &s) {
 // ---- stop safely ------------------------------------------------------------------
 
 void finish_session(Session &s, bool close_gallery) {
+    if (s.scale_changed) {
+        set_display_scale(s.scale_adapter, s.scale_source, s.scale_original);
+        s.scale_changed = false;
+        note(fmt("display scale put back to %d%%", s.scale_original));
+    }
     restore_layout(s);
     restore_clipboard(s);
     if (close_gallery && s.pi.hProcess != nullptr) {
@@ -1135,6 +1163,547 @@ void step9_dpi(Gallery &g) {
     SetWindowPos(g.hwnd, nullptr, r0.left, r0.top, width(r0), height(r0), SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+// ---- step 9b: the display scale in Settings (125% -> 150% -> 125%) ---------------------
+//
+// What Settings > System > Display > Scale does, through the same display
+// configuration call (DisplayConfigSetDeviceInfo with the scale request
+// Settings uses; not in the SDK headers). The scale is put back right after,
+// and on every exit of the test.
+
+constexpr int kScaleSteps[] = {100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500};
+constexpr int kScaleStepCount = static_cast<int>(sizeof(kScaleSteps) / sizeof(kScaleSteps[0]));
+
+struct ScaleGet {
+    DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+    int32_t min_rel;
+    int32_t cur_rel;
+    int32_t max_rel;
+};
+
+struct ScaleSet {
+    DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+    int32_t rel;
+};
+
+// The scale requests are negative device-info types, outside the SDK's enum.
+DISPLAYCONFIG_DEVICE_INFO_TYPE info_type(int32_t value) {
+    static_assert(sizeof(DISPLAYCONFIG_DEVICE_INFO_TYPE) == sizeof(int32_t), "32-bit enum");
+    DISPLAYCONFIG_DEVICE_INFO_TYPE t{};
+    std::memcpy(&t, &value, sizeof(t));
+    return t;
+}
+
+struct ScaleInfo {
+    bool ok = false;
+    LUID adapter{};
+    UINT32 source = 0;
+    int recommended_index = 0; // the "(Recommended)" entry, what rel 0 means
+    int min_index = 0;
+    int cur_index = 0;
+    int max_index = 0;
+};
+
+ScaleInfo display_scale_of(HMONITOR monitor) {
+    ScaleInfo info;
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(monitor, &mi) == FALSE) {
+        return info;
+    }
+    UINT32 paths = 0;
+    UINT32 modes = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &paths, &modes) != ERROR_SUCCESS) {
+        return info;
+    }
+    std::vector<DISPLAYCONFIG_PATH_INFO> path(paths);
+    std::vector<DISPLAYCONFIG_MODE_INFO> mode(modes);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, path.data(), &modes, mode.data(), nullptr) !=
+        ERROR_SUCCESS) {
+        return info;
+    }
+    for (UINT32 i = 0; i < paths; ++i) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME name{};
+        name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        name.header.size = sizeof(name);
+        name.header.adapterId = path[i].sourceInfo.adapterId;
+        name.header.id = path[i].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
+            std::wcscmp(name.viewGdiDeviceName, mi.szDevice) != 0) {
+            continue;
+        }
+        ScaleGet get{};
+        get.header.type = info_type(-3); // get DPI scale
+        get.header.size = sizeof(get);
+        get.header.adapterId = path[i].sourceInfo.adapterId;
+        get.header.id = path[i].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&get.header) != ERROR_SUCCESS) {
+            return info;
+        }
+        info.adapter = path[i].sourceInfo.adapterId;
+        info.source = path[i].sourceInfo.id;
+        info.recommended_index = std::abs(get.min_rel);
+        info.min_index = 0;
+        info.cur_index = info.recommended_index + get.cur_rel;
+        info.max_index = std::min(kScaleStepCount - 1, info.recommended_index + get.max_rel);
+        info.ok = info.cur_index >= 0 && info.cur_index < kScaleStepCount;
+        return info;
+    }
+    return info;
+}
+
+bool set_display_scale(const LUID &adapter, UINT32 source, int percent) {
+    // The relative value counts from the recommended scale: read it again.
+    ScaleGet get{};
+    get.header.type = info_type(-3);
+    get.header.size = sizeof(get);
+    get.header.adapterId = adapter;
+    get.header.id = source;
+    if (DisplayConfigGetDeviceInfo(&get.header) != ERROR_SUCCESS) {
+        return false;
+    }
+    int index = -1;
+    for (int i = 0; i < kScaleStepCount; ++i) {
+        index = kScaleSteps[i] == percent ? i : index;
+    }
+    if (index < 0) {
+        return false;
+    }
+    ScaleSet set{};
+    set.header.type = info_type(-4); // set DPI scale
+    set.header.size = sizeof(set);
+    set.header.adapterId = adapter;
+    set.header.id = source;
+    set.rel = index - std::abs(get.min_rel);
+    return DisplayConfigSetDeviceInfo(&set.header) == ERROR_SUCCESS;
+}
+
+bool is_per_monitor_aware(HWND hwnd) {
+    const DPI_AWARENESS_CONTEXT ctx = GetWindowDpiAwarenessContext(hwnd);
+    return GetAwarenessFromDpiAwarenessContext(ctx) == DPI_AWARENESS_PER_MONITOR_AWARE;
+}
+
+void step9b_display_scale(Gallery &g) {
+    std::puts("---- step 9b: Settings > Display > Scale, changed and put back");
+    const HMONITOR monitor = MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTONEAREST);
+    const ScaleInfo info = display_scale_of(monitor);
+    if (!info.ok) {
+        note("this display does not report its scale settings: skipped");
+        ++skipped_steps;
+        return;
+    }
+    const int from = kScaleSteps[info.cur_index];
+    int to_index = info.cur_index + 1 <= info.max_index ? info.cur_index + 1 : info.cur_index - 1;
+    if (to_index < info.min_index || to_index == info.cur_index) {
+        note(fmt("the display offers only %d%%: skipped", from));
+        ++skipped_steps;
+        return;
+    }
+    const int to = kScaleSteps[to_index];
+    check(is_per_monitor_aware(g.hwnd),
+          "the gallery is per-monitor DPI aware, so Windows never stretches it (text stays sharp)");
+    const UINT dpi0 = GetDpiForWindow(g.hwnd);
+    const long cap0 = height(rect_of(g.caption(L"Close")));
+    const long name0 = width(rect_of(g.node["name"]));
+    const RECT r0 = g.rect();
+    g.s.scale_adapter = info.adapter;
+    g.s.scale_source = info.source;
+    g.s.scale_original = from;
+    g.s.scale_changed = set_display_scale(info.adapter, info.source, to);
+    check(g.s.scale_changed, fmt("display scale %d%% -> %d%%", from, to));
+    if (!g.s.scale_changed) {
+        return;
+    }
+    const UINT dpi1 = static_cast<UINT>(std::lround(96.0 * to / 100.0));
+    const double ratio = static_cast<double>(to) / static_cast<double>(from);
+    check(wait_for([&] { return GetDpiForWindow(g.hwnd) == dpi1; }, 10000),
+          fmt("the gallery gets the new scale: %u dpi (was %u)", GetDpiForWindow(g.hwnd), dpi0));
+    check(wait_for([&] { return std::fabs(height(rect_of(g.caption(L"Close"))) - cap0 * ratio) <= 2.0; }, 5000),
+          fmt("the title bar grows %.2fx (%ld px, was %ld)", ratio, height(rect_of(g.caption(L"Close"))), cap0));
+    check(wait_for([&] { return std::fabs(width(rect_of(g.node["name"])) - name0 * ratio) <= 3.0; }, 5000),
+          fmt("the Name field grows %.2fx (%ld px, was %ld)", ratio, width(rect_of(g.node["name"])), name0));
+    const bool back = set_display_scale(info.adapter, info.source, from);
+    g.s.scale_changed = !back;
+    check(back, fmt("display scale put back to %d%%", from));
+    check(wait_for([&] {
+              return GetDpiForWindow(g.hwnd) == dpi0 && height(rect_of(g.caption(L"Close"))) == cap0 &&
+                     width(rect_of(g.node["name"])) == name0;
+          },
+                   10000),
+          "back at the original scale the sizes return");
+    SetWindowPos(g.hwnd, nullptr, r0.left, r0.top, width(r0), height(r0), SWP_NOZORDER | SWP_NOACTIVATE);
+    Sleep(300);
+}
+
+// ---- step 2b: the snap layouts flyout ------------------------------------------------
+//
+// The flyout is shell UI with no API to ask for it, so the test looks for it
+// the way a person does: hover the maximize button and watch for a new
+// window from another process next to it. Four windows are hovered first,
+// so a missing flyout says where it is lost:
+//   standard   a window with the normal Windows frame (is the flyout on here?)
+//   custom     the minimal custom title bar from Microsoft's snap layouts
+//              guide (WM_NCCALCSIZE 0, HTMAXBUTTON, everything else to
+//              DefWindowProc)
+//   custom+tme the same, tracking the non-client mouse leave like VexelUI
+//   vexel      a plain Library-mode VexelUI window with a maximize region
+// then the gallery itself.
+
+DWORD windows_build() {
+    using RtlGetVersion = LONG(WINAPI *)(OSVERSIONINFOW *);
+    const auto get = reinterpret_cast<RtlGetVersion>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion")));
+    OSVERSIONINFOW v{};
+    v.dwOSVersionInfoSize = sizeof(v);
+    if (get != nullptr && get(&v) == 0) {
+        return v.dwBuildNumber;
+    }
+    return 0;
+}
+
+std::string snap_setting() {
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    const LSTATUS r = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                                   L"EnableSnapAssistFlyout", RRF_RT_REG_DWORD, nullptr, &value, &size);
+    if (r != ERROR_SUCCESS) {
+        return "not set (default: on)";
+    }
+    return value != 0 ? "on" : "off";
+}
+
+bool cloaked(HWND h) {
+    DWORD c = 0;
+    return SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &c, sizeof(c))) && c != 0;
+}
+
+struct ShownWindows {
+    DWORD skip1;
+    DWORD skip2;
+    std::set<HWND> found;
+};
+
+BOOL CALLBACK shown_proc(HWND h, LPARAM lp) {
+    auto *w = reinterpret_cast<ShownWindows *>(lp);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != w->skip1 && pid != w->skip2 && IsWindowVisible(h) != FALSE && !cloaked(h)) {
+        w->found.insert(h);
+    }
+    return TRUE;
+}
+
+std::set<HWND> shown_windows(DWORD gallery_pid) {
+    ShownWindows w{GetCurrentProcessId(), gallery_pid, {}};
+    EnumWindows(shown_proc, reinterpret_cast<LPARAM>(&w));
+    return w.found;
+}
+
+std::string describe_window(HWND h) {
+    wchar_t cls[128] = {};
+    GetClassNameW(h, cls, 128);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    std::wstring exe = L"?";
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[MAX_PATH] = {};
+        DWORD n = MAX_PATH;
+        if (QueryFullProcessImageNameW(p, 0, path, &n) != FALSE) {
+            exe = path;
+            const size_t slash = exe.find_last_of(L"\\/");
+            exe = slash == std::wstring::npos ? exe : exe.substr(slash + 1);
+        }
+        CloseHandle(p);
+    }
+    RECT r{};
+    GetWindowRect(h, &r);
+    return fmt("class \"%s\" of %s at %ld,%ld %ldx%ld", narrow(cls).c_str(), narrow(exe).c_str(), r.left, r.top,
+               width(r), height(r));
+}
+
+// Hover `button` (screen pixels) like a person: come from inside the window,
+// stop on the button, wait. Returns the window that appeared next to it, or
+// "" when none did. `pump` keeps the hovered window's thread responsive.
+std::string hover_for_flyout(POINT button, DWORD gallery_pid, const std::function<void(int)> &pump) {
+    const std::set<HWND> before = shown_windows(gallery_pid);
+    const POINT start{button.x - 80, button.y + 90};
+    mouse_to(start.x, start.y);
+    pump(250);
+    for (int i = 1; i <= 8; ++i) {
+        mouse_to(start.x + (button.x - start.x) * i / 8, start.y + (button.y - start.y) * i / 8);
+        pump(25);
+    }
+    std::string found;
+    HWND flyout = nullptr;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
+    while (found.empty() && std::chrono::steady_clock::now() < end) {
+        pump(50);
+        for (HWND h : shown_windows(gallery_pid)) {
+            if (before.count(h) != 0) {
+                continue;
+            }
+            RECT r{};
+            GetWindowRect(h, &r);
+            const long dx = std::max({r.left - button.x, 0L, button.x - r.right});
+            const long dy = std::max({r.top - button.y, 0L, button.y - r.bottom});
+            if (dx <= 400 && dy <= 400) {
+                flyout = h;
+                found = describe_window(h);
+                break;
+            }
+        }
+    }
+    // Leave: the flyout closes when the pointer moves away.
+    mouse_to(start.x, start.y);
+    pump(150);
+    mouse_to(start.x - 200, start.y + 150);
+    if (flyout != nullptr) {
+        const auto gone = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
+        while (std::chrono::steady_clock::now() < gone && IsWindowVisible(flyout) != FALSE && !cloaked(flyout)) {
+            pump(50);
+        }
+    }
+    pump(300);
+    return found;
+}
+
+void pump_messages(int ms) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    do {
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        if (vx_window_open_count() > 0) {
+            vx_poll_events();
+        }
+        Sleep(10);
+    } while (std::chrono::steady_clock::now() < end);
+}
+
+// Control windows: kind 0 standard frame, 1 custom, 2 custom + TrackMouseEvent.
+constexpr int kCaptionHeight = 32;
+constexpr int kButtonWidth = 46;
+
+RECT max_button_client(HWND h) {
+    RECT c{};
+    GetClientRect(h, &c);
+    const float s = static_cast<float>(GetDpiForWindow(h)) / 96.0f;
+    const long bw = std::lround(kButtonWidth * s);
+    const long bh = std::lround(kCaptionHeight * s);
+    return RECT{c.right - 2 * bw, 0, c.right - bw, bh};
+}
+
+LRESULT CALLBACK control_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    const auto kind = static_cast<int>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    switch (msg) {
+    case WM_NCCALCSIZE:
+        if (kind != 0 && wp == TRUE) {
+            return 0;
+        }
+        break;
+    case WM_NCHITTEST:
+        if (kind != 0) {
+            POINT p{static_cast<SHORT>(LOWORD(lp)), static_cast<SHORT>(HIWORD(lp))};
+            ScreenToClient(h, &p);
+            const RECT b = max_button_client(h);
+            if (PtInRect(&b, p) != FALSE) {
+                return HTMAXBUTTON;
+            }
+            if (p.y >= 0 && p.y < b.bottom) {
+                return HTCAPTION;
+            }
+            return HTCLIENT;
+        }
+        break;
+    case WM_NCMOUSEMOVE:
+        if (kind == 2) {
+            TRACKMOUSEEVENT t{};
+            t.cbSize = sizeof(t);
+            t.dwFlags = TME_LEAVE | TME_NONCLIENT;
+            t.hwndTrack = h;
+            TrackMouseEvent(&t);
+        }
+        break;
+    case WM_NCLBUTTONDOWN:
+    case WM_NCLBUTTONUP:
+        if (kind != 0 && wp == HTMAXBUTTON) {
+            return 0;
+        }
+        break;
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(h, &ps);
+        RECT c{};
+        GetClientRect(h, &c);
+        FillRect(dc, &c, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+        if (kind != 0) {
+            const RECT b = max_button_client(h);
+            FillRect(dc, &b, static_cast<HBRUSH>(GetStockObject(LTGRAY_BRUSH)));
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    default:
+        break;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+uint32_t vexel_control_hit(vx_window *w, vx_point p, void *) {
+    int32_t width_l = 0;
+    int32_t height_l = 0;
+    vx_window_get_size(w, &width_l, &height_l);
+    const auto right = static_cast<float>(width_l);
+    if (p.y >= 0.0f && p.y < static_cast<float>(kCaptionHeight)) {
+        if (p.x >= right - 2.0f * kButtonWidth && p.x < right - static_cast<float>(kButtonWidth)) {
+            return VX_HIT_MAXIMIZE;
+        }
+        const uint32_t edge = vx_window_default_hit_test(w, p);
+        return edge != VX_HIT_CLIENT ? edge : static_cast<uint32_t>(VX_HIT_CAPTION);
+    }
+    return vx_window_default_hit_test(w, p);
+}
+
+// Hover the maximize button of one control window; "" when no flyout.
+std::string hover_control(int kind, const RECT &place, DWORD gallery_pid, bool &hovered) {
+    hovered = false;
+    std::string found;
+    if (kind <= 2) {
+        static bool registered = false;
+        if (!registered) {
+            WNDCLASSEXW wc{};
+            wc.cbSize = sizeof(wc);
+            wc.lpfnWndProc = control_proc;
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
+            wc.lpszClassName = L"VexelSnapControl";
+            RegisterClassExW(&wc);
+            registered = true;
+        }
+        HWND h = CreateWindowExW(0, L"VexelSnapControl", L"VexelUI snap layouts control", WS_OVERLAPPEDWINDOW,
+                                 place.left, place.top, width(place), height(place), nullptr, nullptr,
+                                 GetModuleHandleW(nullptr), nullptr);
+        if (h == nullptr) {
+            return found;
+        }
+        SetWindowLongPtrW(h, GWLP_USERDATA, kind);
+        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        bring_to_front(h);
+        pump_messages(400);
+        POINT button{};
+        if (kind == 0) {
+            TITLEBARINFOEX tb{};
+            tb.cbSize = sizeof(tb);
+            SendMessageW(h, WM_GETTITLEBARINFOEX, 0, reinterpret_cast<LPARAM>(&tb));
+            const RECT &b = tb.rgrect[3]; // the maximize button
+            button = POINT{(b.left + b.right) / 2, (b.top + b.bottom) / 2};
+        } else {
+            const RECT b = max_button_client(h);
+            button = POINT{(b.left + b.right) / 2, (b.top + b.bottom) / 2};
+            ClientToScreen(h, &button);
+        }
+        if (GetAncestor(WindowFromPoint(button), GA_ROOT) == h) {
+            hovered = true;
+            found = hover_for_flyout(button, gallery_pid, pump_messages);
+        }
+        DestroyWindow(h);
+        pump_messages(200);
+        return found;
+    }
+    // kind 3: a plain Library-mode VexelUI window.
+    const float s = static_cast<float>(GetDpiForSystem()) / 96.0f;
+    vx_window_desc d{};
+    d.struct_size = sizeof(d);
+    d.title = "VexelUI snap layouts control";
+    d.width = static_cast<int32_t>(std::lround(static_cast<float>(width(place)) / s));
+    d.height = static_cast<int32_t>(std::lround(static_cast<float>(height(place)) / s));
+    d.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW;
+    vx_window *w = nullptr;
+    if (vx_window_create(&d, &w) != VX_OK) {
+        return found;
+    }
+    vx_window_set_hit_test_callback(w, vexel_control_hit, nullptr);
+    vx_window_show(w);
+    vx_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
+    vx_window_get_surface(w, &surface);
+    const auto h = static_cast<HWND>(surface.native_window);
+    SetWindowPos(h, HWND_TOPMOST, place.left, place.top, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+    bring_to_front(h);
+    pump_messages(400);
+    RECT c{};
+    GetClientRect(h, &c);
+    const float ws = static_cast<float>(GetDpiForWindow(h)) / 96.0f;
+    POINT button{c.right - std::lround(1.5f * kButtonWidth * ws), std::lround(0.5f * kCaptionHeight * ws)};
+    ClientToScreen(h, &button);
+    const auto ht = static_cast<UINT>(
+        SendMessageW(h, WM_NCHITTEST, 0, MAKELPARAM(static_cast<SHORT>(button.x), static_cast<SHORT>(button.y))));
+    if (ht != HTMAXBUTTON) {
+        note(fmt("the plain VexelUI window answers %u at its maximize button", ht));
+    }
+    if (GetAncestor(WindowFromPoint(button), GA_ROOT) == h) {
+        hovered = true;
+        found = hover_for_flyout(button, gallery_pid, pump_messages);
+    }
+    vx_window_destroy(w);
+    pump_messages(200);
+    return found;
+}
+
+void step2b_snap_layouts(Gallery &g) {
+    std::puts("---- step 2b: snap layouts flyout on the maximize button");
+    const DWORD build = windows_build();
+    note(fmt("Windows build %lu; \"Show snap layouts when I hover over a window's maximize button\": %s", build,
+             snap_setting().c_str()));
+    if (build < 22000) {
+        note("this Windows has no snap layouts flyout (Windows 11 only): skipped");
+        ++skipped_steps;
+        return;
+    }
+    const DWORD gpid = g.s.pi.dwProcessId;
+    // The controls go where the gallery is, on top of it.
+    const RECT gr = g.rect();
+    const RECT place{gr.left + 40, gr.top + 40, gr.left + 40 + std::min(width(gr) - 80, 700L),
+                     gr.top + 40 + std::min(height(gr) - 80, 420L)};
+    const char *names[4] = {"a window with the normal Windows frame", "a minimal custom title bar (Microsoft's guide)",
+                            "the same, tracking the non-client mouse leave like VexelUI",
+                            "a plain Library-mode VexelUI window"};
+    bool got[4] = {false, false, false, false};
+    for (int kind = 0; kind < 4; ++kind) {
+        bool hovered = false;
+        const std::string found = hover_control(kind, place, gpid, hovered);
+        got[kind] = !found.empty();
+        note(fmt("%s: %s", names[kind],
+                 !hovered ? "could not hover its maximize button (another window was on top)"
+                 : got[kind] ? ("flyout (" + found + ")").c_str()
+                             : "no flyout"));
+    }
+    g.front();
+    g.pick_style(L"Windows 11");
+    const POINT max = center_of(g.caption(L"Maximize"));
+    require_target(g.hwnd, max.x, max.y);
+    const std::string found = hover_for_flyout(max, gpid, [](int ms) { Sleep(static_cast<DWORD>(ms)); });
+    if (!got[0]) {
+        note(found.empty() ? "no flyout on the gallery either"
+                           : "the gallery got a flyout (" + found + ")");
+        note("no flyout on the normal window either: snap layouts are off here (Settings > System > Multitasking > "
+             "Snap windows) or the shell does not show them to synthetic input; nothing to compare, skipped");
+        ++skipped_steps;
+        return;
+    }
+    check(!found.empty(), "hovering the gallery's maximize button (Windows 11 style) shows the snap layouts flyout" +
+                              (found.empty() ? std::string() : " (" + found + ")"));
+    if (found.empty()) {
+        const char *lost = !got[1] ? "already the minimal custom title bar has none: Windows does not offer it to "
+                                     "custom title bars on this build"
+                           : !got[2] ? "lost by tracking the non-client mouse leave (TrackMouseEvent)"
+                           : !got[3] ? "lost inside the VexelUI window backend"
+                                     : "lost in the framework (the plain VexelUI window has it)";
+        note(std::string("where the flyout is lost: ") + lost);
+    }
+}
+
 void step10_narrator(Gallery &g) {
     std::puts("---- step 10: what Narrator reads");
     check(toggle_of(g.node["remember"]) >= 0, fmt("\"Remember me, check box\" with a toggle state (%d)",
@@ -1394,7 +1963,8 @@ int main(int argc, char **argv) {
         if (window && g.collect()) {
             using Step = void (*)(Gallery &);
             const Step steps[] = {step1_chrome, step2_drag_resize, step3_captions, step4_dark,    step5_keyboard,
-                                  step6_typing, step7_menu,        step8_dialog,   step9_dpi,     step10_narrator};
+                                  step6_typing, step7_menu,        step8_dialog,   step9_dpi,     step9b_display_scale,
+                                  step2b_snap_layouts, step10_narrator};
             for (Step step : steps) {
                 g.front();
                 step(g);

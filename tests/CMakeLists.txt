@@ -310,7 +310,7 @@ if(WIN32)
         # Automation, screen pixels and the gallery's process counters.
         if(TARGET widget_gallery)
             vexel_add_native_test(test_gallery_win32 SOURCES native/test_gallery_win32.cpp
-                LIBS user32 gdi32 ole32 oleaut32 uuid psapi)
+                LIBS user32 gdi32 ole32 oleaut32 uuid psapi dwmapi advapi32)
             add_dependencies(test_gallery_win32 widget_gallery)
             add_test(NAME native.gallery.win32
                      COMMAND test_gallery_win32 $<TARGET_FILE:widget_gallery>)
