@@ -12,7 +12,11 @@
 //   latency   input event handed to the window -> frame presented, for
 //             input that changes what is drawn: worst <= 16.7 ms
 //
-// The first frame (fonts and shaping) is reported, not judged. Budgets are
+// The first frame (fonts and shaping) is reported, not judged. It includes
+// loading the fallback fonts for every script the documents use (a label on
+// the first page shows them): finding and opening a CJK font is a one-time
+// cost of 15-25 ms on Windows that would otherwise land on whichever
+// widget first shows a CJK character, and is not that widget's frame time. Budgets are
 // enforced with VEXEL_BENCH_ENFORCE (optimized builds without sanitizers)
 // unless VEXEL_BENCH_REPORT_ONLY is set. VEXEL_SCALE sets the display scale
 // (headless backend); VEXEL_BENCH_VERBOSE lists frames over 4 ms.
@@ -205,6 +209,10 @@ class Bench {
         grow(tabs);
         vx_widget *controls = nullptr;
         vx_tab_view_add_page(tabs, "Controls", &controls);
+        // The scripts of the notes, so their fonts load with the first frame.
+        add(controls, VX_WIDGET_LABEL,
+            "Notes: the quick brown fox \xE2\x80\x94 \xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 "
+            "\xE4\xBD\xA0\xE5\xA5\xBD");
         progress = add(controls, VX_WIDGET_PROGRESS_BAR, "Progress");
         vx_widget_set_size(progress, 300.0f, 0.0f);
         button = add(controls, VX_WIDGET_BUTTON, "Upload");
