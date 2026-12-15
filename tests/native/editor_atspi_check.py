@@ -201,8 +201,19 @@ def check_clear_on_screen(x11, xwin, clear, where):
     ox, oy = x11.origin(xwin)
     x, y, w, h = ext.x, ext.y, ext.width, ext.height
     cx, cy = x + w // 2, y + h // 2
-    inside = [x11.pixel(cx, y + 2), x11.pixel(cx, y + h - 3), x11.pixel(x + 2, cy), x11.pixel(x + w - 3, cy)]
-    outside = [x11.pixel(cx, y - 3), x11.pixel(cx, y + h + 2), x11.pixel(x - 3, cy), x11.pixel(x + w + 2, cy)]
+
+    def sample():
+        return ([x11.pixel(cx, y + 2), x11.pixel(cx, y + h - 3), x11.pixel(x + 2, cy), x11.pixel(x + w - 3, cy)],
+                [x11.pixel(cx, y - 3), x11.pixel(cx, y + h + 2), x11.pixel(x - 3, cy), x11.pixel(x + w + 2, cy)])
+
+    # The accessibility tree can be published before the first frame
+    # reaches the screen (all black on a busy runner): give it 3 s.
+    deadline = time.time() + 3.0
+    inside, outside = sample()
+    while time.time() < deadline and not (all(near(p, CLEAR_FILL) for p in inside)
+                                          and all(near(p, TOOLBAR_FILL) for p in outside)):
+        time.sleep(0.1)
+        inside, outside = sample()
     check(w > 0 and h > 0 and ox <= x and oy <= y,
           "\"Clear\" extents (%d,%d %dx%d) are inside the window at (%d,%d)%s" % (x, y, w, h, ox, oy, where))
     check(all(near(p, CLEAR_FILL) for p in inside) and all(near(p, TOOLBAR_FILL) for p in outside),
