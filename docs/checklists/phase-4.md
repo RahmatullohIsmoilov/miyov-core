@@ -110,7 +110,7 @@ screen reader (Narrator: Ctrl+Win+Enter; Orca: Super+Alt+S) and listen:
 6. **Notes.** Type two lines, Ctrl+Z, Ctrl+Y; select with Shift+arrows,
    Ctrl+C, Ctrl+V. The screen reader reads the line under the caret. On
    Ubuntu with IBus pinyin, type "nihao" and pick 你好.
-7. **Data.** The table reads "Files, table, 100000 rows". Ctrl+End reads
+7. **Data.** The table reads "Files, table" and each cell its text. Ctrl+End reads
    row 100000; Right/Left move between cells; Enter opens a row.
 8. **Idle.** Leave the gallery alone for 10 seconds. Task Manager
    (Details tab, "Memory (private working set)") or
@@ -118,7 +118,13 @@ screen reader (Narrator: Ctrl+Win+Enter; Orca: Super+Alt+S) and listen:
 
 Close the gallery with Ctrl+Q or its close button.
 
-## Known screen-reader limits on Linux
+## Known screen-reader limits (AccessKit 0.24)
+
+On both systems AccessKit does not yet export a menu item's access key
+(the underlined letter) or keyboard shortcut, nor the table row and column
+counts (UIA Grid pattern). VexelUI publishes the shortcut as the item's
+description instead, so both screen readers still read "New, Ctrl+N".
+
 
 AccessKit's AT-SPI adapter (0.24) does not export a combo box's value or a
 tree item's expanded state, so Orca reads "Due date, combo box" without
