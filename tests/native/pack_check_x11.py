@@ -206,6 +206,10 @@ def step_tree(p):
     src = find(p.node["tree"], "tree item", "src")
     check(src is not None and set_of(src) == "1 of 40", "src reads 1 of 40 (%s)" % (set_of(src) if src else None))
     check(set_of(first) == "1 of 50", "file_01.cpp reads 1 of 50 (%s)" % set_of(first))
+    # "src, expanded" / "collapsed": the states from VexelUI's AccessKit patch.
+    check(src is not None and has_state(src, pyatspi.STATE_EXPANDABLE) and has_state(src, pyatspi.STATE_EXPANDED),
+          "src reads expandable, expanded")
+    check(not has_state(first, pyatspi.STATE_EXPANDABLE), "file_01.cpp is not expandable")
     p.x11.click(*center(first))
     check(wait_for(lambda: focused_name(p.win) == "file_01.cpp"), "clicking a row focuses it")
     check(wait_for(lambda: status(p.win) == "Selected: file_01.cpp"), "and selects it")
@@ -216,6 +220,10 @@ def step_tree(p):
     p.key("Left")
     check(wait_for(lambda: find(p.node["tree"], "tree item", "file_01.cpp") is None),
           "Left on an expanded folder collapses it")
+    src = find(p.node["tree"], "tree item", "src")
+    check(src is not None and wait_for(lambda: has_state(src, pyatspi.STATE_COLLAPSED)
+                                       and not has_state(src, pyatspi.STATE_EXPANDED)),
+          "and src now reads collapsed")
     p.key("Down")
     check(wait_for(lambda: focused_name(p.win) == "include"), "Down now reaches the next folder")
     p.key("Right")
@@ -296,12 +304,14 @@ def step_controls(p):
 
     p.key("Tab")
     check(wait_for(lambda: focused_name(p.win) == "Due date"), "Tab reaches Due date")
-    # AccessKit 0.24's AT-SPI adapter exports no value for combo boxes
-    # (UI Automation gets it through the Value pattern, see
-    # test_pack_gallery_win32); Orca reads the date from the open calendar.
-    if not combo_value(p.node["date"]):
-        print("NOTE  the closed date picker's value is not exported over AT-SPI by AccessKit 0.24", flush=True)
+    # Orca reads a closed combo box's value from its Text interface
+    # (VexelUI's AccessKit patch publishes the value there).
+    date = p.node["date"]
+    check(wait_for(lambda: "2026-12-15" in combo_value(date)), "Due date reads 2026-12-15 (%s)" % combo_value(date))
+    check(has_state(date, pyatspi.STATE_EXPANDABLE) and has_state(date, pyatspi.STATE_COLLAPSED),
+          "and expandable, collapsed")
     p.key("Down", ALT)
+    check(wait_for(lambda: has_state(date, pyatspi.STATE_EXPANDED)), "Alt+Down: expanded")
     check(wait_for(lambda: len(roles_under(p.node["date"], "table cell")) == 42
                    or len(roles_under(p.win, "table cell")) >= 42),
           "Alt+Down opens a 6-week calendar grid")
@@ -313,6 +323,7 @@ def step_controls(p):
     check(wait_for(lambda: "16 January 2027" in focused_name(p.win)), "Page Down: a month later")
     p.key("Return")
     check(wait_for(lambda: status(p.win) == "Due date: 2027-01-16"), "Enter picks it (%s)" % status(p.win))
+    check(wait_for(lambda: "2027-01-16" in combo_value(date)), "and it reads 2027-01-16 (%s)" % combo_value(date))
 
     p.key("Tab")
     check(wait_for(lambda: focused_name(p.win) == "Accent color"), "Tab reaches Accent color")
@@ -324,6 +335,9 @@ def step_controls(p):
     p.key("Home")
     p.key("Return")
     check(wait_for(lambda: status(p.win).startswith("Accent color: #")), "Enter picks a color (%s)" % status(p.win))
+    picked = status(p.win).split(": ", 1)[-1]
+    check(wait_for(lambda: picked in combo_value(p.node["color"])),
+          "Accent color reads the picked color (%s, %s)" % (combo_value(p.node["color"]), picked))
 
     check(p.node["image"] is not None and not has_state(p.node["image"], pyatspi.STATE_FOCUSABLE),
           "Image reads its alternative text and is not a Tab stop")

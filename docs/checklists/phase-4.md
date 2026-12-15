@@ -89,7 +89,11 @@ Once per release:
 Start the gallery (`%PACK%` on Windows, `$PACK` on Ubuntu), turn on the
 screen reader (Narrator: Ctrl+Win+Enter; Orca: Super+Alt+S) and listen:
 
-1. **Menus.** Alt+F: "File, Alt+F", then "New, Ctrl+N". Down, Right, Left move
+1. **Menus.** The menu bar reads plain "File Edit View Help". Hold Alt and
+   the access letters are underlined; let go and they disappear. Alt+F:
+   "File, Alt+F", then "New, Ctrl+N", with the letters underlined while the
+   menu is open (a menu opened with the mouse shows none until you press a
+   key in it). Down, Right, Left move
    through items and menus; the disabled "Find…" is skipped; "Word wrap"
    and "Dark mode" read checked or not checked. S in the File menu
    chooses Save. Escape closes. Ctrl+D toggles dark mode from anywhere.
@@ -130,7 +134,12 @@ and column headers (Narrator: the Grid and Table patterns; Orca: the Table
 and TableCell interfaces). `native.pack.win32` and `native.pack.x11` read
 all of them.
 
-Still missing in AccessKit's Linux adapter: a combo box's value and a
-tree item's expanded state, so Orca reads "Due date, combo box" without
-the date (Narrator reads both). The tab page reads as "scroll pane" and
+Menu access-key underlines follow the platform: hidden until Alt is held
+or a menu is used from the keyboard, and always shown when Windows'
+"Underline access keys" setting (Accessibility > Keyboard) is on. The
+access keys work and are announced either way.
+
+They also add, for Orca, a closed combo box's value ("Due date,
+2026-12-15, combo box") and the expanded or collapsed state of every
+node that has one ("src, expanded"). The tab page reads as "scroll pane" and
 the splitter divider as "separator" in Accerciser.
