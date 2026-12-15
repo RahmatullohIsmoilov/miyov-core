@@ -52,8 +52,9 @@ jobs:
       - name: Rust toolchain and targets
         shell: bash
         run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target ${{ matrix.targets }}
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
+          rustup target add ${{ matrix.targets }}
       - name: Cross linkers (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y gcc-multilib mingw-w64
