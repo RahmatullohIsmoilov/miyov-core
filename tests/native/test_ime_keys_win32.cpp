@@ -384,6 +384,11 @@ int main(int argc, char **argv) {
         return required ? 1 : 77;
     }
 
+    // Windows shares one input method between all apps unless "Let me use
+    // a different input method for each app window" is on, so a switch made
+    // here outlives the test: put the keyboard back afterwards.
+    const HKL original_layout = GetKeyboardLayout(0);
+
     int parts_run = 0;     // IMEs that composed text
     int parts_skipped = 0; // listed but not usable (outside CI only)
 
@@ -422,6 +427,12 @@ int main(int argc, char **argv) {
         if (HIMC imc = ImmGetContext(g_hwnd); imc != nullptr) {
             ImmSetOpenStatus(imc, FALSE);
             ImmReleaseContext(g_hwnd, imc);
+        }
+        // Japanese (next) switches again; switching away from it can hang,
+        // so the original keyboard comes back here only when it does not run.
+        if (!(japanese != nullptr && run_japanese) && original_layout != chinese) {
+            step("Pinyin: switch back to the original keyboard");
+            check(switch_layout(original_layout), "Pinyin: the original keyboard is back");
         }
     } else if (run_pinyin) {
         note("Chinese (Simplified) keyboard language not installed: Pinyin part skipped");
@@ -532,10 +543,12 @@ int main(int argc, char **argv) {
         note("Japanese keyboard language not installed: Japanese part skipped");
     }
 
-    // The keyboard stays as it is: the layout belongs to this thread and
-    // ends with it. Switching away from the Microsoft Japanese IME after
-    // typing never returned on the CI runner (Windows Server 2022), so
-    // Pinyin runs first and nothing is switched after Japanese.
+    // After Japanese the keyboard stays as it is: switching away from the
+    // Microsoft Japanese IME after typing never returned on the CI runner
+    // (Windows Server 2022), so Pinyin runs first and nothing is switched
+    // after Japanese. Where Windows shares the input method between apps,
+    // switch back with Win+Space; native.latency.win32 switches its own
+    // window to a plain keyboard either way.
     std::printf("%d check(s) failed\n", failures);
     const int exit_code = failures != 0 ? 1 : (parts_run == 0 && parts_skipped > 0 ? 77 : 0);
     std::fflush(stdout);

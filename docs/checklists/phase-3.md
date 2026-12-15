@@ -46,8 +46,12 @@ ctest --preset windows-native
 set GAL=build\windows-release\examples\widget_gallery.exe
 ```
 
-`budget.idle.widget_gallery` measures a real window while it idles. Park
-the mouse on the taskbar until it finishes.
+The `budget.idle.*` tests measure real windows while they idle, for about
+22 seconds each (10 s on Windows, after the idle GPU release). Park the
+mouse on the taskbar and don't type until they finish.
+`native.latency.win32` types into its own window: leave the keyboard and
+mouse alone while it runs. If your active keyboard has an input method
+(Microsoft Pinyin), it switches its own window to a plain keyboard and back.
 
 **Ubuntu 24.04:**
 

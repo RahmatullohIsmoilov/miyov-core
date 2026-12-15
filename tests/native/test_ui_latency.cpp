@@ -38,6 +38,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <imm.h>
 #else
 #include <X11/Xlib.h>
 #include <X11/extensions/XTest.h>
@@ -99,24 +100,29 @@ struct Probe {
     vx_ui_window *window = nullptr;
     vx_widget *input = nullptr;
     uint32_t timer = 0;
-    int ticks = 0;
-    bool ready = false;
-    bool waiting = false;
+    // What the next timer tick does.
+    enum class Step { Settle, Layout, Idle, Waiting, Restore, Done };
+    Step step = Step::Settle;
+    uint64_t step_until_ns = 0; // deadline or end of the pause, steady clock
     uint64_t sent_ns = 0;
     uint64_t frames_before = 0;
     size_t length_before = 0;
-    int waited_ticks = 0;
     std::vector<double> samples;
     int lost = 0;
     bool aborted = false;
     std::string abort_reason;
+    std::string skip_reason;
 #if defined(_WIN32)
     HWND hwnd = nullptr;
+    HKL original_layout = nullptr;
+    HKL test_layout = nullptr;
 #else
     Display *dpy = nullptr;
     KeyCode key_a = 0;
     KeyCode key_back = 0;
 #endif
+
+    static uint64_t ms(uint64_t n) { return n * 1000000ULL; }
 
     size_t text_length() const { return vx_widget_get_text(input, nullptr, 0); }
 
@@ -127,6 +133,53 @@ struct Probe {
         return st.frames;
     }
 
+    void quit(int code) {
+        step = Step::Done;
+        vx_app_quit(app, code);
+    }
+
+    void fail(const char *why) {
+        aborted = true;
+        abort_reason = why;
+#if defined(_WIN32)
+        restore_layout_now();
+#endif
+        quit(1);
+    }
+
+#if defined(_WIN32)
+    // The keys must type plain letters. Where a keyboard with an input
+    // method (Microsoft Pinyin, the Japanese IME) is the active one, and
+    // Windows shares one input method between all apps, 'a' would start a
+    // composition and the IME's windows can take the foreground. Switch
+    // this window to an installed keyboard without an IME for the test (the
+    // way the language bar does it) and switch back at the end. Nothing is
+    // installed or removed.
+    HKL plain_layout() const {
+        const int n = GetKeyboardLayoutList(0, nullptr);
+        std::vector<HKL> list(static_cast<size_t>(n > 0 ? n : 0));
+        GetKeyboardLayoutList(n, list.data());
+        HKL found = nullptr;
+        for (HKL h : list) {
+            if (ImmIsIME(h) == FALSE && found == nullptr) {
+                found = h;
+            }
+            if (ImmIsIME(h) == FALSE && LOWORD(reinterpret_cast<UINT_PTR>(h)) == 0x0409) {
+                return h; // English (United States) when installed
+            }
+        }
+        return found;
+    }
+
+    void restore_layout_now() {
+        if (original_layout != nullptr && test_layout != nullptr && original_layout != test_layout) {
+            PostMessageW(hwnd, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(original_layout));
+        }
+    }
+#endif
+
+    // After the first frames: give the window keyboard focus and a plain
+    // keyboard. Returns false (and sets a reason) when that cannot be done.
     bool prepare() {
 #if defined(_WIN32)
         hwnd = native_handle(window);
@@ -138,6 +191,16 @@ struct Probe {
             abort_reason = "the test window is not the foreground window, so no key was sent "
                            "(keep other windows out of the way and run it again)";
             return false;
+        }
+        original_layout = GetKeyboardLayout(0);
+        test_layout = ImmIsIME(original_layout) == FALSE ? original_layout : plain_layout();
+        if (test_layout == nullptr) {
+            skip_reason = "only keyboards with an input method are installed; this test types plain keys";
+            return false;
+        }
+        if (test_layout != original_layout) {
+            std::printf("NOTE  switching this window from an input-method keyboard to a plain one for the test\n");
+            PostMessageW(hwnd, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(test_layout));
         }
 #else
         vx_surface_desc surface{};
@@ -156,6 +219,14 @@ struct Probe {
         return true;
     }
 
+    bool layout_ready() const {
+#if defined(_WIN32)
+        return GetKeyboardLayout(0) == test_layout;
+#else
+        return true;
+#endif
+    }
+
     void inject(bool type_a) {
         frames_before = frames();
         length_before = text_length();
@@ -168,8 +239,8 @@ struct Probe {
         XTestFakeKeyEvent(dpy, code, False, CurrentTime);
         XFlush(dpy);
 #endif
-        waiting = true;
-        waited_ticks = 0;
+        step = Step::Waiting;
+        step_until_ns = now_ns() + ms(2000);
     }
 
     static void tick(vx_app *, void *userdata) {
@@ -178,64 +249,89 @@ struct Probe {
     }
 
     void on_tick() {
-        ++ticks;
-        if (!ready) {
-            // Let the window map, get focus and paint its first frame.
-            if (ticks < 400) {
+        const uint64_t now = now_ns();
+        if (step_until_ns == 0) {
+            step_until_ns = now + ms(400); // map, focus and first frames
+        }
+        switch (step) {
+        case Step::Settle:
+            if (now < step_until_ns) {
                 return;
             }
-            ready = true;
             if (!prepare()) {
-                aborted = true;
-                vx_app_quit(app, 1);
+                if (!skip_reason.empty()) {
+                    quit(77);
+                } else {
+                    aborted = true;
+                    quit(1);
+                }
                 return;
+            }
+            step = Step::Layout;
+            step_until_ns = now + ms(3000);
+            return;
+        case Step::Layout:
+            if (layout_ready()) {
+                step = Step::Idle;
+                step_until_ns = now + ms(100);
+            } else if (now > step_until_ns) {
+                fail("the keyboard did not switch to a plain layout within 3 s");
             }
             return;
-        }
-        if (waiting) {
-            ++waited_ticks;
+        case Step::Waiting: {
             const bool changed = text_length() != length_before;
             if (changed && frames() > frames_before) {
                 vx_ui_frame_stats st{};
                 st.struct_size = sizeof(st);
                 vx_ui_window_get_frame_stats(window, &st);
                 samples.push_back(static_cast<double>(st.last_present_ns - sent_ns) / 1.0e6);
-                waiting = false;
-                // Leave the loop idle a little between presses.
-                waited_ticks = -20;
-            } else if (waited_ticks > 1000) {
+                step = Step::Idle;
+                step_until_ns = now + ms(20); // leave the loop idle between presses
+            } else if (now > step_until_ns) {
                 ++lost;
                 std::printf("NOTE  press %zu (%s) lost: text length %zu -> %zu, frames %llu -> %llu\n",
                             samples.size() + 1, samples.size() % 2 == 0 ? "a" : "Backspace", length_before,
                             text_length(), static_cast<unsigned long long>(frames_before),
                             static_cast<unsigned long long>(frames()));
-                waiting = false;
-                waited_ticks = 0;
+                step = Step::Idle;
+                step_until_ns = now;
                 if (lost > 3) {
-                    aborted = true;
-                    abort_reason = "key presses did not reach the focused TextInput";
-                    vx_app_quit(app, 1);
+                    fail("key presses did not reach the focused TextInput");
                 }
             }
             return;
         }
-        if (waited_ticks < 0) {
-            ++waited_ticks;
-            return;
-        }
-        if (static_cast<int>(samples.size()) >= kSamples) {
-            vx_app_quit(app, 0);
-            return;
-        }
+        case Step::Idle:
+            if (now < step_until_ns) {
+                return;
+            }
+            if (static_cast<int>(samples.size()) >= kSamples) {
 #if defined(_WIN32)
-        if (GetForegroundWindow() != hwnd) {
-            aborted = true;
-            abort_reason = "another window took the foreground during the test; no more keys sent";
-            vx_app_quit(app, 1);
+                restore_layout_now();
+#endif
+                step = Step::Restore;
+                step_until_ns = now + ms(3000);
+                return;
+            }
+#if defined(_WIN32)
+            if (GetForegroundWindow() != hwnd) {
+                fail("another window took the foreground during the test; no more keys sent");
+                return;
+            }
+#endif
+            inject(samples.size() % 2 == 0);
+            return;
+        case Step::Restore:
+#if defined(_WIN32)
+            if (GetKeyboardLayout(0) != original_layout && now < step_until_ns) {
+                return;
+            }
+#endif
+            quit(0);
+            return;
+        case Step::Done:
             return;
         }
-#endif
-        inject(samples.size() % 2 == 0);
     }
 };
 
@@ -323,6 +419,11 @@ int main() {
     vx_app_remove_timer(p.app, p.timer);
 
     int failures = 0;
+    if (!p.skip_reason.empty()) {
+        std::printf("SKIP  %s\n", p.skip_reason.c_str());
+        vx_app_destroy(p.app);
+        return 77;
+    }
     if (p.aborted) {
         std::printf("FAIL  %s\n", p.abort_reason.c_str());
         failures = 1;

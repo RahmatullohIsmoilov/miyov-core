@@ -182,27 +182,32 @@ if(TARGET hello_window)
     # and Wayland. Sanitizer runtimes inflate memory, so skip it there.
     if(WIN32)
         set(VEXEL_BUDGET_ENV ${VEXEL_SANITIZER_ENV})
+        # Windows counts process CPU time in 15.6 ms ticks: in a 2 s window
+        # one stray tick reads as 0.78% (over the 0.5% budget) even with no
+        # wakeup and no frame. 10 s keeps one tick at 0.16%, as in CI.
+        set(VEXEL_IDLE_SECONDS 10)
     else()
         set(VEXEL_BUDGET_ENV ${VEXEL_TEST_ENV})
+        set(VEXEL_IDLE_SECONDS 2)
     endif()
     if(NOT VEXEL_ENABLE_SANITIZERS)
-        add_test(NAME budget.idle.hello_window COMMAND hello_window --measure-idle 2)
+        add_test(NAME budget.idle.hello_window COMMAND hello_window --measure-idle ${VEXEL_IDLE_SECONDS})
         set_tests_properties(budget.idle.hello_window PROPERTIES
-            TIMEOUT 30
+            TIMEOUT 60
             ENVIRONMENT "${VEXEL_BUDGET_ENV}")
         # Same budget after maximize, sidebar animation and restore (twice):
         # memory must come back down after real use, not only at startup.
         add_test(NAME budget.idle_after_use.hello_window
-                 COMMAND hello_window --exercise --measure-idle 2 --mem-report)
+                 COMMAND hello_window --exercise --measure-idle ${VEXEL_IDLE_SECONDS} --mem-report)
         set_tests_properties(budget.idle_after_use.hello_window PROPERTIES
-            TIMEOUT 40
+            TIMEOUT 60
             ENVIRONMENT "${VEXEL_BUDGET_ENV}")
         if(WIN32)
             set(VEXEL_OWN_MEMORY_ENV ${VEXEL_SANITIZER_ENV} "VEXEL_D3D_DRIVER=warp")
             add_test(NAME budget.own_memory.hello_window
-                     COMMAND hello_window --exercise --measure-idle 2 --mem-report)
+                     COMMAND hello_window --exercise --measure-idle ${VEXEL_IDLE_SECONDS} --mem-report)
             set_tests_properties(budget.own_memory.hello_window PROPERTIES
-                TIMEOUT 40
+                TIMEOUT 60
                 ENVIRONMENT "${VEXEL_OWN_MEMORY_ENV}")
         endif()
     endif()
@@ -231,7 +236,7 @@ if(TARGET widget_gallery)
     add_test(NAME run.hello_app COMMAND hello_app --frames 5)
     set_tests_properties(run.widget_gallery run.hello_app PROPERTIES TIMEOUT 30 ENVIRONMENT "${VEXEL_TEST_ENV}")
     if(NOT VEXEL_ENABLE_SANITIZERS)
-        add_test(NAME budget.idle.widget_gallery COMMAND widget_gallery --measure-idle 3)
+        add_test(NAME budget.idle.widget_gallery COMMAND widget_gallery --measure-idle ${VEXEL_IDLE_SECONDS})
         add_test(NAME budget.list10k.widget_gallery COMMAND widget_gallery --measure-list 2)
         set_tests_properties(budget.idle.widget_gallery budget.list10k.widget_gallery PROPERTIES
             TIMEOUT 60 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
@@ -284,7 +289,7 @@ if(WIN32)
     # Framework mode: OS input event (SendInput, only into the test's own
     # foreground window) to presented frame, <= 16.7 ms.
     if(VEXEL_BUILD_FRAMEWORK)
-        vexel_add_native_test(test_ui_latency SOURCES native/test_ui_latency.cpp LIBS vexel-ui user32)
+        vexel_add_native_test(test_ui_latency SOURCES native/test_ui_latency.cpp LIBS vexel-ui user32 imm32)
         if(NOT VEXEL_ENABLE_SANITIZERS)
             target_compile_definitions(test_ui_latency PRIVATE
                 $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)

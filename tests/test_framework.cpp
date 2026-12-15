@@ -628,6 +628,8 @@ void test_chrome_switching() {
     VX_CHECK_EQ(vx_ui_window_get_chrome(f.win), static_cast<uint32_t>(VX_CHROME_MACOS));
     VX_CHECK(std::strcmp(vx_ui_window_theme(f.win), "macos-light") == 0);
     const size_t nodes = vx_a11y_tree_node_count(vx_ui_window_a11y_tree(f.win));
+    vx_rect first{};
+    vx_widget_get_frame(label, &first);
 
     const uint32_t presets[] = {VX_CHROME_WIN11, VX_CHROME_LINUX, VX_CHROME_MACOS, VX_CHROME_WIN11};
     const char *themes[] = {"win11-light", "linux-light", "macos-light", "win11-light"};
@@ -640,6 +642,8 @@ void test_chrome_switching() {
         vx_rect fr{};
         vx_widget_get_frame(label, &fr);
         VX_CHECK(fr.y > 30.0f); // content stays below the new title bar
+        // Same font and size with every preset: the text is not reflowed.
+        VX_CHECK(fr.width == first.width && fr.height == first.height);
         // Caption buttons stay published, no node leaks.
         VX_CHECK_EQ(vx_a11y_tree_node_count(vx_ui_window_a11y_tree(f.win)), nodes);
         vx_ui_frame_stats st{};

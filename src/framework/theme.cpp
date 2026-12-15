@@ -143,21 +143,21 @@ const char *builtin_theme_name(uint32_t chrome, uint32_t scheme) {
     }
 }
 
+// Widget text uses the platform's UI font with every chrome preset: the
+// presets change the title bar, caption buttons, colors and radii, not the
+// text, so switching them never reshapes or reflows the window's text (with
+// a different font per preset, a window full of text took a whole frame or
+// more to reshape on the switch). Apps choose another font with
+// vx_app_set_font_family.
 const char *preset_font_family(uint32_t chrome) {
-    switch (chrome) {
-    case VX_CHROME_MACOS:
-        return "SF Pro Text, Helvetica Neue, Segoe UI Variable Text, Segoe UI, Cantarell, Noto Sans, sans-serif";
-    case VX_CHROME_LINUX:
-        return "Cantarell, Ubuntu, Noto Sans, DejaVu Sans, Segoe UI, sans-serif";
-    case VX_CHROME_WIN11:
-        return "Segoe UI Variable Text, Segoe UI, Noto Sans, DejaVu Sans, sans-serif";
-    default:
+    (void)chrome;
 #if defined(_WIN32)
-        return "Segoe UI Variable Text, Segoe UI, sans-serif";
+    return "Segoe UI Variable Text, Segoe UI, sans-serif";
+#elif defined(__APPLE__)
+    return "SF Pro Text, Helvetica Neue, sans-serif";
 #else
-        return "Cantarell, Ubuntu, Noto Sans, DejaVu Sans, sans-serif";
+    return "Cantarell, Ubuntu, Noto Sans, DejaVu Sans, sans-serif";
 #endif
-    }
 }
 
 void resolve_theme(const std::string &name, const char *fallback, Theme &out) {

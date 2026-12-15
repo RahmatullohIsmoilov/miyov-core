@@ -123,7 +123,9 @@ VX_UI_API uint32_t vx_app_get_color_scheme(const vx_app *app);
  * here (vx_font_register_file / _memory). */
 VX_UI_API vx_text_context *vx_app_text_context(vx_app *app);
 /* UTF-8 font fallback chain for widget text, e.g. "Inter, sans-serif".
- * NULL or "" selects each chrome preset's system UI font. */
+ * NULL or "" selects the platform's UI font (Segoe UI on Windows, Cantarell /
+ * Ubuntu / Noto Sans on Linux), the same for every chrome preset, so
+ * switching presets never reflows text. */
 VX_UI_API vx_result vx_app_set_font_family(vx_app *app, const char *family_chain);
 
 /* Run `task` once on the UI thread, soon. Thread-safe: the way for worker
