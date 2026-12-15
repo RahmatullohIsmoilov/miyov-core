@@ -451,7 +451,9 @@ class Menu final : public vx_widget {
             const vx_point at{row.x + 28.0f, row.y + std::round((rh - s.height) * 0.5f)};
             const vx_rect clip = inset(row, 6.0f, 0.0f);
             p.text(e.block, at, fg, &clip);
-            draw_mnemonic(p, e.block, e.underline, at, fg);
+            if (window->show_access_keys()) {
+                draw_mnemonic(p, e.block, e.underline, at, fg);
+            }
             if (!e.shortcut.empty()) {
                 e.short_block.update(text_context(), font(), e.shortcut, -1.0f);
                 const vx_size ss = e.short_block.size();
@@ -856,7 +858,9 @@ class MenuBar final : public vx_widget {
                               tt.rect.y + std::round((tt.rect.height - s.height) * 0.5f)};
             const vx_rect clip = intersect(tt.rect, visible);
             p.text(b, at, fg, &clip);
-            draw_mnemonic(p, b, tt.underline, at, fg);
+            if (window->show_access_keys()) {
+                draw_mnemonic(p, b, tt.underline, at, fg);
+            }
         }
         p.bg = saved;
     }

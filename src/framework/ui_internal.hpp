@@ -584,6 +584,15 @@ class UiWindow {
     std::vector<vx_widget *> key_hooks;
     bool alt_armed = false; // Alt is down and nothing else happened since
 
+    // Access-key underlines in menu bars and menus, drawn the native way:
+    // hidden until Alt is held or a menu is used from the keyboard, always
+    // on when the OS says so (Windows "Underline access keys").
+    bool alt_held = false;
+    bool keyboard_cues = false; // menus opened or driven from the keyboard
+    bool show_access_keys() const;
+    void set_access_key_cues(bool alt, bool cues); // repaints menus on change
+    bool menu_open() const;
+
     // Tooltips: at most one is shown; one may wait for its hover delay.
     vx_widget *tooltip_shown = nullptr;
     vx_widget *tooltip_pending = nullptr;
@@ -597,6 +606,7 @@ class UiWindow {
     // Event handling.
     bool handle_event(const vx_event &ev);
     bool handle_key(const vx_event_key &key);
+    bool route_key(const vx_event_key &key); // focus, overlays, hooks, shortcuts
     void handle_mouse_move(vx_point p);
     void handle_mouse_button(const vx_event_mouse &m);
     void handle_wheel(const vx_event_wheel &w);

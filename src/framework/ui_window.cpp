@@ -733,6 +733,9 @@ void UiWindow::close_overlay(vx_widget *w) {
     if (index < focus_before_overlay.size()) {
         focus_before_overlay.erase(focus_before_overlay.begin() + static_cast<std::ptrdiff_t>(index));
     }
+    if (w->is_menu() && !menu_open()) {
+        set_access_key_cues(alt_held, false);
+    }
     if (w->kind == VX_WIDGET_MODAL || w->is_menu()) {
         if (restore != nullptr && (restore->can_focus() || restore->kind == VX_WIDGET_MENU_BAR)) {
             set_focus(restore, focus_visible);
@@ -819,6 +822,7 @@ void UiWindow::handle_mouse_button(const vx_event_mouse &m) {
     }
     focus_visible = false;
     alt_armed = false;
+    set_access_key_cues(alt_held, false); // menus opened by mouse hide them
     hide_tooltip(); // a click dismisses a tooltip, as on every desktop
     if (vx_widget *top = top_overlay()) {
         if (top->hit_test(m.position) == nullptr) {
@@ -874,7 +878,53 @@ void UiWindow::handle_wheel(const vx_event_wheel &wheel) {
     }
 }
 
+// ---- access-key underlines --------------------------------------------------------
+
+bool UiWindow::menu_open() const {
+    return std::any_of(overlays.begin(), overlays.end(), [](const vx_widget *w) { return w->is_menu(); });
+}
+
+bool UiWindow::show_access_keys() const {
+    return alt_held || keyboard_cues || vx_window_access_keys_always_underlined(window);
+}
+
+void UiWindow::set_access_key_cues(bool alt, bool cues) {
+    const bool before = show_access_keys();
+    alt_held = alt;
+    keyboard_cues = cues;
+    if (show_access_keys() == before) {
+        return;
+    }
+    for (vx_widget *w : key_hooks) {
+        if (w->kind == VX_WIDGET_MENU_BAR) {
+            w->invalidate();
+        }
+    }
+    for (vx_widget *w : overlays) {
+        if (w->is_menu()) {
+            w->invalidate();
+        }
+    }
+}
+
+// Underlines follow the keyboard: shown while Alt is held, and while a menu
+// opened or driven from the keyboard stays open.
 bool UiWindow::handle_key(const vx_event_key &k) {
+    const bool is_alt = k.keycode == VX_KEY_LEFT_ALT || k.keycode == VX_KEY_RIGHT_ALT;
+    const bool menus_before = menu_open();
+    const bool handled = route_key(k);
+    bool cues = keyboard_cues;
+    if (handled && (menus_before || menu_open())) {
+        cues = true;
+    }
+    if (!menu_open()) {
+        cues = false;
+    }
+    set_access_key_cues(is_alt ? k.pressed : alt_held, cues);
+    return handled;
+}
+
+bool UiWindow::route_key(const vx_event_key &k) {
     const bool is_alt = k.keycode == VX_KEY_LEFT_ALT || k.keycode == VX_KEY_RIGHT_ALT;
     if (!k.pressed) {
         // Alt pressed and released with nothing in between: the menu bar.
@@ -1091,6 +1141,7 @@ bool UiWindow::handle_event(const vx_event &ev) {
         if (!active) {
             hide_tooltip();
             alt_armed = false;
+            set_access_key_cues(false, keyboard_cues); // Alt+Tab: Alt up goes elsewhere
             if (vx_widget *top = top_overlay(); top != nullptr && top->kind != VX_WIDGET_MODAL) {
                 top->close();
             }

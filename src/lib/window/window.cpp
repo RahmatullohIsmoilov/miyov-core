@@ -884,6 +884,10 @@ bool vx_window_has_system_frame(const vx_window *window) {
     return window != nullptr && window->native != nullptr && window->native->has_system_frame();
 }
 
+bool vx_window_access_keys_always_underlined(const vx_window *window) {
+    return window != nullptr && window->native != nullptr && window->native->access_keys_always_underlined();
+}
+
 bool vx_window_has_blur_backdrop(const vx_window *window) {
     return window != nullptr && window->native != nullptr && window->native->has_blur_backdrop();
 }

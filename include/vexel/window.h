@@ -442,6 +442,16 @@ VX_WINDOW_API size_t vx_window_backdrop_description(const vx_window *window, cha
 VX_WINDOW_API bool vx_window_has_system_frame(const vx_window *window);
 
 /*
+ * True when the user asked the system to always underline access keys
+ * (mnemonics such as the F of "File"): Windows' "Underline access keys"
+ * setting (SPI_GETKEYBOARDCUES). Otherwise toolkits show the underlines only
+ * while Alt is held or a menu is used from the keyboard, as Windows and GTK
+ * do. Read it when painting: it can change while the window is open. False
+ * on X11, Wayland and the headless backend, and for a NULL window.
+ */
+VX_WINDOW_API bool vx_window_access_keys_always_underlined(const vx_window *window);
+
+/*
  * Mark a logical-pixel rectangle as needing repaint (NULL = whole window).
  * Damage is coalesced and delivered as one VX_EVENT_PAINT. Nothing is
  * repainted unless something is invalidated, which keeps idle CPU at 0%.

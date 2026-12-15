@@ -278,6 +278,10 @@ class Win32Window final : public NativeWindow {
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
 
     bool has_blur_backdrop() const override { return backdrop_ != Backdrop::None && transparency_effects_on(); }
+    bool access_keys_always_underlined() const override {
+        BOOL cues = FALSE;
+        return SystemParametersInfoW(SPI_GETKEYBOARDCUES, 0, &cues, 0) != FALSE && cues != FALSE;
+    }
     std::string backdrop_description() const override {
         if (backdrop_ != Backdrop::None && !transparency_effects_on()) {
             return "none (Transparency effects are off in Settings > Personalization > Colors)";
@@ -837,6 +841,11 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         // Transparency effects or the theme changed: repaint so the app can
         // re-read vx_window_has_blur_backdrop().
         if (lp != 0 && std::wcscmp(reinterpret_cast<const wchar_t *>(lp), L"ImmersiveColorSet") == 0) {
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        // "Underline access keys" changed: repaint so menus re-read
+        // vx_window_access_keys_always_underlined().
+        if (wp == SPI_SETKEYBOARDCUES) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
         break;

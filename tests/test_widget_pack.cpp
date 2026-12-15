@@ -11,6 +11,8 @@
 
 #include <vexel/vexel.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -639,6 +641,106 @@ void test_menu_bar() {
     VX_CHECK(!vx_widget_is_open(ctx));
 }
 
+// Pixels of `r` (logical) as the software canvas last presented them.
+std::vector<uint8_t> grab(vx_ui_window *w, vx_rect r, float logical_width) {
+    const uint8_t *px = nullptr;
+    int32_t cw = 0;
+    int32_t ch = 0;
+    VX_CHECK_EQ(vx_canvas_read_pixels(vx_ui_window_canvas(w), &px, &cw, &ch), VX_OK);
+    std::vector<uint8_t> out;
+    if (px == nullptr) {
+        return out;
+    }
+    const float s = static_cast<float>(cw) / logical_width;
+    const int32_t x0 = static_cast<int32_t>(r.x * s);
+    const int32_t y0 = static_cast<int32_t>(r.y * s);
+    const int32_t x1 = std::min(cw, static_cast<int32_t>((r.x + r.width) * s));
+    const int32_t y1 = std::min(ch, static_cast<int32_t>((r.y + r.height) * s));
+    for (int32_t y = y0; y < y1; ++y) {
+        const uint8_t *row = px + (static_cast<size_t>(y) * static_cast<size_t>(cw) + static_cast<size_t>(x0)) * 4U;
+        out.insert(out.end(), row, row + static_cast<size_t>(x1 - x0) * 4U);
+    }
+    return out;
+}
+
+// Access-key underlines are drawn the native way: hidden until Alt is held
+// or a menu is used from the keyboard. The access keys work either way.
+void test_menu_access_key_underlines() {
+    Fixture f;
+    vx_widget *bar = create(f.root, VX_WIDGET_MENU_BAR);
+    create(f.root, VX_WIDGET_TEXT_INPUT);
+    vx_widget *file = nullptr;
+    VX_CHECK_EQ(vx_menu_bar_add_menu(bar, "&File", &file), VX_OK);
+    VX_CHECK_EQ(vx_menu_add_item(file, "&New", VX_KEY_N, VX_MOD_CTRL, 0, nullptr), VX_OK);
+    VX_CHECK_EQ(vx_menu_add_item(file, "&Save", VX_KEY_S, VX_MOD_CTRL, 0, nullptr), VX_OK);
+    vx_ui_window_update(f.win);
+    VX_CHECK(!vx_window_access_keys_always_underlined(vx_ui_window_native(f.win))); // headless
+    const vx_rect bf = frame_of(bar);
+    const std::vector<uint8_t> plain = grab(f.win, bf, 900.0f);
+    VX_CHECK(!plain.empty());
+
+    // Holding Alt shows them; letting go (without a tap) hides them again.
+    key_event(f.win, VX_KEY_LEFT_ALT, true, VX_MOD_ALT);
+    vx_ui_window_update(f.win);
+    VX_CHECK(grab(f.win, bf, 900.0f) != plain);
+    key_event(f.win, VX_KEY_LEFT_SHIFT, true, VX_MOD_ALT | VX_MOD_SHIFT); // Alt+Shift: not a tap
+    key_event(f.win, VX_KEY_LEFT_SHIFT, false, VX_MOD_ALT);
+    key_event(f.win, VX_KEY_LEFT_ALT, false, 0);
+    vx_ui_window_update(f.win);
+    VX_CHECK(!vx_widget_is_open(file));
+    VX_CHECK(grab(f.win, bf, 900.0f) == plain);
+
+    // Opened by mouse: no underlines until a key is used in the menu.
+    click(f.win, vx_point{bf.x + 12.0f, bf.y + bf.height * 0.5f});
+    VX_CHECK(vx_widget_is_open(file));
+    const vx_rect mf = frame_of(file);
+    vx_event m = make(VX_EVENT_MOUSE_MOVE);
+    m.data.mouse.position = vx_point{mf.x + 40.0f, mf.y + 12.0f}; // hover New
+    vx_ui_window_dispatch_event(f.win, &m);
+    vx_ui_window_update(f.win);
+    const std::vector<uint8_t> by_mouse = grab(f.win, mf, 900.0f);
+    VX_CHECK(label(focused(f.win)) == "New");
+    key(f.win, VX_KEY_HOME); // still New, now from the keyboard
+    VX_CHECK(label(focused(f.win)) == "New");
+    VX_CHECK(grab(f.win, mf, 900.0f) != by_mouse);
+    // Escape closes the menu and the underlines go with it.
+    key(f.win, VX_KEY_ESCAPE);
+    VX_CHECK(!vx_widget_is_open(file));
+    m.data.mouse.position = vx_point{bf.x + bf.width + 300.0f, bf.y + 300.0f};
+    vx_ui_window_dispatch_event(f.win, &m);
+    vx_ui_window_update(f.win);
+    VX_CHECK(grab(f.win, bf, 900.0f) == plain);
+
+    // Opened from the keyboard (Alt+F, F10): underlines stay while it is open.
+    alt_key(f.win, VX_KEY_F);
+    VX_CHECK(vx_widget_is_open(file));
+    const std::vector<uint8_t> by_keys = grab(f.win, mf, 900.0f);
+    VX_CHECK(by_keys != by_mouse);
+    key(f.win, VX_KEY_N); // the access key still chooses New
+    VX_CHECK(!vx_widget_is_open(file));
+    vx_ui_window_update(f.win);
+    VX_CHECK(grab(f.win, bf, 900.0f) == plain);
+    key(f.win, VX_KEY_F10);
+    VX_CHECK(vx_widget_is_open(file));
+    VX_CHECK(grab(f.win, mf, 900.0f) == by_keys);
+    // A click outside closes it; the bar is plain again.
+    click(f.win, vx_point{bf.x + bf.width + 300.0f, bf.y + 300.0f});
+    VX_CHECK(!vx_widget_is_open(file));
+    VX_CHECK(grab(f.win, bf, 900.0f) == plain);
+
+    // Losing focus while Alt is down (Alt+Tab) drops the underlines.
+    key_event(f.win, VX_KEY_LEFT_ALT, true, VX_MOD_ALT);
+    vx_ui_window_update(f.win);
+    VX_CHECK(grab(f.win, bf, 900.0f) != plain);
+    vx_event fo = make(VX_EVENT_FOCUS);
+    fo.data.focus.focused = false;
+    vx_ui_window_dispatch_event(f.win, &fo);
+    fo.data.focus.focused = true;
+    vx_ui_window_dispatch_event(f.win, &fo);
+    vx_ui_window_update(f.win);
+    VX_CHECK(grab(f.win, bf, 900.0f) == plain);
+}
+
 void test_spin_box() {
     Fixture f;
     Counter c;
@@ -1165,6 +1267,7 @@ int main() {
     test_tree_view();
     test_tree_view_virtualized();
     test_menu_bar();
+    test_menu_access_key_underlines();
     test_spin_box();
     test_text_area();
     test_table();
