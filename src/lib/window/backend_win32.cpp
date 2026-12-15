@@ -628,6 +628,14 @@ class Win32Window final : public NativeWindow {
             post_close_request(window_); // Alt+F4 without a system menu
             return 0;
         }
+        if (wp == VK_F10) {
+            // F10 and Shift+F10 arrive as system keys, and DefWindowProc
+            // would answer the release with SC_KEYMENU: a modal menu-bar
+            // loop (this window has no menu bar) that holds the thread
+            // until Escape, so the app's own Shift+F10 context menu only
+            // appeared after it. F10 belongs to the app.
+            return 0;
+        }
         if (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) {
             return DefWindowProcW(hwnd_, msg, wp, lp); // Alt+F4, Alt+Space
         }
