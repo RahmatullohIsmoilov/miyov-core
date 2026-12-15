@@ -62,6 +62,7 @@ struct Para {
     TextBlock block;
     bool runs_valid = false;
     bool runs_geometry = false; // runs built from the shaped layout
+    bool runs_break = false;    // runs end with the "\n" (not the last paragraph)
     bool clusters_valid = false;
     std::vector<size_t> clusters; // start of each grapheme cluster (text only)
     std::vector<ParaRun> runs;
@@ -1039,8 +1040,9 @@ class TextArea final : public vx_widget {
         bool rebuilt = false;
         for (size_t i = 0; i < doc_.count(); ++i) {
             Para &para = doc_.para(i);
-            if (!para.runs_valid || para.runs_geometry != para.shaped) {
-                build_para_runs(para, i + 1 < doc_.count());
+            const bool has_break = i + 1 < doc_.count();
+            if (!para.runs_valid || para.runs_geometry != para.shaped || para.runs_break != has_break) {
+                build_para_runs(para, has_break);
                 rebuilt = true;
             }
         }
@@ -1085,6 +1087,7 @@ class TextArea final : public vx_widget {
         para.runs.clear();
         para.runs_valid = true;
         para.runs_geometry = para.shaped;
+        para.runs_break = has_break;
         const std::string &t = para.text;
         const size_t full = t.size() + (has_break ? 1U : 0U);
         if (!para.clusters_valid) {

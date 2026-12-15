@@ -699,6 +699,23 @@ void test_text_area() {
     VX_CHECK(std::string(buf) == "Hello\nworld");
     VX_CHECK(value(n) == "Hello\nworld");
     VX_CHECK_EQ(vx_a11y_node_get_text_run_count(n), 2U); // one per line
+    {
+        // The first run gained the "\n" when Enter split the paragraph:
+        // after it (run 0, character 6) is the start of "world".
+        vx_a11y_action_request sel{};
+        sel.struct_size = sizeof(sel);
+        sel.action = VX_A11Y_ACTION_SET_TEXT_SELECTION;
+        sel.target = vx_a11y_node_get_id(n);
+        sel.anchor = vx_a11y_text_position{0, 6};
+        sel.focus = vx_a11y_text_position{0, 6};
+        VX_CHECK_EQ(vx_a11y_tree_dispatch_action(vx_ui_window_a11y_tree(f.win), &sel), VX_OK);
+        vx_ui_window_update(f.win);
+        type_text(f.win, "X");
+        vx_widget_get_text(area, buf, sizeof(buf));
+        VX_CHECK(std::string(buf) == "Hello\nXworld");
+        key(f.win, VX_KEY_BACKSPACE);
+        key(f.win, VX_KEY_END, VX_MOD_CTRL);
+    }
     vx_a11y_text_position anchor{};
     vx_a11y_text_position focus{};
     VX_CHECK_EQ(vx_a11y_node_get_text_selection(n, &anchor, &focus), VX_OK);
@@ -899,6 +916,19 @@ void test_splitter() {
     VX_CHECK(rf.x > lf.x + lf.width);
     std::vector<vx_a11y_node *> div = nodes(split, VX_A11Y_ROLE_SPLITTER);
     VX_CHECK_EQ(div.size(), 1U);
+    {
+        // A position set before the first layout is kept, not clamped to 0.
+        vx_widget *early = create(f.root, VX_WIDGET_SPLITTER, "Early");
+        vx_widget_set_value(early, 150.0);
+        vx_widget_set_size(early, 500.0f, 100.0f);
+        vx_widget *a = create(early, VX_WIDGET_BUTTON, "A");
+        create(early, VX_WIDGET_BUTTON, "B");
+        vx_ui_window_update(f.win);
+        VX_CHECK_EQ(vx_widget_get_value(early), 150.0);
+        VX_CHECK(frame_of(a).width > 149.0f && frame_of(a).width < 151.0f);
+        vx_widget_destroy(early);
+        vx_ui_window_update(f.win);
+    }
     key(f.win, VX_KEY_TAB);
     VX_CHECK(vx_ui_window_get_focus(f.win) == split);
     VX_CHECK(focused(f.win) == div[0]);

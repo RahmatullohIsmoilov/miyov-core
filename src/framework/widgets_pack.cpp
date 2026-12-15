@@ -480,7 +480,12 @@ class Splitter final : public vx_widget {
     }
 
     bool has_value() const override { return true; }
-    double get_value() const override { return pos_ < 0.0f ? static_cast<double>(span() * 0.5f) : pos_; }
+    double get_value() const override {
+        if (pos_ < 0.0f) {
+            return static_cast<double>(std::round(span() * 0.5f));
+        }
+        return placed && span() > 0.0f ? static_cast<double>(std::round(clamp_pos(pos_))) : static_cast<double>(pos_);
+    }
     void set_value(double v, bool from_user) override {
         (void)from_user;
         if (!std::isfinite(v)) {
@@ -704,7 +709,9 @@ class Splitter final : public vx_widget {
                          : vx_rect{frame.x + shown_pos_, frame.y, kDivider, frame.height};
     }
     void move_to(float v) {
-        const float c = std::round(clamp_pos(v));
+        // Before the first layout there is no size to clamp to: keep the
+        // request (placed_self clamps it to the real size).
+        const float c = placed && span() > 0.0f ? std::round(clamp_pos(v)) : std::round(std::max(0.0f, v));
         if (pos_ == c && shown_pos_ == c) {
             return;
         }
@@ -757,7 +764,7 @@ class TabPage final : public vx_widget {
     explicit TabPage(UiWindow *w) : vx_widget(VX_WIDGET_COLUMN, w) {}
     uint32_t a11y_role() const override { return VX_A11Y_ROLE_TAB_PANEL; }
     void default_style(vx_layout_style &st) override {
-        st.padding = vx_edges{2.0f, 4.0f, 2.0f, 2.0f};
+        st.padding = vx_edges{10.0f, 10.0f, 10.0f, 10.0f}; // room for focus rings and the divider
         st.flex_grow = 1.0f;
     }
     void text_changed(bool from_user) override {

@@ -495,6 +495,17 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
         set_tests_properties(native.gallery.checklist.x11 native.gallery.pinyin.x11 PROPERTIES
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     endif()
+    # Phase 4: the 12 pack widgets read and operated like Orca does, with
+    # real key presses and clicks (XTest), then the idle budget with the
+    # screen reader client connected (docs/checklists/phase-4.md).
+    if(TARGET widget_pack_gallery)
+        add_test(NAME native.pack.x11
+                 COMMAND sh "${x11_session}" nowm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi.sh" $<TARGET_FILE:widget_pack_gallery>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/pack_check_x11.py")
+        set_tests_properties(native.pack.x11 PROPERTIES
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
 endif()
 
 # Wayland: test_chrome_wayland under a headless compositor started by

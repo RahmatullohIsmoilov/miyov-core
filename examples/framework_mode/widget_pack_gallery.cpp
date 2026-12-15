@@ -401,7 +401,8 @@ void build_pages(Gallery &g, vx_widget *parent) {
     // Notes.
     vx_widget *notes_page = nullptr;
     vx_tab_view_add_page(g.tabs, "Notes", &notes_page);
-    g.notes = add(notes_page, VX_WIDGET_TEXT_AREA, "Notes");
+    g.notes = add(notes_page, VX_WIDGET_TEXT_AREA); // its text is the content
+    vx_widget_set_accessible_label(g.notes, "Notes");
     grow(g.notes);
     vx_widget_set_size(g.notes, 0.0f, 260.0f);
     vx_widget_set_text(g.notes, "Phase 4 notes\n"
