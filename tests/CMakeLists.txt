@@ -344,6 +344,13 @@ if(WIN32)
     add_test(NAME native.chrome.win32 COMMAND test_chrome_win32)
     set_tests_properties(native.chrome.win32 PROPERTIES
         LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # Phase 5: dialogs, tray, toasts, owned windows and OLE drag and drop
+    # (SendInput, only onto the test's own windows and its "foreign app").
+    vexel_add_native_test(test_desktop_win32 SOURCES native/test_desktop_win32.cpp
+        LIBS user32 ole32 shell32 comctl32)
+    add_test(NAME native.desktop.win32 COMMAND test_desktop_win32)
+    set_tests_properties(native.desktop.win32 PROPERTIES
+        LABELS native TIMEOUT 180 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     # WM_CHAR and IMM32 compositions, posted to the test's own window only.
     vexel_add_native_test(test_text_input_win32 SOURCES native/test_text_input_win32.cpp LIBS user32 imm32)
     add_test(NAME native.text_input.win32 COMMAND test_text_input_win32)

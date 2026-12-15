@@ -140,8 +140,9 @@ typedef struct vx_dialog_result {
     const char *const *paths; /* UTF-8 absolute paths */
     uint32_t filter_index; /* file dialogs: filter in effect, or UINT32_MAX */
     uint32_t button;       /* message boxes: enum vx_message_button */
-    const char *backend;   /* who showed it: "win32", "portal", "kdialog",
-                              "zenity", or "none" */
+    const char *backend;   /* who showed it: "ifiledialog", "taskdialog",
+                              "messagebox" (Windows), "portal", "kdialog",
+                              "zenity" (Linux), or "none" */
 } vx_dialog_result;
 
 typedef void (*vx_dialog_fn)(const vx_dialog_result *result, void *userdata);
