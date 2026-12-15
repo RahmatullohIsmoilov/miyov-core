@@ -499,6 +499,27 @@ VX_WINDOW_API size_t vx_window_get_ime_composition(const vx_window *window,
                                                    size_t buffer_size,
                                                    int32_t *out_cursor);
 
+/* Clipboard (plain UTF-8 text) ----------------------------------------------
+ *
+ * The system clipboard: Win32 CF_UNICODETEXT; X11 the CLIPBOARD selection
+ * (UTF8_STRING, served from the event loop while this process owns it);
+ * Wayland wl_data_device (text/plain;charset=utf-8). Headless windows use a
+ * clipboard private to the process. `window` names the window the copy or
+ * paste belongs to (X11 and Wayland tie selections to a window and the
+ * latest input); call on the UI thread, normally while handling a key or
+ * mouse event. X11 and Wayland reads from another application wait at
+ * most 500 ms for it to answer. */
+
+/* Replace the clipboard contents (copied). `length` in bytes. */
+VX_WINDOW_API vx_result vx_clipboard_set_text(vx_window *window,
+                                              const char *utf8,
+                                              size_t length);
+/* Copy the clipboard text into `buffer` (NUL-terminated, cut at a code
+ * point boundary) and return its full length in bytes, snprintf style.
+ * Returns 0 when the clipboard holds no text. */
+VX_WINDOW_API size_t vx_clipboard_get_text(vx_window *window, char *buffer,
+                                           size_t buffer_size);
+
 VX_EXTERN_C_END
 
 #endif /* VEXEL_WINDOW_H */

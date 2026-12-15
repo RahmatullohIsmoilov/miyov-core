@@ -4,6 +4,7 @@
 // vexel-ui (Layer 2): public plugin hooks vx_register_widget_class() and
 // vx_register_theme(). vexel-pro attaches only through these entry points.
 
+#include <ui_internal.hpp>
 #include <vexel/vexel.h>
 
 #include <algorithm>
@@ -271,3 +272,18 @@ size_t vx_theme_count(void) {
 }
 
 } // extern "C"
+
+// Lookup for vx_widget_create_custom (widget.cpp). The copy's class_name
+// points at the registry's own string and is only valid for this call.
+bool vexel::ui::widget_class_vtable(vx_widget_class_id id, vx_widget_class_vtable &out) {
+    Registry &reg = Registry::instance();
+    std::lock_guard<std::mutex> lock(reg.mutex);
+    for (const WidgetClass &c : reg.widget_classes) {
+        if (c.id == id) {
+            out = c.vtable;
+            out.class_name = nullptr;
+            return true;
+        }
+    }
+    return false;
+}

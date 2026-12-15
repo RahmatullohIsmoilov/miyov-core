@@ -117,6 +117,7 @@ vexel_add_module(vexel-window WINDOW "${VEXEL_LIB_DIR}/window"
         "${VEXEL_LIB_DIR}/window/backend_headless.cpp"
         "${VEXEL_LIB_DIR}/window/backend_win32.cpp"
         "${VEXEL_LIB_DIR}/window/screen_bounds_win32.cpp"
+        "${VEXEL_LIB_DIR}/window/clipboard_win32.cpp"
         "${VEXEL_LIB_DIR}/window/backend_x11.cpp"
         "${VEXEL_LIB_DIR}/window/backend_wayland.cpp"
     DEPENDS vexel-base Threads::Threads)
@@ -219,7 +220,16 @@ if(VEXEL_BUILD_FRAMEWORK)
     vexel_add_module(vexel-ui UI "${PROJECT_SOURCE_DIR}/src/framework"
         SOURCES
             "${PROJECT_SOURCE_DIR}/src/framework/app.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/paint.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/plugin_registry.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/signal.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/theme.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/ui_window.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_text_input.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widgets_basic.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widgets_popup.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widgets_scroll.cpp"
         DEPENDS vexel-window vexel-render vexel-text vexel-layout vexel-a11y)
 endif()
 

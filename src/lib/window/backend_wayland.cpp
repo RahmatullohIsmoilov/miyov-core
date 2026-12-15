@@ -44,6 +44,7 @@
 #include <xkbcommon/xkbcommon.h>
 #endif
 
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
@@ -245,6 +246,8 @@ class WaylandPlatform final : public Platform {
     vx_result create_window(vx_window &window, const vx_window_desc &desc) override;
     void pump() override;
     void wait(uint32_t timeout_ms) override;
+    bool set_clipboard(vx_window &window, const std::string &utf8) override;
+    bool get_clipboard(vx_window &window, std::string &out_utf8) override;
     void wake() override {
         const uint64_t one = 1;
         ssize_t n = write(wake_fd_, &one, sizeof(one));
@@ -333,7 +336,18 @@ class WaylandPlatform final : public Platform {
     wp_viewporter *viewporter = nullptr;
     wp_cursor_shape_manager_v1 *cursor_manager = nullptr;
     zwp_text_input_manager_v3 *text_input_manager = nullptr;
+    wl_data_device_manager *data_device_manager = nullptr;
     uint32_t modifiers = 0;
+    uint32_t input_serial = 0; // latest key or button press (clipboard)
+
+    // wl_data_device entry points (clipboard).
+    void create_data_device();
+    void on_data_offer(wl_data_offer *offer);
+    void on_offer_mime(wl_data_offer *offer, const char *mime);
+    void on_selection(wl_data_offer *offer);
+    void drop_offer(wl_data_offer *offer);
+    void on_source_send(wl_data_source *source, const char *mime, int fd);
+    void on_source_cancelled(wl_data_source *source);
 
   private:
     void read_socket(int timeout_ms);
@@ -372,6 +386,16 @@ class WaylandPlatform final : public Platform {
     XkbComposeTable compose_table_;
     XkbComposeState compose_state_;
 #endif
+
+    wl_data_device *data_device_ = nullptr;
+    struct Offer {
+        wl_data_offer *offer = nullptr;
+        std::vector<std::string> mimes;
+    };
+    std::vector<Offer> offers_;               // announced, not yet destroyed
+    wl_data_offer *selection_offer_ = nullptr; // the clipboard of another client
+    wl_data_source *clip_source_ = nullptr;   // our clipboard, while we own it
+    std::string clip_text_;
 
     zwp_text_input_v3 *text_input_ = nullptr;
     WaylandWindow *text_input_focus_ = nullptr; // surface the text input entered
@@ -466,6 +490,7 @@ const wl_pointer_listener kPointerListener = {
     },
     .button = [](void *data, wl_pointer *, uint32_t serial, uint32_t, uint32_t button,
                  uint32_t state) {
+        static_cast<WaylandPlatform *>(data)->input_serial = serial;
         static_cast<WaylandPlatform *>(data)->on_pointer_button(serial, button, state);
     },
     .axis = [](void *data, wl_pointer *, uint32_t, uint32_t axis, wl_fixed_t value) {
@@ -487,13 +512,15 @@ const wl_keyboard_listener kKeyboardListener = {
     .keymap = [](void *data, wl_keyboard *, uint32_t format, int32_t fd, uint32_t size) {
         static_cast<WaylandPlatform *>(data)->on_keymap(format, fd, size);
     },
-    .enter = [](void *data, wl_keyboard *, uint32_t, wl_surface *s, wl_array *) {
+    .enter = [](void *data, wl_keyboard *, uint32_t serial, wl_surface *s, wl_array *) {
+        static_cast<WaylandPlatform *>(data)->input_serial = serial;
         static_cast<WaylandPlatform *>(data)->on_keyboard_enter(s);
     },
     .leave = [](void *data, wl_keyboard *, uint32_t, wl_surface *s) {
         static_cast<WaylandPlatform *>(data)->on_keyboard_leave(s);
     },
-    .key = [](void *data, wl_keyboard *, uint32_t, uint32_t, uint32_t key, uint32_t state) {
+    .key = [](void *data, wl_keyboard *, uint32_t serial, uint32_t, uint32_t key, uint32_t state) {
+        static_cast<WaylandPlatform *>(data)->input_serial = serial;
         static_cast<WaylandPlatform *>(data)->on_key(key, state);
     },
     .modifiers = [](void *data, wl_keyboard *, uint32_t, uint32_t depressed, uint32_t latched,
@@ -523,6 +550,46 @@ const zwp_text_input_v3_listener kTextInputListener = {
     .done = [](void *data, zwp_text_input_v3 *, uint32_t) {
         static_cast<WaylandPlatform *>(data)->on_text_input_done();
     },
+};
+
+const wl_data_offer_listener kDataOfferListener = {
+    .offer = [](void *data, wl_data_offer *offer, const char *mime) {
+        static_cast<WaylandPlatform *>(data)->on_offer_mime(offer, mime);
+    },
+    .source_actions = [](void *, wl_data_offer *, uint32_t) { noop(); },
+    .action = [](void *, wl_data_offer *, uint32_t) { noop(); },
+};
+
+const wl_data_device_listener kDataDeviceListener = {
+    .data_offer = [](void *data, wl_data_device *, wl_data_offer *offer) {
+        static_cast<WaylandPlatform *>(data)->on_data_offer(offer);
+    },
+    // Drag and drop is not supported: drop the offer it announced.
+    .enter = [](void *data, wl_data_device *, uint32_t, wl_surface *, wl_fixed_t, wl_fixed_t,
+                wl_data_offer *offer) {
+        if (offer != nullptr) {
+            static_cast<WaylandPlatform *>(data)->drop_offer(offer);
+        }
+    },
+    .leave = [](void *, wl_data_device *) { noop(); },
+    .motion = [](void *, wl_data_device *, uint32_t, wl_fixed_t, wl_fixed_t) { noop(); },
+    .drop = [](void *, wl_data_device *) { noop(); },
+    .selection = [](void *data, wl_data_device *, wl_data_offer *offer) {
+        static_cast<WaylandPlatform *>(data)->on_selection(offer);
+    },
+};
+
+const wl_data_source_listener kDataSourceListener = {
+    .target = [](void *, wl_data_source *, const char *) { noop(); },
+    .send = [](void *data, wl_data_source *source, const char *mime, int32_t fd) {
+        static_cast<WaylandPlatform *>(data)->on_source_send(source, mime, fd);
+    },
+    .cancelled = [](void *data, wl_data_source *source) {
+        static_cast<WaylandPlatform *>(data)->on_source_cancelled(source);
+    },
+    .dnd_drop_performed = [](void *, wl_data_source *) { noop(); },
+    .dnd_finished = [](void *, wl_data_source *) { noop(); },
+    .action = [](void *, wl_data_source *, uint32_t) { noop(); },
 };
 
 const wl_seat_listener kSeatListener = {
@@ -860,6 +927,18 @@ WaylandPlatform::~WaylandPlatform() {
     if (decoration_manager != nullptr) {
         zxdg_decoration_manager_v1_destroy(decoration_manager);
     }
+    if (clip_source_ != nullptr) {
+        wl_data_source_destroy(clip_source_);
+    }
+    for (Offer &o : offers_) {
+        wl_data_offer_destroy(o.offer);
+    }
+    if (data_device_ != nullptr) {
+        wl_data_device_release(data_device_);
+    }
+    if (data_device_manager != nullptr) {
+        wl_data_device_manager_destroy(data_device_manager);
+    }
     if (seat != nullptr) {
         wl_seat_destroy(seat);
     }
@@ -902,6 +981,7 @@ bool WaylandPlatform::init() {
         return false;
     }
     create_text_input();
+    create_data_device();
     // xdg-shell is the minimum; everything else degrades gracefully.
     return compositor != nullptr && wm_base != nullptr;
 }
@@ -940,11 +1020,182 @@ void WaylandPlatform::on_global(wl_registry *registry, uint32_t name, const char
     } else if (std::strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0) {
         cursor_manager = static_cast<wp_cursor_shape_manager_v1 *>(
             bind(&wp_cursor_shape_manager_v1_interface, 1));
+    } else if (std::strcmp(interface, wl_data_device_manager_interface.name) == 0 &&
+               data_device_manager == nullptr) {
+        data_device_manager = static_cast<wl_data_device_manager *>(bind(&wl_data_device_manager_interface, 3));
     } else if (std::strcmp(interface, zwp_text_input_manager_v3_interface.name) == 0 &&
                text_input_manager == nullptr) {
         text_input_manager = static_cast<zwp_text_input_manager_v3 *>(
             bind(&zwp_text_input_manager_v3_interface, 1));
     }
+}
+
+// ---- clipboard (wl_data_device) ---------------------------------------------
+
+void WaylandPlatform::create_data_device() {
+    if (data_device_manager != nullptr && seat != nullptr && data_device_ == nullptr) {
+        data_device_ = wl_data_device_manager_get_data_device(data_device_manager, seat);
+        wl_data_device_add_listener(data_device_, &kDataDeviceListener, this);
+    }
+}
+
+void WaylandPlatform::on_data_offer(wl_data_offer *offer) {
+    try {
+        offers_.push_back(Offer{offer, {}});
+    } catch (const std::bad_alloc &) {
+        wl_data_offer_destroy(offer);
+        return;
+    }
+    wl_data_offer_add_listener(offer, &kDataOfferListener, this);
+}
+
+void WaylandPlatform::on_offer_mime(wl_data_offer *offer, const char *mime) {
+    for (Offer &o : offers_) {
+        if (o.offer == offer && mime != nullptr) {
+            try {
+                o.mimes.emplace_back(mime);
+            } catch (const std::bad_alloc &) {
+            }
+        }
+    }
+}
+
+void WaylandPlatform::drop_offer(wl_data_offer *offer) {
+    auto it = std::find_if(offers_.begin(), offers_.end(), [offer](const Offer &o) { return o.offer == offer; });
+    if (it != offers_.end()) {
+        offers_.erase(it);
+    }
+    if (selection_offer_ == offer) {
+        selection_offer_ = nullptr;
+    }
+    wl_data_offer_destroy(offer);
+}
+
+void WaylandPlatform::on_selection(wl_data_offer *offer) {
+    if (selection_offer_ != nullptr && selection_offer_ != offer) {
+        drop_offer(selection_offer_);
+    }
+    selection_offer_ = offer;
+}
+
+void WaylandPlatform::on_source_send(wl_data_source *source, const char *mime, int fd) {
+    (void)mime; // every offered type is UTF-8 text
+    if (source == clip_source_) {
+        // The reader is another client: give it at most 500 ms.
+        size_t done = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        while (done < clip_text_.size()) {
+            const ssize_t n = write(fd, clip_text_.data() + done, clip_text_.size() - done);
+            if (n > 0) {
+                done += static_cast<size_t>(n);
+                continue;
+            }
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  deadline - std::chrono::steady_clock::now())
+                                  .count();
+            pollfd p{fd, POLLOUT, 0};
+            if (n == 0 || left <= 0 || (errno != EAGAIN && errno != EWOULDBLOCK) ||
+                poll(&p, 1, static_cast<int>(left)) <= 0) {
+                break;
+            }
+        }
+    }
+    close(fd);
+}
+
+void WaylandPlatform::on_source_cancelled(wl_data_source *source) {
+    if (source == clip_source_) {
+        clip_source_ = nullptr;
+        clip_text_.clear();
+        clip_text_.shrink_to_fit();
+    }
+    wl_data_source_destroy(source);
+}
+
+bool WaylandPlatform::set_clipboard(vx_window &window, const std::string &utf8) {
+    (void)window;
+    create_data_device();
+    if (data_device_ == nullptr) {
+        return false;
+    }
+    wl_data_source *source = wl_data_device_manager_create_data_source(data_device_manager);
+    if (source == nullptr) {
+        return false;
+    }
+    wl_data_source_add_listener(source, &kDataSourceListener, this);
+    for (const char *mime : {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"}) {
+        wl_data_source_offer(source, mime);
+    }
+    if (clip_source_ != nullptr) {
+        wl_data_source_destroy(clip_source_);
+    }
+    clip_source_ = source;
+    clip_text_ = utf8;
+    wl_data_device_set_selection(data_device_, source, input_serial);
+    wl_display_flush(display);
+    return true;
+}
+
+bool WaylandPlatform::get_clipboard(vx_window &window, std::string &out) {
+    (void)window;
+    out.clear();
+    if (data_device_ == nullptr) {
+        return false;
+    }
+    if (clip_source_ != nullptr) {
+        out = clip_text_; // ours: reading it through the compositor would wait on ourselves
+        return true;
+    }
+    if (selection_offer_ == nullptr) {
+        return true; // empty clipboard
+    }
+    const char *mime = nullptr;
+    for (const Offer &o : offers_) {
+        if (o.offer != selection_offer_) {
+            continue;
+        }
+        for (const char *want : {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"}) {
+            for (const std::string &m : o.mimes) {
+                if (mime == nullptr && m == want) {
+                    mime = want;
+                }
+            }
+        }
+    }
+    if (mime == nullptr) {
+        return true; // no text in it
+    }
+    int fds[2] = {-1, -1};
+    if (pipe2(fds, O_CLOEXEC | O_NONBLOCK) != 0) {
+        return false;
+    }
+    wl_data_offer_receive(selection_offer_, mime, fds[1]);
+    close(fds[1]);
+    wl_display_flush(display);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    char chunk[4096];
+    for (;;) {
+        const ssize_t n = read(fds[0], chunk, sizeof(chunk));
+        if (n > 0) {
+            out.append(chunk, static_cast<size_t>(n));
+            continue;
+        }
+        if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+            break;
+        }
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              deadline - std::chrono::steady_clock::now())
+                              .count();
+        pollfd p{fds[0], POLLIN, 0};
+        if (left <= 0 || poll(&p, 1, static_cast<int>(left)) <= 0) {
+            break;
+        }
+    }
+    close(fds[0]);
+    return true;
 }
 
 void WaylandPlatform::on_global_remove(uint32_t name) {

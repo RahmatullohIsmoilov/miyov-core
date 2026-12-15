@@ -35,6 +35,13 @@ inline float box_shadow_x(float x, float y, float sigma, float corner, float hal
     return hi - lo;
 }
 
+// Blur of a 1-D segment [-half, half] at t: the exact factor of a sharp
+// rectangle's Gaussian shadow along one axis.
+inline float segment(float t, float half, float sigma) {
+    const float k = 0.70710678f / sigma;
+    return 0.5f * (erf_approx((t + half) * k) - erf_approx((t - half) * k));
+}
+
 // Coverage (0..1) at point (px, py) relative to the rect center, for a rect of
 // half size (half_w, half_h) with corner radius `corner`, blurred by `sigma`.
 inline float rounded_box_shadow(float px, float py, float half_w, float half_h, float corner,

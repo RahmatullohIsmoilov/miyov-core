@@ -274,6 +274,9 @@ class X11Platform final : public Platform {
                 XFreeCursor(display_, c);
             }
         }
+        if (display_ != nullptr && clip_window_ != 0) {
+            XDestroyWindow(display_, clip_window_);
+        }
         if (display_ != nullptr) {
             XCloseDisplay(display_);
         }
@@ -473,6 +476,10 @@ class X11Platform final : public Platform {
                 }
                 continue;
             }
+            if (clip_window_ != 0 && ev.xany.window == clip_window_) {
+                handle_clipboard_event(ev);
+                continue;
+            }
             if (xsettings_owner_ != 0 && ev.xany.window == xsettings_owner_) {
                 if (ev.type == DestroyNotify) {
                     watch_xsettings(); // the settings manager exited
@@ -517,6 +524,54 @@ class X11Platform final : public Platform {
         (void)n;
     }
 
+    // ---- clipboard: the CLIPBOARD selection, owned by a hidden window ----
+
+    bool set_clipboard(vx_window &window, const std::string &utf8) override {
+        (void)window;
+        if (!ensure_clip_window()) {
+            return false;
+        }
+        clip_text_ = utf8;
+        XSetSelectionOwner(display_, clip_atoms_[kClipboard], clip_window_, CurrentTime);
+        clip_owned_ = XGetSelectionOwner(display_, clip_atoms_[kClipboard]) == clip_window_;
+        XFlush(display_);
+        return clip_owned_;
+    }
+
+    bool get_clipboard(vx_window &window, std::string &out) override {
+        (void)window;
+        if (!ensure_clip_window()) {
+            return false;
+        }
+        out.clear();
+        const Window owner = XGetSelectionOwner(display_, clip_atoms_[kClipboard]);
+        if (owner == None) {
+            return true; // empty clipboard
+        }
+        if (owner == clip_window_) {
+            out = clip_text_;
+            return true;
+        }
+        // Ask the owner to convert it to UTF-8 (then plain STRING) into a
+        // property of our window, and wait for its SelectionNotify.
+        for (const Atom target : {utf8_string, static_cast<Atom>(XA_STRING)}) {
+            XDeleteProperty(display_, clip_window_, clip_atoms_[kProperty]);
+            XConvertSelection(display_, clip_atoms_[kClipboard], target, clip_atoms_[kProperty], clip_window_,
+                              CurrentTime);
+            XFlush(display_);
+            XEvent ev{};
+            if (!wait_selection_notify(ev)) {
+                return true; // the owner did not answer: treat as empty
+            }
+            if (ev.xselection.property == None) {
+                continue; // that target is not supported: try the next
+            }
+            read_clip_property(out);
+            return true;
+        }
+        return true;
+    }
+
     Display *display() const { return display_; }
     int screen() const { return screen_; }
     Window root() const { return root_; }
@@ -554,6 +609,123 @@ class X11Platform final : public Platform {
   private:
     XIM im_ = nullptr;
     bool instantiate_registered_ = false;
+
+    enum ClipAtom { kClipboard = 0, kTargets, kText, kProperty, kIncr, kAtomPair, kMultiple, kClipAtomCount };
+    Window clip_window_ = 0;
+    Atom clip_atoms_[kClipAtomCount] = {};
+    std::string clip_text_;
+    bool clip_owned_ = false;
+
+    bool ensure_clip_window() {
+        if (clip_window_ != 0) {
+            return true;
+        }
+        const char *names[kClipAtomCount] = {"CLIPBOARD", "TARGETS",   "TEXT",    "VEXEL_CLIPBOARD",
+                                             "INCR",      "ATOM_PAIR", "MULTIPLE"};
+        if (XInternAtoms(display_, const_cast<char **>(names), kClipAtomCount, False, clip_atoms_) == 0) {
+            return false;
+        }
+        XSetWindowAttributes attrs{};
+        attrs.event_mask = PropertyChangeMask;
+        clip_window_ = XCreateWindow(display_, root_, -10, -10, 1, 1, 0, 0, InputOnly, CopyFromParent,
+                                     CWEventMask, &attrs);
+        return clip_window_ != 0;
+    }
+
+    // Wait up to 500 ms for our SelectionNotify; other events stay queued.
+    bool wait_selection_notify(XEvent &out) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        for (;;) {
+            if (XCheckTypedWindowEvent(display_, clip_window_, SelectionNotify, &out) != False) {
+                return true;
+            }
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  deadline - std::chrono::steady_clock::now())
+                                  .count();
+            if (left <= 0) {
+                return false;
+            }
+            pollfd fd{ConnectionNumber(display_), POLLIN, 0};
+            if (poll(&fd, 1, static_cast<int>(left)) > 0) {
+                XEventsQueued(display_, QueuedAfterReading);
+            }
+        }
+    }
+
+    void read_clip_property(std::string &out) {
+        Atom type = 0;
+        int format = 0;
+        unsigned long items = 0;
+        unsigned long after = 0;
+        unsigned char *data = nullptr;
+        // Up to 64 MB in one read; INCR transfers (very large copies) are
+        // not supported and read as empty.
+        if (XGetWindowProperty(display_, clip_window_, clip_atoms_[kProperty], 0, 16L * 1024L * 1024L, True,
+                               AnyPropertyType, &type, &format, &items, &after, &data) == Success &&
+            data != nullptr) {
+            if (type != clip_atoms_[kIncr] && format == 8) {
+                out.assign(reinterpret_cast<const char *>(data), items);
+            }
+            XFree(data);
+        }
+    }
+
+    // Another client asks for our selection, or takes it over.
+    void handle_clipboard_event(XEvent &ev) {
+        if (ev.type == SelectionClear && ev.xselectionclear.selection == clip_atoms_[kClipboard]) {
+            clip_owned_ = false;
+            clip_text_.clear();
+            clip_text_.shrink_to_fit();
+            return;
+        }
+        if (ev.type != SelectionRequest) {
+            return;
+        }
+        const XSelectionRequestEvent &req = ev.xselectionrequest;
+        XSelectionEvent reply{};
+        reply.type = SelectionNotify;
+        reply.display = req.display;
+        reply.requestor = req.requestor;
+        reply.selection = req.selection;
+        reply.target = req.target;
+        reply.time = req.time;
+        reply.property = None;
+        // Obsolete clients send property None: use the target name.
+        const Atom property = req.property != None ? req.property : req.target;
+        if (clip_owned_ && req.selection == clip_atoms_[kClipboard]) {
+            if (req.target == clip_atoms_[kTargets]) {
+                const Atom targets[] = {clip_atoms_[kTargets], utf8_string, clip_atoms_[kText], XA_STRING};
+                XChangeProperty(display_, req.requestor, property, XA_ATOM, 32, PropModeReplace,
+                                reinterpret_cast<const unsigned char *>(targets),
+                                static_cast<int>(std::size(targets)));
+                reply.property = property;
+            } else if (req.target == utf8_string || req.target == clip_atoms_[kText] || req.target == XA_STRING) {
+                // STRING is Latin-1: send ASCII as is and other characters as '?'.
+                std::string latin;
+                const std::string *send = &clip_text_;
+                if (req.target == XA_STRING) {
+                    for (size_t i = 0; i < clip_text_.size(); ++i) {
+                        const auto c = static_cast<unsigned char>(clip_text_[i]);
+                        if (c < 0x80U) {
+                            latin.push_back(static_cast<char>(c));
+                        } else if ((c & 0xC0U) == 0xC0U) {
+                            latin.push_back('?');
+                        }
+                    }
+                    send = &latin;
+                }
+                XChangeProperty(display_, req.requestor, property,
+                                req.target == XA_STRING ? static_cast<Atom>(XA_STRING) : utf8_string, 8,
+                                PropModeReplace, reinterpret_cast<const unsigned char *>(send->data()),
+                                static_cast<int>(send->size()));
+                reply.property = property;
+            }
+        }
+        XEvent out{};
+        out.xselection = reply;
+        XSendEvent(display_, req.requestor, False, NoEventMask, &out);
+        XFlush(display_);
+    }
 
     void rescale_all() {
         update_root_selection();

@@ -109,8 +109,13 @@ void test_themes() {
     VX_CHECK_EQ(vx_app_set_theme(app, "unknown"), VX_ERROR_NOT_FOUND);
     vx_app_destroy(app);
 
+    // Creating an app registered the built-in themes through the same hook.
+    const size_t with_builtins = vx_theme_count();
+    VX_CHECK(with_builtins >= 7U);
+    vx_theme_token builtin{};
+    VX_CHECK_EQ(vx_theme_lookup("win11-light", "accent", &builtin), VX_OK);
     VX_CHECK_EQ(vx_unregister_theme(id), VX_OK);
-    VX_CHECK_EQ(vx_theme_count(), 0U);
+    VX_CHECK_EQ(vx_theme_count(), with_builtins - 1U);
 }
 
 void test_app_run_quit() {

@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 The VexelUI Authors
+//
+// vexel-ui (Layer 2): drawing helpers over the public vexel-render and
+// vexel-text APIs: rounded controls, focus rings, shaped text and line icons.
+
+#include <ui_internal.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace vexel::ui {
+
+uint64_t now_ns() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count());
+}
+
+vx_rect intersect(const vx_rect &a, const vx_rect &b) {
+    const float x0 = std::max(a.x, b.x);
+    const float y0 = std::max(a.y, b.y);
+    const float x1 = std::min(a.x + a.width, b.x + b.width);
+    const float y1 = std::min(a.y + a.height, b.y + b.height);
+    if (x1 <= x0 || y1 <= y0) {
+        return vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    return vx_rect{x0, y0, x1 - x0, y1 - y0};
+}
+
+vx_rect unite(const vx_rect &a, const vx_rect &b) {
+    if (empty(a)) {
+        return b;
+    }
+    if (empty(b)) {
+        return a;
+    }
+    const float x0 = std::min(a.x, b.x);
+    const float y0 = std::min(a.y, b.y);
+    const float x1 = std::max(a.x + a.width, b.x + b.width);
+    const float y1 = std::max(a.y + a.height, b.y + b.height);
+    return vx_rect{x0, y0, x1 - x0, y1 - y0};
+}
+
+vx_color mix(vx_color a, vx_color b, float t) {
+    return vx_color{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t};
+}
+
+std::string utf8_copy(const char *s) { return s != nullptr ? std::string(s) : std::string(); }
+
+size_t copy_out(const std::string &s, char *buffer, size_t size) {
+    if (buffer != nullptr && size > 0) {
+        size_t n = std::min(s.size(), size - 1U);
+        while (n > 0 && n < s.size() && (static_cast<unsigned char>(s[n]) & 0xC0U) == 0x80U) {
+            --n;
+        }
+        std::memcpy(buffer, s.data(), n);
+        buffer[n] = '\0';
+    }
+    return s.size();
+}
+
+// ---- TextBlock ------------------------------------------------------------------
+
+bool TextBlock::update(vx_text_context *ctx, vx_font *font, const std::string &text, float max_width,
+                       uint32_t align) {
+    if (layout_ && font == font_ && text == text_ && max_width == max_width_ && align == align_) {
+        return false;
+    }
+    layout_.reset();
+    font_ = font;
+    text_ = text;
+    max_width_ = max_width;
+    align_ = align;
+    size_ = vx_size{0.0f, 0.0f};
+    baseline_ = 0.0f;
+    if (ctx == nullptr || font == nullptr) {
+        return true;
+    }
+    vx_text_layout_desc d{};
+    d.struct_size = sizeof(d);
+    d.utf8 = text.data();
+    d.utf8_length = text.size();
+    d.font = font;
+    d.max_width = max_width;
+    d.align = align;
+    vx_text_layout *raw = nullptr;
+    if (vx_text_layout_create(ctx, &d, &raw) == VX_OK) {
+        layout_.reset(raw);
+        vx_text_metrics m{};
+        vx_text_layout_get_metrics(raw, &m);
+        size_ = vx_size{m.width, m.height};
+        vx_text_line line{};
+        if (vx_text_layout_get_line(raw, 0, &line) == VX_OK) {
+            baseline_ = line.baseline;
+        }
+        if (text.empty()) {
+            vx_font_metrics fm{};
+            vx_font_get_metrics(font, &fm);
+            size_.height = std::max(size_.height, fm.line_height);
+        }
+    }
+    return true;
+}
+
+// ---- IconStrip --------------------------------------------------------------------
+
+namespace {
+
+struct Seg {
+    float x0, y0, x1, y1;
+};
+
+float seg_distance(const Seg &g, float px, float py) {
+    const float dx = g.x1 - g.x0;
+    const float dy = g.y1 - g.y0;
+    const float len2 = dx * dx + dy * dy;
+    const float t = len2 > 0.0f ? std::clamp(((px - g.x0) * dx + (py - g.y0) * dy) / len2, 0.0f, 1.0f) : 0.0f;
+    const float ex = g.x0 + t * dx - px;
+    const float ey = g.y0 + t * dy - py;
+    return std::sqrt(ex * ex + ey * ey);
+}
+
+uint64_t next_icon_id() {
+    static std::atomic<uint64_t> counter{0x1C0B000000000000ULL}; // apart from glyph atlas ids
+    return ++counter;
+}
+
+} // namespace
+
+void IconStrip::build(float scale, float logical_size) {
+    if (scale == built_scale_ && logical_size == built_size_) {
+        return;
+    }
+    built_scale_ = scale;
+    built_size_ = logical_size;
+    const int count = static_cast<int>(Icon::Count);
+    const float s = logical_size * scale;           // icon box, physical
+    cell_ = static_cast<int32_t>(std::ceil(s)) + 2; // + 1 px of anti-aliasing each side
+    const float hw = 0.5f * std::max(1.0f, scale) * (logical_size >= 12.0f ? 1.4f : 1.0f); // half stroke
+    pixels_.assign(static_cast<size_t>(cell_) * static_cast<size_t>(count) * static_cast<size_t>(cell_), 0);
+    const float o = (static_cast<float>(cell_) - s) * 0.5f;
+    for (int icon = 0; icon < count; ++icon) {
+        std::vector<Seg> segs;
+        const float a = o + hw;
+        const float b = o + s - hw;
+        const float m = o + s * 0.5f;
+        switch (static_cast<Icon>(icon)) {
+        case Icon::Check:
+            segs = {{a, m + s * 0.02f, o + s * 0.4f, b - s * 0.08f}, {o + s * 0.4f, b - s * 0.08f, b, a + s * 0.1f}};
+            break;
+        case Icon::ChevronDown:
+            segs = {{a + s * 0.1f, o + s * 0.35f, m, o + s * 0.68f}, {m, o + s * 0.68f, b - s * 0.1f, o + s * 0.35f}};
+            break;
+        case Icon::Close:
+            segs = {{a, a, b, b}, {b, a, a, b}};
+            break;
+        case Icon::Minimize:
+            segs = {{a, m, b, m}};
+            break;
+        case Icon::Maximize:
+            segs = {{a, a, b, a}, {b, a, b, b}, {b, b, a, b}, {a, b, a, a}};
+            break;
+        default: { // restore: a front window and the edge of one behind it
+            const float d = s * 0.22f;
+            segs = {{a, a + d, b - d, a + d}, {b - d, a + d, b - d, b}, {b - d, b, a, b}, {a, b, a, a + d},
+                    {a + d, a, b, a},         {b, a, b, b - d},         {a + d, a, a + d, a + d},
+                    {b - d, b - d, b, b - d}};
+            break;
+        }
+        }
+        for (int32_t y = 0; y < cell_; ++y) {
+            for (int32_t x = 0; x < cell_; ++x) {
+                const float px = static_cast<float>(x) + 0.5f;
+                const float py = static_cast<float>(y) + 0.5f;
+                float d = 1e9f;
+                for (const Seg &g : segs) {
+                    d = std::min(d, seg_distance(g, px, py));
+                }
+                const float cover = std::clamp(hw + 0.5f - d, 0.0f, 1.0f);
+                pixels_[static_cast<size_t>(y) * static_cast<size_t>(cell_) * static_cast<size_t>(count) +
+                        static_cast<size_t>(icon * cell_ + x)] = static_cast<uint8_t>(std::lround(cover * 255.0f));
+            }
+        }
+    }
+    view_ = vx_image_view{};
+    view_.struct_size = sizeof(view_);
+    view_.format = VX_PIXEL_A8;
+    view_.width = cell_ * count;
+    view_.height = cell_;
+    view_.stride = cell_ * count;
+    view_.pixels = pixels_.data();
+    view_.id = next_icon_id(); // a new image whenever the size changes
+    view_.version = 1;
+    view_.dirty_base_version = 0;
+    view_.dirty = vx_irect{0, 0, view_.width, view_.height};
+}
+
+void IconStrip::draw(vx_canvas *canvas, Icon icon, vx_point center, float scale, vx_color color) const {
+    if (cell_ == 0) {
+        return;
+    }
+    vx_image_quad q{};
+    q.dst_x = static_cast<int32_t>(std::lround(center.x * scale)) - cell_ / 2;
+    q.dst_y = static_cast<int32_t>(std::lround(center.y * scale)) - cell_ / 2;
+    q.src_x = static_cast<int32_t>(icon) * cell_;
+    q.src_y = 0;
+    q.width = cell_;
+    q.height = cell_;
+    vx_canvas_draw_image_quads(canvas, &view_, &q, 1, color);
+}
+
+// ---- Painter ------------------------------------------------------------------------
+
+void Painter::fill(const vx_rect &r, vx_color c) const {
+    if (!empty(r) && c.a > 0.0f) {
+        vx_canvas_fill_rect(canvas, &r, c);
+    }
+}
+
+void Painter::round(const vx_rect &r, float radius, vx_color c) const {
+    if (empty(r) || c.a <= 0.0f) {
+        return;
+    }
+    const vx_corner_radii k{radius, radius, radius, radius};
+    vx_canvas_fill_rounded_rect(canvas, &r, &k, c);
+}
+
+void Painter::bordered(const vx_rect &r, float radius, vx_color fill_color, vx_color border, float width) const {
+    round(r, radius, border);
+    round(inset(r, width, width), std::max(0.0f, radius - width), fill_color);
+}
+
+void Painter::focus_ring(const vx_rect &r, float radius) const {
+    // Two pixels outside the control, then the control is drawn over the
+    // middle by the caller (or the ring is drawn hollow over a known fill).
+    const vx_rect outer = inset(r, -3.0f, -3.0f);
+    const vx_rect gap = inset(r, -1.0f, -1.0f);
+    const vx_corner_radii ko{radius + 3.0f, radius + 3.0f, radius + 3.0f, radius + 3.0f};
+    vx_canvas_fill_rounded_rect(canvas, &outer, &ko, theme.focus_ring);
+    // Punch out the inner part with the window background so the ring is
+    // hollow even for transparent controls.
+    const vx_corner_radii kg{radius + 1.0f, radius + 1.0f, radius + 1.0f, radius + 1.0f};
+    vx_canvas_fill_rounded_rect(canvas, &gap, &kg, bg);
+}
+
+void Painter::shadow(const vx_rect &r, float radius, float blur, vx_point offset, vx_color c) const {
+    const vx_corner_radii k{radius, radius, radius, radius};
+    vx_canvas_draw_rounded_shadow(canvas, &r, &k, blur, offset, c);
+}
+
+namespace {
+
+struct GlyphTarget {
+    vx_canvas *canvas;
+    vx_color color;
+};
+
+void draw_glyphs(const vx_image_view *atlas, const vx_image_quad *quads, size_t count, void *userdata) {
+    const auto *t = static_cast<const GlyphTarget *>(userdata);
+    vx_canvas_draw_image_quads(t->canvas, atlas, quads, count, t->color);
+}
+
+} // namespace
+
+void Painter::text(const TextBlock &block, vx_point at, vx_color color, const vx_rect *clip) const {
+    if (block.layout() == nullptr) {
+        return;
+    }
+    GlyphTarget t{canvas, color};
+    const vx_rect c = clip != nullptr ? intersect(*clip, damage) : damage;
+    if (empty(c)) {
+        return;
+    }
+    // Whole physical pixels keep glyphs crisp.
+    const vx_point snapped{std::round(at.x * scale) / scale, std::round(at.y * scale) / scale};
+    vx_text_layout_draw(block.layout(), snapped, scale, &c, draw_glyphs, &t);
+}
+
+void Painter::icon(Icon i, vx_point center, vx_color color) const {
+    const IconStrip &strip = (i == Icon::Check || i == Icon::ChevronDown) ? small_icons : icons;
+    strip.draw(canvas, i, center, scale, color);
+}
+
+} // namespace vexel::ui

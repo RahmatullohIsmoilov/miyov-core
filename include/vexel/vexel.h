@@ -4,10 +4,10 @@
  *
  * vexel/vexel.h -- Master C11 ABI header for VexelUI.
  *
- * Includes base.h (shared types, error codes, versioning) and every Layer 1
- * module header (window, render, text, layout, a11y), and declares:
- *   - the Layer 2 framework lifecycle (vx_app_*), implemented by vexel-ui;
- *   - the public plugin extension hooks used by vexel-pro and third parties:
+ * Includes base.h (shared types, error codes, versioning), every Layer 1
+ * module header (window, render, text, layout, a11y) and the Layer 2
+ * framework (ui.h: vx_app_*, windows, widgets, signals), and declares the
+ * public plugin extension hooks used by vexel-pro and third parties:
  *       vx_register_widget_class  (vexel-ui)
  *       vx_register_render_pass   (vexel-render)
  *       vx_register_theme         (vexel-ui)
@@ -27,62 +27,14 @@
 #include "vexel/text.h"
 #include "vexel/layout.h"
 #include "vexel/a11y.h"
-
-#if defined(VX_STATIC)
-#  define VX_UI_API
-#elif defined(VX_BUILDING_UI)
-#  define VX_UI_API VX_DLL_EXPORT
-#else
-#  define VX_UI_API VX_DLL_IMPORT
-#endif
-
-/* ========================================================================= */
-/* Layer 2: framework lifecycle                                              */
-/* ========================================================================= */
-
-typedef struct vx_app vx_app;       /* Framework application. */
-typedef struct vx_widget vx_widget; /* Retained widget instance. */
-
-typedef struct vx_app_desc {
-    uint32_t struct_size; /* sizeof(vx_app_desc) */
-    const char *name;     /* UTF-8 application name */
-    uint32_t chrome;      /* default enum vx_chrome_preset for new windows */
-    const char *theme;    /* registered theme name, NULL = built-in default */
-} vx_app_desc;
-
-VX_EXTERN_C_BEGIN
-
-VX_UI_API vx_result vx_app_create(const vx_app_desc *desc, vx_app **out_app);
-VX_UI_API void vx_app_destroy(vx_app *app);
-
-/*
- * PHASE 0 PLACEHOLDER: Phase 0 runs only the event loop. The retained widget tree,
- * signals, focus router and dirty-rect scheduler are Phase 3.
- *
- * Run the framework loop until vx_app_quit() is called or every window is
- * closed. Blocks in vx_wait_events() between frames (0% idle CPU).
- * Returns the exit code passed to vx_app_quit(), or 0.
- */
-VX_UI_API int32_t vx_app_run(vx_app *app);
-
-/* Request the loop to exit. Thread-safe. */
-VX_UI_API void vx_app_quit(vx_app *app, int32_t exit_code);
-
-VX_UI_API vx_result vx_app_set_theme(vx_app *app, const char *theme_name);
-VX_UI_API const char *vx_app_get_theme(const vx_app *app);
-
-VX_EXTERN_C_END
+#include "vexel/ui.h"
 
 /* ========================================================================= */
 /* Plugin hook: widget classes                                               */
 /* ========================================================================= */
 
-/* PHASE 0 PLACEHOLDER: registration, lookup and ABI checks work in Phase 0, but no
- * widget instances exist until the Phase 3 widget tree, so create/paint/...
- * are never called yet. */
-
-/* Non-zero handle for a registered widget class. */
-typedef uint32_t vx_widget_class_id;
+/* Instances are created with vx_widget_create_custom (ui.h). The class's
+ * callbacks run on the UI thread. Logical window coordinates throughout. */
 
 typedef struct vx_widget_class_vtable {
     uint32_t struct_size;   /* sizeof(vx_widget_class_vtable) */
@@ -133,8 +85,9 @@ typedef struct vx_render_pass_vtable {
 /* Plugin hook: themes                                                       */
 /* ========================================================================= */
 
-/* PHASE 0 PLACEHOLDER: themes register and resolve tokens in Phase 0; the Phase 3
- * chrome presets and widgets are what consume them. */
+/* Themes provide the tokens the chrome presets and widgets draw with (see
+ * the token list in ui.h). vexel-ui registers its built-in themes through
+ * this same hook. */
 typedef uint32_t vx_theme_id;
 
 enum vx_theme_value_kind {

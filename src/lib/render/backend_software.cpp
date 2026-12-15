@@ -565,13 +565,30 @@ class SoftwareBackend final : public Backend {
         // Points this far inside the rect are fully covered.
         const float inner_x = hw - max_r - reach;
         const float inner_y = hh - max_r - reach;
+        // Where the blur kernel (3 sigma) cannot reach a rounded corner the
+        // shadow is that of a sharp rectangle: the product of two 1-D erf
+        // profiles, computed once per column and once per row. Only the four
+        // corner zones take the per-pixel integral.
+        const float straight_x = hw - max_r - reach;
+        const float straight_y = hh - max_r - reach;
+        std::vector<float> col(static_cast<size_t>(area.width));
+        for (int32_t x = 0; x < area.width; ++x) {
+            const float px = static_cast<float>(area.x + x) + 0.5f - cx;
+            col[static_cast<size_t>(x)] = shadow::segment(px, hw, sig);
+        }
         for (int32_t y = 0; y < area.height; ++y) {
             auto *row = static_cast<uint8_t *>(md.pixel_data) + static_cast<intptr_t>(y) * md.stride;
             const float py = static_cast<float>(area.y + y) + 0.5f - cy;
+            const float row_factor = shadow::segment(py, hh, sig);
+            const bool row_straight = std::fabs(py) < straight_y;
             for (int32_t x = 0; x < area.width; ++x) {
                 const float px = static_cast<float>(area.x + x) + 0.5f - cx;
                 float coverage = 1.0f;
-                if (!(std::fabs(px) < inner_x && std::fabs(py) < inner_y)) {
+                if (row_straight || std::fabs(px) < straight_x) {
+                    if (!(std::fabs(px) < inner_x && std::fabs(py) < inner_y)) {
+                        coverage = std::clamp(col[static_cast<size_t>(x)] * row_factor, 0.0f, 1.0f);
+                    }
+                } else {
                     const float corner = px < 0.0f ? (py < 0.0f ? rad[0] : rad[3])
                                                    : (py < 0.0f ? rad[1] : rad[2]);
                     coverage = shadow::rounded_box_shadow(px, py, hw, hh, corner, sig);

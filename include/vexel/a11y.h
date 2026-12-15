@@ -78,7 +78,9 @@ enum vx_a11y_role {
     VX_A11Y_ROLE_SCROLL_VIEW = 14, /* accesskit: ScrollView */
     VX_A11Y_ROLE_COMBO_BOX = 15,   /* accesskit: ComboBox */
     VX_A11Y_ROLE_MULTILINE_TEXT_INPUT = 16, /* accesskit: MultilineTextInput */
-    VX_A11Y_ROLE_DOCUMENT = 17     /* accesskit: Document */
+    VX_A11Y_ROLE_DOCUMENT = 17,    /* accesskit: Document */
+    VX_A11Y_ROLE_RADIO_BUTTON = 18, /* accesskit: RadioButton (CHECKED = selected) */
+    VX_A11Y_ROLE_RADIO_GROUP = 19   /* accesskit: RadioGroup */
 };
 
 /* Actions assistive technology can request (subset of accesskit_action). */
@@ -142,7 +144,9 @@ enum vx_a11y_state_flags {
     VX_A11Y_STATE_DISABLED = 1U << 1,
     VX_A11Y_STATE_CHECKED = 1U << 2,
     VX_A11Y_STATE_EXPANDED = 1U << 3,
-    VX_A11Y_STATE_HIDDEN = 1U << 4
+    VX_A11Y_STATE_HIDDEN = 1U << 4,
+    VX_A11Y_STATE_SELECTED = 1U << 5, /* list item / option selected */
+    VX_A11Y_STATE_MODAL = 1U << 6     /* dialog that blocks the rest */
 };
 
 typedef struct vx_a11y_action_request {
@@ -214,6 +218,27 @@ VX_A11Y_API vx_result vx_a11y_node_set_value(vx_a11y_node *node,
                                              const char *value_utf8);
 VX_A11Y_API vx_result vx_a11y_node_set_description(vx_a11y_node *node,
                                                    const char *description_utf8);
+/* Copies the VALUE text like vx_a11y_node_get_label. */
+VX_A11Y_API size_t vx_a11y_node_get_value(const vx_a11y_node *node,
+                                          char *buffer, size_t buffer_size);
+
+/* Numeric value of a slider (or progress, scroll position): UI Automation's
+ * RangeValue pattern and AT-SPI's Value interface. `step` 0 means none.
+ * Non-finite numbers or min > max: VX_ERROR_INVALID_ARGUMENT. */
+VX_A11Y_API vx_result vx_a11y_node_set_numeric_value(vx_a11y_node *node,
+                                                     double value, double min,
+                                                     double max, double step);
+VX_A11Y_API vx_result vx_a11y_node_clear_numeric_value(vx_a11y_node *node);
+/* VX_ERROR_NOT_FOUND when the node has no numeric value. */
+VX_A11Y_API vx_result vx_a11y_node_get_numeric_value(const vx_a11y_node *node,
+                                                     double *out_value);
+
+/* Place of a list item, option or radio button among its siblings, for
+ * lists that publish only their visible rows (virtualized): "5 of 10000".
+ * `position` counts from 1; both 0 clears it. */
+VX_A11Y_API vx_result vx_a11y_node_set_position_in_set(vx_a11y_node *node,
+                                                       uint32_t position,
+                                                       uint32_t set_size);
 
 /* Replaces the node's text runs (copied); count 0 removes them. Give runs
  * to every TEXT_INPUT, MULTILINE_TEXT_INPUT and DOCUMENT node: without

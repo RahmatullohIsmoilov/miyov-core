@@ -12,8 +12,8 @@
 // 8 resize edges, caption buttons) back to HT* codes.
 //
 // DWM: DWMWA_WINDOW_CORNER_PREFERENCE gives Windows 11 rounded corners;
-// DwmExtendFrameIntoClientArea with a 1px margin keeps the DWM drop shadow on
-// a frameless window; transparent windows extend the frame over the whole
+// DwmExtendFrameIntoClientArea with a 1px bottom margin keeps the DWM drop
+// shadow on a frameless window (not the top: it hides snap layouts); transparent windows extend the frame over the whole
 // client and request an acrylic system backdrop (Windows 11 22H2+). On
 // Windows 10 the unsupported attributes are ignored (square corners).
 //
@@ -364,7 +364,12 @@ class Win32Window final : public NativeWindow {
         DwmSetWindowAttribute(hwnd_, kDwmaWindowCornerPreference, &corner, sizeof(corner));
         MARGINS margins{0, 0, 0, 0};
         if (borderless_ && (window_->flags & VX_WINDOW_SHADOW) != 0U) {
-            margins = MARGINS{1, 1, 1, 1}; // keeps the DWM shadow without a frame
+            // Keeps the DWM shadow without a frame. Bottom edge only: a frame
+            // extended along the top (where the caption buttons are) stops
+            // Windows 11 from showing the snap layouts flyout over the
+            // HTMAXBUTTON button (measured on build 22000 by
+            // native.gallery.win32 step 2b).
+            margins = MARGINS{0, 0, 0, 1};
         }
         backdrop_ = Backdrop::None;
         if (transparent) {
@@ -626,6 +631,14 @@ class Win32Window final : public NativeWindow {
         post_event(window_, ev);
         if (msg == WM_SYSKEYDOWN && wp == VK_F4 && !has_sysmenu_style()) {
             post_close_request(window_); // Alt+F4 without a system menu
+            return 0;
+        }
+        if (wp == VK_F10) {
+            // F10 and Shift+F10 arrive as system keys, and DefWindowProc
+            // would answer the release with SC_KEYMENU: a modal menu-bar
+            // loop (this window has no menu bar) that holds the thread
+            // until Escape, so the app's own Shift+F10 context menu only
+            // appeared after it. F10 belongs to the app.
             return 0;
         }
         if (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) {

@@ -529,6 +529,24 @@ bool has_pending_locked() {
 } // namespace vexel::window
 
 using vexel::window::EventLoop;
+using vexel::window::Platform;
+
+namespace vexel::window {
+
+// Process-local clipboard: headless windows, and backends without one.
+std::string &local_clipboard() {
+    static std::string text;
+    return text;
+}
+
+bool is_win32_backend() {
+    EventLoop &loop = EventLoop::instance();
+    std::lock_guard<std::mutex> lock(loop.mutex);
+    return loop.platform && std::strcmp(loop.platform->name(), "win32") == 0;
+}
+
+} // namespace vexel::window
+
 
 extern "C" {
 
@@ -969,6 +987,78 @@ size_t vx_window_get_ime_composition(const vx_window *window, char *buffer, size
     }
     if (out_cursor != nullptr) {
         *out_cursor = window->composition_cursor;
+    }
+    return text.size();
+}
+
+vx_result vx_clipboard_set_text(vx_window *window, const char *utf8, size_t length) {
+    if (window == nullptr || (utf8 == nullptr && length > 0)) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    std::string text;
+    try {
+        text.assign(utf8 != nullptr ? utf8 : "", length);
+    } catch (const std::bad_alloc &) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    if (vexel::window::is_win32_backend()) {
+        return vexel::window::set_clipboard_win32(text) ? VX_OK : VX_ERROR_PLATFORM;
+    }
+    EventLoop &loop = EventLoop::instance();
+    Platform *platform = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(loop.mutex);
+        platform = loop.platform.get();
+    }
+    if (platform != nullptr && platform->set_clipboard(*window, text)) {
+        return VX_OK;
+    }
+    try {
+        vexel::window::local_clipboard() = std::move(text);
+    } catch (const std::bad_alloc &) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    return VX_OK;
+}
+
+size_t vx_clipboard_get_text(vx_window *window, char *buffer, size_t buffer_size) {
+    if (buffer != nullptr && buffer_size > 0) {
+        buffer[0] = '\0';
+    }
+    if (window == nullptr) {
+        return 0;
+    }
+    std::string text;
+    bool have = false;
+    try {
+        if (vexel::window::is_win32_backend()) {
+            have = vexel::window::get_clipboard_win32(text);
+        } else {
+            EventLoop &loop = EventLoop::instance();
+            Platform *platform = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(loop.mutex);
+                platform = loop.platform.get();
+            }
+            have = platform != nullptr && platform->get_clipboard(*window, text);
+            if (!have && (platform == nullptr || std::strcmp(platform->name(), "headless") == 0)) {
+                text = vexel::window::local_clipboard();
+                have = true;
+            }
+        }
+    } catch (const std::bad_alloc &) {
+        return 0;
+    }
+    if (!have) {
+        return 0;
+    }
+    if (buffer != nullptr && buffer_size > 0) {
+        size_t n = std::min(text.size(), buffer_size - 1U);
+        while (n > 0 && n < text.size() && (static_cast<unsigned char>(text[n]) & 0xC0U) == 0x80U) {
+            --n;
+        }
+        std::memcpy(buffer, text.data(), n);
+        buffer[n] = '\0';
     }
     return text.size();
 }

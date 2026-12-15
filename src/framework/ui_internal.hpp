@@ -1,0 +1,604 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 The VexelUI Authors
+//
+// vexel-ui (Layer 2) internal declarations. Private to src/framework.
+//
+// Layering rule: this file and everything under src/framework/ include only
+// public headers from include/vexel/ plus the C++ standard library. Layer 1
+// is used exclusively through its C11 ABI (the `layering` test enforces it).
+//
+// Structure:
+//   app.cpp               vx_app, the run loop, posted tasks, timers, shortcuts
+//   theme.cpp             built-in themes, token resolution
+//   signal.cpp            reactive signals and widget bindings
+//   paint.cpp             Painter (canvas + theme + text), icons, text blocks
+//   ui_window.cpp         vx_ui_window: chrome presets, event routing, focus
+//                         ring, layout and dirty-rect passes, accessibility
+//   widget.cpp            vx_widget base class and the widget C API
+//   widgets_basic.cpp     containers, Label, Button, Checkbox, Toggle,
+//                         RadioGroup, Slider, custom (plugin) widgets
+//   widget_text_input.cpp TextInput
+//   widgets_scroll.cpp    ScrollView, ListView
+//   widgets_popup.cpp     Dropdown, Modal, ContextMenu
+
+#pragma once
+
+#include <vexel/vexel.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace vexel::ui {
+
+class UiWindow;
+class Painter;
+struct App;
+
+using Clock = std::chrono::steady_clock;
+uint64_t now_ns();
+
+// ---- small helpers ----------------------------------------------------------
+
+inline bool contains(const vx_rect &r, vx_point p) {
+    return p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
+}
+inline bool empty(const vx_rect &r) { return !(r.width > 0.0f) || !(r.height > 0.0f); }
+vx_rect intersect(const vx_rect &a, const vx_rect &b);
+vx_rect unite(const vx_rect &a, const vx_rect &b);
+inline vx_rect inset(const vx_rect &r, float dx, float dy) {
+    return vx_rect{r.x + dx, r.y + dy, r.width - 2.0f * dx, r.height - 2.0f * dy};
+}
+inline bool same_rect(const vx_rect &a, const vx_rect &b) {
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+inline vx_color with_alpha(vx_color c, float a) { return vx_color{c.r, c.g, c.b, c.a * a}; }
+vx_color mix(vx_color a, vx_color b, float t);
+std::string utf8_copy(const char *s);
+// Copy into a C buffer (NUL-terminated, cut at a code point), snprintf style.
+size_t copy_out(const std::string &s, char *buffer, size_t size);
+
+// ---- RAII wrappers for Layer 1 handles ----------------------------------------
+
+struct LayoutDeleter {
+    void operator()(vx_layout_node *n) const { vx_layout_node_destroy(n); }
+};
+struct TextLayoutDeleter {
+    void operator()(vx_text_layout *l) const { vx_text_layout_destroy(l); }
+};
+using LayoutPtr = std::unique_ptr<vx_layout_node, LayoutDeleter>;
+using TextLayoutPtr = std::unique_ptr<vx_text_layout, TextLayoutDeleter>;
+
+// ---- themes -------------------------------------------------------------------
+
+struct Theme {
+    std::string name;
+    vx_color window_bg{}, surface{}, surface_border{}, text{}, text_secondary{}, text_disabled{};
+    vx_color accent{}, accent_text{}, control_bg{}, control_hover{}, control_pressed{}, control_border{};
+    vx_color focus_ring{}, selection{}, selection_text{};
+    vx_color titlebar_bg{}, titlebar_text{}, titlebar_inactive{}, caption_hover{}, caption_close_hover{};
+    vx_color overlay{}, shadow{};
+    float control_radius = 4.0f;
+    float titlebar_height = 32.0f;
+    float font_size = 14.0f;
+};
+
+void register_builtin_themes();
+const char *builtin_theme_name(uint32_t chrome, uint32_t scheme);
+// Resolve every token of `name` through vx_theme_lookup (plugins included);
+// tokens it lacks come from `fallback` (a built-in theme).
+void resolve_theme(const std::string &name, const char *fallback, Theme &out);
+const char *preset_font_family(uint32_t chrome);
+
+// ---- fonts and text -------------------------------------------------------------
+
+// Fonts are cached per (family, size, weight) for the app's lifetime, so
+// text layouts never outlive their font.
+struct FontKey {
+    std::string family;
+    float size = 0.0f;
+    uint32_t weight = 0;
+    bool operator<(const FontKey &o) const {
+        if (family != o.family) {
+            return family < o.family;
+        }
+        if (size != o.size) {
+            return size < o.size;
+        }
+        return weight < o.weight;
+    }
+};
+
+// A piece of text and its shaped layout, rebuilt when the text, font or
+// wrap width changes.
+class TextBlock {
+  public:
+    // Returns true if the layout was rebuilt.
+    bool update(vx_text_context *ctx, vx_font *font, const std::string &text, float max_width,
+                uint32_t align = VX_TEXT_ALIGN_START);
+    const vx_text_layout *layout() const { return layout_.get(); }
+    const vx_font *font() const { return font_; }
+    const std::string &text() const { return text_; }
+    vx_size size() const { return size_; }
+    float baseline() const { return baseline_; }
+    void reset() {
+        layout_.reset();
+        font_ = nullptr;
+    }
+
+  private:
+    TextLayoutPtr layout_;
+    vx_font *font_ = nullptr;
+    std::string text_;
+    float max_width_ = -2.0f;
+    uint32_t align_ = 0;
+    vx_size size_{0.0f, 0.0f};
+    float baseline_ = 0.0f;
+};
+
+// ---- drawing ---------------------------------------------------------------------
+
+enum class Icon : int { Check = 0, ChevronDown, Close, Minimize, Maximize, Restore, Count };
+
+// Procedural line icons rasterized at the window's scale into one A8 strip.
+class IconStrip {
+  public:
+    void build(float scale, float logical_size);
+    void draw(vx_canvas *canvas, Icon icon, vx_point center, float scale, vx_color color) const;
+
+  private:
+    std::vector<uint8_t> pixels_;
+    vx_image_view view_{};
+    int32_t cell_ = 0;
+    float built_scale_ = 0.0f;
+    float built_size_ = 0.0f;
+};
+
+class Painter {
+  public:
+    Painter(vx_canvas *canvas_, float scale_, const Theme &theme_, IconStrip &icons_, IconStrip &small_icons_,
+            vx_rect damage_)
+        : canvas(canvas_), scale(scale_), theme(theme_), icons(icons_), small_icons(small_icons_), damage(damage_),
+          bg(theme_.window_bg) {}
+
+    vx_canvas *canvas;
+    float scale;
+    const Theme &theme;
+    IconStrip &icons;       // caption buttons (10 px)
+    IconStrip &small_icons; // checkmarks, chevrons (12 px)
+    vx_rect damage;         // logical
+    vx_color bg;            // what is behind the widget being painted
+    uint32_t widgets_painted = 0;
+
+    void fill(const vx_rect &r, vx_color c) const;
+    void round(const vx_rect &r, float radius, vx_color c) const;
+    // A rounded rectangle with a 1 px border: border color, then the fill inset.
+    void bordered(const vx_rect &r, float radius, vx_color fill, vx_color border, float width = 1.0f) const;
+    // Keyboard focus indicator around `r` (outside it).
+    void focus_ring(const vx_rect &r, float radius) const;
+    void shadow(const vx_rect &r, float radius, float blur, vx_point offset, vx_color c) const;
+    void text(const TextBlock &block, vx_point at, vx_color color, const vx_rect *clip = nullptr) const;
+    void icon(Icon i, vx_point center, vx_color color) const;
+    void push_clip(const vx_rect &r) const { vx_canvas_push_clip(canvas, &r); }
+    void pop_clip() const { vx_canvas_pop_clip(canvas); }
+};
+
+// ---- widgets ------------------------------------------------------------------
+
+struct Connection {
+    uint32_t id = 0;
+    uint32_t signal = 0;
+    vx_widget_fn fn = nullptr;
+    void *userdata = nullptr;
+};
+
+// A pending request from assistive technology, applied on the UI thread.
+struct A11yAction {
+    uint32_t action = 0;
+    vx_a11y_node_id target = 0;
+    std::string value;
+    vx_a11y_text_position anchor{0, 0};
+    vx_a11y_text_position focus{0, 0};
+};
+
+struct MouseEvent {
+    vx_point pos{0.0f, 0.0f}; // logical window coordinates
+    uint32_t button = 0;
+    uint32_t clicks = 1;
+    uint32_t modifiers = 0;
+};
+
+} // namespace vexel::ui
+
+// The widget base class. The C API's vx_widget handle is this object; each
+// kind of widget derives from it.
+struct vx_widget {
+    vx_widget(uint32_t kind, vexel::ui::UiWindow *window);
+    vx_widget(const vx_widget &) = delete;
+    vx_widget &operator=(const vx_widget &) = delete;
+    virtual ~vx_widget();
+
+    // ---- identity and tree --------------------------------------------------
+    uint32_t kind;
+    vexel::ui::UiWindow *window; // non-owning; the window outlives its widgets
+    vx_widget *parent = nullptr; // non-owning
+    std::vector<std::unique_ptr<vx_widget>> children;
+    bool overlay = false; // MODAL / CONTEXT_MENU: own layout root, drawn on top
+
+    // ---- layout -------------------------------------------------------------
+    vx_layout_node *node = nullptr; // owned (destroyed in ~vx_widget after detaching)
+    vx_rect frame{0.0f, 0.0f, 0.0f, 0.0f};   // absolute logical window coordinates
+    vx_rect visible{0.0f, 0.0f, 0.0f, 0.0f}; // frame clipped by scrolling ancestors
+    bool placed = false;
+    // Layout node that receives in-flow children (scroll views and dialogs
+    // keep their content in a separate root).
+    virtual vx_layout_node *content_node() { return node; }
+
+    // ---- state --------------------------------------------------------------
+    std::string text;
+    std::string placeholder;
+    std::string a11y_label_override;
+    bool has_label_override = false;
+    bool enabled = true;
+    bool shown = true;
+    bool hovered = false;
+    bool pressed = false;
+    std::vector<std::string> items;
+    std::vector<vexel::ui::Connection> connections;
+    vx_signal *bindings[4] = {nullptr, nullptr, nullptr, nullptr};
+    uint32_t binding_subs[4] = {0, 0, 0, 0};
+    vx_widget *context_menu = nullptr; // non-owning
+
+    // ---- accessibility ------------------------------------------------------
+    vx_a11y_node *a11y = nullptr; // owned by the window's tree
+    virtual uint32_t a11y_role() const { return VX_A11Y_ROLE_GROUP; }
+    // Label, value, state and actions; called after any change.
+    virtual void update_a11y();
+    // The node screen readers should see focused while this widget has focus.
+    virtual vx_a11y_node *a11y_focus_node() { return a11y; }
+    // A request whose target is this widget's node or one of its own extra
+    // nodes (list rows, menu items). Returns true if handled.
+    virtual bool on_a11y_action(const vexel::ui::A11yAction &action);
+    // Extra node ids this widget answers for.
+    virtual bool owns_a11y_node(vx_a11y_node_id id) const;
+
+    // ---- behavior -----------------------------------------------------------
+    virtual bool focusable() const { return false; }
+    bool can_focus() const;
+    virtual void paint(vexel::ui::Painter &p);
+    virtual void paint_overlay(vexel::ui::Painter &p) { (void)p; }
+    virtual bool measures() const { return false; }
+    virtual vx_size measure(vx_size available) {
+        (void)available;
+        return vx_size{0.0f, 0.0f};
+    }
+    // After this widget's frame is final, before its children are placed:
+    // scroll views lay out their content here. Returns the origin offset for
+    // children (scrolling) through `child_offset`.
+    virtual void placed_self(vx_point &child_offset) { (void)child_offset; }
+    // Clip that children are confined to (scroll views); default none.
+    virtual bool clips_children() const { return false; }
+    virtual vx_widget *hit_test(vx_point p);
+    virtual bool on_key(const vx_event_key &key) {
+        (void)key;
+        return false;
+    }
+    virtual bool on_text(const char *utf8) {
+        (void)utf8;
+        return false;
+    }
+    virtual void on_composition() {}
+    virtual bool on_mouse_down(const vexel::ui::MouseEvent &e) {
+        (void)e;
+        return false;
+    }
+    virtual void on_mouse_up(const vexel::ui::MouseEvent &e) { (void)e; }
+    virtual void on_mouse_drag(const vexel::ui::MouseEvent &e) { (void)e; }
+    virtual void on_mouse_move(vx_point p) { (void)p; }
+    virtual bool on_wheel(const vx_event_wheel &w, vx_point p) {
+        (void)w;
+        (void)p;
+        return false;
+    }
+    virtual void on_hover(bool inside);
+    virtual void on_focus(bool focused);
+    virtual void on_theme_changed() {}
+    virtual void activate() {} // Space / Enter / a11y click
+
+    // Value (see vx_widget_set_value).
+    virtual bool has_value() const { return false; }
+    virtual double get_value() const { return 0.0; }
+    // Clamps; notifies ON_CHANGE and bound signals when it changed.
+    virtual void set_value(double v, bool from_user) {
+        (void)v;
+        (void)from_user;
+    }
+    virtual void set_range(double min, double max, double step) {
+        (void)min;
+        (void)max;
+        (void)step;
+    }
+    virtual void text_changed(bool from_user);
+    virtual void items_changed() { relayout(); }
+    // Overlay widgets.
+    virtual bool open(const vx_point *at) {
+        (void)at;
+        return false;
+    }
+    virtual bool close() { return false; }
+    virtual bool is_open() const { return false; }
+    // Called when ancestors scroll so it is visible.
+    virtual void scroll_to_show(const vx_rect &r) { (void)r; }
+    virtual bool is_scroller() const { return false; }
+
+    // ---- helpers ------------------------------------------------------------
+    void invalidate();           // repaint this widget's visible area
+    void invalidate(const vx_rect &r);
+    void relayout();             // size or content changed
+    void emit(uint32_t signal);  // ON_* callbacks
+    void notify_value_binding(); // two-way VALUE binding
+    void notify_text_binding();  // two-way TEXT binding
+    bool is_shown_in_tree() const;
+    bool is_enabled_in_tree() const;
+    bool has_focus() const;
+    const std::string &a11y_label() const { return has_label_override ? a11y_label_override : text; }
+    vexel::ui::App &app() const;
+    const vexel::ui::Theme &theme() const;
+    vx_font *font(float scale_size = 1.0f, uint32_t weight = VX_FONT_WEIGHT_REGULAR) const;
+    vx_text_context *text_context() const;
+    float control_height() const;
+    void apply_style_defaults();
+    void apply_binding(uint32_t property);
+    void unbind_all();
+};
+
+// Custom (plugin) widgets need their own instance pointer for the C API.
+namespace vexel::ui {
+
+std::unique_ptr<vx_widget> make_widget(uint32_t kind, UiWindow *window);
+std::unique_ptr<vx_widget> make_text_input(UiWindow *window);
+std::unique_ptr<vx_widget> make_scroll_view(UiWindow *window);
+std::unique_ptr<vx_widget> make_list_view(UiWindow *window);
+std::unique_ptr<vx_widget> make_dropdown(UiWindow *window);
+std::unique_ptr<vx_widget> make_modal(UiWindow *window);
+std::unique_ptr<vx_widget> make_context_menu(UiWindow *window);
+// ListView API (widgets_scroll.cpp).
+vx_result list_view_set_source(vx_widget *list, size_t count, vx_list_text_fn fn, void *userdata);
+vx_result list_view_scroll_to(vx_widget *list, size_t row);
+std::unique_ptr<vx_widget> make_custom_widget(const vx_widget_class_vtable &vtable, UiWindow *window);
+void *custom_instance(const vx_widget *w);
+bool widget_class_vtable(vx_widget_class_id id, vx_widget_class_vtable &out);
+
+// Measure trampoline for layout leaves.
+vx_size measure_widget(vx_layout_node *node, vx_size available, void *userdata);
+
+// ---- the framework window ----------------------------------------------------
+
+struct Shortcut {
+    uint32_t id = 0;
+    uint32_t key = 0;
+    uint32_t modifiers = 0;
+    vx_shortcut_fn fn = nullptr;
+    void *userdata = nullptr;
+};
+
+class UiWindow {
+  public:
+    UiWindow(App &app);
+    ~UiWindow();
+    UiWindow(const UiWindow &) = delete;
+    UiWindow &operator=(const UiWindow &) = delete;
+
+    vx_result init(const vx_ui_window_desc &desc);
+    vx_result show();
+    void destroy_resources(); // OS window closed
+    void release_native();    // after close: drop the OS window and canvas; widgets stay valid
+
+    App &app;
+    vx_window *window = nullptr;
+    vx_canvas *canvas = nullptr;
+    vx_a11y_tree *a11y_tree = nullptr;
+    std::unique_ptr<vx_widget> root;
+    LayoutPtr root_node; // root->node, owned here as the layout root
+    bool closed = false;
+
+    // Geometry.
+    float width = 0.0f;
+    float height = 0.0f;
+    float scale = 1.0f;
+    bool active = true;
+    bool maximized = false;
+    uint32_t chrome = VX_CHROME_NATIVE;
+    bool borderless = false;
+    std::string title;
+
+    // Theme in effect.
+    Theme theme;
+    uint64_t theme_generation = 0;
+    vx_font *last_font_ = nullptr; // font of the last theme refresh
+    void refresh_theme();
+    std::string font_family() const;
+
+    // Focus and input.
+    vx_widget *focus = nullptr;
+    bool focus_visible = false; // focus moved by keyboard: draw the ring
+    vx_widget *hover = nullptr;
+    vx_widget *capture = nullptr; // receives drags until the button is released
+    std::vector<vx_widget *> overlays; // open overlays, topmost last
+    std::vector<vx_widget *> focus_before_overlay;
+    void set_focus(vx_widget *w, bool visible);
+    void focus_next(bool backward);
+    void collect_focusable(vx_widget *w, std::vector<vx_widget *> &out);
+    void widget_destroyed(vx_widget *w);
+    void open_overlay(vx_widget *w);
+    void close_overlay(vx_widget *w);
+    vx_widget *top_overlay() const { return overlays.empty() ? nullptr : overlays.back(); }
+
+    std::vector<Shortcut> shortcuts;
+    uint32_t next_shortcut_id = 1;
+
+    // Event handling.
+    bool handle_event(const vx_event &ev);
+    bool handle_key(const vx_event_key &key);
+    void handle_mouse_move(vx_point p);
+    void handle_mouse_button(const vx_event_mouse &m);
+    void handle_wheel(const vx_event_wheel &w);
+    vx_widget *hit(vx_point p);
+
+    // Layout, damage and painting.
+    bool layout_dirty = true;
+    vx_rect pending_damage{0.0f, 0.0f, 0.0f, 0.0f}; // logical, since the last flush
+    vx_rect flushed_damage{0.0f, 0.0f, 0.0f, 0.0f}; // sent to the OS, not painted yet
+    void request_layout();
+    void damage(const vx_rect &r);
+    void flush(); // layout if needed, then push damage to vexel-window
+    void layout_now();
+    void place(vx_widget *w, vx_point origin, const vx_rect &clip);
+    void layout_overlay(vx_widget *w);
+    void paint(const vx_irect &damage);
+    void paint_widget(vx_widget *w, Painter &p);
+    vx_ui_frame_stats stats{};
+    uint64_t input_pending_ns = 0;
+    double unpainted_layout_ms = 0.0;
+
+    // Chrome presets.
+    struct CaptionButton {
+        vx_rect rect{};
+        uint32_t region = VX_HIT_CLIENT;
+        vx_a11y_node *a11y = nullptr;
+    };
+    CaptionButton caption[3]; // minimize, maximize, close
+    int caption_hover = -1;
+    float titlebar_height() const;
+    vx_rect content_rect() const;
+    void layout_chrome();
+    void paint_chrome(Painter &p);
+    uint32_t chrome_hit_test(vx_point p);
+    vx_result set_chrome(uint32_t preset);
+    TextBlock title_text;
+    IconStrip icons;
+    IconStrip small_icons;
+
+    // Accessibility.
+    std::unordered_map<vx_a11y_node_id, vx_widget *> node_owner;
+    std::mutex a11y_mutex;
+    std::vector<A11yAction> a11y_queue; // guarded by a11y_mutex
+    void register_node(vx_widget *w, vx_a11y_node *n);
+    void unregister_node(vx_a11y_node *n);
+    void process_a11y_actions();
+    void sync_a11y_focus();
+    void update_a11y_window_bounds();
+    bool a11y_dirty = false;
+    void publish_a11y();
+};
+
+// ---- the application ---------------------------------------------------------
+
+struct Timer {
+    uint32_t id = 0;
+    Clock::time_point due{};
+    uint32_t interval_ms = 0;
+    vx_app_task_fn fn = nullptr;
+    void *userdata = nullptr;
+};
+
+struct Task {
+    vx_app_task_fn fn = nullptr;
+    void *userdata = nullptr;
+};
+
+struct App {
+    std::string name;
+    uint32_t chrome = VX_CHROME_NATIVE;
+    std::string theme; // explicit theme, or empty for automatic
+    uint32_t scheme = VX_COLOR_SCHEME_LIGHT;
+    std::string font_family; // empty = per preset
+    std::atomic<bool> quit_requested{false};
+    std::atomic<int32_t> exit_code{0};
+
+    vx_text_context *text = nullptr;
+    std::map<FontKey, vx_font *> fonts;      // requested chain -> font (aliases allowed)
+    std::map<FontKey, vx_font *> faces;      // resolved primary face -> font
+    std::vector<vx_font *> owned_fonts;      // each font once
+    vx_font *font(const std::string &family, float size, uint32_t weight);
+
+    std::vector<std::unique_ptr<vx_ui_window>> windows;
+    std::vector<std::unique_ptr<vx_signal>> signals;
+
+    std::mutex task_mutex;
+    std::vector<Task> tasks; // guarded by task_mutex
+    std::vector<Timer> timers;
+    uint32_t next_timer_id = 1;
+    std::vector<Shortcut> shortcuts;
+    uint32_t next_shortcut_id = 1;
+
+    int batch_depth = 0;
+    std::vector<vx_signal *> batch_pending;
+    int notify_depth = 0;
+
+    // Idle trims (see vx_canvas_trim): one second after the last frame, and
+    // after VEXEL_GPU_IDLE_RELEASE_SECONDS (default 10) so Direct2D can
+    // release the GPU device.
+    bool trim_pending = false;
+    Clock::time_point trim_at{};
+    bool long_trim_pending = false;
+    Clock::time_point long_trim_at{};
+    double gpu_release_after = 10.0;
+    void frame_presented();
+    void trim_soon();
+
+    void run_tasks();
+    void run_timers();
+    void run_trims();
+    void flush_windows();
+    uint32_t next_wait_ms() const;
+    void themes_changed();
+    ~App();
+};
+
+
+// Signals (signal.cpp).
+void signal_bind(vx_widget *w, uint32_t property, vx_signal *s);
+void signal_unbind(vx_widget *w, uint32_t property);
+void destroy_all_signals(App &app);
+
+} // namespace vexel::ui
+
+// The C handles are the C++ objects themselves.
+struct vx_app : vexel::ui::App {};
+
+struct vx_ui_window : vexel::ui::UiWindow {
+    explicit vx_ui_window(vexel::ui::App &a) : UiWindow(a) {}
+};
+
+struct vx_signal {
+    vexel::ui::App *app = nullptr;
+    uint32_t kind = VX_SIGNAL_NUMBER;
+    double number = 0.0;
+    std::string text;
+    struct Subscriber {
+        uint32_t id = 0;
+        vx_signal_fn fn = nullptr;
+        void *userdata = nullptr;
+    };
+    std::vector<Subscriber> subscribers;
+    uint32_t next_subscription = 1;
+    struct Binding {
+        vx_widget *widget = nullptr;
+        uint32_t property = 0;
+        uint32_t id = 0;
+    };
+    std::vector<Binding> bound;
+    std::vector<vx_signal *> deps;       // computed: what it reads
+    std::vector<vx_signal *> dependents; // computed signals that read it
+    vx_signal_compute_fn compute = nullptr;
+    void *compute_userdata = nullptr;
+    bool batch_pending = false;
+};
