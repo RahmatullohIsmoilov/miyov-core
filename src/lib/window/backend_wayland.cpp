@@ -433,7 +433,6 @@ class WaylandPlatform final : public Platform {
     wl_data_source *drag_source_ = nullptr;
     DragPayload drag_payload_;
     uint32_t drag_action_ = 0; // the compositor's latest choice
-    bool drag_dropped_ = false;
     bool receive(wl_data_offer *offer, const char *mime, std::string &out);
     const Offer *find_offer(wl_data_offer *offer) const;
 
