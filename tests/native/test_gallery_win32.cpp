@@ -93,6 +93,10 @@ void check(bool ok, const std::string &what) {
     failures += ok ? 0 : 1;
 }
 
+// For checks that wait: the message is built after the wait, so it shows
+// the values the check ended with (argument order is unspecified).
+template <typename F> void check_lazy(bool ok, F &&message) { check(ok, message()); }
+
 void note(const std::string &what) {
     std::printf("NOTE  %s\n", what.c_str());
     std::fflush(stdout);
@@ -771,17 +775,17 @@ void step1_chrome(Gallery &g) {
         check(g.pick_style(st.label), "clicking \"" + label + "\" selects it");
         const RECT w = g.rect();
         auto on_left = [&] { return center_of(g.caption(L"Close")).x < (w.left + w.right) / 2; };
-        check(wait_for([&] { return on_left() == st.left; }),
-              label + ": caption buttons on the " + (st.left ? "left" : "right"));
+        check_lazy(wait_for([&] { return on_left() == st.left; }),
+              [&] { return std::string(label + ": caption buttons on the " + (st.left ? "left" : "right")); });
         const RECT n = rect_of(g.node["name"]);
         check(width(n) == width(name0) && height(n) == height(name0),
               fmt("%s: widgets keep their size (Name %ldx%ld, was %ldx%ld)", label.c_str(), width(n), height(n),
                   width(name0), height(name0)));
-        check(wait_for([&] { return g.status_has(L"Window style"); }), label + ": the status line reports the switch");
+        check_lazy(wait_for([&] { return g.status_has(L"Window style"); }), [&] { return std::string(label + ": the status line reports the switch"); });
     }
     for (const wchar_t *label : {L"macOS", L"Windows 11", L"Linux"}) {
         key(g.hwnd, 'M', {VK_CONTROL, VK_SHIFT});
-        check(wait_for([&] { return selected(g.radio(label)); }), "Ctrl+Shift+M cycles to \"" + narrow(label) + "\"");
+        check_lazy(wait_for([&] { return selected(g.radio(label)); }), [&] { return std::string("Ctrl+Shift+M cycles to \"" + narrow(label) + "\""); });
     }
 }
 
@@ -793,23 +797,23 @@ void step2_drag_resize(Gallery &g) {
         const RECT r0 = g.rect();
         POINT spot = g.titlebar_spot();
         drag(g.hwnd, spot, POINT{spot.x + 90, spot.y + 50});
-        check(wait_for([&] {
+        check_lazy(wait_for([&] {
                   const RECT r = g.rect();
                   return std::labs(r.left - (r0.left + 90)) <= 2 && std::labs(r.top - (r0.top + 50)) <= 2;
               }),
-              fmt("%s: dragging the title bar moves the window by (90,50) (now at %ld,%ld, was %ld,%ld)", name.c_str(),
-                  g.rect().left, g.rect().top, r0.left, r0.top));
+              [&] { return std::string(fmt("%s: dragging the title bar moves the window by (90,50) (now at %ld,%ld, was %ld,%ld)", name.c_str(),
+                  g.rect().left, g.rect().top, r0.left, r0.top)); });
         const RECT r1 = g.rect();
         double_click(g.hwnd, g.titlebar_spot());
-        check(wait_for([&] { return IsZoomed(g.hwnd) != FALSE; }), name + ": double-click on the title bar maximizes");
-        check(wait_for([&] { return static_cast<bool>(g.caption(L"Restore")); }),
-              name + ": the maximize button now reads \"Restore\"");
+        check_lazy(wait_for([&] { return IsZoomed(g.hwnd) != FALSE; }), [&] { return std::string(name + ": double-click on the title bar maximizes"); });
+        check_lazy(wait_for([&] { return static_cast<bool>(g.caption(L"Restore")); }),
+              [&] { return std::string(name + ": the maximize button now reads \"Restore\""); });
         double_click(g.hwnd, g.titlebar_spot());
-        check(wait_for([&] {
+        check_lazy(wait_for([&] {
                   const RECT r = g.rect();
                   return IsZoomed(g.hwnd) == FALSE && std::memcmp(&r, &r1, sizeof(r)) == 0;
               }),
-              name + ": a second double-click restores");
+              [&] { return std::string(name + ": a second double-click restores"); });
         if (std::wstring(label) == L"Windows 11") {
             const POINT max = center_of(g.caption(L"Maximize"));
             const auto hit = static_cast<UINT>(
@@ -821,12 +825,12 @@ void step2_drag_resize(Gallery &g) {
         }
         const RECT r = g.rect();
         drag(g.hwnd, POINT{r.right - 3, r.bottom - 3}, POINT{r.right + 57, r.bottom + 37});
-        check(wait_for([&] {
+        check_lazy(wait_for([&] {
                   const RECT n = g.rect();
                   return std::labs(width(n) - (width(r) + 60)) <= 2 && std::labs(height(n) - (height(r) + 40)) <= 2;
               }),
-              fmt("%s: dragging the bottom-right corner resizes by (60,40) (now %ldx%ld, was %ldx%ld)", name.c_str(),
-                  width(g.rect()), height(g.rect()), width(r), height(r)));
+              [&] { return std::string(fmt("%s: dragging the bottom-right corner resizes by (60,40) (now %ldx%ld, was %ldx%ld)", name.c_str(),
+                  width(g.rect()), height(g.rect()), width(r), height(r))); });
         // Back where it was, for the next style.
         SetWindowPos(g.hwnd, nullptr, r0.left, r0.top, width(r0), height(r0), SWP_NOZORDER | SWP_NOACTIVATE);
         wait_for([&] {
@@ -844,23 +848,23 @@ void step3_captions(Gallery &g) {
         g.pick_style(label);
         const RECT r0 = g.rect();
         click(g.hwnd, center_of(g.caption(L"Minimize")));
-        check(wait_for([&] { return IsIconic(g.hwnd) != FALSE; }), name + ": Minimize minimizes");
+        check_lazy(wait_for([&] { return IsIconic(g.hwnd) != FALSE; }), [&] { return std::string(name + ": Minimize minimizes"); });
         ShowWindow(g.hwnd, SW_RESTORE); // what clicking it in the taskbar does
-        check(wait_for([&] { return IsIconic(g.hwnd) == FALSE; }), name + ": the window comes back");
+        check_lazy(wait_for([&] { return IsIconic(g.hwnd) == FALSE; }), [&] { return std::string(name + ": the window comes back"); });
         Sleep(300);
         g.front();
         click(g.hwnd, center_of(g.caption(L"Maximize")));
-        check(wait_for([&] { return IsZoomed(g.hwnd) != FALSE; }), name + ": Maximize maximizes");
+        check_lazy(wait_for([&] { return IsZoomed(g.hwnd) != FALSE; }), [&] { return std::string(name + ": Maximize maximizes"); });
         const Element restore = g.caption(L"Restore");
         check(static_cast<bool>(restore), name + ": the button now reads \"Restore\"");
         if (restore) {
             click(g.hwnd, center_of(restore));
         }
-        check(wait_for([&] {
+        check_lazy(wait_for([&] {
                   const RECT r = g.rect();
                   return IsZoomed(g.hwnd) == FALSE && width(r) == width(r0) && height(r) == height(r0);
               }),
-              name + ": Restore restores the size");
+              [&] { return std::string(name + ": Restore restores the size"); });
     }
 }
 
@@ -876,13 +880,13 @@ void step4_dark(Gallery &g) {
           fmt("light: background %.0f and title bar %.0f are light", light_bg, light_bar));
     const int before = toggle_of(g.node["dark"]);
     click(g.hwnd, center_of(g.node["dark"]));
-    check(wait_for([&] { return toggle_of(g.node["dark"]) == 1; }),
-          fmt("clicking \"Dark mode\" switches it on (toggle %d -> %d)", before, toggle_of(g.node["dark"])));
-    check(wait_for([&] { return luminance_at(bg) < 90 && luminance_at(bar) < 100; }),
-          fmt("dark: background %.0f and title bar %.0f turn dark", luminance_at(bg), luminance_at(bar)));
+    check_lazy(wait_for([&] { return toggle_of(g.node["dark"]) == 1; }),
+          [&] { return std::string(fmt("clicking \"Dark mode\" switches it on (toggle %d -> %d)", before, toggle_of(g.node["dark"]))); });
+    check_lazy(wait_for([&] { return luminance_at(bg) < 90 && luminance_at(bar) < 100; }),
+          [&] { return std::string(fmt("dark: background %.0f and title bar %.0f turn dark", luminance_at(bg), luminance_at(bar))); });
     key(g.hwnd, 'D', kCtrl);
-    check(wait_for([&] { return toggle_of(g.node["dark"]) == 0; }), "Ctrl+D moves the switch back");
-    check(wait_for([&] { return luminance_at(bg) > 150; }), fmt("light again after Ctrl+D (%.0f)", luminance_at(bg)));
+    check_lazy(wait_for([&] { return toggle_of(g.node["dark"]) == 0; }), [&] { return std::string("Ctrl+D moves the switch back"); });
+    check_lazy(wait_for([&] { return luminance_at(bg) > 150; }), [&] { return std::string(fmt("light again after Ctrl+D (%.0f)", luminance_at(bg))); });
 }
 
 void step5_keyboard(Gallery &g) {
@@ -890,7 +894,7 @@ void step5_keyboard(Gallery &g) {
     click(g.hwnd, center_of(g.node["save"]));
     const RECT r = g.rect();
     mouse_to(r.left + 8, r.bottom - 8); // the mouse goes away (over the status line)
-    check(wait_for([&] { return g.u.focus_is(L"Save"); }), "clicking Save focuses it");
+    check_lazy(wait_for([&] { return g.u.focus_is(L"Save"); }), [&] { return std::string("clicking Save focuses it"); });
     const std::vector<const wchar_t *> order{L"Save",          L"Open dialog…", L"Name",     L"Remember me",
                                              L"Dark mode",     L"Window style",      L"Volume",   L"Accent color",
                                              L"Release notes", L"Files",             L"Save"};
@@ -919,13 +923,13 @@ void step5_keyboard(Gallery &g) {
     check(g.tab_to(L"Remember me"), "Tab reaches Remember me");
     const int r0 = toggle_of(g.node["remember"]);
     key(g.hwnd, VK_SPACE);
-    check(wait_for([&] { return toggle_of(g.node["remember"]) != r0; }), "Space toggles Remember me");
+    check_lazy(wait_for([&] { return toggle_of(g.node["remember"]) != r0; }), [&] { return std::string("Space toggles Remember me"); });
     key(g.hwnd, VK_SPACE);
     check(g.tab_to(L"Dark mode"), "Tab reaches Dark mode");
     key(g.hwnd, VK_SPACE);
-    check(wait_for([&] { return toggle_of(g.node["dark"]) == 1; }), "Space switches Dark mode on");
+    check_lazy(wait_for([&] { return toggle_of(g.node["dark"]) == 1; }), [&] { return std::string("Space switches Dark mode on"); });
     key(g.hwnd, VK_SPACE);
-    check(wait_for([&] { return toggle_of(g.node["dark"]) == 0; }), "Space switches it off");
+    check_lazy(wait_for([&] { return toggle_of(g.node["dark"]) == 0; }), [&] { return std::string("Space switches it off"); });
 
     check(g.tab_to(L"Window style"), "Tab reaches Window style");
     const wchar_t *styles[3] = {L"macOS", L"Windows 11", L"Linux"};
@@ -935,24 +939,24 @@ void step5_keyboard(Gallery &g) {
     }
     const int nxt = (cur + 1) % 3;
     key(g.hwnd, VK_RIGHT);
-    check(wait_for([&] { return selected(g.radio(styles[nxt])); }),
-          "Right moves Window style from " + narrow(styles[cur]) + " to " + narrow(styles[nxt]));
+    check_lazy(wait_for([&] { return selected(g.radio(styles[nxt])); }),
+          [&] { return std::string("Right moves Window style from " + narrow(styles[cur]) + " to " + narrow(styles[nxt])); });
     key(g.hwnd, VK_LEFT);
-    check(wait_for([&] { return selected(g.radio(styles[cur])); }), "Left moves it back to " + narrow(styles[cur]));
+    check_lazy(wait_for([&] { return selected(g.radio(styles[cur])); }), [&] { return std::string("Left moves it back to " + narrow(styles[cur])); });
 
     check(g.tab_to(L"Volume"), "Tab reaches Volume");
     const double v0 = range_of(g.node["volume"]);
     key(g.hwnd, VK_RIGHT);
-    check(wait_for([&] { return range_of(g.node["volume"]) == v0 + 1.0; }),
-          fmt("Right raises Volume by 1 (%.0f -> %.0f)", v0, range_of(g.node["volume"])));
+    check_lazy(wait_for([&] { return range_of(g.node["volume"]) == v0 + 1.0; }),
+          [&] { return std::string(fmt("Right raises Volume by 1 (%.0f -> %.0f)", v0, range_of(g.node["volume"]))); });
     key(g.hwnd, VK_LEFT);
-    check(wait_for([&] { return range_of(g.node["volume"]) == v0; }), "Left lowers it back");
+    check_lazy(wait_for([&] { return range_of(g.node["volume"]) == v0; }), [&] { return std::string("Left lowers it back"); });
 
     check(g.tab_to(L"Accent color"), "Tab reaches Accent color");
     key(g.hwnd, VK_DOWN, kAlt);
     auto options = [&] { return g.u.all(g.node["color"], UIA_ListItemControlTypeId); };
-    check(wait_for([&] { return options().size() == 5; }),
-          fmt("Alt+Down opens Accent color (%zu options)", options().size()));
+    check_lazy(wait_for([&] { return options().size() == 5; }),
+          [&] { return std::string(fmt("Alt+Down opens Accent color (%zu options)", options().size())); });
     auto highlighted = [&] {
         std::wstring out;
         int n = 0;
@@ -966,11 +970,11 @@ void step5_keyboard(Gallery &g) {
     };
     const std::wstring first = highlighted();
     key(g.hwnd, VK_DOWN);
-    check(wait_for([&] { return !highlighted().empty() && highlighted() != first; }),
-          "Down moves the highlight (" + narrow(first) + " -> " + narrow(highlighted()) + ")");
+    check_lazy(wait_for([&] { return !highlighted().empty() && highlighted() != first; }),
+          [&] { return std::string("Down moves the highlight (" + narrow(first) + " -> " + narrow(highlighted()) + ")"); });
     const std::wstring chosen = highlighted();
     key(g.hwnd, VK_RETURN);
-    check(wait_for([&] { return options().empty(); }), "Enter closes the list");
+    check_lazy(wait_for([&] { return options().empty(); }), [&] { return std::string("Enter closes the list"); });
     const wchar_t *colors[5] = {L"Blue", L"Green", L"Orange", L"Purple", L"Graphite"};
     std::wstring want = L"?";
     for (int i = 0; i < 5; ++i) {
@@ -978,14 +982,14 @@ void step5_keyboard(Gallery &g) {
             want = L"Accent color = " + std::to_wstring(i);
         }
     }
-    check(wait_for([&] { return g.status() == want; }),
-          "Enter picks " + narrow(chosen) + " (status: " + narrow(g.status()) + ")");
+    check_lazy(wait_for([&] { return g.status() == want; }),
+          [&] { return std::string("Enter picks " + narrow(chosen) + " (status: " + narrow(g.status()) + ")"); });
 
     check(g.tab_to(L"Release notes"), "Tab reaches Release notes");
     const double n0 = range_of(g.node["notes"]);
     key(g.hwnd, VK_NEXT);
-    check(wait_for([&] { return range_of(g.node["notes"]) > (std::isnan(n0) ? 0.0 : n0); }),
-          fmt("PageDown scrolls Release notes (%.0f -> %.0f)", n0, range_of(g.node["notes"])));
+    check_lazy(wait_for([&] { return range_of(g.node["notes"]) > (std::isnan(n0) ? 0.0 : n0); }),
+          [&] { return std::string(fmt("PageDown scrolls Release notes (%.0f -> %.0f)", n0, range_of(g.node["notes"]))); });
     key(g.hwnd, VK_HOME);
 
     check(g.tab_to(L"Files"), "Tab reaches Files");
@@ -1020,30 +1024,30 @@ void step6_typing(Gallery &g) {
     }
     const Element name = g.node["name"];
     click(g.hwnd, center_of(name));
-    check(wait_for([&] { return g.u.focus_is(L"Name"); }), "clicking Name focuses it");
+    check_lazy(wait_for([&] { return g.u.focus_is(L"Name"); }), [&] { return std::string("clicking Name focuses it"); });
     key(g.hwnd, 'A', kCtrl);
     key(g.hwnd, VK_BACK);
     for (const char c : std::string("RAHMAT")) {
         key(g.hwnd, static_cast<WORD>(c), {}, 40);
     }
-    check(wait_for([&] { return value_of(name) == L"rahmat"; }), "typed \"rahmat\" (\"" + narrow(value_of(name)) + "\")");
+    check_lazy(wait_for([&] { return value_of(name) == L"rahmat"; }), [&] { return std::string("typed \"rahmat\" (\"" + narrow(value_of(name)) + "\")"); });
     for (int i = 0; i < 3; ++i) {
         key(g.hwnd, VK_LEFT, kShift);
     }
     key(g.hwnd, 'C', kCtrl);
     key(g.hwnd, VK_END);
     key(g.hwnd, 'V', kCtrl);
-    check(wait_for([&] { return value_of(name) == L"rahmatmat"; }),
-          "Shift+Left x3, Ctrl+C, End, Ctrl+V pastes \"mat\" (\"" + narrow(value_of(name)) + "\")");
+    check_lazy(wait_for([&] { return value_of(name) == L"rahmatmat"; }),
+          [&] { return std::string("Shift+Left x3, Ctrl+C, End, Ctrl+V pastes \"mat\" (\"" + narrow(value_of(name)) + "\")"); });
     key(g.hwnd, 'Z', kCtrl);
-    check(wait_for([&] { return value_of(name) == L"rahmat"; }),
-          "Ctrl+Z undoes the paste (\"" + narrow(value_of(name)) + "\")");
+    check_lazy(wait_for([&] { return value_of(name) == L"rahmat"; }),
+          [&] { return std::string("Ctrl+Z undoes the paste (\"" + narrow(value_of(name)) + "\")"); });
     key(g.hwnd, 'Y', kCtrl);
-    check(wait_for([&] { return value_of(name) == L"rahmatmat"; }),
-          "Ctrl+Y redoes it (\"" + narrow(value_of(name)) + "\")");
+    check_lazy(wait_for([&] { return value_of(name) == L"rahmatmat"; }),
+          [&] { return std::string("Ctrl+Y redoes it (\"" + narrow(value_of(name)) + "\")"); });
     key(g.hwnd, VK_RETURN);
-    check(wait_for([&] { return g.status() == L"Hello: rahmatmat"; }),
-          "Enter greets in the status line (\"" + narrow(g.status()) + "\")");
+    check_lazy(wait_for([&] { return g.status() == L"Hello: rahmatmat"; }),
+          [&] { return std::string("Enter greets in the status line (\"" + narrow(g.status()) + "\")"); });
 }
 
 void step7_menu(Gallery &g) {
@@ -1056,14 +1060,14 @@ void step7_menu(Gallery &g) {
         return out;
     };
     click(g.hwnd, center_of(g.node["name"]), true, 400);
-    check(wait_for([&] { return items() == "Cut, Copy, Paste, Select all"; }),
-          "right-click on Name opens Cut, Copy, Paste, Select all (" + items() + ")");
+    check_lazy(wait_for([&] { return items() == "Cut, Copy, Paste, Select all"; }),
+          [&] { return std::string("right-click on Name opens Cut, Copy, Paste, Select all (" + items() + ")"); });
     key(g.hwnd, VK_ESCAPE);
-    check(wait_for([&] { return items().empty(); }), "Escape closes it");
+    check_lazy(wait_for([&] { return items().empty(); }), [&] { return std::string("Escape closes it"); });
     key(g.hwnd, VK_F10, kShift);
-    check(wait_for([&] { return items() == "Cut, Copy, Paste, Select all"; }), "Shift+F10 opens the same menu");
+    check_lazy(wait_for([&] { return items() == "Cut, Copy, Paste, Select all"; }), [&] { return std::string("Shift+F10 opens the same menu"); });
     key(g.hwnd, VK_ESCAPE);
-    check(wait_for([&] { return items().empty(); }), "Escape closes it again");
+    check_lazy(wait_for([&] { return items().empty(); }), [&] { return std::string("Escape closes it again"); });
 }
 
 void step8_dialog(Gallery &g) {
@@ -1071,11 +1075,11 @@ void step8_dialog(Gallery &g) {
     const POINT bg = g.background_spot();
     const double before = luminance_at(bg);
     click(g.hwnd, center_of(g.node["open"]));
-    check(wait_for([&] { return static_cast<bool>(g.u.find(g.win, L"Discard changes?")); }),
-          "\"Open dialog…\" opens \"Discard changes?\"");
-    check(wait_for([&] { return luminance_at(bg) < before - 25; }),
-          fmt("the window dims (%.0f -> %.0f)", before, luminance_at(bg)));
-    check(wait_for([&] { return g.u.focus_is(L"Keep editing"); }), "focus is on \"Keep editing\" (" + g.u.focus_names() + ")");
+    check_lazy(wait_for([&] { return static_cast<bool>(g.u.find(g.win, L"Discard changes?")); }),
+          [&] { return std::string("\"Open dialog…\" opens \"Discard changes?\""); });
+    check_lazy(wait_for([&] { return luminance_at(bg) < before - 25; }),
+          [&] { return std::string(fmt("the window dims (%.0f -> %.0f)", before, luminance_at(bg))); });
+    check_lazy(wait_for([&] { return g.u.focus_is(L"Keep editing"); }), [&] { return std::string("focus is on \"Keep editing\" (" + g.u.focus_names() + ")"); });
     std::vector<std::wstring> ring;
     for (int i = 0; i < 4; ++i) {
         key(g.hwnd, VK_TAB, {}, 150);
@@ -1091,8 +1095,8 @@ void step8_dialog(Gallery &g) {
     }
     check(inside && both, "Tab stays inside the dialog (" + seen + ")");
     key(g.hwnd, VK_ESCAPE);
-    check(wait_for([&] { return !g.u.find(g.win, L"Discard changes?"); }), "Escape closes the dialog");
-    check(wait_for([&] { return std::fabs(luminance_at(bg) - before) < 10.0; }), "the dim goes away");
+    check_lazy(wait_for([&] { return !g.u.find(g.win, L"Discard changes?"); }), [&] { return std::string("Escape closes the dialog"); });
+    check_lazy(wait_for([&] { return std::fabs(luminance_at(bg) - before) < 10.0; }), [&] { return std::string("the dim goes away"); });
 }
 
 struct MonitorList {
@@ -1148,18 +1152,18 @@ void step9_dpi(Gallery &g) {
     SetWindowPos(g.hwnd, nullptr, mi.rcWork.left + 40, mi.rcWork.top + 40, 0, 0,
                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     const double ratio = static_cast<double>(dpi1) / static_cast<double>(dpi0);
-    check(wait_for([&] { return GetDpiForWindow(g.hwnd) == dpi1; }),
-          fmt("moved to the other monitor: %u dpi (was %u)", GetDpiForWindow(g.hwnd), dpi0));
-    check(wait_for([&] { return std::fabs(height(rect_of(g.caption(L"Close"))) - cap0 * ratio) <= 2.0; }),
-          fmt("the title bar scales %.2fx (%ld, was %ld)", ratio, height(rect_of(g.caption(L"Close"))), cap0));
-    check(wait_for([&] { return std::fabs(width(rect_of(g.node["name"])) - name0 * ratio) <= 3.0; }),
-          fmt("the Name field scales %.2fx (%ld, was %ld)", ratio, width(rect_of(g.node["name"])), name0));
+    check_lazy(wait_for([&] { return GetDpiForWindow(g.hwnd) == dpi1; }),
+          [&] { return std::string(fmt("moved to the other monitor: %u dpi (was %u)", GetDpiForWindow(g.hwnd), dpi0)); });
+    check_lazy(wait_for([&] { return std::fabs(height(rect_of(g.caption(L"Close"))) - cap0 * ratio) <= 2.0; }),
+          [&] { return std::string(fmt("the title bar scales %.2fx (%ld, was %ld)", ratio, height(rect_of(g.caption(L"Close"))), cap0)); });
+    check_lazy(wait_for([&] { return std::fabs(width(rect_of(g.node["name"])) - name0 * ratio) <= 3.0; }),
+          [&] { return std::string(fmt("the Name field scales %.2fx (%ld, was %ld)", ratio, width(rect_of(g.node["name"])), name0)); });
     SetWindowPos(g.hwnd, nullptr, r0.left, r0.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    check(wait_for([&] {
+    check_lazy(wait_for([&] {
               return GetDpiForWindow(g.hwnd) == dpi0 && height(rect_of(g.caption(L"Close"))) == cap0 &&
                      width(rect_of(g.node["name"])) == name0;
           }),
-          "back on the first monitor the sizes return");
+          [&] { return std::string("back on the first monitor the sizes return"); });
     SetWindowPos(g.hwnd, nullptr, r0.left, r0.top, width(r0), height(r0), SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
@@ -1315,21 +1319,21 @@ void step9b_display_scale(Gallery &g) {
     }
     const UINT dpi1 = static_cast<UINT>(std::lround(96.0 * to / 100.0));
     const double ratio = static_cast<double>(to) / static_cast<double>(from);
-    check(wait_for([&] { return GetDpiForWindow(g.hwnd) == dpi1; }, 10000),
-          fmt("the gallery gets the new scale: %u dpi (was %u)", GetDpiForWindow(g.hwnd), dpi0));
-    check(wait_for([&] { return std::fabs(height(rect_of(g.caption(L"Close"))) - cap0 * ratio) <= 2.0; }, 5000),
-          fmt("the title bar grows %.2fx (%ld px, was %ld)", ratio, height(rect_of(g.caption(L"Close"))), cap0));
-    check(wait_for([&] { return std::fabs(width(rect_of(g.node["name"])) - name0 * ratio) <= 3.0; }, 5000),
-          fmt("the Name field grows %.2fx (%ld px, was %ld)", ratio, width(rect_of(g.node["name"])), name0));
+    check_lazy(wait_for([&] { return GetDpiForWindow(g.hwnd) == dpi1; }, 10000),
+          [&] { return std::string(fmt("the gallery gets the new scale: %u dpi (was %u)", GetDpiForWindow(g.hwnd), dpi0)); });
+    check_lazy(wait_for([&] { return std::fabs(height(rect_of(g.caption(L"Close"))) - cap0 * ratio) <= 2.0; }, 5000),
+          [&] { return std::string(fmt("the title bar grows %.2fx (%ld px, was %ld)", ratio, height(rect_of(g.caption(L"Close"))), cap0)); });
+    check_lazy(wait_for([&] { return std::fabs(width(rect_of(g.node["name"])) - name0 * ratio) <= 3.0; }, 5000),
+          [&] { return std::string(fmt("the Name field grows %.2fx (%ld px, was %ld)", ratio, width(rect_of(g.node["name"])), name0)); });
     const bool back = set_display_scale(info.adapter, info.source, from);
     g.s.scale_changed = !back;
     check(back, fmt("display scale put back to %d%%", from));
-    check(wait_for([&] {
+    check_lazy(wait_for([&] {
               return GetDpiForWindow(g.hwnd) == dpi0 && height(rect_of(g.caption(L"Close"))) == cap0 &&
                      width(rect_of(g.node["name"])) == name0;
           },
                    10000),
-          "back at the original scale the sizes return");
+          [&] { return std::string("back at the original scale the sizes return"); });
     SetWindowPos(g.hwnd, nullptr, r0.left, r0.top, width(r0), height(r0), SWP_NOZORDER | SWP_NOACTIVATE);
     Sleep(300);
 }
@@ -1953,8 +1957,8 @@ int main(int argc, char **argv) {
         if (s.test_layout != nullptr && s.test_layout != s.original_layout) {
             note("switching the gallery from an input-method keyboard to a plain one for the test");
             PostMessageW(s.hwnd, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(s.test_layout));
-            check(wait_for([&] { return GetKeyboardLayout(s.gui_thread) == s.test_layout; }),
-                  "the gallery now has a plain keyboard");
+            check_lazy(wait_for([&] { return GetKeyboardLayout(s.gui_thread) == s.test_layout; }),
+                  [&] { return std::string("the gallery now has a plain keyboard"); });
         }
         const RECT client_check = g.rect();
         note(fmt("gallery at %ld,%ld, %ldx%ld px, %u dpi", client_check.left, client_check.top, width(client_check),
