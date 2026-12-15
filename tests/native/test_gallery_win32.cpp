@@ -492,9 +492,18 @@ void send(std::vector<INPUT> inputs) {
 
 void mouse_to(int x, int y) { send({mouse_input(x, y, 0)}); }
 
-// The press about to be sent at (x, y) must land on the gallery.
+// The press about to be sent at (x, y) must land on the gallery, inside a
+// monitor's work area (never on the taskbar: a click on the gallery's
+// taskbar button would minimize it).
 void require_target(HWND target, int x, int y) {
-    const HWND under = GetAncestor(WindowFromPoint(POINT{x, y}), GA_ROOT);
+    const POINT p{x, y};
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    const HMONITOR m = MonitorFromPoint(p, MONITOR_DEFAULTTONULL);
+    if (m == nullptr || GetMonitorInfoW(m, &mi) == FALSE || PtInRect(&mi.rcWork, p) == FALSE) {
+        abort_input(fmt("a mouse press at (%d,%d) would land outside the screen's work area", x, y), nullptr);
+    }
+    const HWND under = GetAncestor(WindowFromPoint(p), GA_ROOT);
     if (under != target) {
         abort_input(fmt("a mouse press at (%d,%d) would not land on the gallery", x, y), under);
     }
@@ -1315,7 +1324,8 @@ int main(int argc, char **argv) {
     g_session = &s;
     save_clipboard(s);
 
-    std::string cmd = std::string("\"") + argv[1] + "\" --chrome win11";
+    // Start with Linux so that step 1's first click (Windows 11) is a switch.
+    std::string cmd = std::string("\"") + argv[1] + "\" --chrome linux";
     STARTUPINFOA si{};
     si.cb = sizeof(si);
     if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &s.pi) == FALSE) {
@@ -1335,13 +1345,20 @@ int main(int argc, char **argv) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (s.hwnd != nullptr) {
         s.gui_thread = GetWindowThreadProcessId(s.hwnd, nullptr);
-        // On the primary monitor's work area, away from the edges (a drag
-        // must not reach a snap edge).
+        // On the primary monitor's work area, away from the edges, and small
+        // enough that step 2's move (+90,+50) and resize (+60,+40) stay in
+        // it (CI runners have a 1024x768 screen).
         const HMONITOR primary = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO mi{};
         mi.cbSize = sizeof(mi);
         GetMonitorInfoW(primary, &mi);
-        SetWindowPos(s.hwnd, HWND_TOP, mi.rcWork.left + 60, mi.rcWork.top + 60, 0, 0, SWP_NOSIZE);
+        RECT start{};
+        GetWindowRect(s.hwnd, &start);
+        const long room_w = width(mi.rcWork) - 60 - 90 - 60 - 30;
+        const long room_h = height(mi.rcWork) - 60 - 50 - 40 - 30;
+        SetWindowPos(s.hwnd, HWND_TOP, mi.rcWork.left + 60, mi.rcWork.top + 60,
+                     static_cast<int>(std::min(width(start), room_w)), static_cast<int>(std::min(height(start), room_h)),
+                     0);
         Uia u;
         CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation),
                          reinterpret_cast<void **>(u.a.out()));
