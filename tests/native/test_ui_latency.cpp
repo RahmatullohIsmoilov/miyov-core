@@ -460,7 +460,7 @@ int main() {
         }
         char text[64] = {};
         vx_widget_get_text(p.input, text, sizeof(text));
-        std::printf("%s  the TextInput holds what was typed (\"%s\")\n", std::strlen(text) == 0 ? "PASS" : "FAIL",
+        std::printf("%s  each typed 'a' was erased by the Backspace after it: the TextInput ends empty (\"%s\")\n", std::strlen(text) == 0 ? "PASS" : "FAIL",
                     text);
         failures += std::strlen(text) == 0 ? 0 : 1;
     }
