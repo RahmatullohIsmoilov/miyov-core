@@ -20,6 +20,9 @@
 //   --startup             exit as soon as the first frame is presented
 //                         (bench.startup.library times process start to
 //                         this exit, without the window teardown)
+//   --startup-trace       --startup, and print where the time went: ms
+//                         since the process was created (Windows; Linux to
+//                         the clock tick) at each step up to the present
 //   --measure-idle S      after the first frame and a 2 s settle, idle S
 //                         seconds, then print CPU time, wakeups of all
 //                         threads and private resident memory (Windows:
@@ -79,6 +82,76 @@
 #endif
 
 namespace {
+
+// ---- --startup-trace ----------------------------------------------------------
+
+// Milliseconds since the OS created this process.
+double ms_since_process_start() {
+#if defined(_WIN32)
+    FILETIME created{};
+    FILETIME unused1{};
+    FILETIME unused2{};
+    FILETIME unused3{};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &unused1, &unused2, &unused3)) {
+        return -1.0;
+    }
+    FILETIME now{};
+    GetSystemTimePreciseAsFileTime(&now);
+    const auto ticks = [](const FILETIME &f) {
+        return (static_cast<uint64_t>(f.dwHighDateTime) << 32U) | f.dwLowDateTime;
+    };
+    return static_cast<double>(ticks(now) - ticks(created)) / 1.0e4; // 100 ns units
+#else
+    // Field 22 of /proc/self/stat: start time in clock ticks since boot.
+    FILE *f = std::fopen("/proc/self/stat", "r");
+    if (f == nullptr) {
+        return -1.0;
+    }
+    char buf[1024] = {};
+    const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    buf[n] = '\0';
+    const char *p = std::strrchr(buf, ')'); // the name may hold spaces
+    unsigned long long start = 0;
+    if (p == nullptr || std::sscanf(p + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu",
+                                    &start) != 1) {
+        return -1.0;
+    }
+    timespec boot{};
+    clock_gettime(CLOCK_BOOTTIME, &boot);
+    const double hz = static_cast<double>(sysconf(_SC_CLK_TCK));
+    return (static_cast<double>(boot.tv_sec) + static_cast<double>(boot.tv_nsec) / 1.0e9 -
+            static_cast<double>(start) / hz) * 1000.0;
+#endif
+}
+
+struct StartupTrace {
+    bool on = false;
+    struct Mark {
+        const char *what;
+        double ms;
+    };
+    Mark marks[12] = {};
+    int count = 0;
+    void mark(const char *what) {
+        if (on && count < 12) {
+            marks[count++] = Mark{what, ms_since_process_start()};
+        }
+    }
+    void print() const {
+        if (!on) {
+            return;
+        }
+        std::printf("startup trace (ms since the process was created):\n");
+        double prev = 0.0;
+        for (int i = 0; i < count; ++i) {
+            std::printf("  %-34s %7.1f ms  (+%.1f)\n", marks[i].what, marks[i].ms, marks[i].ms - prev);
+            prev = marks[i].ms;
+        }
+        std::fflush(stdout);
+    }
+};
+StartupTrace g_trace;
 
 using Clock = std::chrono::steady_clock;
 
@@ -630,9 +703,15 @@ void App::paint(const vx_irect &damage) {
     // Round the window ourselves only where the OS does not.
     const float wr = (translucent && !os_rounds_corners && !maximized) ? kWindowRadius : 0.0f;
 
+    if (frames == 0) {
+        g_trace.mark("first paint event");
+    }
     if (vx_canvas_begin_frame(canvas, &damage) != VX_OK) {
         failed = true;
         return;
+    }
+    if (frames == 0) {
+        g_trace.mark("frame begun (swap chain ready)");
     }
     vx_canvas_clear(canvas, translucent ? rgba(0, 0, 0, 0) : hex(0xECECEF));
 
@@ -751,8 +830,14 @@ void App::paint(const vx_irect &damage) {
     }
     vx_canvas_pop_clip(canvas);
 
+    if (frames == 0) {
+        g_trace.mark("frame drawn");
+    }
     if (vx_canvas_end_frame(canvas) != VX_OK) {
         failed = true;
+    }
+    if (frames == 0) {
+        g_trace.mark("frame presented");
     }
     ++frames;
     last_frame_at = Clock::now();
@@ -772,6 +857,7 @@ void App::paint(const vx_irect &damage) {
                     damage.y);
     }
     if (exit_after_first_frame) {
+        g_trace.print();
         std::_Exit(0); // the startup benchmark times process start to here
     }
     if (max_frames > 0) {
@@ -900,6 +986,10 @@ bool parse_number(int argc, char **argv, int &i, double &out) {
 } // namespace
 
 int main(int argc, char **argv) {
+    for (int i = 1; i < argc; ++i) {
+        g_trace.on = g_trace.on || std::strcmp(argv[i], "--startup-trace") == 0;
+    }
+    g_trace.mark("main() entered");
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     App app;
     double measure_idle = 0.0;
@@ -922,13 +1012,16 @@ int main(int argc, char **argv) {
             exercise = true;
         } else if (std::strcmp(argv[i], "--startup") == 0) {
             app.exit_after_first_frame = true;
+        } else if (std::strcmp(argv[i], "--startup-trace") == 0) {
+            app.exit_after_first_frame = true;
+            g_trace.on = true;
         } else if (std::strcmp(argv[i], "--opaque") == 0) {
             app.want_transparency = false;
         } else if (std::strcmp(argv[i], "--verbose") == 0) {
             app.verbose = true;
         } else {
             std::fprintf(stderr,
-                         "usage: %s [--frames N] [--startup] [--measure-idle SECONDS] [--exercise] [--mem-report] [--animate SECONDS] "
+                         "usage: %s [--frames N] [--startup] [--startup-trace] [--measure-idle SECONDS] [--exercise] [--mem-report] [--animate SECONDS] "
                          "[--opaque] [--verbose]\n",
                          argv[0]);
             return 2;
@@ -952,7 +1045,9 @@ int main(int argc, char **argv) {
     }
     desc.chrome = VX_CHROME_MACOS;
 
+    g_trace.mark("options read");
     vx_result r = vx_window_create(&desc, &app.window);
+    g_trace.mark("window created");
     if (r != VX_OK) {
         std::fprintf(stderr, "vx_window_create: %s\n", vx_result_string(r));
         return 1;
@@ -965,6 +1060,7 @@ int main(int argc, char **argv) {
     cdesc.backend = VX_RENDER_BACKEND_AUTO;
     vx_window_get_surface(app.window, &cdesc.surface);
     r = vx_canvas_create(&cdesc, &app.canvas);
+    g_trace.mark("canvas created (GPU device)");
     if (r != VX_OK) {
         std::fprintf(stderr, "vx_canvas_create: %s\n", vx_result_string(r));
         vx_window_destroy(app.window);
