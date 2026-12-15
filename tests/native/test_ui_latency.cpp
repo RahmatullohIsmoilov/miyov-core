@@ -38,7 +38,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <imm.h>
 #else
 #include <X11/Xlib.h>
 #include <X11/extensions/XTest.h>
@@ -155,17 +154,28 @@ struct Probe {
     // this window to an installed keyboard without an IME for the test (the
     // way the language bar does it) and switch back at the end. Nothing is
     // installed or removed.
+    // ImmIsIME is no help here: with Text Services it answers TRUE for every
+    // keyboard. The input methods that compose letters are the Chinese,
+    // Japanese and Korean ones, so go by the keyboard's language.
+    static bool composes_letters(HKL h) {
+        const WORD primary = PRIMARYLANGID(LOWORD(reinterpret_cast<UINT_PTR>(h)));
+        return primary == LANG_CHINESE || primary == LANG_JAPANESE || primary == LANG_KOREAN;
+    }
+
     HKL plain_layout() const {
         const int n = GetKeyboardLayoutList(0, nullptr);
         std::vector<HKL> list(static_cast<size_t>(n > 0 ? n : 0));
         GetKeyboardLayoutList(n, list.data());
         HKL found = nullptr;
         for (HKL h : list) {
-            if (ImmIsIME(h) == FALSE && found == nullptr) {
-                found = h;
+            if (composes_letters(h)) {
+                continue;
             }
-            if (ImmIsIME(h) == FALSE && LOWORD(reinterpret_cast<UINT_PTR>(h)) == 0x0409) {
+            if (LOWORD(reinterpret_cast<UINT_PTR>(h)) == 0x0409) {
                 return h; // English (United States) when installed
+            }
+            if (found == nullptr) {
+                found = h;
             }
         }
         return found;
@@ -193,9 +203,9 @@ struct Probe {
             return false;
         }
         original_layout = GetKeyboardLayout(0);
-        test_layout = ImmIsIME(original_layout) == FALSE ? original_layout : plain_layout();
+        test_layout = !composes_letters(original_layout) ? original_layout : plain_layout();
         if (test_layout == nullptr) {
-            skip_reason = "only keyboards with an input method are installed; this test types plain keys";
+            skip_reason = "only Chinese, Japanese or Korean keyboards are installed; this test types plain keys";
             return false;
         }
         if (test_layout != original_layout) {

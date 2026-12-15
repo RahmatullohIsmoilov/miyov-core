@@ -289,7 +289,7 @@ if(WIN32)
     # Framework mode: OS input event (SendInput, only into the test's own
     # foreground window) to presented frame, <= 16.7 ms.
     if(VEXEL_BUILD_FRAMEWORK)
-        vexel_add_native_test(test_ui_latency SOURCES native/test_ui_latency.cpp LIBS vexel-ui user32 imm32)
+        vexel_add_native_test(test_ui_latency SOURCES native/test_ui_latency.cpp LIBS vexel-ui user32)
         if(NOT VEXEL_ENABLE_SANITIZERS)
             target_compile_definitions(test_ui_latency PRIVATE
                 $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)
