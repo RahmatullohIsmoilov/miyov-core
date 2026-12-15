@@ -1499,6 +1499,8 @@ enum ControlFeature : int {
     kExtendFrame = 4, // DwmExtendFrameIntoClientArea 1 px on every side
     kExtendBottom = 64, // ... 1 px at the bottom only (what the backend does now)
     kExtendTop = 128,   // ... 1 px at the top only
+    kExtendSheet = 256, // ... over the whole window, MARGINS{-1,-1,-1,-1} (the old Mica frame)
+    kExtendTall = 512,  // ... over the whole window, up from the bottom (the Mica frame now)
     kRounded = 8,     // DWMWA_WINDOW_CORNER_PREFERENCE = round
     kStyles = 16,     // WS_CLIPCHILDREN, WS_EX_APPWINDOW, CS_DBLCLKS
     kNcActivate = 32, // WM_NCACTIVATE answered with DefWindowProc(..., -1)
@@ -1634,10 +1636,12 @@ std::string hover_control(int features, const RECT &place, DWORD gallery_pid, bo
         const int round = 2; // DWMWCP_ROUND
         DwmSetWindowAttribute(h, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round, sizeof(round));
     }
-    if ((features & (kExtendFrame | kExtendBottom | kExtendTop)) != 0) {
+    if ((features & (kExtendFrame | kExtendBottom | kExtendTop | kExtendSheet | kExtendTall)) != 0) {
         const MARGINS m = (features & kExtendFrame) != 0    ? MARGINS{1, 1, 1, 1}
                           : (features & kExtendBottom) != 0 ? MARGINS{0, 0, 0, 1}
-                                                            : MARGINS{0, 0, 1, 0};
+                          : (features & kExtendTop) != 0    ? MARGINS{0, 0, 1, 0}
+                          : (features & kExtendSheet) != 0  ? MARGINS{-1, -1, -1, -1}
+                                                            : MARGINS{0, 0, 0, 32767};
         DwmExtendFrameIntoClientArea(h, &m);
     }
     SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
@@ -1662,7 +1666,11 @@ std::string hover_control(int features, const RECT &place, DWORD gallery_pid, bo
 }
 
 // The same with a plain Library-mode VexelUI window.
-std::string hover_vexel_control(const RECT &place, DWORD gallery_pid, bool &hovered) {
+// `mica` makes it a transparent window with the Mica backdrop forced (the
+// backend reads VEXEL_BACKDROP when the window is created); `backdrop`
+// receives its backdrop description.
+std::string hover_vexel_control(const RECT &place, DWORD gallery_pid, bool &hovered, bool mica = false,
+                                std::string *backdrop = nullptr) {
     hovered = false;
     const float s = static_cast<float>(GetDpiForSystem()) / 96.0f;
     vx_window_desc d{};
@@ -1670,10 +1678,23 @@ std::string hover_vexel_control(const RECT &place, DWORD gallery_pid, bool &hove
     d.title = "VexelUI snap layouts control";
     d.width = static_cast<int32_t>(std::lround(static_cast<float>(width(place)) / s));
     d.height = static_cast<int32_t>(std::lround(static_cast<float>(height(place)) / s));
-    d.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW;
+    d.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW |
+              (mica ? static_cast<uint32_t>(VX_WINDOW_TRANSPARENT) : 0U);
     vx_window *w = nullptr;
-    if (vx_window_create(&d, &w) != VX_OK) {
+    if (mica) {
+        _putenv_s("VEXEL_BACKDROP", "mica");
+    }
+    const vx_result created = vx_window_create(&d, &w);
+    if (mica) {
+        _putenv_s("VEXEL_BACKDROP", "");
+    }
+    if (created != VX_OK) {
         return {};
+    }
+    if (backdrop != nullptr) {
+        char text[256] = {};
+        vx_window_backdrop_description(w, text, sizeof(text));
+        *backdrop = text;
     }
     vx_window_set_hit_test_callback(w, vexel_control_hit, nullptr);
     vx_window_show(w);
@@ -1729,6 +1750,8 @@ void step2b_snap_layouts(Gallery &g) {
         {kCustom | kTrackLeave | kRounded, "+ rounded corners"},
         {kCustom | kTrackLeave | kStyles, "+ WS_CLIPCHILDREN, WS_EX_APPWINDOW, CS_DBLCLKS"},
         {kCustom | kTrackLeave | kNcActivate, "+ WM_NCACTIVATE without repaint"},
+        {kCustom | kTrackLeave | kExtendSheet, "+ DWM frame over the whole window, -1 on every side (the old Mica frame)"},
+        {kCustom | kTrackLeave | kExtendTall, "+ DWM frame over the whole window, up from the bottom (the Mica frame now)"},
         {kCustom | kTrackLeave | kExtendBottom | kRounded | kStyles | kNcActivate,
          "+ all of these together, with the bottom-only frame"},
     };
@@ -1743,7 +1766,7 @@ void step2b_snap_layouts(Gallery &g) {
         } else if (c.features == kCustom) {
             got_minimal = !found.empty();
         } else if (hovered && found.empty() && lost_by.empty() &&
-                   (c.features & (kExtendFrame | kExtendTop)) == 0) { // known to hide it
+                   (c.features & (kExtendFrame | kExtendTop | kExtendSheet)) == 0) { // known to hide it
             lost_by = c.what;
         }
         note(fmt("%s: %s", c.what,
@@ -1755,6 +1778,12 @@ void step2b_snap_layouts(Gallery &g) {
     const bool got_vexel = !hover_vexel_control(place, gpid, vexel_hovered).empty();
     note(fmt("a plain Library-mode VexelUI window: %s",
              !vexel_hovered ? "could not hover its maximize button" : got_vexel ? "flyout" : "no flyout"));
+    // A transparent window with Mica: its frame covers the whole window.
+    bool mica_hovered = false;
+    std::string mica_backdrop;
+    const std::string mica_found = hover_vexel_control(place, gpid, mica_hovered, true, &mica_backdrop);
+    note("transparent VexelUI window, backdrop: " + mica_backdrop);
+    const bool mica_on = mica_backdrop.rfind("mica", 0) == 0;
     g.front();
     g.pick_style(L"Windows 11");
     const POINT max = center_of(g.caption(L"Maximize"));
@@ -1770,6 +1799,18 @@ void step2b_snap_layouts(Gallery &g) {
     }
     check(!found.empty(), "hovering the gallery's maximize button (Windows 11 style) shows the snap layouts flyout" +
                               (found.empty() ? std::string() : " (" + found + ")"));
+    if (!mica_on) {
+        note("Mica not accepted on this machine (Transparency effects off?): the transparent window check is skipped");
+        ++skipped_steps;
+    } else if (!mica_hovered) {
+        note("could not hover the transparent window's maximize button: its check is skipped");
+        ++skipped_steps;
+    } else {
+        check(mica_backdrop.find("frame: extended from the bottom") != std::string::npos,
+              "the Mica window's frame is extended up from the bottom (" + mica_backdrop + ")");
+        check(!mica_found.empty(), "a transparent window with Mica shows the snap layouts flyout too" +
+                                       (mica_found.empty() ? std::string() : " (" + mica_found + ")"));
+    }
     if (found.empty() || !got_vexel) {
         const std::string lost = !got_minimal ? std::string("already the minimal custom title bar has none: Windows "
                                                             "does not offer it to custom title bars on this build")
