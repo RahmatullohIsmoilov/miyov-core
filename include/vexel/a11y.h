@@ -97,7 +97,8 @@ enum vx_a11y_role {
     VX_A11Y_ROLE_CELL = 33,         /* accesskit: Cell (table index) */
     VX_A11Y_ROLE_COLUMN_HEADER = 34,/* accesskit: ColumnHeader (table index) */
     VX_A11Y_ROLE_GRID = 35,         /* accesskit: Grid (table size) */
-    VX_A11Y_ROLE_GRID_CELL = 36     /* accesskit: GridCell (table index) */
+    VX_A11Y_ROLE_GRID_CELL = 36,    /* accesskit: GridCell (table index) */
+    VX_A11Y_ROLE_MENU_ITEM_CHECKBOX = 37 /* accesskit: MenuItemCheckBox (CHECKED) */
 };
 
 /* Actions assistive technology can request (subset of accesskit_action). */

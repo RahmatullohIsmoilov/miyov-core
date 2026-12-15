@@ -127,6 +127,20 @@ std::vector<vx_a11y_node *> nodes(vx_widget *w, uint32_t r) {
     return out;
 }
 
+// A menu's items, plain and checkable, in order.
+std::vector<vx_a11y_node *> menu_items(vx_widget *menu) {
+    std::vector<vx_a11y_node *> out;
+    vx_a11y_node *m = vx_widget_a11y_node(menu);
+    for (size_t i = 0; i < vx_a11y_node_child_count(m); ++i) {
+        vx_a11y_node *c = vx_a11y_node_child_at(m, i);
+        if (vx_a11y_node_get_role(c) == VX_A11Y_ROLE_MENU_ITEM ||
+            vx_a11y_node_get_role(c) == VX_A11Y_ROLE_MENU_ITEM_CHECKBOX) {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
 // What a test asks an assistive technology to do.
 void a11y_do(vx_ui_window *w, vx_a11y_node *target, uint32_t action, const char *val = nullptr) {
     vx_a11y_action_request r{};
@@ -547,7 +561,10 @@ void test_menu_bar() {
     VX_CHECK(label(focused(f.win)) == "Word wrap");
     key(f.win, VX_KEY_DOWN);
     VX_CHECK(label(focused(f.win)) == "Word wrap");
-    std::vector<vx_a11y_node *> vitems = nodes(view, VX_A11Y_ROLE_MENU_ITEM);
+    std::vector<vx_a11y_node *> vitems = menu_items(view);
+    // Word wrap is checkable: screen readers read "check box menu item, not checked".
+    VX_CHECK_EQ(vx_a11y_node_get_role(vitems[0]), static_cast<uint32_t>(VX_A11Y_ROLE_MENU_ITEM_CHECKBOX));
+    VX_CHECK_EQ(vx_a11y_node_get_role(vitems[1]), static_cast<uint32_t>(VX_A11Y_ROLE_MENU_ITEM));
     VX_CHECK((state(vitems[1]) & VX_A11Y_STATE_DISABLED) != 0U);
     // Enter toggles the check and closes; focus returns.
     key(f.win, VX_KEY_ENTER);
@@ -590,7 +607,7 @@ void test_menu_bar() {
     // Screen reader: expand a title, click an item.
     a11y_do(f.win, titles[1], VX_A11Y_ACTION_EXPAND);
     VX_CHECK(vx_widget_is_open(view));
-    vitems = nodes(view, VX_A11Y_ROLE_MENU_ITEM);
+    vitems = menu_items(view);
     VX_CHECK((state(vitems[0]) & VX_A11Y_STATE_CHECKED) == 0U);
     a11y_do(f.win, vitems[0], VX_A11Y_ACTION_CLICK);
     VX_CHECK(vx_menu_is_item_checked(view, i_wrap));

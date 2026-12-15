@@ -587,7 +587,9 @@ class Menu final : public vx_widget {
                 continue;
             }
             vx_a11y_node *n = nullptr;
-            if (vx_a11y_node_add_child(a11y, VX_A11Y_ROLE_MENU_ITEM, &n) != VX_OK) {
+            const uint32_t item_role = (e.flags & VX_MENU_ITEM_CHECKABLE) != 0U ? VX_A11Y_ROLE_MENU_ITEM_CHECKBOX
+                                                                                : VX_A11Y_ROLE_MENU_ITEM;
+            if (vx_a11y_node_add_child(a11y, item_role, &n) != VX_OK) {
                 break;
             }
             e.node = n;

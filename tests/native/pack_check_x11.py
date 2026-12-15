@@ -183,6 +183,14 @@ def step_tree(p):
     check(first is not None, "file_01.cpp is on screen under the expanded src")
     if first is None:
         return
+    # Orca reads "1 of 40" for a folder and "1 of 50" for a file: each set
+    # gets its own group, since AT-SPI takes setsize from the container.
+    def set_of(node):
+        attrs = dict(a.split(":", 1) for a in node.getAttributes())
+        return "%s of %s" % (attrs.get("posinset", "?"), attrs.get("setsize", "?"))
+    src = find(p.node["tree"], "tree item", "src")
+    check(src is not None and set_of(src) == "1 of 40", "src reads 1 of 40 (%s)" % (set_of(src) if src else None))
+    check(set_of(first) == "1 of 50", "file_01.cpp reads 1 of 50 (%s)" % set_of(first))
     p.x11.click(*center(first))
     check(wait_for(lambda: focused_name(p.win) == "file_01.cpp"), "clicking a row focuses it")
     check(wait_for(lambda: status(p.win) == "Selected: file_01.cpp"), "and selects it")
