@@ -613,10 +613,10 @@ void step_menu(Pack &p) {
     std::puts("---- MenuBar and Menu");
     const Element file = p.find(L"File", UIA_MenuItemControlTypeId);
     check(expand_state(file) == 0, fmt("File reads collapsed (%d)", expand_state(file)));
-    // AccessKit 0.24 (accesskit_windows 0.35) does not export AccessKey or
-    // AcceleratorKey yet. Narrator reads the shortcut from the description.
-    note(fmt("File's AccessKey property: \"%s\" (not exported by AccessKit yet; Alt+F is checked below)",
-             narrow(string_property(file, UIA_AccessKeyPropertyId)).c_str()));
+    // AccessKey and AcceleratorKey come from VexelUI's AccessKit patch
+    // (third_party/accesskit).
+    check(string_property(file, UIA_AccessKeyPropertyId) == L"Alt+F",
+          fmt("File's access key is Alt+F (\"%s\")", narrow(string_property(file, UIA_AccessKeyPropertyId)).c_str()));
     p.k('F', kAlt);
     check(wait_for([&] { return expand_state(p.find(L"File", UIA_MenuItemControlTypeId)) == 1; }),
           "Alt+F: File reads expanded");
@@ -624,8 +624,9 @@ void step_menu(Pack &p) {
     check(static_cast<bool>(neu), "the File menu's items are published while it is open");
     check(p.focus_is(L"New"), fmt("focus on New (%s)", p.focus().c_str()));
     const std::wstring accel = string_property(neu, UIA_AcceleratorKeyPropertyId);
-    const std::wstring shortcut = accel.empty() ? description_of(neu) : accel;
-    check(shortcut == L"Ctrl+N", fmt("New's shortcut reads \"%s\" (want Ctrl+N)", narrow(shortcut).c_str()));
+    check(accel == L"Ctrl+N", fmt("New's shortcut reads \"%s\" (want Ctrl+N)", narrow(accel).c_str()));
+    check(string_property(neu, UIA_AccessKeyPropertyId) == L"N",
+          fmt("New's access key is N (\"%s\")", narrow(string_property(neu, UIA_AccessKeyPropertyId)).c_str()));
     check(!p.find(L"Find…", UIA_MenuItemControlTypeId, 200), "separators and other menus are not read");
     p.k(VK_DOWN);
     check(p.focus_is(L"Open…"), "Down: Open…");
@@ -845,10 +846,49 @@ void step_table(Pack &p) {
         grid->get_CurrentRowCount(&rows);
         grid->get_CurrentColumnCount(&cols);
     }
-    // AccessKit does not implement the Grid and Table patterns yet; Narrator
-    // reads each cell's name and the status line says the row.
-    note(fmt("Grid pattern: %s, %d rows x %d columns (not implemented by AccessKit yet)", grid ? "yes" : "no", rows,
-             cols));
+    // Grid, Table, GridItem and TableItem come from VexelUI's AccessKit patch:
+    // Narrator reads "row 2 of 100001, column 1 of 4, Name".
+    check(rows == 100001 && cols == 4, fmt("Grid: %d rows x %d columns (want 100,001 with the header, 4)", rows, cols));
+    Element first;
+    if (grid) {
+        grid->GetItem(1, 0, first.out());
+    }
+    check(name_of(first).rfind(L"file_", 0) == 0,
+          fmt("GetItem(1, 0) is the first file (%s)", narrow(name_of(first)).c_str()));
+    auto gi = pattern<IUIAutomationGridItemPattern>(first, UIA_GridItemPatternId);
+    int row = -1;
+    int col = -1;
+    if (gi) {
+        gi->get_CurrentRow(&row);
+        gi->get_CurrentColumn(&col);
+    }
+    check(row == 1 && col == 0, fmt("its GridItem position is (%d, %d)", row, col));
+    auto ti = pattern<IUIAutomationTableItemPattern>(first, UIA_TableItemPatternId);
+    std::wstring header;
+    if (ti) {
+        Com<IUIAutomationElementArray> headers;
+        ti->GetCurrentColumnHeaderItems(headers.out());
+        int n = 0;
+        if (headers) {
+            headers->get_Length(&n);
+        }
+        if (n > 0) {
+            Element h;
+            headers->GetElement(0, h.out());
+            header = name_of(h);
+        }
+    }
+    check(header == L"Name", fmt("and its column header is Name (%s)", narrow(header).c_str()));
+    auto tp = pattern<IUIAutomationTablePattern>(table, UIA_TablePatternId);
+    int column_headers = 0;
+    if (tp) {
+        Com<IUIAutomationElementArray> headers;
+        tp->GetCurrentColumnHeaders(headers.out());
+        if (headers) {
+            headers->get_Length(&column_headers);
+        }
+    }
+    check(column_headers == 4, fmt("Table pattern: %d column headers", column_headers));
     const auto items = p.u.all(table, UIA_DataItemControlTypeId);
     check(!items.empty() && items.size() < 400, fmt("%zu cells published (only the visible rows)", items.size()));
     if (!items.empty()) {
