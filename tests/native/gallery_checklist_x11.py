@@ -195,6 +195,27 @@ class XClientMessageEvent(ctypes.Structure):
                 ("format", ctypes.c_int), ("data", ctypes.c_long * 5), ("pad", ctypes.c_long * 12)]
 
 
+# Xlib's default error handler exits the process. A request on a window that
+# is not viewable yet (a slow VM: the window manager has not mapped it) must
+# not end the whole run, so errors are counted instead.
+class XErrorEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("display", ctypes.c_void_p), ("resourceid", ctypes.c_ulong),
+                ("serial", ctypes.c_ulong), ("error_code", ctypes.c_ubyte), ("request_code", ctypes.c_ubyte),
+                ("minor_code", ctypes.c_ubyte)]
+
+
+XErrorHandler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(XErrorEvent))
+x_errors = []
+
+
+@XErrorHandler
+def _on_x_error(_dpy, event):
+    e = event.contents
+    x_errors.append((e.error_code, e.request_code))
+    print("NOTE  X error %d on request %d (ignored)" % (e.error_code, e.request_code))
+    return 0
+
+
 class X11:
     def __init__(self):
         self.x = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
@@ -233,6 +254,9 @@ class X11:
         t.XTestFakeKeyEvent.argtypes = [vp, cu, ci, ul]
         t.XTestFakeButtonEvent.argtypes = [vp, cu, ci, ul]
         t.XTestFakeMotionEvent.argtypes = [vp, ci, ci, ci, ul]
+        x.XSetErrorHandler.restype = ctypes.c_void_p
+        x.XSetErrorHandler.argtypes = [XErrorHandler]
+        x.XSetErrorHandler(_on_x_error)
         self.dpy = x.XOpenDisplay(None)
         if not self.dpy:
             raise RuntimeError("no X display")
@@ -320,6 +344,12 @@ class X11:
         self.x.XSync(self.dpy, 0)
 
     def focus(self, window):
+        # XSetInputFocus needs a viewable window, or the server answers BadMatch.
+        wait_for(lambda: self.geometry(window)[4], 5.0)
+        if not self.geometry(window)[4]:
+            print("NOTE  the gallery window is not viewable yet; asking the window manager to activate it")
+            self.activate(window)
+            return
         self.x.XSetInputFocus(self.dpy, window, 2, 0)  # RevertToParent, CurrentTime
         self.x.XSync(self.dpy, 0)
 
