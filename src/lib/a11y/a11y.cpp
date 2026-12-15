@@ -443,6 +443,12 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
     }
     if (!n.description.empty()) {
         accesskit_node_set_description(node, n.description.c_str());
+    } else if (!n.keyboard_shortcut.empty()) {
+        // AccessKit's adapters do not export keyboard_shortcut yet
+        // (AcceleratorKey on UIA, the action key binding on AT-SPI), so
+        // screen readers also get it as the description: "New, menu
+        // item, Ctrl+N".
+        accesskit_node_set_description(node, n.keyboard_shortcut.c_str());
     }
     if (n.bounds.width > 0.0f || n.bounds.height > 0.0f) {
         accesskit_rect r{};

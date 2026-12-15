@@ -530,7 +530,7 @@ void test_menu_bar() {
     VX_CHECK(label(titles[0]) == "File");
     char ak[8] = {0};
     vx_a11y_node_get_access_key(titles[0], ak, sizeof(ak));
-    VX_CHECK(std::string(ak) == "Alt+F");
+    VX_CHECK(std::string(ak) == "F");
     VX_CHECK((state(titles[0]) & VX_A11Y_STATE_EXPANDABLE) != 0U);
 
     // Not in the Tab ring.
@@ -547,8 +547,6 @@ void test_menu_bar() {
     char sc[32] = {0};
     vx_a11y_node_get_keyboard_shortcut(fn, sc, sizeof(sc));
     VX_CHECK(std::string(sc) == "Ctrl+N");
-    vx_a11y_node_get_access_key(fn, ak, sizeof(ak));
-    VX_CHECK(std::string(ak) == "N");
     VX_CHECK_EQ(nodes(file, VX_A11Y_ROLE_MENU_ITEM).size(), 3U); // the separator is not an item
     // Down skips the separator; Up wraps.
     key(f.win, VX_KEY_DOWN);

@@ -988,13 +988,10 @@ class MenuBar final : public vx_widget {
             vx_a11y_node_set_state(n, st);
             vx_a11y_node_set_position_in_set(n, static_cast<uint32_t>(i + 1), static_cast<uint32_t>(nodes_.size()));
             if (ts[i].underline != std::string::npos) {
-                // A menu title's access key includes Alt, as Windows and
-                // GTK publish it ("Alt+F"); items inside an open menu use
-                // the bare letter.
-                const auto c = static_cast<unsigned char>(ts[i].label[ts[i].underline]);
-                const size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
-                const std::string key = "Alt+" + ts[i].label.substr(ts[i].underline, len);
-                vx_a11y_node_set_access_key(n, key.c_str());
+                char key[2] = {ts[i].label[ts[i].underline], '\0'};
+                vx_a11y_node_set_access_key(n, key);
+                const std::string sc = "Alt+" + std::string(key);
+                vx_a11y_node_set_keyboard_shortcut(n, sc.c_str());
             }
         }
         update_bounds();
