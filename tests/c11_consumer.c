@@ -70,6 +70,8 @@ int main(void) {
     CHECK(strcmp(vx_result_string(VX_ERROR_ABI_MISMATCH), "ABI version mismatch") == 0);
     printf("VexelUI ABI %s\n", vx_api_version_string());
 
+    CHECK(vx_render_prewarm(VX_RENDER_BACKEND_AUTO) == VX_OK);
+    CHECK(vx_render_prewarm(99U) == VX_ERROR_INVALID_ARGUMENT);
     memset(&wd, 0, sizeof wd);
     wd.struct_size = (uint32_t)sizeof wd;
     wd.title = "c11";

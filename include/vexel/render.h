@@ -77,6 +77,17 @@ typedef struct vx_gradient_stop {
 
 VX_EXTERN_C_BEGIN
 
+/* Optional start-up shortcut: begin creating the GPU device for `backend`
+ * (enum vx_render_backend) on a background thread now, so it overlaps
+ * creating the window, loading fonts and building the UI. The next
+ * vx_canvas_create that uses that backend adopts it (waiting for it if it
+ * is not done) instead of creating its own. Today only Direct2D (AUTO on
+ * Windows) has anything to prepare; elsewhere this does nothing. Call it
+ * first, before vx_window_create; calling it again does nothing. Honors
+ * VEXEL_RENDER_BACKEND and VEXEL_WINDOW_BACKEND (headless: nothing to
+ * do). VX_ERROR_INVALID_ARGUMENT for an unknown backend. */
+VX_RENDER_API vx_result vx_render_prewarm(uint32_t backend);
+
 VX_RENDER_API vx_result vx_canvas_create(const vx_canvas_desc *desc,
                                          vx_canvas **out_canvas);
 VX_RENDER_API void vx_canvas_destroy(vx_canvas *canvas);

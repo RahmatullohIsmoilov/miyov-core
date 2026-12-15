@@ -1034,6 +1034,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    // Start the GPU device now: it is made while the window is created.
+    vx_render_prewarm(VX_RENDER_BACKEND_AUTO);
+
     vx_window_desc desc{};
     desc.struct_size = sizeof(desc);
     desc.title = "Hello, VexelUI";

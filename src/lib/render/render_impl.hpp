@@ -83,6 +83,7 @@ struct BackendResult {
 // in or cannot drive this surface kind, so AUTO can fall through.
 BackendResult create_software_backend(const vx_surface_desc &surface);
 BackendResult create_d2d_backend(const vx_surface_desc &surface);
+void start_d2d_prewarm(); // vx_render_prewarm; no-op off Windows
 // allow_cpu_device: accept CPU implementations (lavapipe/llvmpipe/SwiftShader).
 BackendResult create_vulkan_backend(const vx_surface_desc &surface, bool allow_cpu_device);
 
