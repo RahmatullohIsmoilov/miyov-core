@@ -4,7 +4,12 @@
 // vexel-ui (Layer 2), Phase 4 widget pack: TextArea, a multi-line editor.
 //
 //   layout      wraps at the widget's width; "\n" breaks paragraphs; a
-//               vertical scroll bar appears when the text is taller
+//               vertical scroll bar appears when the text is taller. Each
+//               paragraph is shaped on its own, only when it is on screen
+//               (or the caret goes there), and again only when it changes:
+//               typing in a long document reshapes one paragraph, and a
+//               document on a hidden tab page is not shaped at all.
+//               Paragraphs not shaped yet count with an estimated height.
 //   caret       bidi-aware Left/Right, Ctrl+Left/Right by word, Up/Down by
 //               line, Home/End of the visual line, Ctrl+Home/End of the
 //               text, Page Up/Down by a screenful; no blinking (idle budget)
@@ -17,12 +22,15 @@
 //               focus (WCAG 2.1.2: no keyboard trap)
 //   a11y        MULTILINE_TEXT_INPUT with its value, one text run per visual
 //               line (characters, positions, words), caret and selection,
-//               SetValue and SetTextSelection
+//               SetValue and SetTextSelection. Paragraphs not shaped yet are
+//               published with their characters and words, one run each,
+//               without character positions.
 
 #include <ui_internal.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <new>
 
 namespace vexel::ui {
@@ -31,6 +39,340 @@ namespace {
 
 constexpr float kPad = 8.0f;
 constexpr size_t kMaxUndo = 200;
+
+// ---- the document: one shaped layout per paragraph ---------------------------------
+
+// A11y text runs of one paragraph, relative to the paragraph: byte offsets
+// from its start, bounds from its top-left.
+struct ParaRun {
+    vx_a11y_text_run run{};
+    std::vector<size_t> chars; // start of each character, then the run's end
+    std::vector<uint8_t> lengths;
+    std::vector<float> positions;
+    std::vector<float> widths;
+    std::vector<uint8_t> words;
+};
+
+struct Para {
+    std::string text; // without the "\n" that ends it
+    size_t start = 0; // byte offset in the document
+    float y = 0.0f;
+    float height = 0.0f; // shaped, or estimated
+    bool shaped = false;
+    TextBlock block;
+    bool runs_valid = false;
+    bool runs_geometry = false; // runs built from the shaped layout
+    bool clusters_valid = false;
+    std::vector<size_t> clusters; // start of each grapheme cluster (text only)
+    std::vector<ParaRun> runs;
+};
+
+class Document {
+  public:
+    // Sets the text (reusing the paragraphs that did not change), the font
+    // and the wrap width. Changed paragraphs lose their shaping.
+    void set(vx_text_context *ctx, vx_font *font, const std::string &text, float width, float line_height,
+             float char_width) {
+        ctx_ = ctx;
+        line_height_ = line_height;
+        char_width_ = std::max(1.0f, char_width);
+        if (font != font_ || width != width_) {
+            font_ = font;
+            width_ = width;
+            for (auto &p : paras_) {
+                if (p->shaped) {
+                    p->shaped = false;
+                    p->block.reset();
+                }
+                p->runs_valid = false;
+            }
+        }
+        if (text == text_ && !paras_.empty()) {
+            return;
+        }
+        text_ = text;
+        std::vector<std::string> parts;
+        size_t at = 0;
+        for (;;) {
+            const size_t nl = text.find('\n', at);
+            if (nl == std::string::npos) {
+                parts.push_back(text.substr(at));
+                break;
+            }
+            parts.push_back(text.substr(at, nl - at));
+            at = nl + 1;
+        }
+        // Keep the unchanged paragraphs at both ends.
+        size_t prefix = 0;
+        while (prefix < parts.size() && prefix < paras_.size() && paras_[prefix]->text == parts[prefix]) {
+            ++prefix;
+        }
+        size_t suffix = 0;
+        while (suffix < parts.size() - prefix && suffix < paras_.size() - prefix &&
+               paras_[paras_.size() - 1 - suffix]->text == parts[parts.size() - 1 - suffix]) {
+            ++suffix;
+        }
+        std::vector<std::unique_ptr<Para>> next;
+        next.reserve(parts.size());
+        for (size_t i = 0; i < prefix; ++i) {
+            next.push_back(std::move(paras_[i]));
+        }
+        for (size_t i = prefix; i < parts.size() - suffix; ++i) {
+            auto p = std::make_unique<Para>();
+            p->text = std::move(parts[i]);
+            p->height = estimate(p->text);
+            next.push_back(std::move(p));
+        }
+        for (size_t i = paras_.size() - suffix; i < paras_.size(); ++i) {
+            next.push_back(std::move(paras_[i]));
+        }
+        paras_ = std::move(next);
+        size_t start = 0;
+        for (auto &p : paras_) {
+            p->start = start;
+            start += p->text.size() + 1;
+        }
+        place();
+    }
+    void reset() {
+        paras_.clear();
+        text_.clear();
+        font_ = nullptr;
+    }
+    bool ready() const { return font_ != nullptr && ctx_ != nullptr && !paras_.empty(); }
+    float height() const {
+        return paras_.empty() ? line_height_ : std::max(line_height_, paras_.back()->y + paras_.back()->height);
+    }
+    size_t count() const { return paras_.size(); }
+    Para &para(size_t i) { return *paras_[i]; }
+    const Para &para(size_t i) const { return *paras_[i]; }
+    size_t size() const { return text_.size(); }
+
+    // Shapes the paragraphs that overlap [y0, y1); heights can change, so
+    // it repeats until the range is covered by shaped paragraphs.
+    void shape_range(float y0, float y1) {
+        for (int pass = 0; pass < 4; ++pass) {
+            bool changed = false;
+            for (size_t i = index_at_y(y0); i < paras_.size() && paras_[i]->y < y1; ++i) {
+                changed = ensure(i) || changed;
+            }
+            if (!changed) {
+                return;
+            }
+        }
+    }
+    // Shapes paragraph i; returns true if its height changed.
+    bool ensure(size_t i) {
+        Para &p = *paras_[i];
+        if (p.shaped || !ready()) {
+            return false;
+        }
+        p.block.update(ctx_, font_, p.text, width_);
+        p.shaped = true;
+        p.runs_valid = false;
+        const float h = p.block.layout() != nullptr ? std::max(p.block.size().height, line_height_) : line_height_;
+        if (h == p.height) {
+            return false;
+        }
+        p.height = h;
+        place();
+        return true;
+    }
+
+    size_t index_of(size_t offset) const {
+        if (paras_.empty()) {
+            return 0;
+        }
+        const auto it = std::upper_bound(paras_.begin(), paras_.end(), offset,
+                                         [](size_t o, const std::unique_ptr<Para> &p) { return o < p->start; });
+        return it == paras_.begin() ? 0 : static_cast<size_t>(it - paras_.begin()) - 1;
+    }
+    size_t index_at_y(float y) const {
+        if (paras_.empty()) {
+            return 0;
+        }
+        const auto it = std::upper_bound(paras_.begin(), paras_.end(), y,
+                                         [](float v, const std::unique_ptr<Para> &p) { return v < p->y; });
+        return it == paras_.begin() ? 0 : static_cast<size_t>(it - paras_.begin()) - 1;
+    }
+
+    // Caret box at a document offset, relative to the document's top-left.
+    vx_rect caret_rect(size_t offset) {
+        if (!ready()) {
+            return vx_rect{0.0f, 0.0f, 0.0f, line_height_};
+        }
+        const size_t i = index_of(offset);
+        ensure(i);
+        const Para &p = *paras_[i];
+        vx_rect r{0.0f, 0.0f, 0.0f, line_height_};
+        if (p.block.layout() != nullptr) {
+            vx_text_layout_caret_rect(p.block.layout(), std::min(offset - p.start, p.text.size()), &r);
+        }
+        r.y += p.y;
+        return r;
+    }
+
+    size_t hit(vx_point at) {
+        if (!ready()) {
+            return 0;
+        }
+        size_t i = index_at_y(at.y);
+        if (ensure(i)) {
+            i = index_at_y(at.y);
+            ensure(i);
+        }
+        const Para &p = *paras_[i];
+        size_t out = 0;
+        if (p.block.layout() != nullptr) {
+            vx_text_layout_hit_test(p.block.layout(), vx_point{at.x, at.y - p.y}, &out);
+        }
+        return p.start + std::min(out, p.text.size());
+    }
+
+    size_t move(size_t offset, uint32_t motion) {
+        if (!ready()) {
+            return offset;
+        }
+        const size_t i = index_of(offset);
+        ensure(i);
+        const Para &p = *paras_[i];
+        const size_t local = std::min(offset - p.start, p.text.size());
+        size_t out = local;
+        if (p.block.layout() != nullptr) {
+            vx_text_layout_move_caret(p.block.layout(), local, motion, &out);
+        }
+        out = std::min(out, p.text.size());
+        const bool first = i == 0;
+        const bool last = i + 1 == paras_.size();
+        switch (motion) {
+        case VX_CARET_LINE_UP:
+        case VX_CARET_LINE_DOWN: {
+            const bool up = motion == VX_CARET_LINE_UP;
+            const uint32_t line = line_of(p, local);
+            const uint32_t lines = line_count(p);
+            if ((up && line > 0) || (!up && line + 1 < lines)) {
+                return p.start + out;
+            }
+            if ((up && first) || (!up && last)) {
+                return up ? 0 : text_.size(); // past the first or last line
+            }
+            const float x = caret_rect(offset).x;
+            const size_t j = up ? i - 1 : i + 1;
+            ensure(j);
+            const Para &q = *paras_[j];
+            return hit(vx_point{x, up ? q.y + q.height - 1.0f : q.y + 1.0f});
+        }
+        case VX_CARET_PREV_CHAR:
+        case VX_CARET_PREV_WORD:
+            if (local == 0 && !first) {
+                return p.start - 1; // the end of the previous paragraph
+            }
+            return p.start + out;
+        case VX_CARET_NEXT_CHAR:
+        case VX_CARET_NEXT_WORD:
+            if (local == p.text.size() && !last) {
+                return paras_[i + 1]->start;
+            }
+            return p.start + out;
+        case VX_CARET_VISUAL_LEFT:
+        case VX_CARET_VISUAL_RIGHT:
+            if (out == local) {
+                if (local == 0 && !first) {
+                    return p.start - 1;
+                }
+                if (local == p.text.size() && !last) {
+                    return paras_[i + 1]->start;
+                }
+            }
+            return p.start + out;
+        default:
+            return p.start + out;
+        }
+    }
+
+    // Selection boxes of [a, b) in the paragraphs that overlap [y0, y1),
+    // relative to the document. A selected paragraph break shows as a
+    // zero-width box at the end of its line (drawn a few pixels wide).
+    void selection_rects(size_t a, size_t b, float y0, float y1, std::vector<vx_rect> &out) {
+        out.clear();
+        if (!ready() || a >= b) {
+            return;
+        }
+        for (size_t i = std::max(index_of(a), index_at_y(y0)); i < paras_.size(); ++i) {
+            if (paras_[i]->start > b || paras_[i]->y >= y1) {
+                break;
+            }
+            ensure(i);
+            const Para &p = *paras_[i];
+            const size_t la = a > p.start ? std::min(a - p.start, p.text.size()) : 0;
+            const size_t lb = std::min(b - p.start, p.text.size());
+            if (la < lb && p.block.layout() != nullptr) {
+                size_t n = 0;
+                vx_text_layout_selection_rects(p.block.layout(), la, lb, nullptr, 0, &n);
+                std::vector<vx_rect> rects(n);
+                if (n > 0 && vx_text_layout_selection_rects(p.block.layout(), la, lb, rects.data(), n, &n) == VX_OK) {
+                    for (vx_rect r : rects) {
+                        r.y += p.y;
+                        out.push_back(r);
+                    }
+                }
+            }
+            if (b > p.start + p.text.size() && i + 1 < paras_.size() && p.block.layout() != nullptr) {
+                vx_rect r{};
+                vx_text_layout_caret_rect(p.block.layout(), p.text.size(), &r);
+                out.push_back(vx_rect{r.x, r.y + p.y, 0.0f, r.height});
+            }
+        }
+    }
+
+  private:
+    float estimate(const std::string &t) const {
+        if (width_ <= 0.0f || t.empty()) {
+            return line_height_;
+        }
+        // Bytes per character vary by script; this only has to be close
+        // enough for the scroll bar until the paragraph is shaped.
+        const float lines = std::ceil(static_cast<float>(t.size()) * char_width_ / width_);
+        return line_height_ * std::max(1.0f, lines);
+    }
+    void place() {
+        float y = 0.0f;
+        for (auto &p : paras_) {
+            p->y = y;
+            y += p->height;
+        }
+    }
+    static uint32_t line_count(const Para &p) {
+        uint32_t n = 0;
+        vx_text_line l{};
+        while (p.block.layout() != nullptr && vx_text_layout_get_line(p.block.layout(), n, &l) == VX_OK) {
+            ++n;
+        }
+        return std::max<uint32_t>(n, 1);
+    }
+    static uint32_t line_of(const Para &p, size_t local) {
+        uint32_t line = 0;
+        vx_text_line l{};
+        for (uint32_t i = 1; p.block.layout() != nullptr && vx_text_layout_get_line(p.block.layout(), i, &l) == VX_OK;
+             ++i) {
+            if (l.byte_start > local) {
+                break;
+            }
+            line = i;
+        }
+        return line;
+    }
+
+    std::vector<std::unique_ptr<Para>> paras_;
+    std::string text_;
+    vx_text_context *ctx_ = nullptr;
+    vx_font *font_ = nullptr;
+    float width_ = -1.0f;
+    float line_height_ = 16.0f;
+    float char_width_ = 7.0f;
+};
+
+// ---- the widget ------------------------------------------------------------------
 
 class TextArea final : public vx_widget {
   public:
@@ -49,9 +391,11 @@ class TextArea final : public vx_widget {
         st.height = vx_dimension{140.0f, VX_UNIT_POINTS};
         st.flex_shrink = 1.0f;
     }
+    // Fonts live as long as the app, so the document notices a new font
+    // (or size) itself and keeps its shaping when only colors change.
     void on_theme_changed() override {
-        display_.reset();
         placeholder_block_.reset();
+        runs_published_ = false;
     }
 
     void text_changed(bool from_user) override {
@@ -98,6 +442,11 @@ class TextArea final : public vx_widget {
         }
         refresh_display();
         const vx_point o = origin();
+        // The document range on screen (and damaged).
+        const vx_rect area = intersect(clip, p.damage);
+        const float y0 = area.y - o.y;
+        const float y1 = area.y + area.height - o.y;
+        doc_.shape_range(y0, y1);
         p.push_clip(clip);
         const vx_color saved = p.bg;
         p.bg = field;
@@ -107,31 +456,26 @@ class TextArea final : public vx_widget {
         }
         const size_t a = std::min(caret_, anchor_);
         const size_t b = std::max(caret_, anchor_);
-        if (a != b && display_.layout() != nullptr) {
-            size_t n = 0;
-            vx_text_layout_selection_rects(display_.layout(), shown(a), shown(b), nullptr, 0, &n);
-            std::vector<vx_rect> rects(n);
-            if (n > 0 &&
-                vx_text_layout_selection_rects(display_.layout(), shown(a), shown(b), rects.data(), n, &n) == VX_OK) {
-                for (const vx_rect &sr : rects) {
-                    const vx_rect rr{o.x + sr.x, o.y + sr.y, std::max(sr.width, 4.0f), sr.height};
-                    if (!empty(intersect(rr, p.damage))) {
-                        p.fill(rr, focused ? t.selection : mix(t.selection, t.control_border, 0.6f));
-                    }
+        if (a != b) {
+            doc_.selection_rects(shown(a), shown(b), y0, y1, rects_);
+            for (const vx_rect &sr : rects_) {
+                const vx_rect rr{o.x + sr.x, o.y + sr.y, std::max(sr.width, 4.0f), sr.height};
+                if (!empty(intersect(rr, p.damage))) {
+                    p.fill(rr, focused ? t.selection : mix(t.selection, t.control_border, 0.6f));
                 }
             }
         }
-        p.text(display_, o, on ? t.text : t.text_disabled, &clip);
-        if (!preedit_.empty() && display_.layout() != nullptr) {
-            vx_rect rects[16];
-            size_t n = 0;
-            const vx_result rr =
-                vx_text_layout_selection_rects(display_.layout(), caret_, caret_ + preedit_.size(), rects, 16, &n);
-            if (rr == VX_OK || rr == VX_ERROR_LIMIT_REACHED) {
-                for (size_t i = 0; i < std::min<size_t>(n, 16); ++i) {
-                    p.fill(vx_rect{o.x + rects[i].x, o.y + rects[i].y + rects[i].height - 1.0f, rects[i].width, 1.0f},
-                           t.text);
-                }
+        const vx_color ink = on ? t.text : t.text_disabled;
+        for (size_t i = doc_.index_at_y(y0); i < doc_.count() && doc_.para(i).y < y1; ++i) {
+            const Para &para = doc_.para(i);
+            if (para.block.layout() != nullptr) {
+                p.text(para.block, vx_point{o.x, o.y + para.y}, ink, &clip);
+            }
+        }
+        if (!preedit_.empty()) {
+            doc_.selection_rects(caret_, caret_ + preedit_.size(), y0, y1, rects_);
+            for (const vx_rect &pr : rects_) {
+                p.fill(vx_rect{o.x + pr.x, o.y + pr.y + pr.height - 1.0f, pr.width, 1.0f}, t.text);
             }
         }
         if (focused && window->active && on) {
@@ -316,14 +660,11 @@ class TextArea final : public vx_widget {
         }
         const size_t at = hit(e.pos);
         if (e.clicks >= 2) {
-            size_t a = at;
-            size_t b = at;
-            if (display_.layout() != nullptr) {
-                vx_text_layout_move_caret(display_.layout(), std::min(at + 1, text.size()), VX_CARET_PREV_WORD, &a);
-                vx_text_layout_move_caret(display_.layout(), a, VX_CARET_NEXT_WORD, &b);
-            }
-            anchor_ = std::min(a, text.size());
-            caret_ = std::min(b, text.size());
+            refresh_display();
+            const size_t a = std::min(doc_.move(std::min(at + 1, text.size()), VX_CARET_PREV_WORD), text.size());
+            const size_t b = std::min(doc_.move(a, VX_CARET_NEXT_WORD), text.size());
+            anchor_ = a;
+            caret_ = b;
             selection_changed();
             return true;
         }
@@ -433,9 +774,6 @@ class TextArea final : public vx_widget {
         size_t caret = 0;
         size_t anchor = 0;
     };
-    struct RunMap {
-        std::vector<size_t> chars; // start byte of each character, then the run's end
-    };
 
     float text_width() const { return std::max(8.0f, frame.width - 2.0f * kPad - kScrollBarHit * 0.5f); }
     vx_point origin() const { return vx_point{frame.x + kPad, frame.y + kPad - s_.offset}; }
@@ -447,16 +785,28 @@ class TextArea final : public vx_widget {
         return std::max(m.line_height, theme().font_size * 1.2f);
     }
 
+    // Shaped only while on screen at its real width: a TextArea on a hidden
+    // tab page (or not placed yet) is not shaped at all.
+    bool can_shape() const { return placed && frame.width > 2.0f * kPad && is_shown_in_tree(); }
     void refresh_display() {
-        std::string shown_text = text;
-        if (!preedit_.empty()) {
-            shown_text.insert(std::min(caret_, shown_text.size()), preedit_);
+        if (!can_shape()) {
+            return;
         }
-        display_.update(text_context(), font(), shown_text, text_width());
+        if (preedit_.empty()) {
+            doc_.set(text_context(), font(), text, text_width(), line_height(), theme().font_size * 0.5f);
+        } else {
+            std::string shown_text = text;
+            shown_text.insert(std::min(caret_, shown_text.size()), preedit_);
+            doc_.set(text_context(), font(), shown_text, text_width(), line_height(), theme().font_size * 0.5f);
+        }
+        // What is on screen is shaped, so the scroll extent and caret are
+        // exact there.
+        const float margin = line_height() * 2.0f;
+        doc_.shape_range(s_.offset - margin, s_.offset + std::max(0.0f, frame.height - 2.0f * kPad) + margin);
     }
     void update_scroll_extent() {
         s_.viewport = std::max(0.0f, frame.height - 2.0f * kPad);
-        s_.content = std::max(display_.size().height, line_height());
+        s_.content = std::max(doc_.height(), line_height());
         if (s_.clamp()) {
             invalidate();
         }
@@ -472,21 +822,30 @@ class TextArea final : public vx_widget {
     vx_rect caret_rect() {
         refresh_display();
         vx_rect r{0.0f, 0.0f, 0.0f, line_height()};
-        if (display_.layout() != nullptr) {
-            vx_text_layout_caret_rect(display_.layout(), shown_caret(), &r);
+        if (doc_.ready()) {
+            r = doc_.caret_rect(shown_caret());
         }
         const vx_point o = origin();
         return vx_rect{o.x + r.x, o.y + r.y, 1.0f, std::max(1.0f, r.height)};
     }
 
+    // Shaping the paragraphs that come into view can change the heights
+    // above the caret (estimates become exact), so check again.
     void keep_caret_visible() {
-        const vx_rect c = caret_rect();
-        const float top = frame.y + kPad;
-        const float bottom = frame.y + frame.height - kPad;
-        if (c.y < top) {
-            scroll_to(s_.offset - (top - c.y));
-        } else if (c.y + c.height > bottom) {
-            scroll_to(s_.offset + (c.y + c.height - bottom));
+        for (int pass = 0; pass < 3; ++pass) {
+            const vx_rect c = caret_rect();
+            const float top = frame.y + kPad;
+            const float bottom = frame.y + frame.height - kPad;
+            const float before = s_.offset;
+            if (c.y < top) {
+                scroll_to(s_.offset - (top - c.y));
+            } else if (c.y + c.height > bottom) {
+                scroll_to(s_.offset + (c.y + c.height - bottom));
+            }
+            if (s_.offset == before) {
+                return;
+            }
+            update_scroll_extent();
         }
     }
     void scroll_to(float y) {
@@ -498,6 +857,8 @@ class TextArea final : public vx_widget {
         }
     }
     void scrolled() {
+        refresh_display();
+        update_scroll_extent();
         invalidate();
         update_ime_rect();
         update_text_runs();
@@ -513,20 +874,18 @@ class TextArea final : public vx_widget {
 
     size_t hit(vx_point p) {
         refresh_display();
-        size_t out = 0;
-        if (display_.layout() != nullptr) {
-            const vx_point o = origin();
-            vx_text_layout_hit_test(display_.layout(), vx_point{p.x - o.x, p.y - o.y}, &out);
+        if (!doc_.ready()) {
+            return text.size();
         }
-        return std::min(out, text.size());
+        const vx_point o = origin();
+        return std::min(doc_.hit(vx_point{p.x - o.x, p.y - o.y}), text.size());
     }
     size_t motion_from(size_t at, uint32_t m) {
         refresh_display();
-        size_t out = at;
-        if (display_.layout() != nullptr) {
-            vx_text_layout_move_caret(display_.layout(), at, m, &out);
+        if (!doc_.ready()) {
+            return at;
         }
-        return std::min(out, text.size());
+        return std::min(doc_.move(at, m), text.size());
     }
     size_t motion(uint32_t m) { return motion_from(caret_, m); }
     size_t prev_grapheme(size_t at) const { return vx_utf8_prev_grapheme(text.data(), text.size(), at); }
@@ -666,45 +1025,78 @@ class TextArea final : public vx_widget {
 
     // ---- a11y text runs: one per visual line ------------------------------------------
 
-    bool char_box(size_t g0, size_t g1, vx_rect &out) const {
-        vx_rect rects[4];
-        size_t n = 0;
-        const vx_result r = vx_text_layout_selection_rects(display_.layout(), g0, g1, rects, 4, &n);
-        if ((r != VX_OK && r != VX_ERROR_LIMIT_REACHED) || n == 0) {
-            return false;
-        }
-        n = std::min<size_t>(n, 4);
-        float x0 = rects[0].x;
-        float x1 = rects[0].x + rects[0].width;
-        for (size_t i = 1; i < n; ++i) {
-            x0 = std::min(x0, rects[i].x);
-            x1 = std::max(x1, rects[i].x + rects[i].width);
-        }
-        const vx_point o = origin();
-        out = vx_rect{o.x + x0, o.y + rects[0].y, x1 - x0, rects[0].height};
-        return true;
-    }
-
+    // The runs of each paragraph are built once per shaping (or once per
+    // text, without positions, while it is not shaped) and kept with the
+    // paragraph; publishing joins them and shifts them to the window.
     void update_text_runs() {
         if (a11y == nullptr) {
             return;
         }
         refresh_display();
-        if (!preedit_.empty() || display_.layout() == nullptr) {
-            return; // while composing the layout holds the preedit too
+        if (!preedit_.empty() || !doc_.ready()) {
+            return; // while composing the document holds the preedit too
         }
-        if (runs_layout_ == display_.layout() && runs_text_ == text && same_rect(runs_frame_, frame) &&
-            runs_scroll_ == s_.offset) {
+        bool rebuilt = false;
+        for (size_t i = 0; i < doc_.count(); ++i) {
+            Para &para = doc_.para(i);
+            if (!para.runs_valid || para.runs_geometry != para.shaped) {
+                build_para_runs(para, i + 1 < doc_.count());
+                rebuilt = true;
+            }
+        }
+        if (!rebuilt && runs_published_ && same_rect(runs_frame_, frame) && runs_scroll_ == s_.offset) {
             update_text_selection();
             return;
         }
-        runs_layout_ = display_.layout();
-        runs_text_ = text;
+        runs_published_ = true;
         runs_frame_ = frame;
         runs_scroll_ = s_.offset;
-        const vx_text_layout *layout = display_.layout();
+        const vx_point o = origin();
+        std::vector<vx_a11y_text_run> runs;
+        runs_.clear();
+        for (size_t i = 0; i < doc_.count(); ++i) {
+            const Para &para = doc_.para(i);
+            for (const ParaRun &pr : para.runs) {
+                vx_a11y_text_run run = pr.run;
+                run.bounds.x += o.x;
+                run.bounds.y += o.y + para.y;
+                run.text_utf8 = text.data() + para.start + pr.chars.front();
+                run.char_lengths = pr.lengths.empty() ? nullptr : pr.lengths.data();
+                run.char_positions = pr.positions.empty() ? nullptr : pr.positions.data();
+                run.char_widths = pr.widths.empty() ? nullptr : pr.widths.data();
+                run.word_starts = pr.words.empty() ? nullptr : pr.words.data();
+                runs.push_back(run);
+                RunMap map;
+                map.chars.reserve(pr.chars.size());
+                for (size_t c : pr.chars) {
+                    map.chars.push_back(para.start + c);
+                }
+                runs_.push_back(std::move(map));
+            }
+        }
+        vx_a11y_node_set_text_runs(a11y, runs.data(), static_cast<uint32_t>(runs.size()));
+        update_text_selection();
+    }
+
+    // Runs of one paragraph: one per visual line when shaped (the last line
+    // takes the "\n" that ends the paragraph), else one for the paragraph
+    // (split every 255 characters) with no character positions.
+    static void build_para_runs(Para &para, bool has_break) {
+        para.runs.clear();
+        para.runs_valid = true;
+        para.runs_geometry = para.shaped;
+        const std::string &t = para.text;
+        const size_t full = t.size() + (has_break ? 1U : 0U);
+        if (!para.clusters_valid) {
+            para.clusters.clear();
+            for (size_t g = 0; g < t.size(); g = next_cluster(t.data(), t.size(), g)) {
+                para.clusters.push_back(g);
+            }
+            para.clusters_valid = true;
+        }
+        const vx_text_layout *layout = para.shaped ? para.block.layout() : nullptr;
         std::vector<vx_text_line> lines;
-        for (uint32_t i = 0;; ++i) {
+        for (uint32_t i = 0; layout != nullptr; ++i) {
             vx_text_line l{};
             if (vx_text_layout_get_line(layout, i, &l) != VX_OK) {
                 break;
@@ -713,43 +1105,53 @@ class TextArea final : public vx_widget {
         }
         if (lines.empty()) {
             vx_text_line l{};
-            l.height = line_height();
+            l.width = 0.0f;
+            l.height = para.height;
             lines.push_back(l);
         }
-        struct Built {
-            vx_a11y_text_run run{};
-            std::vector<uint8_t> lengths;
-            std::vector<float> positions;
-            std::vector<float> widths;
-            std::vector<uint8_t> words;
-        };
-        std::vector<Built> built;
-        runs_.clear();
-        const vx_point o = origin();
+        std::vector<size_t> starts;
+        std::vector<vx_rect> boxes;
+        std::vector<vx_text_cluster> line_clusters;
         for (size_t li = 0; li < lines.size(); ++li) {
             const vx_text_line &line = lines[li];
-            const size_t begin = li == 0 ? 0 : std::min(line.byte_start, text.size());
-            const size_t end = li + 1 < lines.size() ? std::min(lines[li + 1].byte_start, text.size()) : text.size();
+            const size_t begin = li == 0 ? 0 : std::min(line.byte_start, t.size());
+            const size_t end = li + 1 < lines.size() ? std::min(lines[li + 1].byte_start, t.size()) : full;
             const bool rtl = line.direction == VX_TEXT_DIRECTION_RTL;
-            std::vector<size_t> starts;
-            for (size_t g = begin; g < end;) {
-                const size_t next = std::min(std::max(next_grapheme(g), g + 1), end);
-                for (size_t c = g; c < next;) {
-                    starts.push_back(c);
-                    size_t stop = std::min(next, c + 255);
-                    while (stop < next && (static_cast<unsigned char>(text[stop]) & 0xC0U) == 0x80U) {
+            starts.clear();
+            const size_t text_end = std::min(end, t.size());
+            auto cl = std::lower_bound(para.clusters.begin(), para.clusters.end(), begin);
+            for (; cl != para.clusters.end() && *cl < text_end; ++cl) {
+                // A cluster longer than 255 bytes is split at code points.
+                const size_t next = cl + 1 != para.clusters.end() ? std::min(*(cl + 1), text_end) : text_end;
+                for (size_t at = *cl; at < next;) {
+                    starts.push_back(at);
+                    size_t stop = std::min(next, at + 255);
+                    while (stop < next && (static_cast<unsigned char>(t[stop]) & 0xC0U) == 0x80U) {
                         --stop;
                     }
-                    c = stop;
+                    at = stop;
                 }
-                g = next;
             }
+            if (end > t.size()) {
+                starts.push_back(t.size()); // the paragraph break
+            }
+            // Each character's box from the line's clusters (one query).
+            line_clusters.clear();
+            if (layout != nullptr) {
+                size_t n = 0;
+                vx_text_layout_get_line_clusters(layout, static_cast<uint32_t>(li), nullptr, 0, &n);
+                line_clusters.resize(n);
+                if (n > 0 && vx_text_layout_get_line_clusters(layout, static_cast<uint32_t>(li), line_clusters.data(),
+                                                              n, &n) != VX_OK) {
+                    line_clusters.clear();
+                }
+            }
+            size_t next_cl = 0;
             size_t k = 0;
             do {
                 const size_t count = std::min<size_t>(starts.size() - k, 255);
-                RunMap map;
-                Built b;
-                std::vector<vx_rect> boxes;
+                ParaRun pr;
+                boxes.clear();
                 float x0 = 0.0f;
                 float x1 = 0.0f;
                 bool any = false;
@@ -757,9 +1159,19 @@ class TextArea final : public vx_widget {
                     const size_t c0 = starts[c];
                     const size_t c1 = c + 1 < starts.size() ? starts[c + 1] : end;
                     vx_rect box{};
-                    if (text[c0] == '\n' || !char_box(c0, c1, box)) {
-                        const float edge = o.x + (rtl ? line.x : line.x + line.width);
-                        box = vx_rect{edge, line.y + o.y, 0.0f, line.height};
+                    if (layout != nullptr) {
+                        while (next_cl < line_clusters.size() && line_clusters[next_cl].byte_end <= c0) {
+                            ++next_cl;
+                        }
+                        if (c0 < t.size() && next_cl < line_clusters.size() &&
+                            line_clusters[next_cl].byte_start <= c0) {
+                            const vx_text_cluster &tc = line_clusters[next_cl];
+                            // The rest of a split cluster takes no width.
+                            box = vx_rect{tc.x, line.y, c0 == tc.byte_start ? tc.width : 0.0f, line.height};
+                        } else {
+                            const float edge = rtl ? line.x : line.x + line.width;
+                            box = vx_rect{edge, line.y, 0.0f, line.height};
+                        }
                     }
                     if (!any || box.x < x0) {
                         x0 = box.x;
@@ -769,67 +1181,78 @@ class TextArea final : public vx_widget {
                     }
                     any = true;
                     boxes.push_back(box);
-                    map.chars.push_back(c0);
-                    b.lengths.push_back(static_cast<uint8_t>(c1 - c0));
-                    const auto first = static_cast<unsigned char>(text[c0]);
+                    pr.chars.push_back(c0);
+                    pr.lengths.push_back(static_cast<uint8_t>(c1 - c0));
+                    const auto first = c0 < t.size() ? static_cast<unsigned char>(t[c0]) : '\n';
                     const bool space = first == ' ' || first == '\t' || first == '\n';
-                    const bool prev_space = c == k || text[starts[c - 1]] == ' ' || text[starts[c - 1]] == '\t';
+                    const bool prev_space = c == k || t[starts[c - 1]] == ' ' || t[starts[c - 1]] == '\t';
                     if (!space && prev_space) {
-                        b.words.push_back(static_cast<uint8_t>(c - k));
+                        pr.words.push_back(static_cast<uint8_t>(c - k));
                     }
                 }
-                if (!any) {
-                    x0 = o.x + line.x;
+                if (!any || layout == nullptr) {
+                    x0 = line.x;
                     x1 = x0 + line.width;
                 }
-                map.chars.push_back(k + count < starts.size() ? starts[k + count] : end);
-                for (const vx_rect &box : boxes) {
-                    b.positions.push_back(rtl ? x1 - (box.x + box.width) : box.x - x0);
-                    b.widths.push_back(box.width);
+                pr.chars.push_back(k + count < starts.size() ? starts[k + count] : end);
+                if (layout != nullptr) {
+                    for (const vx_rect &box : boxes) {
+                        pr.positions.push_back(rtl ? x1 - (box.x + box.width) : box.x - x0);
+                        pr.widths.push_back(box.width);
+                    }
                 }
                 const size_t run_begin = count > 0 ? starts[k] : begin;
-                b.run.struct_size = sizeof(vx_a11y_text_run);
-                b.run.direction = rtl ? VX_A11Y_TEXT_RTL : VX_A11Y_TEXT_LTR;
-                b.run.text_length = map.chars.back() - run_begin;
-                b.run.bounds = vx_rect{x0, line.y + o.y, std::max(1.0f, x1 - x0), line.height};
-                b.run.char_count = static_cast<uint32_t>(count);
-                b.run.word_count = static_cast<uint32_t>(b.words.size());
+                pr.run.struct_size = sizeof(vx_a11y_text_run);
+                pr.run.direction = rtl ? VX_A11Y_TEXT_RTL : VX_A11Y_TEXT_LTR;
+                pr.run.text_length = pr.chars.back() - run_begin;
+                pr.run.bounds = vx_rect{x0, line.y, std::max(1.0f, x1 - x0), line.height};
+                pr.run.char_count = static_cast<uint32_t>(count);
+                pr.run.word_count = static_cast<uint32_t>(pr.words.size());
                 if (count == 0) {
-                    map.chars.front() = run_begin;
+                    pr.chars.front() = run_begin;
                 }
-                runs_.push_back(std::move(map));
-                built.push_back(std::move(b));
+                para.runs.push_back(std::move(pr));
                 k += count;
             } while (k < starts.size());
         }
-        std::vector<vx_a11y_text_run> runs;
-        runs.reserve(built.size());
-        for (size_t i = 0; i < built.size(); ++i) {
-            Built &b = built[i];
-            b.run.text_utf8 = text.data() + runs_[i].chars.front();
-            b.run.char_lengths = b.lengths.empty() ? nullptr : b.lengths.data();
-            b.run.char_positions = b.positions.empty() ? nullptr : b.positions.data();
-            b.run.char_widths = b.widths.empty() ? nullptr : b.widths.data();
-            b.run.word_starts = b.words.empty() ? nullptr : b.words.data();
-            runs.push_back(b.run);
+    }
+
+    // End of the grapheme cluster that starts at `at`, looking at a short
+    // window (clusters are short) so a line is scanned in linear time.
+    static size_t next_cluster(const char *base, size_t len, size_t at) {
+        // ASCII followed by ASCII is a cluster of its own (except CR LF).
+        const auto b0 = static_cast<unsigned char>(base[at]);
+        if (b0 < 0x80U && (at + 1 == len || (static_cast<unsigned char>(base[at + 1]) < 0x80U &&
+                                              !(b0 == '\r' && base[at + 1] == '\n')))) {
+            return at + 1;
         }
-        vx_a11y_node_set_text_runs(a11y, runs.data(), static_cast<uint32_t>(runs.size()));
-        update_text_selection();
+        size_t window = 32;
+        for (;;) {
+            const size_t avail = std::min(window, len - at);
+            const size_t n = vx_utf8_next_grapheme(base + at, avail, 0);
+            if (n < avail || avail == len - at) {
+                return at + std::max<size_t>(n, 1);
+            }
+            window *= 2; // the cluster may go on past the window
+        }
     }
 
     // Byte offset -> (run, character). An offset where one run ends and the
     // next begins belongs to the next run.
     vx_a11y_text_position position_of(size_t offset) const {
         vx_a11y_text_position p{0, 0};
-        for (size_t i = 0; i < runs_.size(); ++i) {
-            const std::vector<size_t> &c = runs_[i].chars;
-            if (offset < c.front()) {
-                break;
-            }
-            p.run = static_cast<uint32_t>(i);
-            const auto it = std::upper_bound(c.begin(), c.end(), offset);
-            p.character = static_cast<uint32_t>(std::max<std::ptrdiff_t>(0, (it - c.begin()) - 1));
+        // Runs are in document order: find the last run starting at or
+        // before the offset.
+        const auto it = std::upper_bound(runs_.begin(), runs_.end(), offset,
+                                         [](size_t o, const RunMap &m) { return o < m.chars.front(); });
+        if (it == runs_.begin()) {
+            return p;
         }
+        const size_t i = static_cast<size_t>(it - runs_.begin()) - 1;
+        const std::vector<size_t> &c = runs_[i].chars;
+        p.run = static_cast<uint32_t>(i);
+        const auto ci = std::upper_bound(c.begin(), c.end(), offset);
+        p.character = static_cast<uint32_t>(std::max<std::ptrdiff_t>(0, (ci - c.begin()) - 1));
         return p;
     }
     bool offset_of(vx_a11y_text_position p, size_t &out) const {
@@ -847,6 +1270,10 @@ class TextArea final : public vx_widget {
         window->a11y_dirty = true;
     }
 
+    struct RunMap {
+        std::vector<size_t> chars; // document offset of each character, then the run's end
+    };
+
     size_t caret_ = 0;
     size_t anchor_ = 0;
     std::string preedit_;
@@ -858,12 +1285,12 @@ class TextArea final : public vx_widget {
     bool bar_hot_ = false;
     bool bar_drag_ = false;
     std::vector<RunMap> runs_;
-    const vx_text_layout *runs_layout_ = nullptr;
-    std::string runs_text_;
+    bool runs_published_ = false;
     vx_rect runs_frame_{0.0f, 0.0f, 0.0f, 0.0f};
     float runs_scroll_ = -1.0f;
-    TextBlock display_;
+    Document doc_;
     TextBlock placeholder_block_;
+    std::vector<vx_rect> rects_;
 };
 
 } // namespace

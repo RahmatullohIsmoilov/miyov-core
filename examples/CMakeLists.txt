@@ -23,4 +23,10 @@ if(VEXEL_BUILD_FRAMEWORK)
     add_executable(widget_gallery framework_mode/widget_gallery.cpp)
     target_link_libraries(widget_gallery PRIVATE vexel-ui)
     vexel_configure_target(widget_gallery)
+
+    # Phase 4: the 12 widgets of the core widget pack; also the child
+    # process of the pack's startup, idle and memory-under-load budgets.
+    add_executable(widget_pack_gallery framework_mode/widget_pack_gallery.cpp)
+    target_link_libraries(widget_pack_gallery PRIVATE vexel-ui)
+    vexel_configure_target(widget_pack_gallery)
 endif()

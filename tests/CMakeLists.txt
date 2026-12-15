@@ -142,6 +142,19 @@ if(VEXEL_BUILD_FRAMEWORK)
     set_tests_properties(bench_framework.scale2 PROPERTIES LABELS bench TIMEOUT 300
         ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=2;VEXEL_BENCH_REPORT_ONLY=1")
 
+    # Phase 4: the same budgets for each of the 12 widgets of the core widget
+    # pack (see bench_widget_pack.cpp), per widget: worst frame < 16.7 ms and
+    # input -> present <= 16.7 ms, at scale 1 and 1.5.
+    vexel_add_test(bench_widget_pack SOURCES bench_widget_pack.cpp LIBS vexel-ui)
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        target_compile_definitions(bench_widget_pack PRIVATE
+            $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)
+    endif()
+    set_tests_properties(bench_widget_pack PROPERTIES LABELS bench TIMEOUT 300)
+    add_test(NAME bench_widget_pack.scale1_5 COMMAND bench_widget_pack)
+    set_tests_properties(bench_widget_pack.scale1_5 PROPERTIES LABELS bench TIMEOUT 300
+        ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
+
     # A pure C11 program consuming the whole ABI and linking every module.
     vexel_add_test(test_c11_consumer SOURCES c11_consumer.c LIBS vexel-ui)
     set_target_properties(test_c11_consumer PROPERTIES
@@ -247,6 +260,32 @@ if(TARGET widget_gallery)
                  COMMAND bench_framework --startup $<TARGET_FILE:hello_window> --startup)
         set_tests_properties(bench.startup.framework bench.startup.library PROPERTIES
             LABELS bench TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+    endif()
+endif()
+
+# Phase 4: the same budgets on the widget pack gallery (all 12 pack widgets,
+# a 2,000-node tree, a 100,000-row table): < 20 MB private and ~0% CPU,
+# <= 1 wakeup/s idle; after using every widget with the keyboard (menus,
+# tree expanded and paged, table paged to the end, text typed and undone,
+# calendar and palette, splitter, tabs, tooltip) < 30 MB private and idle
+# again (0% CPU, <= 1 wakeup/s); first frame < 100 ms warm. Per-widget frame
+# time and input latency are bench_widget_pack.
+if(TARGET widget_pack_gallery)
+    add_test(NAME run.widget_pack_gallery COMMAND widget_pack_gallery --frames 5)
+    set_tests_properties(run.widget_pack_gallery PROPERTIES TIMEOUT 30 ENVIRONMENT "${VEXEL_TEST_ENV}")
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        add_test(NAME budget.idle.widget_pack_gallery
+                 COMMAND widget_pack_gallery --measure-idle ${VEXEL_IDLE_SECONDS})
+        add_test(NAME budget.load.widget_pack_gallery
+                 COMMAND widget_pack_gallery --measure-load ${VEXEL_IDLE_SECONDS})
+        set_tests_properties(budget.idle.widget_pack_gallery budget.load.widget_pack_gallery PROPERTIES
+            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        if(TARGET bench_framework)
+            add_test(NAME bench.startup.widget_pack
+                     COMMAND bench_framework --startup $<TARGET_FILE:widget_pack_gallery> --startup)
+            set_tests_properties(bench.startup.widget_pack PROPERTIES
+                LABELS bench TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        endif()
     endif()
 endif()
 

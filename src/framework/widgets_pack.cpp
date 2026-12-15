@@ -310,7 +310,10 @@ class Image final : public vx_widget {
         }
     }
 
-    // Box filter when shrinking, bilinear when enlarging.
+    // Box filter when shrinking, bilinear when enlarging. Both are
+    // separable: the source ranges (or taps) of every column and row are
+    // computed once, and the box filter sums rows first, then columns, so a
+    // resample costs about one pass over the source plus one over the result.
     bool resample(int32_t cw, int32_t ch, float ox, float oy, float sx, float sy) {
         try {
             cache_.assign(static_cast<size_t>(cw) * static_cast<size_t>(ch) * 4U, 0);
@@ -318,56 +321,93 @@ class Image final : public vx_widget {
             return false;
         }
         const uint8_t *src = source_.data();
-        const auto at = [&](int32_t x, int32_t y, int c) -> float {
-            x = std::clamp(x, 0, width_ - 1);
-            y = std::clamp(y, 0, height_ - 1);
-            return static_cast<float>(src[(static_cast<size_t>(y) * static_cast<size_t>(width_) +
-                                           static_cast<size_t>(x)) * 4U + static_cast<size_t>(c)]);
+        const auto row_of = [&](int32_t y) {
+            return src + static_cast<size_t>(std::clamp(y, 0, height_ - 1)) * static_cast<size_t>(width_) * 4U;
         };
-        for (int32_t y = 0; y < ch; ++y) {
-            const float fy0 = (static_cast<float>(y) + oy) / sy;
-            const float fy1 = (static_cast<float>(y) + 1.0f + oy) / sy;
-            for (int32_t x = 0; x < cw; ++x) {
-                const float fx0 = (static_cast<float>(x) + ox) / sx;
-                const float fx1 = (static_cast<float>(x) + 1.0f + ox) / sx;
-                float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                if (sx < 1.0f || sy < 1.0f) {
-                    // Average every source pixel the destination pixel covers.
+        try {
+            if (sx < 1.0f || sy < 1.0f) {
+                // Average every source pixel the destination pixel covers.
+                std::vector<int32_t> cx0(static_cast<size_t>(cw));
+                std::vector<int32_t> cx1(static_cast<size_t>(cw));
+                for (int32_t x = 0; x < cw; ++x) {
+                    const float fx0 = (static_cast<float>(x) + ox) / sx;
+                    const float fx1 = (static_cast<float>(x) + 1.0f + ox) / sx;
                     const auto x0 = static_cast<int32_t>(std::floor(fx0));
-                    const auto x1 = std::max(x0 + 1, static_cast<int32_t>(std::ceil(fx1)));
+                    cx0[static_cast<size_t>(x)] = x0;
+                    cx1[static_cast<size_t>(x)] = std::max(x0 + 1, static_cast<int32_t>(std::ceil(fx1)));
+                }
+                // Horizontal sums of one source row, per destination column.
+                std::vector<uint32_t> acc(static_cast<size_t>(cw) * 4U);
+                for (int32_t y = 0; y < ch; ++y) {
+                    const float fy0 = (static_cast<float>(y) + oy) / sy;
+                    const float fy1 = (static_cast<float>(y) + 1.0f + oy) / sy;
                     const auto y0 = static_cast<int32_t>(std::floor(fy0));
                     const auto y1 = std::max(y0 + 1, static_cast<int32_t>(std::ceil(fy1)));
-                    float n = 0.0f;
+                    std::fill(acc.begin(), acc.end(), 0U);
                     for (int32_t yy = y0; yy < y1; ++yy) {
-                        for (int32_t xx = x0; xx < x1; ++xx) {
-                            for (int c = 0; c < 4; ++c) {
-                                acc[c] += at(xx, yy, c);
+                        const uint8_t *row = row_of(yy);
+                        for (int32_t x = 0; x < cw; ++x) {
+                            uint32_t r = 0;
+                            uint32_t g = 0;
+                            uint32_t bl = 0;
+                            uint32_t al = 0;
+                            for (int32_t xx = cx0[static_cast<size_t>(x)]; xx < cx1[static_cast<size_t>(x)]; ++xx) {
+                                const uint8_t *px = row + static_cast<size_t>(std::clamp(xx, 0, width_ - 1)) * 4U;
+                                r += px[0];
+                                g += px[1];
+                                bl += px[2];
+                                al += px[3];
                             }
-                            n += 1.0f;
+                            uint32_t *o = &acc[static_cast<size_t>(x) * 4U];
+                            o[0] += r;
+                            o[1] += g;
+                            o[2] += bl;
+                            o[3] += al;
                         }
                     }
-                    for (float &a : acc) {
-                        a /= n;
-                    }
-                } else {
-                    const float cx = (fx0 + fx1) * 0.5f - 0.5f;
-                    const float cy = (fy0 + fy1) * 0.5f - 0.5f;
-                    const auto ix = static_cast<int32_t>(std::floor(cx));
-                    const auto iy = static_cast<int32_t>(std::floor(cy));
-                    const float tx = cx - static_cast<float>(ix);
-                    const float ty = cy - static_cast<float>(iy);
-                    for (int c = 0; c < 4; ++c) {
-                        const float top = at(ix, iy, c) * (1.0f - tx) + at(ix + 1, iy, c) * tx;
-                        const float bottom = at(ix, iy + 1, c) * (1.0f - tx) + at(ix + 1, iy + 1, c) * tx;
-                        acc[c] = top * (1.0f - ty) + bottom * ty;
+                    uint8_t *out = cache_.data() + static_cast<size_t>(y) * static_cast<size_t>(cw) * 4U;
+                    for (int32_t x = 0; x < cw; ++x) {
+                        const auto n = static_cast<uint32_t>(cx1[static_cast<size_t>(x)] - cx0[static_cast<size_t>(x)]) *
+                                       static_cast<uint32_t>(y1 - y0);
+                        for (size_t c = 0; c < 4; ++c) {
+                            const uint32_t v = acc[static_cast<size_t>(x) * 4U + c];
+                            out[static_cast<size_t>(x) * 4U + c] = static_cast<uint8_t>(std::min(255U, (v + n / 2U) / n));
+                        }
                     }
                 }
-                uint8_t *out = cache_.data() + (static_cast<size_t>(y) * static_cast<size_t>(cw) +
-                                                static_cast<size_t>(x)) * 4U;
-                for (int c = 0; c < 4; ++c) {
-                    out[c] = static_cast<uint8_t>(std::clamp(std::lround(acc[c]), 0L, 255L));
+            } else {
+                std::vector<int32_t> ix(static_cast<size_t>(cw));
+                std::vector<float> tx(static_cast<size_t>(cw));
+                for (int32_t x = 0; x < cw; ++x) {
+                    const float c = (static_cast<float>(x) + 0.5f + ox) / sx - 0.5f;
+                    const auto i = static_cast<int32_t>(std::floor(c));
+                    ix[static_cast<size_t>(x)] = i;
+                    tx[static_cast<size_t>(x)] = c - static_cast<float>(i);
+                }
+                for (int32_t y = 0; y < ch; ++y) {
+                    const float c = (static_cast<float>(y) + 0.5f + oy) / sy - 0.5f;
+                    const auto iy = static_cast<int32_t>(std::floor(c));
+                    const float ty = c - static_cast<float>(iy);
+                    const uint8_t *top = row_of(iy);
+                    const uint8_t *bottom = row_of(iy + 1);
+                    uint8_t *out = cache_.data() + static_cast<size_t>(y) * static_cast<size_t>(cw) * 4U;
+                    for (int32_t x = 0; x < cw; ++x) {
+                        const int32_t i = ix[static_cast<size_t>(x)];
+                        const float t = tx[static_cast<size_t>(x)];
+                        const size_t a0 = static_cast<size_t>(std::clamp(i, 0, width_ - 1)) * 4U;
+                        const size_t a1 = static_cast<size_t>(std::clamp(i + 1, 0, width_ - 1)) * 4U;
+                        for (size_t k = 0; k < 4; ++k) {
+                            const float t0 = static_cast<float>(top[a0 + k]) * (1.0f - t) + static_cast<float>(top[a1 + k]) * t;
+                            const float b0 =
+                                static_cast<float>(bottom[a0 + k]) * (1.0f - t) + static_cast<float>(bottom[a1 + k]) * t;
+                            out[static_cast<size_t>(x) * 4U + k] =
+                                static_cast<uint8_t>(std::clamp(t0 * (1.0f - ty) + b0 * ty + 0.5f, 0.0f, 255.0f));
+                        }
+                    }
                 }
             }
+        } catch (const std::bad_alloc &) {
+            return false;
         }
         cache_version_ = source_version_;
         cache_w_ = cw;

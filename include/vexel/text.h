@@ -243,6 +243,28 @@ VX_TEXT_API vx_result vx_text_layout_selection_rects(const vx_text_layout *layou
                                                     vx_rect *rects, size_t capacity,
                                                     size_t *out_count);
 
+/* The grapheme clusters of one line (the steps a caret makes), in logical
+ * order, with their horizontal extent relative to the layout: one pass
+ * over the line, for building accessibility text runs or per-character
+ * hit boxes without a selection query per character. Writes up to
+ * `capacity` clusters and stores the total in *out_count; returns
+ * VX_ERROR_LIMIT_REACHED when `capacity` was too small, VX_ERROR_NOT_FOUND
+ * for a line index past the last line. `clusters` may be NULL when
+ * `capacity` is 0 (to query the count). The "\n" that ends a line is not a
+ * cluster. */
+typedef struct vx_text_cluster {
+    size_t byte_start;
+    size_t byte_end;
+    float x;            /* left edge, relative to the layout */
+    float width;        /* >= 0 */
+    uint32_t direction; /* LTR or RTL: the run the cluster belongs to */
+} vx_text_cluster;
+
+VX_TEXT_API vx_result vx_text_layout_get_line_clusters(const vx_text_layout *layout,
+                                                      uint32_t line_index,
+                                                      vx_text_cluster *clusters,
+                                                      size_t capacity, size_t *out_count);
+
 /* Move a caret (enum vx_caret_motion). Returns the new offset in
  * *out_byte_offset; at the ends of the text it stays where it is. */
 VX_TEXT_API vx_result vx_text_layout_move_caret(const vx_text_layout *layout,

@@ -756,6 +756,65 @@ void test_text_area() {
     vx_ui_window_update(f.win);
     VX_CHECK(vx_a11y_node_get_text_run_count(n) >= 60U);
     VX_CHECK(c.change >= 6);
+
+    // A long document: each paragraph is shaped on its own, lazily. The
+    // caret still crosses paragraphs line by line, and every paragraph is
+    // in the text runs (off-screen ones without character positions).
+    std::string doc;
+    for (int i = 0; i < 2000; ++i) {
+        doc += "Paragraph " + std::to_string(i) + " has some words in it that wrap onto a second line here.\n";
+    }
+    doc += "last";
+    vx_widget_set_size(area, 300.0f, 200.0f);
+    vx_widget_set_text(area, doc.c_str());
+    vx_ui_window_update(f.win);
+    VX_CHECK(vx_a11y_node_get_text_run_count(n) >= 2001U);
+    vx_widget_focus(area);
+    key(f.win, VX_KEY_HOME, VX_MOD_CTRL);
+    vx_a11y_node_get_text_selection(n, &anchor, &focus);
+    VX_CHECK(focus.run == 0 && focus.character == 0);
+    // Down twice: the wrapped second line of paragraph 0, then paragraph 1.
+    key(f.win, VX_KEY_DOWN);
+    vx_a11y_node_get_text_selection(n, &anchor, &focus);
+    VX_CHECK_EQ(focus.run, 1U);
+    key(f.win, VX_KEY_DOWN);
+    vx_a11y_node_get_text_selection(n, &anchor, &focus);
+    VX_CHECK_EQ(focus.run, 2U);
+    key(f.win, VX_KEY_HOME);
+    type_text(f.win, "X");
+    vx_widget_get_text(area, buf, sizeof(buf));
+    const std::string first = doc.substr(0, doc.find('\n') + 1);
+    VX_CHECK(std::string(buf).substr(0, first.size() + 12) == first + "XParagraph 1");
+    // Left at a paragraph start goes to the end of the previous one, Right back.
+    key(f.win, VX_KEY_BACKSPACE);
+    key(f.win, VX_KEY_LEFT);
+    key(f.win, VX_KEY_UP);
+    key(f.win, VX_KEY_DOWN);
+    key(f.win, VX_KEY_RIGHT);
+    type_text(f.win, "Y");
+    vx_widget_get_text(area, buf, sizeof(buf));
+    VX_CHECK(std::string(buf).substr(0, first.size() + 12) == first + "YParagraph 1");
+    key(f.win, VX_KEY_BACKSPACE);
+    // Ctrl+End reaches the last paragraph; Up goes to the one before it.
+    key(f.win, VX_KEY_END, VX_MOD_CTRL);
+    vx_a11y_node_get_text_selection(n, &anchor, &focus);
+    const uint32_t runs = vx_a11y_node_get_text_run_count(n);
+    VX_CHECK(focus.run + 1 == runs && focus.character == 4);
+    key(f.win, VX_KEY_UP);
+    vx_a11y_node_get_text_selection(n, &anchor, &focus);
+    VX_CHECK(focus.run + 1 < runs);
+    // Page Up all the way back to the top.
+    for (int i = 0; i < 1000 && !(focus.run == 0 && focus.character == 0); ++i) {
+        key(f.win, VX_KEY_PAGE_UP);
+        vx_a11y_node_get_text_selection(n, &anchor, &focus);
+    }
+    VX_CHECK(focus.run == 0 && focus.character == 0);
+    // Select across paragraphs and delete.
+    key(f.win, VX_KEY_DOWN, VX_MOD_SHIFT);
+    key(f.win, VX_KEY_DOWN, VX_MOD_SHIFT);
+    key(f.win, VX_KEY_DELETE);
+    vx_widget_get_text(area, buf, sizeof(buf));
+    VX_CHECK(std::string(buf).rfind("Paragraph 1 ", 0) == 0);
 }
 
 size_t cell(size_t row, size_t col, char *buf, size_t size, void *) {
