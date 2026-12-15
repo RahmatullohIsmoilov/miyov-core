@@ -24,6 +24,9 @@ Reference machines:
 | `budget.idle.widget_gallery`, `budget.list10k.widget_gallery` | ctest | < 20 MB private and 0% CPU idle, < 30 MB with the 10,000-row list scrolled |
 | `native.latency.x11` / `native.latency.win32` | `-L native` | a real key press (XTest / SendInput) to the presented frame <= 16.7 ms |
 | `native.gallery.atspi.x11` | `-L native`, Linux | all 12 widgets read and operated through AT-SPI the way Orca does |
+| `native.gallery.checklist.x11` | `-L native`, Linux (openbox, and mutter in CI) | manual steps 1-9, 11 and 12 below, done with real clicks, drags and keys (XTest) on the real gallery and checked through AT-SPI, screen pixels and `/proc` |
+| `native.gallery.pinyin.x11` | `-L native`, Linux | step 6 with real Pinyin: a private IBus types "nihao" + Space into Name and gets 你好 |
+| `native.gallery.win32` | `-L native`, Windows | manual steps 1-10 and 12 below, done with SendInput on the real gallery and checked through UI Automation (what Narrator reads), screen pixels and the gallery's process counters |
 | `layering` | ctest | `src/framework` includes only `<vexel/*.h>` |
 | CI only | GitHub Actions | the gallery on Xvfb, weston and a Win32 window (idle and list budgets), under ASan on X11 and Wayland |
 
@@ -65,13 +68,63 @@ GAL=./build/linux-release/examples/widget_gallery
 ```
 
 The native tests start their own private X server and D-Bus, so nothing
-happens on your desktop while they run. `ctest --preset linux-asan` and
+happens on your desktop while they run. `native.gallery.checklist.x11`
+needs a window manager in that private server (`sudo apt install openbox`;
+or run it under GNOME's own with
+`VEXEL_TEST_X11_WM="mutter --x11 --replace" ctest --preset linux-native -R native.gallery`),
+and `native.gallery.pinyin.x11` needs `sudo apt install ibus ibus-libpinyin`.
+Without them they print SKIP. `ctest --preset linux-asan` and
 `windows-asan` run the unit tests under the sanitizers.
+
+## The checklist, automated
+
+The 12 steps below are now done by programs, the way a person does them:
+
+```bat
+ctest --preset windows-native -R native.gallery --output-on-failure -V
+```
+
+```bash
+ctest --preset linux-native -R native.gallery --output-on-failure -V
+```
+
+On Windows the test moves the real mouse and types into the gallery for
+about a minute: leave the mouse and keyboard alone. Before every click it
+checks that the gallery is under the cursor, and before every key that the
+gallery is the foreground window; otherwise it sends nothing and stops with
+`ABORT`. It copies "mat" in step 6 and then puts back text you had copied
+(an image or files on the clipboard are not kept). If your keyboard is
+Microsoft Pinyin, it switches the gallery to a plain keyboard and back.
+
+| Step | Ubuntu (`native.gallery.checklist.x11`) | Windows (`native.gallery.win32`) |
+|---|---|---|
+| 1 Chrome switch | automated | automated |
+| 2 Drag, double-click, resize | automated | automated; the snap layouts flyout is checked by its precondition (the maximize button answers `HTMAXBUTTON`), not by looking at it |
+| 3 Caption buttons | automated (the window comes back the way a taskbar asks) | automated (`SW_RESTORE`, as the taskbar does) |
+| 4 Dark mode | automated (screen pixels) | automated (screen pixels) |
+| 5 Keyboard only | automated | automated |
+| 6 Typing, clipboard, undo | automated; Pinyin in `native.gallery.pinyin.x11` | automated (plain keyboard; Microsoft Pinyin is covered by `native.ime_keys.win32`) |
+| 7 Context menu | automated | automated |
+| 8 Dialog | automated | automated |
+| 9 DPI | automated (Xft.dpi 96 -> 144 -> 96) | automated when a monitor with another scale is connected, otherwise skipped with a NOTE (`native.chrome.win32` checks `WM_DPICHANGED`) |
+| 10 Narrator | - | automated: names, control types, toggle states, slider value, "row 5 of 10000" |
+| 11 Orca / Accerciser | automated (interfaces, roles, "1 of 10000") | - |
+| 12 Idle | automated (`/proc`) | automated (process counters, as Task Manager) |
+
+What still needs a person, once per release:
+
+- **Hearing** Narrator and Orca speak: the tests read exactly what the
+  screen readers read, but not their voice output.
+- **Seeing** the Windows 11 snap layouts flyout when hovering maximize.
+- **Looking**: text is sharp, nothing is clipped, dark mode looks right,
+  on your real displays (125% on Windows).
+- **A second monitor** with another scale on Windows, or changing the scale
+  in Settings, if you have no such monitor.
 
 ## Manual checks
 
-Start the gallery from the same prompt: `%GAL%` on Windows, `$GAL` on
-Ubuntu. Each step says where to click.
+To check by hand (for the points above), start the gallery from the same
+prompt: `%GAL%` on Windows, `$GAL` on Ubuntu. Each step says where to click.
 
 1. **Chrome switch.** In the left column, under "Window style", click
    "Windows 11", then "macOS", then "Linux". The title bar changes at once

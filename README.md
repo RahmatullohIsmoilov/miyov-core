@@ -30,8 +30,8 @@ on top of the Layer 1 modules, using only their public C11 headers:
   < 30 MB private with the 10,000-row list scrolled.
 - **examples/framework_mode/widget_gallery.cpp:** all 12 widgets, live
   chrome and dark-mode switching. `hello_app.cpp` is the smallest Framework
-  app. The Phase 3 manual checks are in
-  [docs/checklists/phase-3.md](docs/checklists/phase-3.md).
+  app. The Phase 3 checklist, which tests now run with real input on
+  Ubuntu and Windows, is in [docs/checklists/phase-3.md](docs/checklists/phase-3.md).
 
 Phase 2 recap: Layer 1 has text, layout and accessibility:
 
@@ -219,7 +219,10 @@ ASan only.
     `bench.startup.*`; idle and 10,000-row memory budgets for
     `widget_gallery` on headless, Xvfb, weston and Win32; `native.latency.*`
     (real key press to presented frame); `native.gallery.atspi.x11` (all 12
-    widgets through AT-SPI). Results go to the job summary.
+    widgets through AT-SPI); the Phase 3 checklist done with real input on
+    the real gallery: `native.gallery.checklist.x11` (openbox and mutter),
+    `native.gallery.pinyin.x11` (IBus) and `native.gallery.win32`
+    (SendInput + UI Automation). Results go to the job summary.
 
 **What CI cannot check:** mouse dragging, Aero Snap, double-click maximize,
 edge resizing, snap layouts and moving between monitors with different DPI.

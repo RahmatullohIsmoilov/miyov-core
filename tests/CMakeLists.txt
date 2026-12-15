@@ -305,6 +305,18 @@ if(WIN32)
         add_test(NAME native.a11y.uia.win32 COMMAND test_a11y_uia_win32)
         set_tests_properties(native.a11y.uia.win32 PROPERTIES
             LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+        # docs/checklists/phase-3.md steps 1-10 and 12 on the real widget
+        # gallery: SendInput clicks, drags and keys, read back through UI
+        # Automation, screen pixels and the gallery's process counters.
+        if(TARGET widget_gallery)
+            vexel_add_native_test(test_gallery_win32 SOURCES native/test_gallery_win32.cpp
+                LIBS user32 gdi32 ole32 oleaut32 uuid psapi)
+            add_dependencies(test_gallery_win32 widget_gallery)
+            add_test(NAME native.gallery.win32
+                     COMMAND test_gallery_win32 $<TARGET_FILE:widget_gallery>)
+            set_tests_properties(native.gallery.win32 PROPERTIES
+                LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
+        endif()
         # The text_editor example read from another process, like Narrator.
         if(TARGET text_editor)
             vexel_add_native_test(test_text_editor_uia_win32 SOURCES native/test_text_editor_uia_win32.cpp
