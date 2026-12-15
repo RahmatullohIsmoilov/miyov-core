@@ -12,6 +12,8 @@ VexelUI's widgets publish, so VexelUI builds accesskit-c with the patches in
 | Keyboard shortcuts (`keyboard_shortcut`) | `AcceleratorKey` property ("Ctrl+N") | Action key binding, accelerator part (`n;;<Control>n`) |
 | Table row and column counts (`row_count`, `column_count`) | `Grid` and `Table` patterns: `RowCount`, `ColumnCount`, `GetItem`, column and row headers | `org.a11y.atspi.Table`: `NRows`, `NColumns`, `GetAccessibleAt`, `GetColumnHeader`, row selection |
 | Cell positions (`row_index`, `column_index`, spans) | `GridItem` and `TableItem` patterns: `Row`, `Column`, spans, `ContainingGrid`, header items | `org.a11y.atspi.TableCell`: `Position`, spans, `Table`, header cells |
+| Expanded and collapsed (`expanded`) | (already in 0.24.0) | `EXPANDABLE` plus `EXPANDED` or `COLLAPSED` on every node that has the property, not only on some roles, so Orca reads "src, expanded" in a tree |
+| Value of a closed combo box (`value`, no text runs) | (already in 0.24.0) | `org.a11y.atspi.Text` exposing the value, with `text-changed` events when it changes, which is where Orca reads a combo box's value ("Date, 2026-12-15, combo box") |
 
 Tables are virtualized: only the rows on screen are published, so
 `GetItem` / `GetAccessibleAt` for a row off screen returns nothing, the

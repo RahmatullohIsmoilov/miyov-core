@@ -1,8 +1,8 @@
 diff --git a/src/node.rs b/src/node.rs
-index cfcc46a..72b2f32 100644
+index cfcc46a..80865a2 100644
 --- a/src/node.rs
 +++ b/src/node.rs
-@@ -34,6 +34,101 @@ use crate::{
+@@ -34,6 +34,117 @@ use crate::{
  
  pub(crate) struct NodeWrapper<'a>(pub(crate) &'a NodeRef<'a>);
  
@@ -62,6 +62,22 @@ index cfcc46a..72b2f32 100644
 +    }
 +}
 +
++// A (non-editable) combo box's value as read-only text, the way Chromium
++// exposes <select>: Orca reads a combo box's value from its Text interface.
++fn value_text(node: &NodeRef) -> Option<String> {
++    if node.supports_text_ranges() || node.role() != Role::ComboBox {
++        return None;
++    }
++    node.value().filter(|value| !value.is_empty())
++}
++
++fn char_slice(text: &str, start: i32, end: i32) -> String {
++    let count = text.chars().count() as i32;
++    let end = if end < 0 || end > count { count } else { end };
++    let start = start.clamp(0, end);
++    text.chars().skip(start as usize).take((end - start) as usize).collect()
++}
++
 +fn cell_covers(cell: &NodeRef, row: usize, column: usize) -> bool {
 +    let data = cell.data();
 +    let r = data.row_index().unwrap_or(usize::MAX);
@@ -104,7 +120,27 @@ index cfcc46a..72b2f32 100644
  impl NodeWrapper<'_> {
      pub(crate) fn name(&self) -> Option<String> {
          if self.0.label_comes_from_value() {
-@@ -510,6 +605,12 @@ impl NodeWrapper<'_> {
+@@ -302,6 +413,10 @@ impl NodeWrapper<'_> {
+         let state = self.0;
+         let atspi_role = self.role();
+         let mut atspi_state = StateSet::empty();
++        if let Some(expanded) = state.data().is_expanded() {
++            atspi_state.insert(State::Expandable);
++            atspi_state.insert(if expanded { State::Expanded } else { State::Collapsed });
++        }
+         if is_window_focused
+             && ((state.parent_id().is_none() && state.role() == Role::Window)
+                 || (state.is_dialog()
+@@ -474,7 +589,7 @@ impl NodeWrapper<'_> {
+     }
+ 
+     fn supports_text(&self) -> bool {
+-        self.0.supports_text_ranges()
++        self.0.supports_text_ranges() || value_text(self.0).is_some()
+     }
+ 
+     fn supports_value(&self) -> bool {
+@@ -510,6 +625,12 @@ impl NodeWrapper<'_> {
          if self.supports_value() {
              interfaces.insert(Interface::Value);
          }
@@ -117,7 +153,7 @@ index cfcc46a..72b2f32 100644
          interfaces
      }
  
-@@ -522,6 +623,32 @@ impl NodeWrapper<'_> {
+@@ -522,6 +643,32 @@ impl NodeWrapper<'_> {
          }
      }
  
@@ -150,7 +186,44 @@ index cfcc46a..72b2f32 100644
      fn n_actions(&self) -> i32 {
          if self.0.is_clickable(&filter) { 1 } else { 0 }
      }
-@@ -1110,13 +1237,159 @@ impl PlatformNode {
+@@ -660,6 +807,24 @@ impl NodeWrapper<'_> {
+                 ObjectEvent::PropertyChanged(Property::Role(role)),
+             );
+         }
++        let new_text = value_text(self.0);
++        let old_text = value_text(old.0);
++        if new_text != old_text {
++            if let Some(content) = old_text {
++                let length = content.chars().count().try_into().unwrap_or(i32::MAX);
++                adapter.emit_object_event(
++                    self.id(),
++                    ObjectEvent::TextRemoved { start_index: 0, length, content },
++                );
++            }
++            if let Some(content) = new_text {
++                let length = content.chars().count().try_into().unwrap_or(i32::MAX);
++                adapter.emit_object_event(
++                    self.id(),
++                    ObjectEvent::TextInserted { start_index: 0, length, content },
++                );
++            }
++        }
+         if let Some(value) = self.current_value() {
+             if Some(value) != old.current_value() {
+                 adapter.emit_object_event(
+@@ -814,6 +979,11 @@ impl PlatformNode {
+         })
+     }
+ 
++    /// The value text of a combo box published through Text (see value_text).
++    fn value_text(&self) -> Result<Option<String>> {
++        self.resolve(|node| Ok(value_text(&node)))
++    }
++
+     fn resolve_for_text<F, T>(&self, f: F) -> Result<T>
+     where
+         for<'a> F: FnOnce(NodeRef<'a>) -> Result<T>,
+@@ -1110,13 +1280,159 @@ impl PlatformNode {
                  actions.push(AtspiAction {
                      localized_name: wrapper.get_action_name(i as i32),
                      description: "".into(),
@@ -311,3 +384,188 @@ index cfcc46a..72b2f32 100644
      pub fn do_action(&self, index: i32) -> Result<bool> {
          if index != 0 {
              return Ok(false);
+@@ -1413,6 +1729,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn character_count(&self) -> Result<i32> {
++        if let Some(text) = self.value_text()? {
++            return Ok(text.chars().count().try_into().unwrap_or(i32::MAX));
++        }
+         self.resolve_for_text(|node| {
+             node.document_range()
+                 .end()
+@@ -1423,6 +1742,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn caret_offset(&self) -> Result<i32> {
++        if let Some(text) = self.value_text()? {
++            let _ = text; return Ok(-1);
++        }
+         self.resolve_for_text(|node| {
+             node.text_selection_focus().map_or(Ok(-1), |focus| {
+                 focus
+@@ -1438,6 +1760,9 @@ impl PlatformNode {
+         offset: i32,
+         granularity: Granularity,
+     ) -> Result<(String, i32, i32)> {
++        if let Some(text) = self.value_text()? {
++            let length: i32 = text.chars().count().try_into().unwrap_or(i32::MAX); let _ = granularity; return Ok(if (0..=length).contains(&offset) { (text, 0, length) } else { (String::new(), 0, 0) });
++        }
+         self.resolve_for_text(|node| {
+             let range = text_range_from_offset(&node, offset, granularity)?;
+             let text = range.text();
+@@ -1457,6 +1782,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn text(&self, start_offset: i32, end_offset: i32) -> Result<String> {
++        if let Some(text) = self.value_text()? {
++            return Ok(char_slice(&text, start_offset, end_offset));
++        }
+         self.resolve_for_text(|node| {
+             let range = text_range_from_offsets(&node, start_offset, end_offset)
+                 .ok_or(Error::IndexOutOfRange)?;
+@@ -1465,6 +1793,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn set_caret_offset(&self, offset: i32) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, offset); return Ok(false);
++        }
+         self.resolve_for_text_with_context(|node, tree, context| {
+             let offset = text_position_from_offset(&node, offset).ok_or(Error::IndexOutOfRange)?;
+             let (target_node, target_tree) =
+@@ -1482,6 +1813,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn text_attribute_value(&self, offset: i32, attribute_name: &str) -> Result<String> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, offset, attribute_name); return Ok(String::new());
++        }
+         self.resolve_for_text(|node| {
+             let pos = text_position_from_offset(&node, offset).ok_or(Error::IndexOutOfRange)?;
+             Ok(ATTRIBUTE_GETTERS
+@@ -1495,10 +1829,16 @@ impl PlatformNode {
+         &self,
+         offset: i32,
+     ) -> Result<(HashMap<&'static str, String>, i32, i32)> {
++        if let Some(text) = self.value_text()? {
++            let _ = offset; return Ok((HashMap::new(), 0, text.chars().count().try_into().unwrap_or(i32::MAX)));
++        }
+         self.text_attribute_run(offset, false)
+     }
+ 
+     pub fn default_text_attributes(&self) -> Result<HashMap<&'static str, String>> {
++        if let Some(text) = self.value_text()? {
++            let _ = text; return Ok(HashMap::new());
++        }
+         self.resolve_for_text(|node| {
+             let mut result = HashMap::with_capacity(ATTRIBUTE_GETTERS.len());
+             for (name, getter) in ATTRIBUTE_GETTERS.entries() {
+@@ -1511,6 +1851,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn character_extents(&self, offset: i32, coord_type: CoordType) -> Result<AtspiRect> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, offset, coord_type); return Ok(AtspiRect::INVALID);
++        }
+         self.resolve_for_text_with_context(|node, _, context| {
+             let range = text_range_from_offset(&node, offset, Granularity::Char)?;
+             if let Some(bounds) = range.bounding_boxes().first() {
+@@ -1528,6 +1871,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn offset_at_point(&self, x: i32, y: i32, coord_type: CoordType) -> Result<i32> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, x, y, coord_type); return Ok(-1);
++        }
+         self.resolve_for_text_with_context(|node, _, context| {
+             let window_bounds = context.read_root_window_bounds();
+             let point = window_bounds.atspi_point_to_accesskit_point(
+@@ -1544,6 +1890,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn n_selections(&self) -> Result<i32> {
++        if let Some(text) = self.value_text()? {
++            let _ = text; return Ok(0);
++        }
+         self.resolve_for_text(|node| {
+             match node.text_selection().filter(|range| !range.is_degenerate()) {
+                 Some(_) => Ok(1),
+@@ -1553,6 +1902,9 @@ impl PlatformNode {
+     }
+ 
+     pub fn selection(&self, selection_num: i32) -> Result<(i32, i32)> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, selection_num); return Ok((0, 0));
++        }
+         if selection_num != 0 {
+             return Ok((-1, -1));
+         }
+@@ -1578,11 +1930,17 @@ impl PlatformNode {
+     }
+ 
+     pub fn add_selection(&self, start_offset: i32, end_offset: i32) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, start_offset, end_offset); return Ok(false);
++        }
+         // We only support one selection.
+         self.set_selection(0, start_offset, end_offset)
+     }
+ 
+     pub fn remove_selection(&self, selection_num: i32) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, selection_num); return Ok(false);
++        }
+         if selection_num != 0 {
+             return Ok(false);
+         }
+@@ -1613,6 +1971,9 @@ impl PlatformNode {
+         start_offset: i32,
+         end_offset: i32,
+     ) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, selection_num, start_offset, end_offset); return Ok(false);
++        }
+         if selection_num != 0 {
+             return Ok(false);
+         }
+@@ -1638,6 +1999,9 @@ impl PlatformNode {
+         end_offset: i32,
+         coord_type: CoordType,
+     ) -> Result<AtspiRect> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, start_offset, end_offset, coord_type); return Ok(AtspiRect::INVALID);
++        }
+         self.resolve_for_text_with_context(|node, _, context| {
+             if let Some(rect) = text_range_bounds_from_offsets(&node, start_offset, end_offset) {
+                 let window_bounds = context.read_root_window_bounds();
+@@ -1658,6 +2022,9 @@ impl PlatformNode {
+         offset: i32,
+         include_defaults: bool,
+     ) -> Result<(HashMap<&'static str, String>, i32, i32)> {
++        if let Some(text) = self.value_text()? {
++            let _ = (offset, include_defaults); return Ok((HashMap::new(), 0, text.chars().count().try_into().unwrap_or(i32::MAX)));
++        }
+         self.resolve_for_text(|node| {
+             let pos = text_position_from_offset(&node, offset).ok_or(Error::IndexOutOfRange)?;
+             let mut result = HashMap::with_capacity(ATTRIBUTE_GETTERS.len());
+@@ -1698,6 +2065,9 @@ impl PlatformNode {
+         end_offset: i32,
+         scroll_type: ScrollType,
+     ) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, start_offset, end_offset, scroll_type); return Ok(false);
++        }
+         self.resolve_for_text_with_context(|node, tree, context| {
+             if let Some(range) = text_range_from_offsets(&node, start_offset, end_offset) {
+                 let position = if matches!(
+@@ -1733,6 +2103,9 @@ impl PlatformNode {
+         x: i32,
+         y: i32,
+     ) -> Result<bool> {
++        if let Some(text) = self.value_text()? {
++            let _ = (text, start_offset, end_offset, coord_type, x, y); return Ok(false);
++        }
+         self.resolve_for_text_with_context(|node, tree, context| {
+             let window_bounds = context.read_root_window_bounds();
+             let target_point = window_bounds.atspi_point_to_accesskit_point(
