@@ -440,6 +440,14 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
             ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11;VEXEL_SCALE=${scale}")
     endforeach()
+    # Phase 5: XDND between the app's windows, from and to another X client.
+    vexel_add_native_test(test_dnd_x11 SOURCES native/test_dnd_x11.cpp)
+    target_include_directories(test_dnd_x11 SYSTEM PRIVATE ${X11_INCLUDE_DIR})
+    target_link_libraries(test_dnd_x11 PRIVATE ${X11_LIBRARIES} ${X11_XTest_LIB})
+    add_test(NAME native.dnd.x11 COMMAND sh "${x11_session}" nowm $<TARGET_FILE:test_dnd_x11>)
+    set_tests_properties(native.dnd.x11 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+        ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11")
     # Typed text, non-Latin keysyms and dead-key composition through XIM.
     vexel_add_native_test(test_text_input_x11 SOURCES native/test_text_input_x11.cpp)
     target_include_directories(test_text_input_x11 SYSTEM PRIVATE ${X11_INCLUDE_DIR})
@@ -581,6 +589,16 @@ if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
     set_tests_properties(native.chrome.wayland.sway native.chrome.wayland.weston.scale1
                          native.chrome.wayland.weston.scale2 PROPERTIES
         LABELS native TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+
+    # Phase 5: wl_data_device drag and drop between the app's windows and
+    # with another process (the same test run with --peer), and owned windows.
+    vexel_add_native_test(test_dnd_wayland SOURCES native/test_dnd_wayland.cpp
+        ${wlr-virtual-pointer-unstable-v1_src})
+    target_include_directories(test_dnd_wayland SYSTEM PRIVATE "${vp_gen}")
+    vexel_link_system(test_dnd_wayland vexel_wayland_client)
+    add_test(NAME native.dnd.wayland.sway COMMAND sh "${wl_session}" sway $<TARGET_FILE:test_dnd_wayland>)
+    set_tests_properties(native.dnd.wayland.sway PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 
     # Typed text (xkbcommon), key repeat and text-input-v3 IME under sway,
     # with a virtual keyboard and a stand-in input method.
