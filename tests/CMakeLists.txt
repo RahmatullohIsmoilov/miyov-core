@@ -274,18 +274,20 @@ if(TARGET widget_pack_gallery)
     add_test(NAME run.widget_pack_gallery COMMAND widget_pack_gallery --frames 5)
     set_tests_properties(run.widget_pack_gallery PROPERTIES TIMEOUT 30 ENVIRONMENT "${VEXEL_TEST_ENV}")
     if(NOT VEXEL_ENABLE_SANITIZERS)
-        add_test(NAME budget.idle.widget_pack_gallery
-                 COMMAND widget_pack_gallery --measure-idle ${VEXEL_IDLE_SECONDS})
-        add_test(NAME budget.load.widget_pack_gallery
-                 COMMAND widget_pack_gallery --measure-load ${VEXEL_IDLE_SECONDS})
-        set_tests_properties(budget.idle.widget_pack_gallery budget.load.widget_pack_gallery PROPERTIES
-            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        # Startup first: right after the 50 s load test the CPU is hot and
+        # its clock lower, which is not what a user starting the app sees.
         if(TARGET bench_framework)
             add_test(NAME bench.startup.widget_pack
                      COMMAND bench_framework --startup $<TARGET_FILE:widget_pack_gallery> --startup)
             set_tests_properties(bench.startup.widget_pack PROPERTIES
                 LABELS bench TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
         endif()
+        add_test(NAME budget.idle.widget_pack_gallery
+                 COMMAND widget_pack_gallery --measure-idle ${VEXEL_IDLE_SECONDS})
+        add_test(NAME budget.load.widget_pack_gallery
+                 COMMAND widget_pack_gallery --measure-load ${VEXEL_IDLE_SECONDS})
+        set_tests_properties(budget.idle.widget_pack_gallery budget.load.widget_pack_gallery PROPERTIES
+            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
     endif()
 endif()
 

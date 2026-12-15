@@ -213,9 +213,6 @@ vx_result vx_app_create(const vx_app_desc *desc, vx_app **out_app) {
     if (desc == nullptr || desc->struct_size < sizeof(vx_app_desc) || desc->chrome > VX_CHROME_LINUX) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    // The GPU device is made on a thread while fonts load, the window is
-    // created and the UI is built; the first window's canvas adopts it.
-    vx_render_prewarm(VX_RENDER_BACKEND_AUTO);
     vexel::ui::register_builtin_themes();
     std::unique_ptr<vx_app> app(new (std::nothrow) vx_app());
     if (!app) {
