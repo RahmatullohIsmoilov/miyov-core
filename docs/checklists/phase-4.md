@@ -89,7 +89,7 @@ Once per release:
 Start the gallery (`%PACK%` on Windows, `$PACK` on Ubuntu), turn on the
 screen reader (Narrator: Ctrl+Win+Enter; Orca: Super+Alt+S) and listen:
 
-1. **Menus.** Alt+F: "File, menu, New, Ctrl+N". Down, Right, Left move
+1. **Menus.** Alt+F: "File, Alt+F", then "New, Ctrl+N". Down, Right, Left move
    through items and menus; the disabled "Find…" is skipped; "Word wrap"
    and "Dark mode" read checked or not checked. S in the File menu
    chooses Save. Escape closes. Ctrl+D toggles dark mode from anywhere.
@@ -110,7 +110,8 @@ screen reader (Narrator: Ctrl+Win+Enter; Orca: Super+Alt+S) and listen:
 6. **Notes.** Type two lines, Ctrl+Z, Ctrl+Y; select with Shift+arrows,
    Ctrl+C, Ctrl+V. The screen reader reads the line under the caret. On
    Ubuntu with IBus pinyin, type "nihao" and pick 你好.
-7. **Data.** The table reads "Files, table" and each cell its text. Ctrl+End reads
+7. **Data.** The table reads "Files, table, 100001 rows, 4 columns" and each cell
+   its row, column and header. Ctrl+End reads
    row 100000; Right/Left move between cells; Enter opens a row.
 8. **Idle.** Leave the gallery alone for 10 seconds. Task Manager
    (Details tab, "Memory (private working set)") or
@@ -118,15 +119,18 @@ screen reader (Narrator: Ctrl+Win+Enter; Orca: Super+Alt+S) and listen:
 
 Close the gallery with Ctrl+Q or its close button.
 
-## Known screen-reader limits (AccessKit 0.24)
+## Screen-reader support and AccessKit
 
-On both systems AccessKit does not yet export a menu item's access key
-(the underlined letter) or keyboard shortcut, nor the table row and column
-counts (UIA Grid pattern). VexelUI publishes the shortcut as the item's
-description instead, so both screen readers still read "New, Ctrl+N".
+VexelUI builds AccessKit 0.24 with its own patches
+(`third_party/accesskit`), downloaded by CMake as a pinned release of this
+repository. They add what the released AccessKit does not publish yet:
+menu access keys and shortcuts (Narrator: "File, Alt+F", "New, Ctrl+N";
+Orca: the key binding), and table row and column counts, cell positions
+and column headers (Narrator: the Grid and Table patterns; Orca: the Table
+and TableCell interfaces). `native.pack.win32` and `native.pack.x11` read
+all of them.
 
-
-AccessKit's AT-SPI adapter (0.24) does not export a combo box's value or a
+Still missing in AccessKit's Linux adapter: a combo box's value and a
 tree item's expanded state, so Orca reads "Due date, combo box" without
-the date until AccessKit adds it; Narrator reads both. The tab page reads
-as "scroll pane" and the splitter divider as "separator" in Accerciser.
+the date (Narrator reads both). The tab page reads as "scroll pane" and
+the splitter divider as "separator" in Accerciser.

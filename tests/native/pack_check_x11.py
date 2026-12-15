@@ -128,10 +128,22 @@ class Pack:
         return find(self.node["tabs"], "page tab", name)
 
 
+def key_binding(node):
+    try:
+        action = node.queryAction()
+        return action.getKeyBinding(0) if action.nActions > 0 else ""
+    except Exception as e:
+        return "(%s)" % type(e).__name__
+
+
 def step_menu(p):
     print("---- MenuBar and Menu: Alt+mnemonic, item mnemonics, shortcuts, F10", flush=True)
     titles = [n.name for n in children(p.node["bar"])]
     check(titles == ["File", "Edit", "View", "Help"], "menu bar titles %s" % titles)
+    # Orca reads mnemonics and shortcuts from the Action key binding,
+    # "mnemonic;sequence;accelerator" as GTK writes it.
+    file_title = children(p.node["bar"])[0]
+    check(key_binding(file_title) == "<Alt>f;;", "File's key binding is <Alt>f (%r)" % key_binding(file_title))
     p.key("f", ALT)
     items = []
 
@@ -143,6 +155,9 @@ def step_menu(p):
     check(wait_for(file_items), "Alt+F opens File: %s" % items)
     check(items[:4] == ["New", "Open…", "Save", "Quit"], "File menu items in order, separator not read")
     check(focused_name(p.win) == "New", "the first item has focus (%s)" % focused_name(p.win))
+    new = find(p.win, "menu item", "New")
+    check(new is not None and key_binding(new) == "n;;<Control>n",
+          "New's key binding is mnemonic n, shortcut <Control>n (%r)" % (key_binding(new) if new else None))
     p.key("Down")
     check(wait_for(lambda: focused_name(p.win) == "Open…"), "Down moves to Open…")
     p.key("s")
@@ -366,11 +381,23 @@ def step_table(p):
     cells = roles_under(table, "table cell") + roles_under(table, "table column header")
     check(0 < len(rows) < 60, "%d of 100,000 rows published (only the visible ones)" % len(rows))
     check(len(cells) >= 4 * 5, "rows have cells and the header has 4 columns (%d)" % len(cells))
+    # Orca reads "row 5 of 100001, column 2 of 4" from Table and TableCell.
     try:
         t = table.queryTable()
-        check(t.nRows >= 100000 and t.nColumns == 4, "Table interface: %d rows x %d columns" % (t.nRows, t.nColumns))
+        check(t.nRows == 100001 and t.nColumns == 4,
+              "Table interface: %d rows x %d columns (want 100,001 with the header, 4)" % (t.nRows, t.nColumns))
+        header = t.getColumnHeader(1)
+        check(header is not None and header.name == "Size", "column 1's header is Size (%s)" % (header and header.name))
+        cell = t.getAccessibleAt(1, 0)
+        check(cell is not None and cell.name.startswith("file_"), "cell (1, 0) is the first file (%s)" % (cell and cell.name))
+        tc = cell.queryTableCell() if cell is not None else None
+        position = tc.position if tc is not None else None
+        rc = (getattr(position, "row", None), getattr(position, "column", None))
+        check(rc == (1, 0), "its TableCell position is (1, 0) (%s)" % (rc,))
+        headers = [h.name for h in tc.columnHeaderCells] if tc is not None else []
+        check(headers == ["Name"], "and its column header is Name (%s)" % headers)
     except Exception as e:
-        check(True, "Table interface not exported by this AccessKit adapter (%s)" % type(e).__name__)
+        check(False, "Table and TableCell interfaces (%s: %s)" % (type(e).__name__, e))
     p.x11.click(*center(rows[1] if len(rows) > 1 else table))
     check(wait_for(lambda: status(p.win).startswith("Selected: row")), "clicking a row selects it")
     p.key("Down")
