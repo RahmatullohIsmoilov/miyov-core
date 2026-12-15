@@ -71,6 +71,34 @@ add_test(NAME test_window_standalone.scale150 COMMAND test_window_standalone)
 set_tests_properties(test_window_standalone.scale150 PROPERTIES
     TIMEOUT 60
     ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
+# Phase 5 desktop integration, Layer 1 only: owned windows, loop tasks,
+# drag and drop between windows, and every service missing (no session bus).
+vexel_add_test(test_desktop_window SOURCES test_desktop_window.cpp LIBS vexel-window)
+# Linux: the D-Bus and helper paths end to end on a private session bus:
+# no services, a fake zenity, then mock portal / tray host / notification
+# services (tools/mock_desktop links vexel-window's private D-Bus client, so
+# it needs the static library).
+if(UNIX AND NOT APPLE AND NOT BUILD_SHARED_LIBS)
+    find_program(VEXEL_DBUS_RUN_SESSION dbus-run-session)
+    add_executable(mock_desktop tools/mock_desktop.cpp)
+    target_include_directories(mock_desktop PRIVATE "${PROJECT_SOURCE_DIR}/src/lib/window")
+    target_link_libraries(mock_desktop PRIVATE vexel-window)
+    vexel_configure_target(mock_desktop)
+    add_executable(test_desktop_dbus test_desktop_dbus.cpp)
+    target_link_libraries(test_desktop_dbus PRIVATE vexel-window)
+    target_include_directories(test_desktop_dbus PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(test_desktop_dbus PRIVATE "VEXEL_MOCK_DESKTOP=\"$<TARGET_FILE:mock_desktop>\"")
+    add_dependencies(test_desktop_dbus mock_desktop)
+    vexel_configure_target(test_desktop_dbus)
+    if(VEXEL_DBUS_RUN_SESSION)
+        add_test(NAME test_desktop_dbus COMMAND ${VEXEL_DBUS_RUN_SESSION} -- $<TARGET_FILE:test_desktop_dbus>)
+    else()
+        add_test(NAME test_desktop_dbus COMMAND test_desktop_dbus)
+    endif()
+    set_tests_properties(test_desktop_dbus PROPERTIES
+        TIMEOUT 120 SKIP_RETURN_CODE 77
+        ENVIRONMENT "${VEXEL_TEST_ENV}")
+endif()
 vexel_add_test(test_render SOURCES test_render.cpp LIBS vexel-render)
 vexel_add_test(test_layout SOURCES test_layout.cpp LIBS vexel-layout)
 

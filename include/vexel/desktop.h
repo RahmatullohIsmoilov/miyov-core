@@ -48,8 +48,9 @@ VX_EXTERN_C_BEGIN
  * what people read ("Notes"). Windows uses the id as the
  * AppUserModelID of the process and of its toasts (registered under
  * HKCU\Software\Classes\AppUserModelId with the display name, so toasts
- * work without a Start menu shortcut); Linux uses it as the tray item's Id,
- * the notifications' app_name and "desktop-entry" hint. Call it before the
+ * work without a Start menu shortcut); Linux uses the id as the tray
+ * item's Id and the notifications' "desktop-entry" hint, and the display
+ * name as their app_name. Call it before the
  * first tray icon or notification. Without it, the id is
  * "VexelUI.<executable name>" and the name the executable name.
  */
