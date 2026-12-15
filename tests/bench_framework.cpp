@@ -14,7 +14,7 @@
 //
 // bench_framework --startup EXE [ARGS...] instead times process start to
 // exit of a child that exits as soon as its first frame is presented
-// (widget_gallery --startup, hello_window --frames 1): one cold run, then
+// (widget_gallery --startup, hello_window --startup): one cold run, then
 // the median and worst of warm runs; warm median < 100 ms.
 //
 // Budgets are enforced with VEXEL_BENCH_ENFORCE (optimized builds without
