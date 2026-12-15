@@ -255,6 +255,9 @@ void App::themes_changed() {
 }
 
 App::~App() {
+    drag = WidgetDrag{};
+    popouts.clear();
+    closing_popouts.clear();
     for (auto &w : windows) {
         w->closed = true;
     }
@@ -266,6 +269,10 @@ App::~App() {
         vx_font_destroy(f);
     }
     owned_fonts.clear();
+    if (loop_retained) {
+        vx_loop_release();
+        loop_retained = false;
+    }
     if (text != nullptr) {
         vx_text_context_destroy(text);
         text = nullptr;
@@ -349,6 +356,7 @@ int32_t vx_app_run(vx_app *app) {
         app->run_timers();
         app->run_trims();
         app->flush_windows();
+        app->destroy_closed_popouts();
         if (app->quit_requested.load(std::memory_order_acquire)) {
             break;
         }

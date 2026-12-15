@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The VexelUI Authors
 
-set(VEXEL_PUBLIC_HEADERS base window render text layout a11y ui vexel)
+set(VEXEL_PUBLIC_HEADERS base window desktop render text layout a11y ui vexel)
 set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/header_check")
 
 # ---------------------------------------------------------------------------

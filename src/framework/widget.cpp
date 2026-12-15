@@ -33,6 +33,7 @@ vx_widget::~vx_widget() {
         children.pop_back();
     }
     if (window != nullptr) {
+        window->app.widget_gone(this);
         window->widget_destroyed(this);
         if (a11y != nullptr) {
             window->unregister_node(a11y);
