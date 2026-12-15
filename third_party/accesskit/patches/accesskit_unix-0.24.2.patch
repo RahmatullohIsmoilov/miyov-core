@@ -1,0 +1,344 @@
+diff --git a/src/atspi/bus.rs b/src/atspi/bus.rs
+index 2181ee6..9fd6f60 100644
+--- a/src/atspi/bus.rs
++++ b/src/atspi/bus.rs
+@@ -176,6 +176,17 @@ impl Bus {
+             self.register_interface(&path, ValueInterface::new(node.clone()))
+                 .await?;
+         }
++        if new_interfaces.contains(Interface::Table) {
++            self.register_interface(&path, TableInterface::new(bus_name.clone(), node.clone()))
++                .await?;
++        }
++        if new_interfaces.contains(Interface::TableCell) {
++            self.register_interface(
++                &path,
++                TableCellInterface::new(bus_name.clone(), node.clone()),
++            )
++            .await?;
++        }
+ 
+         Ok(())
+     }
+@@ -238,6 +249,13 @@ impl Bus {
+         if old_interfaces.contains(Interface::Value) {
+             self.unregister_interface::<ValueInterface>(&path).await?;
+         }
++        if old_interfaces.contains(Interface::Table) {
++            self.unregister_interface::<TableInterface>(&path).await?;
++        }
++        if old_interfaces.contains(Interface::TableCell) {
++            self.unregister_interface::<TableCellInterface>(&path)
++                .await?;
++        }
+ 
+         Ok(())
+     }
+diff --git a/src/atspi/interfaces/action.rs b/src/atspi/interfaces/action.rs
+index e982468..5c3876a 100644
+--- a/src/atspi/interfaces/action.rs
++++ b/src/atspi/interfaces/action.rs
+@@ -37,8 +37,8 @@ impl ActionInterface {
+         self.0.action_name(index).map_err(self.map_error())
+     }
+ 
+-    fn get_key_binding(&self, _index: i32) -> &str {
+-        ""
++    fn get_key_binding(&self, index: i32) -> fdo::Result<String> {
++        self.0.key_binding(index).map_err(self.map_error())
+     }
+ 
+     fn get_actions(&self) -> fdo::Result<Vec<Action>> {
+diff --git a/src/atspi/interfaces/mod.rs b/src/atspi/interfaces/mod.rs
+index 239413b..ff85241 100644
+--- a/src/atspi/interfaces/mod.rs
++++ b/src/atspi/interfaces/mod.rs
+@@ -13,6 +13,8 @@ mod editable_text;
+ mod hyperlink;
+ mod image;
+ mod selection;
++mod table;
++mod table_cell;
+ mod text;
+ mod value;
+ 
+@@ -43,5 +45,7 @@ pub(crate) use editable_text::*;
+ pub(crate) use hyperlink::*;
+ pub(crate) use image::*;
+ pub(crate) use selection::*;
++pub(crate) use table::*;
++pub(crate) use table_cell::*;
+ pub(crate) use text::*;
+ pub(crate) use value::*;
+diff --git a/src/atspi/interfaces/table.rs b/src/atspi/interfaces/table.rs
+new file mode 100644
+index 0000000..1111c4f
+--- /dev/null
++++ b/src/atspi/interfaces/table.rs
+@@ -0,0 +1,179 @@
++// Copyright 2026 The AccessKit Authors. All rights reserved.
++// Licensed under the Apache License, Version 2.0 (found in
++// the LICENSE-APACHE file) or the MIT license (found in
++// the LICENSE-MIT file), at your option.
++
++use accesskit_atspi_common::PlatformNode;
++use zbus::{fdo, interface, names::OwnedUniqueName};
++
++use crate::atspi::{ObjectId, OwnedObjectAddress};
++
++pub(crate) struct TableInterface {
++    bus_name: OwnedUniqueName,
++    node: PlatformNode,
++}
++
++impl TableInterface {
++    pub fn new(bus_name: OwnedUniqueName, node: PlatformNode) -> Self {
++        Self { bus_name, node }
++    }
++
++    fn map_error(&self) -> impl '_ + FnOnce(accesskit_atspi_common::Error) -> fdo::Error {
++        |error| crate::util::map_error_from_node(&self.node, error)
++    }
++
++    fn address(&self, node: Option<accesskit_atspi_common::FullNodeId>) -> (OwnedObjectAddress,) {
++        let id = node.map(|node| ObjectId::Node {
++            adapter: self.node.adapter_id(),
++            node,
++        });
++        super::optional_object_address(&self.bus_name, id)
++    }
++
++    fn columns(&self) -> fdo::Result<i32> {
++        self.node.table_column_count().map_err(self.map_error())
++    }
++}
++
++fn index(value: i32) -> fdo::Result<usize> {
++    value
++        .try_into()
++        .map_err(|_| fdo::Error::InvalidArgs("Index can't be negative.".into()))
++}
++
++#[interface(name = "org.a11y.atspi.Table")]
++impl TableInterface {
++    #[zbus(property, name = "NRows")]
++    fn nrows(&self) -> fdo::Result<i32> {
++        self.node.table_row_count().map_err(self.map_error())
++    }
++
++    #[zbus(property, name = "NColumns")]
++    fn ncolumns(&self) -> fdo::Result<i32> {
++        self.columns()
++    }
++
++    #[zbus(property)]
++    fn caption(&self) -> (OwnedObjectAddress,) {
++        (OwnedObjectAddress::null(),)
++    }
++
++    #[zbus(property)]
++    fn summary(&self) -> (OwnedObjectAddress,) {
++        (OwnedObjectAddress::null(),)
++    }
++
++    #[zbus(property, name = "NSelectedRows")]
++    fn nselected_rows(&self) -> fdo::Result<i32> {
++        let rows = self.node.table_selected_rows().map_err(self.map_error())?;
++        Ok(rows.len().try_into().unwrap_or(i32::MAX))
++    }
++
++    #[zbus(property, name = "NSelectedColumns")]
++    fn nselected_columns(&self) -> i32 {
++        0
++    }
++
++    fn get_accessible_at(&self, row: i32, column: i32) -> fdo::Result<(OwnedObjectAddress,)> {
++        let cell = self
++            .node
++            .table_cell_at(index(row)?, index(column)?)
++            .map_err(self.map_error())?;
++        Ok(self.address(cell))
++    }
++
++    fn get_index_at(&self, row: i32, column: i32) -> fdo::Result<i32> {
++        let columns = self.columns()?;
++        Ok(row.saturating_mul(columns).saturating_add(column))
++    }
++
++    fn get_row_at_index(&self, index: i32) -> fdo::Result<i32> {
++        let columns = self.columns()?;
++        Ok(if columns > 0 { index / columns } else { -1 })
++    }
++
++    fn get_column_at_index(&self, index: i32) -> fdo::Result<i32> {
++        let columns = self.columns()?;
++        Ok(if columns > 0 { index % columns } else { -1 })
++    }
++
++    fn get_row_description(&self, _row: i32) -> &str {
++        ""
++    }
++
++    fn get_column_description(&self, _column: i32) -> &str {
++        ""
++    }
++
++    fn get_row_extent_at(&self, _row: i32, _column: i32) -> i32 {
++        1
++    }
++
++    fn get_column_extent_at(&self, _row: i32, _column: i32) -> i32 {
++        1
++    }
++
++    fn get_row_header(&self, row: i32) -> fdo::Result<(OwnedObjectAddress,)> {
++        let header = self
++            .node
++            .table_header(false, index(row)?)
++            .map_err(self.map_error())?;
++        Ok(self.address(header))
++    }
++
++    fn get_column_header(&self, column: i32) -> fdo::Result<(OwnedObjectAddress,)> {
++        let header = self
++            .node
++            .table_header(true, index(column)?)
++            .map_err(self.map_error())?;
++        Ok(self.address(header))
++    }
++
++    fn get_selected_rows(&self) -> fdo::Result<Vec<i32>> {
++        self.node.table_selected_rows().map_err(self.map_error())
++    }
++
++    fn get_selected_columns(&self) -> Vec<i32> {
++        Vec::new()
++    }
++
++    fn is_row_selected(&self, row: i32) -> fdo::Result<bool> {
++        self.node
++            .table_is_row_selected(index(row)?)
++            .map_err(self.map_error())
++    }
++
++    fn is_column_selected(&self, _column: i32) -> bool {
++        false
++    }
++
++    fn is_selected(&self, row: i32, _column: i32) -> fdo::Result<bool> {
++        self.is_row_selected(row)
++    }
++
++    fn add_row_selection(&self, _row: i32) -> bool {
++        false
++    }
++
++    fn add_column_selection(&self, _column: i32) -> bool {
++        false
++    }
++
++    fn remove_row_selection(&self, _row: i32) -> bool {
++        false
++    }
++
++    fn remove_column_selection(&self, _column: i32) -> bool {
++        false
++    }
++
++    fn get_row_column_extents_at_index(&self, index: i32) -> fdo::Result<(bool, i32, i32, i32, i32, bool)> {
++        let columns = self.columns()?;
++        if columns <= 0 || index < 0 {
++            return Ok((false, -1, -1, 0, 0, false));
++        }
++        let (row, column) = (index / columns, index % columns);
++        let selected = self.is_row_selected(row)?;
++        Ok((true, row, column, 1, 1, selected))
++    }
++}
+diff --git a/src/atspi/interfaces/table_cell.rs b/src/atspi/interfaces/table_cell.rs
+new file mode 100644
+index 0000000..15530f7
+--- /dev/null
++++ b/src/atspi/interfaces/table_cell.rs
+@@ -0,0 +1,81 @@
++// Copyright 2026 The AccessKit Authors. All rights reserved.
++// Licensed under the Apache License, Version 2.0 (found in
++// the LICENSE-APACHE file) or the MIT license (found in
++// the LICENSE-MIT file), at your option.
++
++use accesskit_atspi_common::PlatformNode;
++use zbus::{fdo, interface, names::OwnedUniqueName};
++
++use crate::atspi::{ObjectId, OwnedObjectAddress};
++
++pub(crate) struct TableCellInterface {
++    bus_name: OwnedUniqueName,
++    node: PlatformNode,
++}
++
++impl TableCellInterface {
++    pub fn new(bus_name: OwnedUniqueName, node: PlatformNode) -> Self {
++        Self { bus_name, node }
++    }
++
++    fn map_error(&self) -> impl '_ + FnOnce(accesskit_atspi_common::Error) -> fdo::Error {
++        |error| crate::util::map_error_from_node(&self.node, error)
++    }
++
++    fn addresses(&self, nodes: Vec<accesskit_atspi_common::FullNodeId>) -> Vec<OwnedObjectAddress> {
++        nodes
++            .into_iter()
++            .map(|node| {
++                ObjectId::Node {
++                    adapter: self.node.adapter_id(),
++                    node,
++                }
++                .to_address(&self.bus_name)
++            })
++            .collect()
++    }
++}
++
++#[interface(name = "org.a11y.atspi.TableCell")]
++impl TableCellInterface {
++    #[zbus(property)]
++    fn column_span(&self) -> fdo::Result<i32> {
++        Ok(self.node.cell_spans().map_err(self.map_error())?.1)
++    }
++
++    #[zbus(property)]
++    fn row_span(&self) -> fdo::Result<i32> {
++        Ok(self.node.cell_spans().map_err(self.map_error())?.0)
++    }
++
++    #[zbus(property)]
++    fn position(&self) -> fdo::Result<(i32, i32)> {
++        self.node.cell_position().map_err(self.map_error())
++    }
++
++    #[zbus(property)]
++    fn table(&self) -> fdo::Result<(OwnedObjectAddress,)> {
++        let table = self.node.cell_table().map_err(self.map_error())?;
++        let id = table.map(|node| ObjectId::Node {
++            adapter: self.node.adapter_id(),
++            node,
++        });
++        Ok(super::optional_object_address(&self.bus_name, id))
++    }
++
++    fn get_row_column_span(&self) -> fdo::Result<(bool, i32, i32, i32, i32)> {
++        let (row, column) = self.node.cell_position().map_err(self.map_error())?;
++        let (row_span, column_span) = self.node.cell_spans().map_err(self.map_error())?;
++        Ok((true, row, column, row_span, column_span))
++    }
++
++    fn get_column_header_cells(&self) -> fdo::Result<Vec<OwnedObjectAddress>> {
++        let cells = self.node.cell_headers(true).map_err(self.map_error())?;
++        Ok(self.addresses(cells))
++    }
++
++    fn get_row_header_cells(&self) -> fdo::Result<Vec<OwnedObjectAddress>> {
++        let cells = self.node.cell_headers(false).map_err(self.map_error())?;
++        Ok(self.addresses(cells))
++    }
++}

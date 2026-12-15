@@ -1,0 +1,274 @@
+diff --git a/src/node.rs b/src/node.rs
+index f4a97e3..83f3ddb 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -35,6 +35,48 @@ use crate::{
+     util::*,
+ };
+ 
++fn is_table_role(role: Role) -> bool {
++    matches!(role, Role::Table | Role::Grid | Role::TreeGrid | Role::ListGrid)
++}
++
++fn is_table_cell_role(role: Role) -> bool {
++    matches!(
++        role,
++        Role::Cell | Role::GridCell | Role::ColumnHeader | Role::RowHeader
++    )
++}
++
++fn to_i32(value: usize) -> i32 {
++    value.try_into().unwrap_or(i32::MAX)
++}
++
++// The nearest table or grid above a cell.
++fn containing_table<'a>(node: &NodeRef<'a>) -> Option<NodeRef<'a>> {
++    let mut parent = node.parent();
++    while let Some(p) = parent {
++        if is_table_role(p.role()) {
++            return Some(p);
++        }
++        parent = p.parent();
++    }
++    None
++}
++
++// Published cells (and headers) of a table, depth first, not entering
++// nested tables. Virtualized tables publish only the rows on screen.
++fn table_cells<'a>(table: &NodeRef<'a>, out: &mut Vec<NodeRef<'a>>) {
++    for child in table.children() {
++        if filter(&child) == FilterResult::ExcludeSubtree {
++            continue;
++        }
++        if is_table_cell_role(child.role()) {
++            out.push(child);
++        } else if !is_table_role(child.role()) {
++            table_cells(&child, out);
++        }
++    }
++}
++
+ const RUNTIME_ID_SIZE: usize = 5;
+ 
+ fn runtime_id_from_node_id(id: FullNodeId) -> [i32; RUNTIME_ID_SIZE] {
+@@ -420,6 +462,20 @@ impl NodeWrapper<'_> {
+         })
+     }
+ 
++    fn access_key(&mut self) -> Option<StrWrapper<'_>> {
++        self.node
++            .data()
++            .access_key()
++            .map(|s| StrWrapper::new(s, self.string_buffer))
++    }
++
++    fn accelerator_key(&mut self) -> Option<StrWrapper<'_>> {
++        self.node
++            .data()
++            .keyboard_shortcut()
++            .map(|s| StrWrapper::new(s, self.string_buffer))
++    }
++
+     fn culture(&self) -> Option<LocaleName<'_>> {
+         self.node.language().map(LocaleName)
+     }
+@@ -732,6 +788,47 @@ impl NodeWrapper<'_> {
+         self.node.is_dialog()
+     }
+ 
++    fn is_grid_pattern_supported(&self) -> bool {
++        is_table_role(self.node.role())
++            && self.node.data().row_count().is_some()
++            && self.node.data().column_count().is_some()
++    }
++
++    fn row_count(&self) -> i32 {
++        to_i32(self.node.data().row_count().unwrap_or(0))
++    }
++
++    fn column_count(&self) -> i32 {
++        to_i32(self.node.data().column_count().unwrap_or(0))
++    }
++
++    fn row_or_column_major(&self) -> RowOrColumnMajor {
++        RowOrColumnMajor_RowMajor
++    }
++
++    fn is_grid_item_pattern_supported(&self) -> bool {
++        is_table_cell_role(self.node.role())
++            && self.node.data().row_index().is_some()
++            && self.node.data().column_index().is_some()
++            && containing_table(self.node).is_some()
++    }
++
++    fn row_index(&self) -> i32 {
++        to_i32(self.node.data().row_index().unwrap_or(0))
++    }
++
++    fn column_index(&self) -> i32 {
++        to_i32(self.node.data().column_index().unwrap_or(0))
++    }
++
++    fn row_span(&self) -> i32 {
++        to_i32(self.node.data().row_span().unwrap_or(1).max(1))
++    }
++
++    fn column_span(&self) -> i32 {
++        to_i32(self.node.data().column_span().unwrap_or(1).max(1))
++    }
++
+     fn is_window_pattern_supported(&self) -> bool {
+         self.node.is_dialog()
+     }
+@@ -800,7 +897,11 @@ fn enqueue_property_change(
+     ISelectionProvider,
+     ITextProvider,
+     IExpandCollapseProvider,
+-    IWindowProvider
++    IWindowProvider,
++    IGridProvider,
++    ITableProvider,
++    IGridItemProvider,
++    ITableItemProvider
+ )]
+ pub(crate) struct PlatformNode {
+     pub(crate) context: Weak<Context>,
+@@ -886,6 +987,47 @@ impl PlatformNode {
+         })
+     }
+ 
++    // A table's row or column headers, as UIA wants them.
++    fn table_headers(&self, role: Role) -> Result<*mut SAFEARRAY> {
++        self.resolve_with_context(|node, context| {
++            let mut cells = Vec::new();
++            table_cells(&node, &mut cells);
++            let headers: Vec<IUnknown> = cells
++                .iter()
++                .filter(|cell| cell.role() == role)
++                .map(|cell| context.get_or_create_platform_node(cell.id()).into_interface::<IRawElementProviderSimple>())
++                .filter_map(|cell| cell.cast::<IUnknown>().ok())
++                .collect();
++            Ok(safe_array_from_com_slice(&headers))
++        })
++    }
++
++    // The headers of a cell's row (RowHeader) or column (ColumnHeader).
++    fn cell_headers(&self, role: Role) -> Result<*mut SAFEARRAY> {
++        self.resolve_with_context(|node, context| {
++            let Some(table) = containing_table(&node) else {
++                return Ok(safe_array_from_com_slice(&[]));
++            };
++            let mut cells = Vec::new();
++            table_cells(&table, &mut cells);
++            let data = node.data();
++            let headers: Vec<IUnknown> = cells
++                .iter()
++                .filter(|cell| cell.role() == role && cell.id() != node.id())
++                .filter(|cell| {
++                    if role == Role::ColumnHeader {
++                        cell.data().column_index() == data.column_index()
++                    } else {
++                        cell.data().row_index() == data.row_index()
++                    }
++                })
++                .map(|cell| context.get_or_create_platform_node(cell.id()).into_interface::<IRawElementProviderSimple>())
++                .filter_map(|cell| cell.cast::<IUnknown>().ok())
++                .collect();
++            Ok(safe_array_from_com_slice(&headers))
++        })
++    }
++
+     fn resolve<F, T>(&self, f: F) -> Result<T>
+     where
+         for<'a> F: FnOnce(NodeRef<'a>) -> Result<T>,
+@@ -1311,6 +1453,8 @@ properties! {
+     (UIA_FullDescriptionPropertyId, description),
+     (UIA_CulturePropertyId, culture),
+     (UIA_HelpTextPropertyId, placeholder),
++    (UIA_AccessKeyPropertyId, access_key),
++    (UIA_AcceleratorKeyPropertyId, accelerator_key),
+     (UIA_IsContentElementPropertyId, is_content_element),
+     (UIA_IsControlElementPropertyId, is_content_element),
+     (UIA_IsEnabledPropertyId, is_enabled),
+@@ -1493,6 +1637,64 @@ patterns! {
+             self.set_expanded(false)
+         }
+     )),
++    (UIA_GridPatternId, IGridProvider, IGridProvider_Impl, is_grid_pattern_supported, (
++        (UIA_GridRowCountPropertyId, RowCount, row_count, i32),
++        (UIA_GridColumnCountPropertyId, ColumnCount, column_count, i32)
++    ), (
++        fn GetItem(&self, row: i32, column: i32) -> Result<IRawElementProviderSimple> {
++            self.resolve_with_context(|node, context| {
++                let mut cells = Vec::new();
++                table_cells(&node, &mut cells);
++                let (row, column) = (row as usize, column as usize);
++                cells
++                    .iter()
++                    .find(|cell| {
++                        let data = cell.data();
++                        let r = data.row_index().unwrap_or(usize::MAX);
++                        let c = data.column_index().unwrap_or(usize::MAX);
++                        let rs = data.row_span().unwrap_or(1).max(1);
++                        let cs = data.column_span().unwrap_or(1).max(1);
++                        row >= r && row < r.saturating_add(rs) && column >= c && column < c.saturating_add(cs)
++                    })
++                    .map(|cell| context.get_or_create_platform_node(cell.id()).into_interface())
++                    .ok_or_else(invalid_arg)
++            })
++        }
++    )),
++    (UIA_TablePatternId, ITableProvider, ITableProvider_Impl, is_grid_pattern_supported, (
++        (UIA_TableRowOrColumnMajorPropertyId, RowOrColumnMajor, row_or_column_major, RowOrColumnMajor)
++    ), (
++        fn GetRowHeaders(&self) -> Result<*mut SAFEARRAY> {
++            self.table_headers(Role::RowHeader)
++        },
++
++        fn GetColumnHeaders(&self) -> Result<*mut SAFEARRAY> {
++            self.table_headers(Role::ColumnHeader)
++        }
++    )),
++    (UIA_GridItemPatternId, IGridItemProvider, IGridItemProvider_Impl, is_grid_item_pattern_supported, (
++        (UIA_GridItemRowPropertyId, Row, row_index, i32),
++        (UIA_GridItemColumnPropertyId, Column, column_index, i32),
++        (UIA_GridItemRowSpanPropertyId, RowSpan, row_span, i32),
++        (UIA_GridItemColumnSpanPropertyId, ColumnSpan, column_span, i32)
++    ), (
++        fn ContainingGrid(&self) -> Result<IRawElementProviderSimple> {
++            self.resolve_with_context(|node, context| {
++                containing_table(&node)
++                    .map(|table| context.get_or_create_platform_node(table.id()).into_interface())
++                    .ok_or_else(|| E_FAIL.into())
++            })
++        }
++    )),
++    (UIA_TableItemPatternId, ITableItemProvider, ITableItemProvider_Impl, is_grid_item_pattern_supported, (), (
++        fn GetRowHeaderItems(&self) -> Result<*mut SAFEARRAY> {
++            self.cell_headers(Role::RowHeader)
++        },
++
++        fn GetColumnHeaderItems(&self) -> Result<*mut SAFEARRAY> {
++            self.cell_headers(Role::ColumnHeader)
++        }
++    )),
+     (UIA_WindowPatternId, IWindowProvider, IWindowProvider_Impl, is_window_pattern_supported, (
+         (UIA_WindowIsModalPropertyId, IsModal, is_modal, BOOL)
+     ), (
+diff --git a/src/util.rs b/src/util.rs
+index 45b1d47..2585f25 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -199,6 +199,12 @@ impl From<ExpandCollapseState> for Variant {
+     }
+ }
+ 
++impl From<RowOrColumnMajor> for Variant {
++    fn from(value: RowOrColumnMajor) -> Self {
++        Self(value.0.into())
++    }
++}
++
+ impl From<LiveSetting> for Variant {
+     fn from(value: LiveSetting) -> Self {
+         Self(value.0.into())
