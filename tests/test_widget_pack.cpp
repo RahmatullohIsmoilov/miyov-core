@@ -778,14 +778,16 @@ void test_text_area() {
     // caret still crosses paragraphs line by line, and every paragraph is
     // in the text runs (off-screen ones without character positions).
     std::string doc;
-    for (int i = 0; i < 2000; ++i) {
+    // 400 paragraphs (~30 pages at this size) keep it quick under ASan;
+    // bench_widget_pack times a 20 KB document.
+    for (int i = 0; i < 400; ++i) {
         doc += "Paragraph " + std::to_string(i) + " has some words in it that wrap onto a second line here.\n";
     }
     doc += "last";
     vx_widget_set_size(area, 300.0f, 200.0f);
     vx_widget_set_text(area, doc.c_str());
     vx_ui_window_update(f.win);
-    VX_CHECK(vx_a11y_node_get_text_run_count(n) >= 2001U);
+    VX_CHECK(vx_a11y_node_get_text_run_count(n) >= 401U);
     vx_widget_focus(area);
     key(f.win, VX_KEY_HOME, VX_MOD_CTRL);
     vx_a11y_node_get_text_selection(n, &anchor, &focus);
@@ -821,7 +823,7 @@ void test_text_area() {
     vx_a11y_node_get_text_selection(n, &anchor, &focus);
     VX_CHECK(focus.run + 1 < runs);
     // Page Up all the way back to the top.
-    for (int i = 0; i < 1000 && !(focus.run == 0 && focus.character == 0); ++i) {
+    for (int i = 0; i < 400 && !(focus.run == 0 && focus.character == 0); ++i) {
         key(f.win, VX_KEY_PAGE_UP);
         vx_a11y_node_get_text_selection(n, &anchor, &focus);
     }
