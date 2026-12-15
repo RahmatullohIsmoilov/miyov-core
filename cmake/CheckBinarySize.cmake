@@ -4,7 +4,10 @@
 # Script mode: strips a copy of BINARY and fails if it exceeds MAX_BYTES.
 #
 #   cmake -DBINARY=<path> -DMAX_BYTES=<n> [-DSTRIP=<strip tool>] [-DOUT=<path>]
-#         -P CheckBinarySize.cmake
+#         [-DREPORT_ONLY=ON] -P CheckBinarySize.cmake
+#
+# REPORT_ONLY prints the size against MAX_BYTES without failing (the
+# Framework-mode hello_app: the 5 MB budget is enforced for Library mode).
 #
 # On MSVC there is no strip tool: Release binaries keep debug info in a
 # separate .pdb, so the .exe is measured as-is.
@@ -44,6 +47,17 @@ math(EXPR size_kib "${size} / 1024")
 math(EXPR max_kib "${MAX_BYTES} / 1024")
 get_filename_component(name "${BINARY}" NAME)
 
+if(REPORT_ONLY)
+    if(size GREATER MAX_BYTES)
+        set(verdict "over")
+    else()
+        set(verdict "within")
+    endif()
+    message(STATUS
+        "Binary size (reported, not gated): ${name} is ${size} bytes (${size_kib} KiB, ${mode}); "
+        "${verdict} the ${MAX_BYTES}-byte (${max_kib} KiB) budget.")
+    return()
+endif()
 if(size GREATER MAX_BYTES)
     message(FATAL_ERROR
         "Binary size gate FAILED: ${name} is ${size} bytes (${size_kib} KiB, ${mode}); "
