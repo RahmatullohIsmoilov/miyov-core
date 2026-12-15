@@ -741,6 +741,46 @@ void test_menu_access_key_underlines() {
     VX_CHECK(grab(f.win, bf, 900.0f) == plain);
 }
 
+// A modal that opens dims what is already on screen and repaints only
+// what changed under it: the frame must match a full repaint pixel for pixel.
+void test_modal_dims_in_place() {
+    Fixture f(700, 900);
+    vx_widget *input = create(f.root, VX_WIDGET_TEXT_INPUT, "Name");
+    create(f.root, VX_WIDGET_BUTTON, "Save");
+    for (int i = 0; i < 30; ++i) {
+        create(f.root, VX_WIDGET_LABEL, "Changes are kept until you close the window.");
+    }
+    vx_widget *modal = create(f.root, VX_WIDGET_MODAL, "Discard changes?");
+    create(modal, VX_WIDGET_LABEL, "Your edits will be lost.");
+    vx_widget *ok = create(modal, VX_WIDGET_BUTTON, "Discard");
+    vx_widget_focus(input);
+    key(f.win, VX_KEY_TAB); // keyboard focus: the ring is drawn
+    key(f.win, VX_KEY_TAB, VX_MOD_SHIFT);
+    VX_CHECK(vx_ui_window_get_focus(f.win) == input);
+    const vx_rect all{0.0f, 0.0f, 700.0f, 900.0f};
+    for (int round = 0; round < 3; ++round) {
+        VX_CHECK_EQ(vx_widget_open(modal, nullptr), VX_OK);
+        vx_ui_window_update(f.win);
+        VX_CHECK(vx_ui_window_get_focus(f.win) == ok); // focus moved: the ring under it is gone
+        vx_ui_frame_stats st{};
+        st.struct_size = sizeof(st);
+        VX_CHECK_EQ(vx_ui_window_get_frame_stats(f.win, &st), VX_OK);
+        const std::vector<uint8_t> in_place = grab(f.win, all, 700.0f);
+        // Repaint everything and compare.
+        vx_widget_invalidate(f.root);
+        vx_ui_window_update(f.win);
+        vx_ui_frame_stats full{};
+        full.struct_size = sizeof(full);
+        VX_CHECK_EQ(vx_ui_window_get_frame_stats(f.win, &full), VX_OK);
+        VX_CHECK(st.last_widgets_painted < full.last_widgets_painted); // fewer widgets drawn
+        const std::vector<uint8_t> repainted = grab(f.win, all, 700.0f);
+        VX_CHECK(!in_place.empty() && in_place == repainted);
+        key(f.win, VX_KEY_ESCAPE);
+        VX_CHECK(!vx_widget_is_open(modal));
+        VX_CHECK(vx_ui_window_get_focus(f.win) == input);
+    }
+}
+
 void test_spin_box() {
     Fixture f;
     Counter c;
@@ -1268,6 +1308,7 @@ int main() {
     test_tree_view_virtualized();
     test_menu_bar();
     test_menu_access_key_underlines();
+    test_modal_dims_in_place();
     test_spin_box();
     test_text_area();
     test_table();

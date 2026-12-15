@@ -616,6 +616,11 @@ class UiWindow {
     bool layout_dirty = true;
     vx_rect pending_damage{0.0f, 0.0f, 0.0f, 0.0f}; // logical, since the last flush
     vx_rect flushed_damage{0.0f, 0.0f, 0.0f, 0.0f}; // sent to the OS, not painted yet
+    // A modal just opened: the next frame dims what is already on screen
+    // instead of repainting every widget under it (only the parts that
+    // changed are repainted, then the overlays are drawn over all of it).
+    bool dim_pending = false;
+    void request_dim();
     void request_layout();
     void damage(const vx_rect &r);
     void flush(); // layout if needed, then push damage to vexel-window

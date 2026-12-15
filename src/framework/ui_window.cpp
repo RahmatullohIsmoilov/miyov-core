@@ -265,12 +265,20 @@ void UiWindow::damage(const vx_rect &r) {
     }
 }
 
+void UiWindow::request_dim() {
+    dim_pending = true;
+}
+
 void UiWindow::flush() {
     if (closed) {
         return;
     }
     if (layout_dirty) {
         layout_now();
+    }
+    if (dim_pending) {
+        const vx_rect all{0.0f, 0.0f, width, height};
+        vx_window_invalidate_rect(window, &all);
     }
     if (!empty(pending_damage)) {
         vx_window_invalidate_rect(window, &pending_damage);
@@ -355,8 +363,20 @@ void UiWindow::paint(const vx_irect &device_damage) {
     int32_t pw = 0;
     int32_t ph = 0;
     vx_window_get_pixel_size(window, &pw, &ph);
+    // What changed under the overlays this frame (for a modal that just
+    // opened, only this is repainted before it dims the rest in place).
+    const vx_rect changed = unite(pending_damage, flushed_damage);
+    const bool dim_only = dim_pending && overlays.size() == 1 && overlays.back()->kind == VX_WIDGET_MODAL &&
+                          tooltip_shown == nullptr;
+    if (dim_pending && !dim_only) {
+        damage(vx_rect{0.0f, 0.0f, width, height}); // not just a modal: repaint all
+    }
+    dim_pending = false;
     // Damage found by the layout pass joins this frame.
     vx_irect d = device_damage;
+    if (dim_only) {
+        d = vx_irect{0, 0, pw, ph}; // the dim covers the whole window
+    }
     if (!empty(pending_damage)) {
         const vx_irect extra = to_physical(pending_damage, scale, pw, ph);
         pending_damage = vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
@@ -379,16 +399,26 @@ void UiWindow::paint(const vx_irect &device_damage) {
     flushed_damage = vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
     icons.build(scale, theme.titlebar_height >= 40.0f ? 8.0f : 10.0f);
     small_icons.build(scale, 12.0f);
-    Painter p(canvas, scale, theme, icons, small_icons, logical);
-    vx_canvas_clear(canvas, theme.window_bg);
-    const float t = titlebar_height();
-    if (t > 0.0f && logical.y < t) {
-        paint_chrome(p);
+    const vx_rect under = dim_only ? intersect(changed, logical) : logical;
+    Painter p(canvas, scale, theme, icons, small_icons, under);
+    if (!empty(under)) {
+        if (dim_only) {
+            p.push_clip(under);
+        }
+        vx_canvas_clear(canvas, theme.window_bg);
+        const float t = titlebar_height();
+        if (t > 0.0f && under.y < t) {
+            paint_chrome(p);
+        }
+        const vx_rect content = content_rect();
+        p.push_clip(content);
+        paint_widget(root.get(), p);
+        p.pop_clip();
+        if (dim_only) {
+            p.pop_clip();
+        }
     }
-    const vx_rect content = content_rect();
-    p.push_clip(content);
-    paint_widget(root.get(), p);
-    p.pop_clip();
+    p.damage = logical; // overlays: the whole frame
     for (vx_widget *o : overlays) {
         o->paint_overlay(p);
         if (!o->popup_in_self()) {
@@ -727,6 +757,7 @@ void UiWindow::close_overlay(vx_widget *w) {
     w->invalidate();
     // Overlay areas (shadows, dimming) may reach beyond its frame.
     if (w->kind == VX_WIDGET_MODAL) {
+        dim_pending = false;
         damage(vx_rect{0.0f, 0.0f, width, height});
     }
     overlays.erase(it);
@@ -1113,6 +1144,10 @@ bool UiWindow::handle_event(const vx_event &ev) {
         s.struct_size = sizeof(s);
         vx_window_get_surface(window, &s);
         vx_canvas_resize(canvas, &s);
+        if (dim_pending) { // the canvas lost its pixels: nothing to dim in place
+            dim_pending = false;
+            damage(vx_rect{0.0f, 0.0f, width, height});
+        }
         layout_chrome();
         request_layout();
         damage(vx_rect{0.0f, 0.0f, width, height});
@@ -1125,6 +1160,7 @@ bool UiWindow::handle_event(const vx_event &ev) {
         vx_window_get_surface(window, &s);
         vx_canvas_resize(canvas, &s);
         vx_a11y_tree_set_scale(a11y_tree, scale);
+        dim_pending = false;
         damage(vx_rect{0.0f, 0.0f, width, height});
         break;
     }
@@ -1447,7 +1483,7 @@ vx_result vx_ui_window_update(vx_ui_window *window) {
     // Damage already handed to the OS is painted now too (the OS paint that
     // follows later finds nothing new to draw and repeats it cheaply).
     window->pending_damage = vexel::ui::unite(window->pending_damage, window->flushed_damage);
-    if (!vexel::ui::empty(window->pending_damage)) {
+    if (!vexel::ui::empty(window->pending_damage) || window->dim_pending) {
         window->paint(vx_irect{0, 0, 0, 0}); // paints the pending damage
     }
     window->publish_a11y();
