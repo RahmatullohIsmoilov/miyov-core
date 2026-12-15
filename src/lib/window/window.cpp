@@ -19,6 +19,19 @@
 #include <memory>
 #include <new>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <ctime>
+#include <unistd.h>
+#endif
+
 namespace vexel::window {
 
 EventLoop &EventLoop::instance() {
@@ -886,6 +899,59 @@ bool vx_window_has_system_frame(const vx_window *window) {
 
 bool vx_window_access_keys_always_underlined(const vx_window *window) {
     return window != nullptr && window->native != nullptr && window->native->access_keys_always_underlined();
+}
+
+double vx_process_uptime_ms(void) {
+#if defined(_WIN32)
+    FILETIME created{};
+    FILETIME exited{};
+    FILETIME kernel{};
+    FILETIME user{};
+    if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user) == FALSE) {
+        return -1.0;
+    }
+    FILETIME now{};
+    GetSystemTimePreciseAsFileTime(&now);
+    const auto ticks = [](const FILETIME &f) {
+        return (static_cast<uint64_t>(f.dwHighDateTime) << 32U) | f.dwLowDateTime;
+    };
+    return static_cast<double>(ticks(now) - ticks(created)) / 1.0e4; // 100 ns units
+#elif defined(__linux__)
+    // Field 22 of /proc/self/stat: start time in clock ticks since boot.
+    std::FILE *f = std::fopen("/proc/self/stat", "r");
+    if (f == nullptr) {
+        return -1.0;
+    }
+    char buf[1024] = {};
+    const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    buf[n] = '\0';
+    const char *p = std::strrchr(buf, ')'); // the command name may hold spaces
+    if (p == nullptr) {
+        return -1.0;
+    }
+    // After ") ": state, then fields 4..21, then starttime (field 22).
+    p += 2;
+    for (int field = 3; field < 22 && *p != '\0'; ++p) {
+        if (*p == ' ') {
+            ++field;
+        }
+    }
+    char *end = nullptr;
+    const unsigned long long start = std::strtoull(p, &end, 10);
+    if (end == p) {
+        return -1.0;
+    }
+    timespec boot{};
+    if (clock_gettime(CLOCK_BOOTTIME, &boot) != 0) {
+        return -1.0;
+    }
+    const double hz = static_cast<double>(sysconf(_SC_CLK_TCK));
+    return (static_cast<double>(boot.tv_sec) + static_cast<double>(boot.tv_nsec) / 1.0e9 -
+            static_cast<double>(start) / hz) * 1000.0;
+#else
+    return -1.0;
+#endif
 }
 
 bool vx_window_has_blur_backdrop(const vx_window *window) {

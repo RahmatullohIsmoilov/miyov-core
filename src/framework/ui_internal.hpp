@@ -54,6 +54,11 @@ struct App;
 using Clock = std::chrono::steady_clock;
 uint64_t now_ns();
 
+// Start-up trace (VEXEL_STARTUP_TRACE=1): each mark records the time since the
+// OS created the process; the list goes to stderr when the first frame is
+// presented. Off (one cached flag test) unless the variable is set.
+void startup_mark(const char *what);
+
 // ---- small helpers ----------------------------------------------------------
 
 inline bool contains(const vx_rect &r, vx_point p) {
@@ -714,6 +719,7 @@ struct App {
     bool trim_pending = false;
     Clock::time_point trim_at{};
     bool long_trim_pending = false;
+    bool first_frame_presented = false; // for the start-up trace
     Clock::time_point long_trim_at{};
     double gpu_release_after = 10.0;
     void frame_presented();

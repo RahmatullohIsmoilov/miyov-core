@@ -14,11 +14,79 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
 
 namespace vexel::ui {
+
+namespace {
+
+// Fixed storage: start-up marks allocate nothing and are not thread-safe
+// (they all run on the UI thread before the first frame).
+struct StartupTrace {
+    struct Mark {
+        const char *what;
+        double ms;
+    };
+    static constexpr int kMax = 48;
+    Mark marks[kMax] = {};
+    int count = 0;
+    int enabled = -1; // -1: not read yet
+    bool reported = false;
+};
+
+StartupTrace &startup_trace() {
+    static StartupTrace t;
+    return t;
+}
+
+bool startup_trace_on() {
+    StartupTrace &t = startup_trace();
+    if (t.enabled < 0) {
+        char *env = nullptr;
+#if defined(_MSC_VER)
+        size_t len = 0;
+        if (_dupenv_s(&env, &len, "VEXEL_STARTUP_TRACE") != 0) {
+            env = nullptr;
+        }
+#else
+        env = std::getenv("VEXEL_STARTUP_TRACE");
+#endif
+        t.enabled = env != nullptr && env[0] != '\0' && std::strcmp(env, "0") != 0 ? 1 : 0;
+#if defined(_MSC_VER)
+        std::free(env);
+#endif
+    }
+    return t.enabled == 1;
+}
+
+void startup_report() {
+    StartupTrace &t = startup_trace();
+    if (t.reported || !startup_trace_on()) {
+        return;
+    }
+    t.reported = true;
+    std::fprintf(stderr, "startup trace (ms since the process was created):\n");
+    double prev = 0.0;
+    for (int i = 0; i < t.count; ++i) {
+        const StartupTrace::Mark &m = t.marks[i];
+        std::fprintf(stderr, "  %8.1f  +%6.1f  %s\n", m.ms, m.ms - prev, m.what);
+        prev = m.ms;
+    }
+    std::fflush(stderr);
+}
+
+} // namespace
+
+void startup_mark(const char *what) {
+    StartupTrace &t = startup_trace();
+    if (t.reported || !startup_trace_on() || t.count >= StartupTrace::kMax) {
+        return;
+    }
+    t.marks[t.count++] = StartupTrace::Mark{what, vx_process_uptime_ms()};
+}
 
 vx_font *App::font(const std::string &family, float size, uint32_t weight) {
     FontKey key{family, size, weight};
@@ -69,6 +137,11 @@ vx_font *App::font(const std::string &family, float size, uint32_t weight) {
 }
 
 void App::frame_presented() {
+    if (!first_frame_presented) {
+        first_frame_presented = true;
+        startup_mark("first frame presented");
+        startup_report();
+    }
     const auto now = Clock::now();
     trim_pending = true;
     trim_at = now + std::chrono::seconds(1);
@@ -213,6 +286,7 @@ vx_result vx_app_create(const vx_app_desc *desc, vx_app **out_app) {
     if (desc == nullptr || desc->struct_size < sizeof(vx_app_desc) || desc->chrome > VX_CHROME_LINUX) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
+    vexel::ui::startup_mark("vx_app_create");
     vexel::ui::register_builtin_themes();
     std::unique_ptr<vx_app> app(new (std::nothrow) vx_app());
     if (!app) {
@@ -232,6 +306,7 @@ vx_result vx_app_create(const vx_app_desc *desc, vx_app **out_app) {
     if (const vx_result r = vx_text_context_create(&app->text); VX_FAILED(r)) {
         return r;
     }
+    vexel::ui::startup_mark("  text context created");
     char *env = nullptr;
 #if defined(_MSC_VER)
     size_t len = 0;
@@ -254,6 +329,7 @@ vx_result vx_app_create(const vx_app_desc *desc, vx_app **out_app) {
         std::free(env);
 #endif
     }
+    vexel::ui::startup_mark("vx_app_create done");
     *out_app = app.release(); // ownership passes to the caller
     return VX_OK;
 }
@@ -264,6 +340,7 @@ int32_t vx_app_run(vx_app *app) {
     if (app == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
+    vexel::ui::startup_mark("vx_app_run");
     while (!app->quit_requested.load(std::memory_order_acquire)) {
         app->run_tasks();
         app->run_timers();

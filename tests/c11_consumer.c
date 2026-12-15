@@ -72,6 +72,7 @@ int main(void) {
 
     CHECK(vx_render_prewarm(VX_RENDER_BACKEND_AUTO) == VX_OK);
     CHECK(vx_render_prewarm(99U) == VX_ERROR_INVALID_ARGUMENT);
+    CHECK(vx_process_uptime_ms() < 3.6e9); /* -1 when unknown */
     memset(&wd, 0, sizeof wd);
     wd.struct_size = (uint32_t)sizeof wd;
     wd.title = "c11";

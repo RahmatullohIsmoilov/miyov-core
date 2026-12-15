@@ -146,9 +146,11 @@ vx_result UiWindow::init(const vx_ui_window_desc &desc) {
         wd.flags |= VX_WINDOW_BORDERLESS | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW;
     }
     wd.chrome = chrome;
+    startup_mark("vx_ui_window_create");
     if (const vx_result r = vx_window_create(&wd, &window); r != VX_OK) {
         return r;
     }
+    startup_mark("  window created");
     vx_window_set_event_callback(window, event_handler, this);
     if (borderless) {
         vx_window_set_hit_test_callback(window, hit_test_handler, this);
@@ -169,6 +171,7 @@ vx_result UiWindow::init(const vx_ui_window_desc &desc) {
     if (const vx_result r = vx_canvas_create(&cd, &canvas); r != VX_OK) {
         return r;
     }
+    startup_mark("  canvas created");
 
     if (const vx_result r = vx_a11y_tree_create(&a11y_tree); r != VX_OK) {
         return r;
@@ -184,8 +187,10 @@ vx_result UiWindow::init(const vx_ui_window_desc &desc) {
         vx_a11y_node_set_label(caption[i].a11y, kCaptionLabels[i]);
         vx_a11y_node_add_action(caption[i].a11y, VX_A11Y_ACTION_CLICK);
     }
+    startup_mark("  a11y tree created");
 
     refresh_theme();
+    startup_mark("  theme and fonts");
 
     root = make_widget(VX_WIDGET_COLUMN, this);
     vx_layout_node *rn = nullptr;
@@ -223,11 +228,14 @@ vx_result UiWindow::show() {
     vx_window_get_surface(window, &surface);
     const vx_result attached = vx_a11y_tree_attach(a11y_tree, &surface);
     (void)attached; // unsupported (headless, no AccessKit) is fine
+    startup_mark("  a11y attached");
     const vx_result r = vx_window_show(window);
+    startup_mark("  window shown");
     update_a11y_window_bounds();
     vx_a11y_tree_set_window_focused(a11y_tree, vx_window_is_focused(window));
     damage(vx_rect{0.0f, 0.0f, width, height});
     flush();
+    startup_mark("  first flush");
     return r;
 }
 
@@ -286,6 +294,7 @@ void UiWindow::flush() {
         pending_damage = vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
     }
     publish_a11y();
+    startup_mark("  a11y published");
 }
 
 vx_rect UiWindow::content_rect() const {
@@ -299,12 +308,15 @@ void UiWindow::layout_now() {
         return;
     }
     const uint64_t t0 = now_ns();
+    startup_mark("layout");
     const vx_rect content = content_rect();
     vx_layout_compute(root_node.get(), vx_size{content.width, content.height});
+    startup_mark("  measured");
     place(root.get(), vx_point{content.x, content.y}, content);
     for (vx_widget *o : overlays) {
         layout_overlay(o);
     }
+    startup_mark("  placed");
     stats.last_layout_ms = static_cast<double>(now_ns() - t0) / 1.0e6;
     unpainted_layout_ms += stats.last_layout_ms; // counted in the next frame's time
 }
@@ -356,6 +368,7 @@ void UiWindow::paint(const vx_irect &device_damage) {
     if (canvas == nullptr || closed) {
         return;
     }
+    startup_mark("paint");
     if (layout_dirty) {
         layout_now(); // timed into unpainted_layout_ms
     }
@@ -396,6 +409,7 @@ void UiWindow::paint(const vx_irect &device_damage) {
     if (vx_canvas_begin_frame(canvas, &d) != VX_OK) {
         return;
     }
+    startup_mark("  frame begun");
     flushed_damage = vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
     icons.build(scale, theme.titlebar_height >= 40.0f ? 8.0f : 10.0f);
     small_icons.build(scale, 12.0f);
@@ -435,6 +449,7 @@ void UiWindow::paint(const vx_irect &device_damage) {
     if (tooltip_shown != nullptr) {
         tooltip_shown->paint_overlay(p);
     }
+    startup_mark("  widgets drawn");
     vx_canvas_end_frame(canvas);
     const uint64_t t1 = now_ns();
     stats.frames++;
@@ -1366,6 +1381,7 @@ vx_result vx_ui_window_create(vx_app *app, const vx_ui_window_desc *desc, vx_ui_
         return VX_ERROR_OUT_OF_MEMORY;
     }
     *out_window = app->windows.back().get();
+    vexel::ui::startup_mark("vx_ui_window_create done (the app builds its widgets next)");
     return VX_OK;
 }
 

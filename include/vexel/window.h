@@ -452,6 +452,14 @@ VX_WINDOW_API bool vx_window_has_system_frame(const vx_window *window);
 VX_WINDOW_API bool vx_window_access_keys_always_underlined(const vx_window *window);
 
 /*
+ * Milliseconds since the OS created this process (Windows: to 0.1 ms;
+ * Linux: to the scheduler clock tick, usually 10 ms), or a negative value
+ * when unknown. For start-up traces: how much of an app's start-up happens
+ * before main() and in each step after it.
+ */
+VX_WINDOW_API double vx_process_uptime_ms(void);
+
+/*
  * Mark a logical-pixel rectangle as needing repaint (NULL = whole window).
  * Damage is coalesced and delivered as one VX_EVENT_PAINT. Nothing is
  * repainted unless something is invalidated, which keeps idle CPU at 0%.

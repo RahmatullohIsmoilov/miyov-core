@@ -459,6 +459,25 @@ void scroll_through_list(Gallery &g) {
     }
 }
 
+// VEXEL_STARTUP_TRACE=1: the framework lists its start-up steps on stderr
+// at the first frame; --startup adds the moment the process exits.
+bool startup_trace_on() {
+    std::string env;
+#if defined(_MSC_VER)
+    char *value = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&value, &length, "VEXEL_STARTUP_TRACE") == 0 && value != nullptr) {
+        env = value;
+    }
+    std::free(value);
+#else
+    if (const char *value = std::getenv("VEXEL_STARTUP_TRACE")) {
+        env = value;
+    }
+#endif
+    return !env.empty() && env != "0";
+}
+
 void poll(vx_app *app, void *) {
     Gallery &g = *g_gallery;
     const uint64_t frames = frames_presented(g);
@@ -466,6 +485,10 @@ void poll(vx_app *app, void *) {
         return;
     }
     if (g.opt.startup) {
+        if (startup_trace_on()) {
+            std::fprintf(stderr, "  %8.1f           exit (--startup)\n", vx_process_uptime_ms());
+            std::fflush(stderr);
+        }
         std::fflush(stdout);
         std::_Exit(0); // the benchmark times process start to here
     }
