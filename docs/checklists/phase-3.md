@@ -98,8 +98,10 @@ Microsoft Pinyin, it switches the gallery to a plain keyboard and back.
 For the scale check your whole screen goes to the next scale (125% ->
 150%) for a few seconds and comes back; if the test is stopped in between,
 set it back in Settings > System > Display > Scale. For the snap layouts
-check it opens four small white test windows over the gallery, one at a
-time.
+check it opens small white test windows over the gallery, one at a
+time. They found that extending the DWM frame 1 px into the window on
+every side (done to keep the drop shadow) hides the flyout, so the
+backend now extends it only at the bottom edge.
 
 | Step | Ubuntu (`native.gallery.checklist.x11`) | Windows (`native.gallery.win32`) |
 |---|---|---|

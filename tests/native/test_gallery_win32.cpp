@@ -1496,7 +1496,9 @@ void pump_messages(int ms) {
 enum ControlFeature : int {
     kCustom = 1,      // WM_NCCALCSIZE 0 + HTMAXBUTTON (Microsoft's guide)
     kTrackLeave = 2,  // TrackMouseEvent(TME_LEAVE | TME_NONCLIENT) on WM_NCMOUSEMOVE
-    kExtendFrame = 4, // DwmExtendFrameIntoClientArea 1 px (keeps the DWM shadow)
+    kExtendFrame = 4, // DwmExtendFrameIntoClientArea 1 px on every side
+    kExtendBottom = 64, // ... 1 px at the bottom only (what the backend does now)
+    kExtendTop = 128,   // ... 1 px at the top only
     kRounded = 8,     // DWMWA_WINDOW_CORNER_PREFERENCE = round
     kStyles = 16,     // WS_CLIPCHILDREN, WS_EX_APPWINDOW, CS_DBLCLKS
     kNcActivate = 32, // WM_NCACTIVATE answered with DefWindowProc(..., -1)
@@ -1632,8 +1634,10 @@ std::string hover_control(int features, const RECT &place, DWORD gallery_pid, bo
         const int round = 2; // DWMWCP_ROUND
         DwmSetWindowAttribute(h, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round, sizeof(round));
     }
-    if ((features & kExtendFrame) != 0) {
-        const MARGINS m{1, 1, 1, 1};
+    if ((features & (kExtendFrame | kExtendBottom | kExtendTop)) != 0) {
+        const MARGINS m = (features & kExtendFrame) != 0    ? MARGINS{1, 1, 1, 1}
+                          : (features & kExtendBottom) != 0 ? MARGINS{0, 0, 0, 1}
+                                                            : MARGINS{0, 0, 1, 0};
         DwmExtendFrameIntoClientArea(h, &m);
     }
     SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
@@ -1719,11 +1723,14 @@ void step2b_snap_layouts(Gallery &g) {
         {0, "a window with the normal Windows frame"},
         {kCustom, "a minimal custom title bar (Microsoft's guide)"},
         {kCustom | kTrackLeave, "+ non-client mouse-leave tracking"},
-        {kCustom | kTrackLeave | kExtendFrame, "+ DWM frame extended 1 px (shadow)"},
+        {kCustom | kTrackLeave | kExtendFrame, "+ DWM frame extended 1 px on every side (the old shadow)"},
+        {kCustom | kTrackLeave | kExtendTop, "+ DWM frame extended 1 px at the top only"},
+        {kCustom | kTrackLeave | kExtendBottom, "+ DWM frame extended 1 px at the bottom only (the shadow now)"},
         {kCustom | kTrackLeave | kRounded, "+ rounded corners"},
         {kCustom | kTrackLeave | kStyles, "+ WS_CLIPCHILDREN, WS_EX_APPWINDOW, CS_DBLCLKS"},
         {kCustom | kTrackLeave | kNcActivate, "+ WM_NCACTIVATE without repaint"},
-        {kCustom | kTrackLeave | kExtendFrame | kRounded | kStyles | kNcActivate, "+ all of these together"},
+        {kCustom | kTrackLeave | kExtendBottom | kRounded | kStyles | kNcActivate,
+         "+ all of these together, with the bottom-only frame"},
     };
     bool got_normal = false;
     bool got_minimal = false;
@@ -1735,7 +1742,8 @@ void step2b_snap_layouts(Gallery &g) {
             got_normal = !found.empty();
         } else if (c.features == kCustom) {
             got_minimal = !found.empty();
-        } else if (hovered && found.empty() && lost_by.empty()) {
+        } else if (hovered && found.empty() && lost_by.empty() &&
+                   (c.features & (kExtendFrame | kExtendTop)) == 0) { // known to hide it
             lost_by = c.what;
         }
         note(fmt("%s: %s", c.what,
