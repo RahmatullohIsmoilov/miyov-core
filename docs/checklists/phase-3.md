@@ -102,10 +102,9 @@ check it opens small white test windows over the gallery, one at a
 time. They found that extending the DWM frame 1 px into the window on
 every side (done to keep the drop shadow) hides the flyout, so the
 backend now extends it only at the bottom edge. Transparent windows with
-Mica or system acrylic need the frame over the whole window; the usual
-`MARGINS{-1,-1,-1,-1}` hides the flyout the same way, so the backend
-extends it up from the bottom edge instead, and the test checks the
-flyout on a transparent Mica window too.
+Mica or system acrylic keep `MARGINS{-1,-1,-1,-1}` over the whole window:
+that does not hide the flyout (measured on build 22000), and the test
+checks the flyout on a transparent Mica window too.
 
 | Step | Ubuntu (`native.gallery.checklist.x11`) | Windows (`native.gallery.win32`) |
 |---|---|---|

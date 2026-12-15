@@ -13,10 +13,8 @@
 //
 // DWM: DWMWA_WINDOW_CORNER_PREFERENCE gives Windows 11 rounded corners;
 // DwmExtendFrameIntoClientArea with a 1px bottom margin keeps the DWM drop
-// shadow on a frameless window (not the top: it hides snap layouts);
-// transparent windows extend the frame over the whole client, up from the
-// bottom edge for the same reason, and request an acrylic system backdrop
-// (Windows 11 22H2+). On
+// shadow on a frameless window (not the top: it hides snap layouts); transparent windows extend the frame over the whole
+// client and request an acrylic system backdrop (Windows 11 22H2+). On
 // Windows 10 the unsupported attributes are ignored (square corners).
 //
 // DPI: each window runs with per-monitor v2 awareness (set on the creating
@@ -394,7 +392,7 @@ class Win32Window final : public NativeWindow {
                          : DwmSetWindowAttribute(hwnd_, 1029 /* DWMWA_MICA_EFFECT, build 22000 */, &on, sizeof(on));
                 if (SUCCEEDED(hr)) {
                     backdrop_ = Backdrop::Mica;
-                    margins = kBackdropMargins;
+                    margins = MARGINS{-1, -1, -1, -1};
                 }
             }
             if ((any || force == "system") && backdrop_ == Backdrop::None && build_ >= 22621) {
@@ -402,7 +400,7 @@ class Win32Window final : public NativeWindow {
                 hr = DwmSetWindowAttribute(hwnd_, kDwmaSystemBackdropType, &backdrop, sizeof(backdrop));
                 if (SUCCEEDED(hr)) {
                     backdrop_ = Backdrop::SystemAcrylic;
-                    margins = kBackdropMargins; // the backdrop fills the extended frame
+                    margins = MARGINS{-1, -1, -1, -1}; // the backdrop fills the extended frame
                 }
             }
             // The accent tiers keep a small frame: an extended frame would
@@ -457,25 +455,8 @@ class Win32Window final : public NativeWindow {
                 backdrop_description_ += ", with redirection bitmap";
             }
         }
-        const bool tall = margins.cyBottomHeight == kBackdropMargins.cyBottomHeight;
-        if (FAILED(DwmExtendFrameIntoClientArea(hwnd_, &margins)) && tall) {
-            // Refused: fall back to the whole-window sheet, which shows the
-            // backdrop but has no snap layouts flyout.
-            margins = MARGINS{-1, -1, -1, -1};
-            DwmExtendFrameIntoClientArea(hwnd_, &margins);
-            backdrop_description_ += ", frame: sheet (no snap layouts flyout)";
-        } else if (tall) {
-            backdrop_description_ += ", frame: extended from the bottom";
-        }
+        DwmExtendFrameIntoClientArea(hwnd_, &margins);
     }
-
-    // The Mica and system acrylic backdrops show only where the DWM frame is
-    // extended, so the frame must cover the whole window. The usual way,
-    // MARGINS{-1, -1, -1, -1} ("sheet of glass"), hides the snap layouts
-    // flyout like any frame along the top edge does (native.gallery.win32
-    // step 2b), so the frame is extended up from the bottom edge instead,
-    // further than any window is tall.
-    static constexpr MARGINS kBackdropMargins{0, 0, 0, 32767};
 
     vx_point client_logical(POINT pt) const {
         const float s = window_->dpi_scale;

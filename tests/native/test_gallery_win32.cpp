@@ -1499,8 +1499,8 @@ enum ControlFeature : int {
     kExtendFrame = 4, // DwmExtendFrameIntoClientArea 1 px on every side
     kExtendBottom = 64, // ... 1 px at the bottom only (what the backend does now)
     kExtendTop = 128,   // ... 1 px at the top only
-    kExtendSheet = 256, // ... over the whole window, MARGINS{-1,-1,-1,-1} (the old Mica frame)
-    kExtendTall = 512,  // ... over the whole window, up from the bottom (the Mica frame now)
+    kExtendSheet = 256, // ... over the whole window, MARGINS{-1,-1,-1,-1} (the Mica frame)
+    kExtendTall = 512,  // ... over the whole window, up from the bottom
     kRounded = 8,     // DWMWA_WINDOW_CORNER_PREFERENCE = round
     kStyles = 16,     // WS_CLIPCHILDREN, WS_EX_APPWINDOW, CS_DBLCLKS
     kNcActivate = 32, // WM_NCACTIVATE answered with DefWindowProc(..., -1)
@@ -1750,8 +1750,8 @@ void step2b_snap_layouts(Gallery &g) {
         {kCustom | kTrackLeave | kRounded, "+ rounded corners"},
         {kCustom | kTrackLeave | kStyles, "+ WS_CLIPCHILDREN, WS_EX_APPWINDOW, CS_DBLCLKS"},
         {kCustom | kTrackLeave | kNcActivate, "+ WM_NCACTIVATE without repaint"},
-        {kCustom | kTrackLeave | kExtendSheet, "+ DWM frame over the whole window, -1 on every side (the old Mica frame)"},
-        {kCustom | kTrackLeave | kExtendTall, "+ DWM frame over the whole window, up from the bottom (the Mica frame now)"},
+        {kCustom | kTrackLeave | kExtendSheet, "+ DWM frame over the whole window, -1 on every side (the Mica frame)"},
+        {kCustom | kTrackLeave | kExtendTall, "+ DWM frame over the whole window, up from the bottom"},
         {kCustom | kTrackLeave | kExtendBottom | kRounded | kStyles | kNcActivate,
          "+ all of these together, with the bottom-only frame"},
     };
@@ -1766,7 +1766,7 @@ void step2b_snap_layouts(Gallery &g) {
         } else if (c.features == kCustom) {
             got_minimal = !found.empty();
         } else if (hovered && found.empty() && lost_by.empty() &&
-                   (c.features & (kExtendFrame | kExtendTop | kExtendSheet)) == 0) { // known to hide it
+                   (c.features & (kExtendFrame | kExtendTop)) == 0) { // known to hide it
             lost_by = c.what;
         }
         note(fmt("%s: %s", c.what,
@@ -1806,8 +1806,6 @@ void step2b_snap_layouts(Gallery &g) {
         note("could not hover the transparent window's maximize button: its check is skipped");
         ++skipped_steps;
     } else {
-        check(mica_backdrop.find("frame: extended from the bottom") != std::string::npos,
-              "the Mica window's frame is extended up from the bottom (" + mica_backdrop + ")");
         check(!mica_found.empty(), "a transparent window with Mica shows the snap layouts flyout too" +
                                        (mica_found.empty() ? std::string() : " (" + mica_found + ")"));
     }
