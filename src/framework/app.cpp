@@ -287,6 +287,9 @@ vx_result vx_app_create(const vx_app_desc *desc, vx_app **out_app) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
     vexel::ui::startup_mark("vx_app_create");
+    // The GPU device (30-40 ms on Windows) is made on a thread while the
+    // first window is created and shown; that window's canvas adopts it.
+    vx_render_prewarm(VX_RENDER_BACKEND_AUTO);
     vexel::ui::register_builtin_themes();
     std::unique_ptr<vx_app> app(new (std::nothrow) vx_app());
     if (!app) {

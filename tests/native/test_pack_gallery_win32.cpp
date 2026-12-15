@@ -987,6 +987,46 @@ std::map<uintptr_t, ULONG> thread_switches(DWORD pid) {
     return out;
 }
 
+// "module+0xoffset" for the address a thread of `process` started at.
+std::string thread_start(HANDLE process, uintptr_t tid) {
+    using QueryThread = LONG(WINAPI *)(HANDLE, int, PVOID, ULONG, PULONG);
+    static const auto query = reinterpret_cast<QueryThread>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread")));
+    constexpr int kThreadQuerySetWin32StartAddress = 9;
+    HANDLE thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, static_cast<DWORD>(tid));
+    if (thread == nullptr || query == nullptr) {
+        if (thread != nullptr) {
+            CloseHandle(thread);
+        }
+        return "?";
+    }
+    uintptr_t start = 0;
+    const LONG status = query(thread, kThreadQuerySetWin32StartAddress, &start, sizeof(start), nullptr);
+    CloseHandle(thread);
+    if (status < 0) {
+        return "?";
+    }
+    std::vector<HMODULE> modules(1024);
+    DWORD bytes = 0;
+    if (EnumProcessModulesEx(process, modules.data(), static_cast<DWORD>(modules.size() * sizeof(HMODULE)), &bytes,
+                             LIST_MODULES_ALL) != FALSE) {
+        modules.resize(std::min<size_t>(modules.size(), bytes / sizeof(HMODULE)));
+        for (HMODULE m : modules) {
+            MODULEINFO info{};
+            if (GetModuleInformation(process, m, &info, sizeof(info)) == FALSE) {
+                continue;
+            }
+            const auto base = reinterpret_cast<uintptr_t>(info.lpBaseOfDll);
+            if (start >= base && start < base + info.SizeOfImage) {
+                char name[MAX_PATH] = {};
+                GetModuleBaseNameA(process, m, name, MAX_PATH);
+                return fmt("%s+0x%llx", name, static_cast<unsigned long long>(start - base));
+            }
+        }
+    }
+    return fmt("0x%llx", static_cast<unsigned long long>(start));
+}
+
 double private_mb(HANDLE process) {
     SYSTEM_INFO info{};
     GetSystemInfo(&info);
@@ -1031,6 +1071,17 @@ void step_idle(Pack &p) {
     for (const auto &[tid, n] : s1) {
         const auto before = s0.find(tid);
         wakeups += n - (before != s0.end() ? before->second : 0U);
+    }
+    if (static_cast<double>(wakeups) / secs > 1.0) {
+        // Which threads woke, by where they started (driver, a11y, ours).
+        for (const auto &[tid, n] : s1) {
+            const auto before = s0.find(tid);
+            const ULONG d = n - (before != s0.end() ? before->second : 0U);
+            if (d > 0) {
+                note(fmt("thread %llu woke %lu times, started at %s", static_cast<unsigned long long>(tid),
+                         static_cast<unsigned long>(d), thread_start(proc, tid).c_str()));
+            }
+        }
     }
     const double cpu = (c1 - c0) / secs * 100.0;
     check(cpu <= 0.5, fmt("idle CPU %.2f%% over %.0f s (one 15.6 ms tick is %.2f%%)", cpu, secs, 1.5625 / secs));

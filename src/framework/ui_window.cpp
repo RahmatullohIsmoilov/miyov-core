@@ -163,16 +163,6 @@ vx_result UiWindow::init(const vx_ui_window_desc &desc) {
     scale = vx_window_get_dpi_scale(window);
     maximized = vx_window_is_maximized(window);
 
-    vx_canvas_desc cd{};
-    cd.struct_size = sizeof(cd);
-    cd.backend = VX_RENDER_BACKEND_AUTO;
-    cd.surface.struct_size = sizeof(cd.surface);
-    vx_window_get_surface(window, &cd.surface);
-    if (const vx_result r = vx_canvas_create(&cd, &canvas); r != VX_OK) {
-        return r;
-    }
-    startup_mark("  canvas created");
-
     if (const vx_result r = vx_a11y_tree_create(&a11y_tree); r != VX_OK) {
         return r;
     }
@@ -212,16 +202,42 @@ vx_result UiWindow::init(const vx_ui_window_desc &desc) {
     layout_chrome();
     request_layout();
 
-    if ((desc.flags & VX_WINDOW_HIDDEN) == 0U) {
-        return show();
+    // A visible window is shown before its canvas is made: showing it takes
+    // the OS 15-20 ms on Windows, the time the GPU device that vx_app_create
+    // started on a thread (vx_render_prewarm) needs to be ready. Nothing is
+    // drawn before the first paint event, which comes after the canvas.
+    const bool visible = (desc.flags & VX_WINDOW_HIDDEN) == 0U;
+    vx_result shown = VX_OK;
+    if (visible) {
+        shown = show_native();
     }
-    return VX_OK;
+
+    vx_canvas_desc cd{};
+    cd.struct_size = sizeof(cd);
+    cd.backend = VX_RENDER_BACKEND_AUTO;
+    cd.surface.struct_size = sizeof(cd.surface);
+    vx_window_get_surface(window, &cd.surface);
+    if (const vx_result r = vx_canvas_create(&cd, &canvas); r != VX_OK) {
+        return r;
+    }
+    startup_mark("  canvas created");
+
+    if (visible) {
+        finish_show();
+    }
+    return shown;
 }
 
 vx_result UiWindow::show() {
     if (window == nullptr) {
         return VX_ERROR_INVALID_STATE;
     }
+    const vx_result r = show_native();
+    finish_show();
+    return r;
+}
+
+vx_result UiWindow::show_native() {
     // UI Automation wants the provider before the window is first shown.
     vx_surface_desc surface{};
     surface.struct_size = sizeof(surface);
@@ -231,12 +247,15 @@ vx_result UiWindow::show() {
     startup_mark("  a11y attached");
     const vx_result r = vx_window_show(window);
     startup_mark("  window shown");
+    return r;
+}
+
+void UiWindow::finish_show() {
     update_a11y_window_bounds();
     vx_a11y_tree_set_window_focused(a11y_tree, vx_window_is_focused(window));
     damage(vx_rect{0.0f, 0.0f, width, height});
     flush();
     startup_mark("  first flush");
-    return r;
 }
 
 void UiWindow::destroy_resources() {

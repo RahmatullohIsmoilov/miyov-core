@@ -539,6 +539,8 @@ class UiWindow {
 
     vx_result init(const vx_ui_window_desc &desc);
     vx_result show();
+    vx_result show_native(); // a11y attach and the OS show
+    void finish_show();      // bounds, focus, first damage
     void destroy_resources(); // OS window closed
     void release_native();    // after close: drop the OS window and canvas; widgets stay valid
 
