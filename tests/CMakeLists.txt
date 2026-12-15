@@ -357,6 +357,17 @@ if(WIN32)
             set_tests_properties(native.gallery.win32 PROPERTIES
                 LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
         endif()
+        # docs/checklists/phase-4.md: the 12 pack widgets read and operated
+        # the way Narrator does, through UI Automation and SendInput.
+        if(TARGET widget_pack_gallery)
+            vexel_add_native_test(test_pack_gallery_win32 SOURCES native/test_pack_gallery_win32.cpp
+                LIBS user32 ole32 oleaut32 uuid psapi advapi32)
+            add_dependencies(test_pack_gallery_win32 widget_pack_gallery)
+            add_test(NAME native.pack.win32
+                     COMMAND test_pack_gallery_win32 $<TARGET_FILE:widget_pack_gallery>)
+            set_tests_properties(native.pack.win32 PROPERTIES
+                LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
+        endif()
         # The text_editor example read from another process, like Narrator.
         if(TARGET text_editor)
             vexel_add_native_test(test_text_editor_uia_win32 SOURCES native/test_text_editor_uia_win32.cpp
