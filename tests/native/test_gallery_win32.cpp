@@ -78,7 +78,6 @@
 #include <cstring>
 #include <functional>
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -1341,8 +1340,9 @@ void step9b_display_scale(Gallery &g) {
 // ---- step 2b: the snap layouts flyout ------------------------------------------------
 //
 // The flyout is shell UI with no API to ask for it, so the test looks for it
-// the way a person does: hover the maximize button and watch for a new
-// window from another process next to it. Four windows are hovered first,
+// the way a person does: hover the maximize button and watch for a window
+// of another program (the shell's) to cover the area just below it, then
+// move away and wait for it to close. Four windows are hovered first,
 // so a missing flyout says where it is lost:
 //   standard   a window with the normal Windows frame (is the flyout on here?)
 //   custom     the minimal custom title bar from Microsoft's snap layouts
@@ -1375,33 +1375,6 @@ std::string snap_setting() {
     return value != 0 ? "on" : "off";
 }
 
-bool cloaked(HWND h) {
-    DWORD c = 0;
-    return SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &c, sizeof(c))) && c != 0;
-}
-
-struct ShownWindows {
-    DWORD skip1;
-    DWORD skip2;
-    std::set<HWND> found;
-};
-
-BOOL CALLBACK shown_proc(HWND h, LPARAM lp) {
-    auto *w = reinterpret_cast<ShownWindows *>(lp);
-    DWORD pid = 0;
-    GetWindowThreadProcessId(h, &pid);
-    if (pid != w->skip1 && pid != w->skip2 && IsWindowVisible(h) != FALSE && !cloaked(h)) {
-        w->found.insert(h);
-    }
-    return TRUE;
-}
-
-std::set<HWND> shown_windows(DWORD gallery_pid) {
-    ShownWindows w{GetCurrentProcessId(), gallery_pid, {}};
-    EnumWindows(shown_proc, reinterpret_cast<LPARAM>(&w));
-    return w.found;
-}
-
 std::string describe_window(HWND h) {
     wchar_t cls[128] = {};
     GetClassNameW(h, cls, 128);
@@ -1424,47 +1397,79 @@ std::string describe_window(HWND h) {
                width(r), height(r));
 }
 
-// Hover `button` (screen pixels) like a person: come from inside the window,
-// stop on the button, wait. Returns the window that appeared next to it, or
-// "" when none did. `pump` keeps the hovered window's thread responsive.
-std::string hover_for_flyout(POINT button, DWORD gallery_pid, const std::function<void(int)> &pump) {
-    const std::set<HWND> before = shown_windows(gallery_pid);
-    const POINT start{button.x - 80, button.y + 90};
+// The top-level window at `p`, if it belongs to another process than this
+// test and the gallery (the shell's flyout is a "Windows.UI.Core.CoreWindow"
+// of another process). It is not a new window: the shell keeps it and only
+// shows it, so the test looks at what is on top below the button.
+HWND foreign_window_at(POINT p, DWORD gallery_pid) {
+    const HWND h = GetAncestor(WindowFromPoint(p), GA_ROOT);
+    if (h == nullptr) {
+        return nullptr;
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    return pid != GetCurrentProcessId() && pid != gallery_pid ? h : nullptr;
+}
+
+// Where the flyout opens: below the maximize button.
+std::vector<POINT> flyout_probes(POINT button) {
+    const float s = static_cast<float>(GetDpiForSystem()) / 96.0f;
+    auto d = [s](float v) { return static_cast<LONG>(std::lround(v * s)); };
+    return {POINT{button.x, button.y + d(40.0f)}, POINT{button.x - d(60.0f), button.y + d(70.0f)},
+            POINT{button.x - d(120.0f), button.y + d(50.0f)}};
+}
+
+HWND flyout_over(POINT button, DWORD gallery_pid) {
+    for (const POINT &p : flyout_probes(button)) {
+        if (HWND h = foreign_window_at(p, gallery_pid)) {
+            return h;
+        }
+    }
+    return nullptr;
+}
+
+// Move the pointer well away (to `away`) and wait for a flyout to close.
+bool flyout_closed(POINT button, POINT away, DWORD gallery_pid, const std::function<void(int)> &pump) {
+    mouse_to(away.x, away.y);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(4000);
+    while (std::chrono::steady_clock::now() < end) {
+        pump(100);
+        if (flyout_over(button, gallery_pid) == nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Hover `button` (screen pixels) like a person: slide in along the title bar
+// from the left, stop on the button, wait. Returns the window that showed up
+// below it, or "" when none did. `away` is a point inside the hovered window
+// far from the button (where the pointer goes afterwards); `pump` keeps the
+// hovered window's thread responsive.
+std::string hover_for_flyout(POINT button, POINT away, DWORD gallery_pid, const std::function<void(int)> &pump) {
+    if (HWND already = flyout_over(button, gallery_pid)) {
+        note("something of another program is already below the button (" + describe_window(already) +
+             "); waiting for it to go");
+        flyout_closed(button, away, gallery_pid, pump);
+    }
+    const float s = static_cast<float>(GetDpiForSystem()) / 96.0f;
+    const POINT start{button.x - static_cast<LONG>(std::lround(160.0f * s)), button.y};
     mouse_to(start.x, start.y);
-    pump(250);
+    pump(300);
     for (int i = 1; i <= 8; ++i) {
-        mouse_to(start.x + (button.x - start.x) * i / 8, start.y + (button.y - start.y) * i / 8);
+        mouse_to(start.x + (button.x - start.x) * i / 8, button.y);
         pump(25);
     }
     std::string found;
-    HWND flyout = nullptr;
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
     while (found.empty() && std::chrono::steady_clock::now() < end) {
         pump(50);
-        for (HWND h : shown_windows(gallery_pid)) {
-            if (before.count(h) != 0) {
-                continue;
-            }
-            RECT r{};
-            GetWindowRect(h, &r);
-            const long dx = std::max({r.left - button.x, 0L, button.x - r.right});
-            const long dy = std::max({r.top - button.y, 0L, button.y - r.bottom});
-            if (dx <= 400 && dy <= 400) {
-                flyout = h;
-                found = describe_window(h);
-                break;
-            }
+        if (HWND h = flyout_over(button, gallery_pid)) {
+            found = describe_window(h);
         }
     }
-    // Leave: the flyout closes when the pointer moves away.
-    mouse_to(start.x, start.y);
-    pump(150);
-    mouse_to(start.x - 200, start.y + 150);
-    if (flyout != nullptr) {
-        const auto gone = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
-        while (std::chrono::steady_clock::now() < gone && IsWindowVisible(flyout) != FALSE && !cloaked(flyout)) {
-            pump(50);
-        }
+    if (!flyout_closed(button, away, gallery_pid, pump)) {
+        note("the flyout is still open after the pointer moved away");
     }
     pump(300);
     return found;
@@ -1569,6 +1574,13 @@ uint32_t vexel_control_hit(vx_window *w, vx_point p, void *) {
     return vx_window_default_hit_test(w, p);
 }
 
+// Inside `h`, far from its maximize button: near the bottom-left corner.
+POINT away_in(HWND h) {
+    RECT r{};
+    GetWindowRect(h, &r);
+    return POINT{r.left + width(r) / 8, r.bottom - height(r) / 8};
+}
+
 // Hover the maximize button of one control window; "" when no flyout.
 std::string hover_control(int kind, const RECT &place, DWORD gallery_pid, bool &hovered) {
     hovered = false;
@@ -1609,7 +1621,7 @@ std::string hover_control(int kind, const RECT &place, DWORD gallery_pid, bool &
         }
         if (GetAncestor(WindowFromPoint(button), GA_ROOT) == h) {
             hovered = true;
-            found = hover_for_flyout(button, gallery_pid, pump_messages);
+            found = hover_for_flyout(button, away_in(h), gallery_pid, pump_messages);
         }
         DestroyWindow(h);
         pump_messages(200);
@@ -1648,7 +1660,7 @@ std::string hover_control(int kind, const RECT &place, DWORD gallery_pid, bool &
     }
     if (GetAncestor(WindowFromPoint(button), GA_ROOT) == h) {
         hovered = true;
-        found = hover_for_flyout(button, gallery_pid, pump_messages);
+        found = hover_for_flyout(button, away_in(h), gallery_pid, pump_messages);
     }
     vx_window_destroy(w);
     pump_messages(200);
@@ -1687,7 +1699,8 @@ void step2b_snap_layouts(Gallery &g) {
     g.pick_style(L"Windows 11");
     const POINT max = center_of(g.caption(L"Maximize"));
     require_target(g.hwnd, max.x, max.y);
-    const std::string found = hover_for_flyout(max, gpid, [](int ms) { Sleep(static_cast<DWORD>(ms)); });
+    const std::string found =
+        hover_for_flyout(max, away_in(g.hwnd), gpid, [](int ms) { Sleep(static_cast<DWORD>(ms)); });
     if (!got[0]) {
         note(found.empty() ? "no flyout on the gallery either"
                            : "the gallery got a flyout (" + found + ")");
