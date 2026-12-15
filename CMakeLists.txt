@@ -229,6 +229,13 @@ if(VEXEL_BUILD_FRAMEWORK)
             "${PROJECT_SOURCE_DIR}/src/framework/widget_text_input.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/widgets_basic.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/widgets_popup.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widgets_pack.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_tree_view.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_table.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widgets_menu.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_spin_box.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_text_area.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widgets_pickers.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/widgets_scroll.cpp"
         DEPENDS vexel-window vexel-render vexel-text vexel-layout vexel-a11y)
 endif()

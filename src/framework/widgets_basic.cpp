@@ -16,7 +16,6 @@ namespace vexel::ui {
 
 namespace {
 
-constexpr uint32_t kModMask = VX_MOD_SHIFT | VX_MOD_CTRL | VX_MOD_ALT | VX_MOD_SUPER;
 
 vx_size ceil_size(vx_size s) { return vx_size{std::ceil(s.width), std::ceil(s.height)}; }
 
@@ -871,6 +870,32 @@ std::unique_ptr<vx_widget> make_widget(uint32_t kind, UiWindow *window) {
         return make_modal(window);
     case VX_WIDGET_CONTEXT_MENU:
         return make_context_menu(window);
+    case VX_WIDGET_TAB_VIEW:
+        return make_tab_view(window);
+    case VX_WIDGET_PROGRESS_BAR:
+        return make_progress_bar(window);
+    case VX_WIDGET_TOOLTIP:
+        return make_tooltip(window);
+    case VX_WIDGET_TREE_VIEW:
+        return make_tree_view(window);
+    case VX_WIDGET_MENU_BAR:
+        return make_menu_bar(window);
+    case VX_WIDGET_MENU:
+        return make_menu(window);
+    case VX_WIDGET_SPIN_BOX:
+        return make_spin_box(window);
+    case VX_WIDGET_TEXT_AREA:
+        return make_text_area(window);
+    case VX_WIDGET_SPLITTER:
+        return make_splitter(window);
+    case VX_WIDGET_IMAGE:
+        return make_image(window);
+    case VX_WIDGET_TABLE:
+        return make_table(window);
+    case VX_WIDGET_DATE_PICKER:
+        return make_date_picker(window);
+    case VX_WIDGET_COLOR_PICKER:
+        return make_color_picker(window);
     default:
         return nullptr;
     }

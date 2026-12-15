@@ -458,7 +458,7 @@ jobs:
           WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/widget_gallery --frames 30
 
   python:
-    name: Python skeleton (${{ matrix.os }})
+    name: Python bindings (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -487,5 +487,5 @@ jobs:
           -DPython_EXECUTABLE=${{ runner.os == 'Windows' && 'python' || 'python3' }}
       - name: Build
         run: cmake --build build --parallel
-      - name: Test (includes python.bindings import smoke test)
+      - name: Test (includes python.bindings, the widget pack from Python)
         run: ctest --test-dir build --output-on-failure -LE native

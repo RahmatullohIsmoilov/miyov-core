@@ -161,6 +161,15 @@ void IconStrip::build(float scale, float logical_size) {
         case Icon::Maximize:
             segs = {{a, a, b, a}, {b, a, b, b}, {b, b, a, b}, {a, b, a, a}};
             break;
+        case Icon::ChevronRight:
+            segs = {{o + s * 0.35f, a + s * 0.1f, o + s * 0.68f, m}, {o + s * 0.68f, m, o + s * 0.35f, b - s * 0.1f}};
+            break;
+        case Icon::ChevronLeft:
+            segs = {{o + s * 0.65f, a + s * 0.1f, o + s * 0.32f, m}, {o + s * 0.32f, m, o + s * 0.65f, b - s * 0.1f}};
+            break;
+        case Icon::ChevronUp:
+            segs = {{a + s * 0.1f, o + s * 0.65f, m, o + s * 0.32f}, {m, o + s * 0.32f, b - s * 0.1f, o + s * 0.65f}};
+            break;
         default: { // restore: a front window and the edge of one behind it
             const float d = s * 0.22f;
             segs = {{a, a + d, b - d, a + d}, {b - d, a + d, b - d, b}, {b - d, b, a, b}, {a, b, a, a + d},
@@ -278,8 +287,17 @@ void Painter::text(const TextBlock &block, vx_point at, vx_color color, const vx
 }
 
 void Painter::icon(Icon i, vx_point center, vx_color color) const {
-    const IconStrip &strip = (i == Icon::Check || i == Icon::ChevronDown) ? small_icons : icons;
+    const bool small = i == Icon::Check || i == Icon::ChevronDown || i == Icon::ChevronRight ||
+                       i == Icon::ChevronLeft || i == Icon::ChevronUp;
+    const IconStrip &strip = small ? small_icons : icons;
     strip.draw(canvas, i, center, scale, color);
+}
+
+void Painter::outline(const vx_rect &r, vx_color c, float width) const {
+    fill(vx_rect{r.x, r.y, r.width, width}, c);
+    fill(vx_rect{r.x, r.y + r.height - width, r.width, width}, c);
+    fill(vx_rect{r.x, r.y + width, width, r.height - 2.0f * width}, c);
+    fill(vx_rect{r.x + r.width - width, r.y + width, width, r.height - 2.0f * width}, c);
 }
 
 } // namespace vexel::ui

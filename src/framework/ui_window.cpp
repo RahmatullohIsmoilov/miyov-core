@@ -71,6 +71,9 @@ vx_irect to_physical(const vx_rect &r, float scale, int32_t max_w, int32_t max_h
 UiWindow::UiWindow(App &a) : app(a) {}
 
 UiWindow::~UiWindow() {
+    cancel_tooltip_timer();
+    tooltip_shown = nullptr;
+    tooltip_pending = nullptr;
     overlays.clear();
     focus = nullptr;
     hover = nullptr;
@@ -328,8 +331,8 @@ void UiWindow::place(vx_widget *w, vx_point origin, const vx_rect &clip) {
 }
 
 void UiWindow::layout_overlay(vx_widget *o) {
-    if (o->kind == VX_WIDGET_DROPDOWN) {
-        return; // its popup is part of the dropdown itself
+    if (o->popup_in_self()) {
+        return; // its popup is part of the widget itself
     }
     vx_point origin{0.0f, 0.0f};
     o->placed_self(origin); // overlays compute their own root and position
@@ -388,7 +391,7 @@ void UiWindow::paint(const vx_irect &device_damage) {
     p.pop_clip();
     for (vx_widget *o : overlays) {
         o->paint_overlay(p);
-        if (o->kind != VX_WIDGET_DROPDOWN) {
+        if (!o->popup_in_self()) {
             const vx_color saved = p.bg;
             p.bg = theme.surface;
             p.push_clip(o->frame);
@@ -398,6 +401,9 @@ void UiWindow::paint(const vx_irect &device_damage) {
             p.pop_clip();
             p.bg = saved;
         }
+    }
+    if (tooltip_shown != nullptr) {
+        tooltip_shown->paint_overlay(p);
     }
     vx_canvas_end_frame(canvas);
     const uint64_t t1 = now_ns();
@@ -636,6 +642,9 @@ void UiWindow::set_focus(vx_widget *w, bool visible) {
     vx_widget *old = focus;
     focus = w;
     focus_visible = visible;
+    if (tooltip_shown != nullptr || tooltip_pending != nullptr) {
+        hide_tooltip(); // focus moved: the old tooltip no longer applies
+    }
     if (old != nullptr) {
         old->on_focus(false);
     }
@@ -643,6 +652,11 @@ void UiWindow::set_focus(vx_widget *w, bool visible) {
         w->on_focus(true);
         if (visible) {
             vx_widget_scroll_into_view(w);
+            // Keyboard focus shows the widget's tooltip at once (WCAG
+            // 1.4.13: what the pointer reveals, the keyboard reveals too).
+            if (vx_widget *tip = tooltip_of(w); tip != nullptr && top_overlay() == nullptr) {
+                show_tooltip(tip);
+            }
         }
     }
     sync_a11y_focus();
@@ -654,7 +668,7 @@ void UiWindow::sync_a11y_focus() {
     }
     vx_a11y_node *n = nullptr;
     vx_widget *top = top_overlay();
-    if (top != nullptr && top->kind == VX_WIDGET_CONTEXT_MENU) {
+    if (top != nullptr && top->is_menu()) {
         n = top->a11y_focus_node();
     } else if (focus != nullptr) {
         n = focus->a11y_focus_node();
@@ -674,6 +688,12 @@ void UiWindow::widget_destroyed(vx_widget *w) {
     if (capture == w) {
         capture = nullptr;
     }
+    if (tooltip_shown == w || tooltip_pending == w) {
+        cancel_tooltip_timer();
+        tooltip_shown = tooltip_shown == w ? nullptr : tooltip_shown;
+        tooltip_pending = nullptr;
+    }
+    key_hooks.erase(std::remove(key_hooks.begin(), key_hooks.end(), w), key_hooks.end());
     overlays.erase(std::remove(overlays.begin(), overlays.end(), w), overlays.end());
     std::replace(focus_before_overlay.begin(), focus_before_overlay.end(), w, static_cast<vx_widget *>(nullptr));
 }
@@ -713,8 +733,8 @@ void UiWindow::close_overlay(vx_widget *w) {
     if (index < focus_before_overlay.size()) {
         focus_before_overlay.erase(focus_before_overlay.begin() + static_cast<std::ptrdiff_t>(index));
     }
-    if (w->kind == VX_WIDGET_MODAL || w->kind == VX_WIDGET_CONTEXT_MENU) {
-        if (restore != nullptr && restore->can_focus()) {
+    if (w->kind == VX_WIDGET_MODAL || w->is_menu()) {
+        if (restore != nullptr && (restore->can_focus() || restore->kind == VX_WIDGET_MENU_BAR)) {
             set_focus(restore, focus_visible);
         } else if (focus != nullptr && !focus->can_focus()) {
             set_focus(nullptr, false);
@@ -776,6 +796,7 @@ void UiWindow::handle_mouse_move(vx_point p) {
         if (hover != nullptr) {
             hover->on_hover(true);
         }
+        hover_tooltip(h);
     }
     if (h != nullptr) {
         h->on_mouse_move(p);
@@ -797,6 +818,8 @@ void UiWindow::handle_mouse_button(const vx_event_mouse &m) {
         return;
     }
     focus_visible = false;
+    alt_armed = false;
+    hide_tooltip(); // a click dismisses a tooltip, as on every desktop
     if (vx_widget *top = top_overlay()) {
         if (top->hit_test(m.position) == nullptr) {
             if (top->kind != VX_WIDGET_MODAL) {
@@ -852,8 +875,27 @@ void UiWindow::handle_wheel(const vx_event_wheel &wheel) {
 }
 
 bool UiWindow::handle_key(const vx_event_key &k) {
+    const bool is_alt = k.keycode == VX_KEY_LEFT_ALT || k.keycode == VX_KEY_RIGHT_ALT;
     if (!k.pressed) {
+        // Alt pressed and released with nothing in between: the menu bar.
+        if (is_alt && alt_armed) {
+            alt_armed = false;
+            vx_widget *top = top_overlay();
+            if (top == nullptr || top->kind != VX_WIDGET_MODAL) {
+                const std::vector<vx_widget *> hooks = key_hooks;
+                for (vx_widget *w : hooks) {
+                    if (w->is_shown_in_tree() && w->is_enabled_in_tree() && w->on_alt_tap()) {
+                        return true;
+                    }
+                }
+            }
+        }
         return false;
+    }
+    if (!is_alt) {
+        alt_armed = false; // Alt+F, Alt+Tab...: not a tap
+    } else if (!k.repeat) {
+        alt_armed = (k.modifiers & (VX_MOD_SHIFT | VX_MOD_CTRL | VX_MOD_SUPER)) == 0U;
     }
     vx_widget *top = top_overlay();
     // Menus and open dropdowns take the keys first.
@@ -863,9 +905,19 @@ bool UiWindow::handle_key(const vx_event_key &k) {
     if (focus != nullptr && focus->is_enabled_in_tree() && focus->on_key(k)) {
         return true;
     }
+    // Then the focused widget's ancestors (Ctrl+Tab in a tab view).
+    for (vx_widget *w = focus != nullptr ? focus->parent : nullptr; w != nullptr; w = w->parent) {
+        if (w->is_enabled_in_tree() && w->on_ancestor_key(k)) {
+            return true;
+        }
+    }
     const uint32_t mods = k.modifiers & (VX_MOD_SHIFT | VX_MOD_CTRL | VX_MOD_ALT | VX_MOD_SUPER);
     if (k.keycode == VX_KEY_ESCAPE && top != nullptr) {
         top->close();
+        return true;
+    }
+    if (k.keycode == VX_KEY_ESCAPE && tooltip_shown != nullptr) {
+        hide_tooltip(); // dismissable without moving focus (WCAG 1.4.13)
         return true;
     }
     if (k.keycode == VX_KEY_TAB && (mods & ~VX_MOD_SHIFT) == 0U) {
@@ -893,11 +945,108 @@ bool UiWindow::handle_key(const vx_event_key &k) {
         return false;
     };
     if (top == nullptr || top->kind != VX_WIDGET_MODAL) {
+        // Menu bars (F10, Alt+mnemonic) and menu item shortcuts.
+        const std::vector<vx_widget *> hooks = key_hooks;
+        for (vx_widget *w : hooks) {
+            if (std::find(key_hooks.begin(), key_hooks.end(), w) != key_hooks.end() && w->is_enabled_in_tree() &&
+                w->on_window_key(k)) {
+                return true;
+            }
+        }
         if (fire(shortcuts) || fire(app.shortcuts)) {
             return true;
         }
     }
     return false;
+}
+
+// ---- tooltips -------------------------------------------------------------------
+
+namespace {
+
+constexpr uint32_t kTooltipDelayMs = 500;
+
+void tooltip_due(vx_app *app, void *userdata) {
+    (void)app;
+    auto *self = static_cast<UiWindow *>(userdata);
+    self->tooltip_timer = 0;
+    vx_widget *tip = self->tooltip_pending;
+    self->tooltip_pending = nullptr;
+    if (tip != nullptr && !self->closed && self->top_overlay() == nullptr) {
+        self->show_tooltip(tip);
+        self->flush();
+    }
+}
+
+} // namespace
+
+vx_widget *UiWindow::tooltip_of(vx_widget *w) const {
+    for (; w != nullptr; w = w->parent) {
+        for (auto &c : w->children) {
+            if (c->kind == VX_WIDGET_TOOLTIP && !c->text.empty()) {
+                return c.get(); // disabled widgets keep theirs: it may say why
+            }
+        }
+        if (w->overlay) {
+            break; // nothing inside a menu or dialog inherits from outside it
+        }
+    }
+    return nullptr;
+}
+
+void UiWindow::cancel_tooltip_timer() {
+    if (tooltip_timer != 0) {
+        vx_app_remove_timer(static_cast<vx_app *>(&app), tooltip_timer);
+        tooltip_timer = 0;
+    }
+}
+
+void UiWindow::hover_tooltip(vx_widget *hovered) {
+    vx_widget *tip = tooltip_of(hovered);
+    if (tip != nullptr && tip == tooltip_shown) {
+        return; // still over the same widget
+    }
+    if (tooltip_shown != nullptr && (focus_visible && tooltip_of(focus) == tooltip_shown)) {
+        // The keyboard's tooltip stays until focus moves or Escape.
+    } else if (tooltip_shown != nullptr) {
+        hide_tooltip();
+    }
+    if (tip == tooltip_pending) {
+        return;
+    }
+    cancel_tooltip_timer();
+    tooltip_pending = nullptr;
+    if (tip == nullptr || top_overlay() != nullptr) {
+        return;
+    }
+    // One timer, only after the pointer comes to rest on a widget that has
+    // a tooltip: nothing runs while the app is idle.
+    if (vx_app_add_timer(static_cast<vx_app *>(&app), kTooltipDelayMs, 0, tooltip_due, this, &tooltip_timer) ==
+        VX_OK) {
+        tooltip_pending = tip;
+    }
+}
+
+void UiWindow::show_tooltip(vx_widget *tip) {
+    cancel_tooltip_timer();
+    tooltip_pending = nullptr;
+    if (tooltip_shown == tip) {
+        return;
+    }
+    if (tooltip_shown != nullptr) {
+        tooltip_shown->close();
+    }
+    tooltip_shown = tip->open(nullptr) ? tip : nullptr;
+}
+
+void UiWindow::hide_tooltip() {
+    cancel_tooltip_timer();
+    tooltip_pending = nullptr;
+    if (tooltip_shown != nullptr) {
+        vx_widget *tip = tooltip_shown;
+        tooltip_shown = nullptr;
+        tip->close();
+    }
 }
 
 bool UiWindow::handle_event(const vx_event &ev) {
@@ -940,6 +1089,8 @@ bool UiWindow::handle_event(const vx_event &ev) {
             focus->invalidate(); // caret and focus ring follow window activation
         }
         if (!active) {
+            hide_tooltip();
+            alt_armed = false;
             if (vx_widget *top = top_overlay(); top != nullptr && top->kind != VX_WIDGET_MODAL) {
                 top->close();
             }
@@ -962,6 +1113,9 @@ bool UiWindow::handle_event(const vx_event &ev) {
         handle_mouse_move(ev.data.mouse.position);
         break;
     case VX_EVENT_MOUSE_LEAVE:
+        if (tooltip_pending != nullptr || (tooltip_shown != nullptr && !focus_visible)) {
+            hide_tooltip();
+        }
         if (hover != nullptr) {
             hover->on_hover(false);
             hover = nullptr;

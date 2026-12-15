@@ -80,7 +80,24 @@ enum vx_a11y_role {
     VX_A11Y_ROLE_MULTILINE_TEXT_INPUT = 16, /* accesskit: MultilineTextInput */
     VX_A11Y_ROLE_DOCUMENT = 17,    /* accesskit: Document */
     VX_A11Y_ROLE_RADIO_BUTTON = 18, /* accesskit: RadioButton (CHECKED = selected) */
-    VX_A11Y_ROLE_RADIO_GROUP = 19   /* accesskit: RadioGroup */
+    VX_A11Y_ROLE_RADIO_GROUP = 19,  /* accesskit: RadioGroup */
+    VX_A11Y_ROLE_TAB_LIST = 20,     /* accesskit: TabList */
+    VX_A11Y_ROLE_TAB = 21,          /* accesskit: Tab (SELECTED = the current tab) */
+    VX_A11Y_ROLE_TAB_PANEL = 22,    /* accesskit: TabPanel */
+    VX_A11Y_ROLE_PROGRESS_BAR = 23, /* accesskit: ProgressIndicator (numeric value) */
+    VX_A11Y_ROLE_TOOLTIP = 24,      /* accesskit: Tooltip */
+    VX_A11Y_ROLE_TREE = 25,         /* accesskit: Tree */
+    VX_A11Y_ROLE_TREE_ITEM = 26,    /* accesskit: TreeItem (level; EXPANDABLE) */
+    VX_A11Y_ROLE_MENU_BAR = 27,     /* accesskit: MenuBar */
+    VX_A11Y_ROLE_SPIN_BUTTON = 28,  /* accesskit: SpinButton (numeric value) */
+    VX_A11Y_ROLE_SPLITTER = 29,     /* accesskit: Splitter (numeric value) */
+    VX_A11Y_ROLE_IMAGE = 30,        /* accesskit: Image (label = alternative text) */
+    VX_A11Y_ROLE_TABLE = 31,        /* accesskit: Table (table size) */
+    VX_A11Y_ROLE_ROW = 32,          /* accesskit: Row (table index) */
+    VX_A11Y_ROLE_CELL = 33,         /* accesskit: Cell (table index) */
+    VX_A11Y_ROLE_COLUMN_HEADER = 34,/* accesskit: ColumnHeader (table index) */
+    VX_A11Y_ROLE_GRID = 35,         /* accesskit: Grid (table size) */
+    VX_A11Y_ROLE_GRID_CELL = 36     /* accesskit: GridCell (table index) */
 };
 
 /* Actions assistive technology can request (subset of accesskit_action). */
@@ -93,8 +110,21 @@ enum vx_a11y_action {
     VX_A11Y_ACTION_SCROLL_INTO_VIEW = 5,
     VX_A11Y_ACTION_SET_VALUE = 6,
     VX_A11Y_ACTION_SHOW_CONTEXT_MENU = 7,
-    VX_A11Y_ACTION_SET_TEXT_SELECTION = 8 /* request.anchor / request.focus */
+    VX_A11Y_ACTION_SET_TEXT_SELECTION = 8, /* request.anchor / request.focus */
+    VX_A11Y_ACTION_EXPAND = 9,  /* open a tree item, menu or popup */
+    VX_A11Y_ACTION_COLLAPSE = 10
 };
+
+/* Layout direction of a tab list, menu bar, splitter or slider
+ * (vx_a11y_node_set_orientation). */
+enum vx_a11y_orientation {
+    VX_A11Y_ORIENTATION_NONE = 0,
+    VX_A11Y_ORIENTATION_HORIZONTAL = 1,
+    VX_A11Y_ORIENTATION_VERTICAL = 2
+};
+
+/* vx_a11y_node_set_table_index: no row or no column. */
+#define VX_A11Y_NO_INDEX 0xFFFFFFFFU
 
 /* Reading direction of a text run (accesskit_text_direction). */
 enum vx_a11y_text_direction {
@@ -146,7 +176,11 @@ enum vx_a11y_state_flags {
     VX_A11Y_STATE_EXPANDED = 1U << 3,
     VX_A11Y_STATE_HIDDEN = 1U << 4,
     VX_A11Y_STATE_SELECTED = 1U << 5, /* list item / option selected */
-    VX_A11Y_STATE_MODAL = 1U << 6     /* dialog that blocks the rest */
+    VX_A11Y_STATE_MODAL = 1U << 6,    /* dialog that blocks the rest */
+    /* Has an expanded/collapsed state (tree items with children, menu bar
+     * items, popup buttons); EXPANDED says which. Combo boxes and menu
+     * items always have one. */
+    VX_A11Y_STATE_EXPANDABLE = 1U << 7
 };
 
 typedef struct vx_a11y_action_request {
@@ -176,6 +210,14 @@ VX_A11Y_API void vx_a11y_tree_destroy(vx_a11y_tree *tree);
 /* Root node (role WINDOW), owned by the tree. */
 VX_A11Y_API vx_a11y_node *vx_a11y_tree_root(vx_a11y_tree *tree);
 VX_A11Y_API size_t vx_a11y_tree_node_count(const vx_a11y_tree *tree);
+
+/* Read-only navigation (tests, inspection tools): the node with `id` (NULL
+ * if none), a node's parent (NULL for the root) and its children in order.
+ * Handles stay valid until the node is removed. */
+VX_A11Y_API vx_a11y_node *vx_a11y_tree_find(const vx_a11y_tree *tree, vx_a11y_node_id id);
+VX_A11Y_API vx_a11y_node *vx_a11y_node_parent(const vx_a11y_node *node);
+VX_A11Y_API size_t vx_a11y_node_child_count(const vx_a11y_node *node);
+VX_A11Y_API vx_a11y_node *vx_a11y_node_child_at(const vx_a11y_node *node, size_t index);
 
 /* Creates a child owned by the tree. */
 VX_A11Y_API vx_result vx_a11y_node_add_child(vx_a11y_node *parent,
@@ -210,6 +252,12 @@ VX_A11Y_API vx_a11y_node_id vx_a11y_tree_get_focus(const vx_a11y_tree *tree);
 VX_A11Y_API vx_result vx_a11y_tree_set_action_handler(vx_a11y_tree *tree,
                                                       vx_a11y_action_fn handler,
                                                       void *userdata);
+/* Deliver `request` to the action handler on the calling thread, as an
+ * assistive technology request would arrive (tests and UI automation).
+ * VX_ERROR_NOT_FOUND if the target node does not exist, INVALID_STATE if
+ * no handler is set. */
+VX_A11Y_API vx_result vx_a11y_tree_dispatch_action(vx_a11y_tree *tree,
+                                                  const vx_a11y_action_request *request);
 
 /* Optional text of the node: the current value of an input, slider or
  * combo box (VALUE), and a longer description read after the label
@@ -221,6 +269,8 @@ VX_A11Y_API vx_result vx_a11y_node_set_description(vx_a11y_node *node,
 /* Copies the VALUE text like vx_a11y_node_get_label. */
 VX_A11Y_API size_t vx_a11y_node_get_value(const vx_a11y_node *node,
                                           char *buffer, size_t buffer_size);
+VX_A11Y_API size_t vx_a11y_node_get_description(const vx_a11y_node *node,
+                                                char *buffer, size_t buffer_size);
 
 /* Numeric value of a slider (or progress, scroll position): UI Automation's
  * RangeValue pattern and AT-SPI's Value interface. `step` 0 means none.
@@ -239,6 +289,42 @@ VX_A11Y_API vx_result vx_a11y_node_get_numeric_value(const vx_a11y_node *node,
 VX_A11Y_API vx_result vx_a11y_node_set_position_in_set(vx_a11y_node *node,
                                                        uint32_t position,
                                                        uint32_t set_size);
+
+/* Depth of a tree item, counting from 1 for top-level items; 0 clears it.
+ * Lets a virtualized tree publish its visible rows as siblings. */
+VX_A11Y_API vx_result vx_a11y_node_set_level(vx_a11y_node *node, uint32_t level);
+VX_A11Y_API uint32_t vx_a11y_node_get_level(const vx_a11y_node *node);
+
+/* The key combination that runs a menu item or button from anywhere in
+ * the window, as screen readers announce it ("Ctrl+S"; UI Automation
+ * AcceleratorKey), and the mnemonic key that picks it while its menu is
+ * open ("F" for "&File"; AccessKey). NULL or "" clears it. */
+VX_A11Y_API vx_result vx_a11y_node_set_keyboard_shortcut(vx_a11y_node *node,
+                                                         const char *shortcut_utf8);
+VX_A11Y_API vx_result vx_a11y_node_set_access_key(vx_a11y_node *node,
+                                                  const char *key_utf8);
+/* Copy like vx_a11y_node_get_label. */
+VX_A11Y_API size_t vx_a11y_node_get_keyboard_shortcut(const vx_a11y_node *node,
+                                                      char *buffer, size_t buffer_size);
+VX_A11Y_API size_t vx_a11y_node_get_access_key(const vx_a11y_node *node,
+                                               char *buffer, size_t buffer_size);
+
+/* Tables and grids (UI Automation Table/Grid, AT-SPI Table): the TABLE or
+ * GRID node gives the whole size, which a virtualized table can publish
+ * while it has nodes only for the rows on screen; 0 x 0 clears it. Rows,
+ * cells and column headers give their place from 0 (VX_A11Y_NO_INDEX:
+ * none, e.g. the column of a row). */
+VX_A11Y_API vx_result vx_a11y_node_set_table_size(vx_a11y_node *node, uint32_t row_count,
+                                                  uint32_t column_count);
+VX_A11Y_API vx_result vx_a11y_node_set_table_index(vx_a11y_node *node, uint32_t row_index,
+                                                   uint32_t column_index);
+/* VX_ERROR_NOT_FOUND when the node has no index. */
+VX_A11Y_API vx_result vx_a11y_node_get_table_index(const vx_a11y_node *node,
+                                                   uint32_t *out_row_index,
+                                                   uint32_t *out_column_index);
+
+/* enum vx_a11y_orientation. */
+VX_A11Y_API vx_result vx_a11y_node_set_orientation(vx_a11y_node *node, uint32_t orientation);
 
 /* Replaces the node's text runs (copied); count 0 removes them. Give runs
  * to every TEXT_INPUT, MULTILINE_TEXT_INPUT and DOCUMENT node: without

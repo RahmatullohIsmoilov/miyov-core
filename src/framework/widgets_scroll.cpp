@@ -23,57 +23,6 @@ namespace vexel::ui {
 
 namespace {
 
-constexpr float kWheelStep = 48.0f;
-constexpr float kBarWidth = 6.0f;
-constexpr float kBarHit = 12.0f;
-
-// Scroll state and the overlay scroll bar shared by both widgets.
-class Scroller {
-  public:
-    float offset = 0.0f;
-    float content = 0.0f;  // total height
-    float viewport = 0.0f; // visible height
-    bool dragging = false;
-    float drag_start_y = 0.0f;
-    float drag_start_offset = 0.0f;
-
-    float max_offset() const { return std::max(0.0f, content - viewport); }
-    bool clamp() {
-        const float c = std::clamp(offset, 0.0f, max_offset());
-        const bool changed = c != offset;
-        offset = c;
-        return changed;
-    }
-    bool can_scroll() const { return content > viewport + 0.5f; }
-    vx_rect thumb(const vx_rect &frame) const {
-        if (!can_scroll() || frame.height <= 0.0f) {
-            return vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
-        }
-        const float track = frame.height - 4.0f;
-        const float h = std::max(24.0f, track * viewport / content);
-        const float y = frame.y + 2.0f + (track - h) * (offset / std::max(1.0f, max_offset()));
-        return vx_rect{frame.x + frame.width - kBarWidth - 3.0f, y, kBarWidth, h};
-    }
-    bool over_bar(const vx_rect &frame, vx_point p) const {
-        return can_scroll() && p.x >= frame.x + frame.width - kBarHit && contains(frame, p);
-    }
-    void paint(Painter &p, const vx_rect &frame, bool hot) const {
-        if (!can_scroll()) {
-            return;
-        }
-        const vx_rect t = thumb(frame);
-        p.round(t, kBarWidth * 0.5f, with_alpha(p.theme.text_secondary, hot || dragging ? 0.75f : 0.45f));
-    }
-    // Pointer y -> offset while dragging the thumb.
-    void drag(const vx_rect &frame, float y) {
-        const float track = frame.height - 4.0f;
-        const float h = std::max(24.0f, track * viewport / std::max(1.0f, content));
-        const float room = std::max(1.0f, track - h);
-        offset = drag_start_offset + (y - drag_start_y) * max_offset() / room;
-        clamp();
-    }
-};
-
 // ---- ScrollView ----------------------------------------------------------------
 
 class ScrollView final : public vx_widget {
@@ -87,7 +36,7 @@ class ScrollView final : public vx_widget {
             st.direction = VX_FLEX_COLUMN;
             st.row_gap = 8.0f;
             st.align_items = VX_ALIGN_START;
-            st.padding = vx_edges{8.0f, 8.0f, 8.0f + kBarHit, 8.0f};
+            st.padding = vx_edges{8.0f, 8.0f, 8.0f + kScrollBarHit, 8.0f};
             vx_layout_node_set_style(n, &st);
         }
     }
@@ -209,7 +158,7 @@ class ScrollView final : public vx_widget {
         const bool hot = s_.over_bar(frame, p);
         if (hot != bar_hot_) {
             bar_hot_ = hot;
-            invalidate(vx_rect{frame.x + frame.width - kBarHit, frame.y, kBarHit, frame.height});
+            invalidate(vx_rect{frame.x + frame.width - kScrollBarHit, frame.y, kScrollBarHit, frame.height});
         }
     }
     void on_hover(bool inside) override {
@@ -422,7 +371,7 @@ class ListView final : public vx_widget {
             bar_hot_ = bar;
             invalidate_row(hot_);
             if (bar_hot_ || bar) {
-                invalidate(vx_rect{frame.x + frame.width - kBarHit, frame.y, kBarHit, frame.height});
+                invalidate(vx_rect{frame.x + frame.width - kScrollBarHit, frame.y, kScrollBarHit, frame.height});
             }
         }
     }
@@ -709,5 +658,45 @@ vx_result list_view_set_source(vx_widget *list, size_t count, vx_list_text_fn fn
 }
 
 vx_result list_view_scroll_to(vx_widget *list, size_t row) { return static_cast<ListView *>(list)->scroll_to_row(row); }
+
+
+vx_rect Scroller::thumb(const vx_rect &frame) const {
+    if (!can_scroll() || frame.height <= 0.0f) {
+        return vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    const float track = frame.height - 4.0f;
+    const float h = std::max(24.0f, track * viewport / content);
+    const float y = frame.y + 2.0f + (track - h) * (offset / std::max(1.0f, max_offset()));
+    return vx_rect{frame.x + frame.width - kScrollBarWidth - 3.0f, y, kScrollBarWidth, h};
+}
+
+void Scroller::paint(Painter &p, const vx_rect &frame, bool hot) const {
+    if (!can_scroll()) {
+        return;
+    }
+    const vx_rect t = thumb(frame);
+    p.round(t, kScrollBarWidth * 0.5f, with_alpha(p.theme.text_secondary, hot || dragging ? 0.75f : 0.45f));
+}
+
+void Scroller::drag(const vx_rect &frame, float y) {
+    const float track = frame.height - 4.0f;
+    const float h = std::max(24.0f, track * viewport / std::max(1.0f, content));
+    const float room = std::max(1.0f, track - h);
+    offset = drag_start_offset + (y - drag_start_y) * max_offset() / room;
+    clamp();
+}
+
+bool Scroller::press(const vx_rect &frame, vx_point p, float page) {
+    const vx_rect t = thumb(frame);
+    if (!contains(inset(t, -4.0f, 0.0f), p)) {
+        offset += (p.y < t.y ? -1.0f : 1.0f) * page;
+        clamp();
+        return false;
+    }
+    dragging = true;
+    drag_start_y = p.y;
+    drag_start_offset = offset;
+    return true;
+}
 
 } // namespace vexel::ui

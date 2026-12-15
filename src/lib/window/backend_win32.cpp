@@ -641,6 +641,13 @@ class Win32Window final : public NativeWindow {
             // appeared after it. F10 belongs to the app.
             return 0;
         }
+        if (msg == WM_SYSKEYUP && (wp == VK_MENU || wp == VK_LMENU || wp == VK_RMENU)) {
+            // Alt pressed and released alone: DefWindowProc would start the
+            // same modal menu loop as F10 (SC_KEYMENU). The app's menu bar
+            // takes Alt (vexel-ui focuses its MenuBar), Alt+Space still
+            // opens the window menu.
+            return 0;
+        }
         if (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) {
             return DefWindowProcW(hwnd_, msg, wp, lp); // Alt+F4, Alt+Space
         }
@@ -774,6 +781,12 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             RECT wr{};
             GetWindowRect(hwnd_, &wr);
             show_window_menu(wr.left, wr.top + static_cast<int>(52.0f * window_->dpi_scale));
+            return 0;
+        }
+        if (wp != VK_SPACE) {
+            // Alt+letter is a menu mnemonic for the app (VX_EVENT_KEY with
+            // VX_MOD_ALT, sent from WM_SYSKEYDOWN). DefWindowProc would look
+            // for a native menu, find none and beep.
             return 0;
         }
         break;

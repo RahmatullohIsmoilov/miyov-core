@@ -271,8 +271,44 @@ enum vx_widget_kind {
                                    vx_widget_open / vx_widget_close; ON_CLOSE */
     VX_WIDGET_CONTEXT_MENU = 13,/* items; ON_ACTIVATE with value = chosen item;
                                    ON_CLOSE */
-    VX_WIDGET_RADIO_GROUP = 14  /* items as radio buttons; value = selected; ON_CHANGE */
+    VX_WIDGET_RADIO_GROUP = 14, /* items as radio buttons; value = selected; ON_CHANGE */
+
+    /* Phase 4 widget pack. */
+    VX_WIDGET_TAB_VIEW = 15,    /* pages under a tab strip (vx_tab_view_add_page);
+                                   value = current page; ON_CHANGE */
+    VX_WIDGET_PROGRESS_BAR = 16,/* value in range (vx_widget_set_range,
+                                   default 0..100); text = accessible name */
+    VX_WIDGET_TOOLTIP = 17,     /* text shown while its parent is hovered or
+                                   has keyboard focus; takes no space
+                                   (or vx_widget_set_tooltip) */
+    VX_WIDGET_TREE_VIEW = 18,   /* virtualized expandable nodes
+                                   (vx_tree_view_add_node); value = selected
+                                   node id or 0; ON_CHANGE, ON_ACTIVATE */
+    VX_WIDGET_MENU_BAR = 19,    /* menus (vx_menu_bar_add_menu); F10, Alt or
+                                   Alt+mnemonic open them */
+    VX_WIDGET_MENU = 20,        /* popup menu: items with mnemonics, shortcuts,
+                                   checks and separators (vx_menu_add_item);
+                                   ON_ACTIVATE with value = item; ON_CLOSE */
+    VX_WIDGET_SPIN_BOX = 21,    /* number input: value in range by step,
+                                   typed or stepped; text = accessible name;
+                                   ON_CHANGE */
+    VX_WIDGET_TEXT_AREA = 22,   /* multi-line text: caret, selection,
+                                   clipboard, undo/redo, IME; text; ON_CHANGE */
+    VX_WIDGET_SPLITTER = 23,    /* its first two children with a divider
+                                   between them; value = first pane's size */
+    VX_WIDGET_IMAGE = 24,       /* pixels (vx_image_set_pixels); text =
+                                   alternative text */
+    VX_WIDGET_TABLE = 25,       /* virtualized rows of columns (vx_table_*);
+                                   value = selected row or -1; ON_CHANGE,
+                                   ON_ACTIVATE */
+    VX_WIDGET_DATE_PICKER = 26, /* date field with a calendar popup; value =
+                                   days since 1970-01-01; ON_CHANGE */
+    VX_WIDGET_COLOR_PICKER = 27 /* color field with a palette popup; value =
+                                   0xRRGGBB; ON_CHANGE */
 };
+
+/* Another name for VX_WIDGET_SPIN_BOX. */
+#define VX_WIDGET_NUMBER_INPUT VX_WIDGET_SPIN_BOX
 
 /* Notifications (vx_widget_connect). */
 enum vx_widget_signal {
@@ -301,9 +337,9 @@ typedef size_t (*vx_list_text_fn)(size_t index, char *buffer, size_t buffer_size
 
 VX_EXTERN_C_BEGIN
 
-/* Create a widget as the last child of `parent`. MODAL and CONTEXT_MENU
- * are overlays: they are owned by `parent` but take no space in its
- * layout. */
+/* Create a widget as the last child of `parent`. MODAL, CONTEXT_MENU,
+ * MENU and TOOLTIP are overlays: they are owned by `parent` but take no
+ * space in its layout. */
 VX_UI_API vx_result vx_widget_create(vx_widget *parent, uint32_t kind, vx_widget **out_widget);
 /* Create an instance of a registered widget class; its vtable's create,
  * measure, arrange, paint, handle_event and build_a11y are called. */
@@ -332,7 +368,9 @@ VX_UI_API vx_result vx_widget_set_placeholder(vx_widget *widget, const char *tex
  * view. Clamped to the widget's range. ON_CHANGE fires when it changes. */
 VX_UI_API vx_result vx_widget_set_value(vx_widget *widget, double value);
 VX_UI_API double vx_widget_get_value(const vx_widget *widget);
-/* Slider range; step 0 = continuous (keys move by 1/100 of the range). */
+/* Range of a slider, spin box or progress bar; step 0 = continuous (keys
+ * move by 1/100 of the range). A spin box shows as many decimals as its
+ * step has (step 0.25: "1.25"). */
 VX_UI_API vx_result vx_widget_set_range(vx_widget *widget, double min, double max, double step);
 
 /* Items of a dropdown, radio group or context menu. */
@@ -366,14 +404,15 @@ VX_UI_API vx_result vx_widget_invalidate_layout(vx_widget *widget);
 VX_UI_API vx_result vx_widget_focus(vx_widget *widget);
 VX_UI_API bool vx_widget_has_focus(const vx_widget *widget);
 
-/* Open or close a MODAL, CONTEXT_MENU or DROPDOWN. `at` positions a
- * context menu (logical window coordinates; NULL = at the focused widget). */
+/* Open or close a MODAL, CONTEXT_MENU, MENU, DROPDOWN, DATE_PICKER,
+ * COLOR_PICKER or TOOLTIP. `at` positions a context menu or menu (logical
+ * window coordinates; NULL = at the focused widget). */
 VX_UI_API vx_result vx_widget_open(vx_widget *widget, const vx_point *at);
 VX_UI_API vx_result vx_widget_close(vx_widget *widget);
 VX_UI_API bool vx_widget_is_open(const vx_widget *widget);
 
-/* Right click or Shift+F10 on `widget` opens `menu` (a
- * CONTEXT_MENU widget; NULL removes it). */
+/* Right click or Shift+F10 on `widget` opens `menu` (a CONTEXT_MENU or
+ * MENU widget; NULL removes it). */
 VX_UI_API vx_result vx_widget_set_context_menu(vx_widget *widget, vx_widget *menu);
 
 VX_UI_API vx_result vx_widget_connect(vx_widget *widget, uint32_t signal, vx_widget_fn callback,
@@ -393,6 +432,123 @@ VX_UI_API vx_result vx_list_view_scroll_to(vx_widget *list, size_t row);
 
 /* Scroll a widget's ScrollView / ListView ancestors so it is visible. */
 VX_UI_API vx_result vx_widget_scroll_into_view(vx_widget *widget);
+
+VX_EXTERN_C_END
+
+/* ========================================================================= */
+/* Phase 4 widget pack                                                       */
+/* ========================================================================= */
+
+/* Cell text for a virtualized table, like vx_list_text_fn. */
+typedef size_t (*vx_table_text_fn)(size_t row, size_t column, char *buffer, size_t buffer_size,
+                                   void *userdata);
+
+/* Flags of a menu item (vx_menu_add_item). */
+enum vx_menu_item_flags {
+    VX_MENU_ITEM_DISABLED = 1U << 0,
+    VX_MENU_ITEM_CHECKABLE = 1U << 1, /* a check mark toggles when chosen */
+    VX_MENU_ITEM_CHECKED = 1U << 2
+};
+
+/* How an image fills its widget (vx_image_set_fit). */
+enum vx_image_fit {
+    VX_IMAGE_FIT_CONTAIN = 0, /* whole image, aspect kept (default) */
+    VX_IMAGE_FIT_COVER = 1,   /* fills the widget, aspect kept, edges cropped */
+    VX_IMAGE_FIT_STRETCH = 2, /* fills the widget, aspect not kept */
+    VX_IMAGE_FIT_NONE = 3     /* natural size (1 image pixel = 1 logical
+                                 pixel), centered and cropped */
+};
+
+VX_EXTERN_C_BEGIN
+
+/* Tooltip: create, change or (NULL or "") remove the TOOLTIP child of
+ * `widget`. Tooltips appear half a second after the pointer rests on the
+ * widget, at once when it gets keyboard focus, and close on Escape. Their
+ * text is also the widget's accessible description. */
+VX_UI_API vx_result vx_widget_set_tooltip(vx_widget *widget, const char *text_utf8);
+
+/* TabView: append a page (a COLUMN widget owned by the tab view) whose tab
+ * shows `title_utf8`. Rename a tab with vx_widget_set_text(page). Only the
+ * current page is laid out, painted and reachable with Tab.
+ * Keys: Left/Right/Home/End on the tab strip, Ctrl+Tab / Ctrl+Shift+Tab
+ * and Ctrl+PageDown / Ctrl+PageUp from anywhere inside the view. */
+VX_UI_API vx_result vx_tab_view_add_page(vx_widget *tabs, const char *title_utf8, vx_widget **out_page);
+
+/* TreeView. Node ids are never 0 and never reused by a tree. `parent_id`
+ * 0 adds a top-level node. Only the rows on screen are shaped, painted
+ * and published to assistive technology (as TREE_ITEMs with their level
+ * and their place among their siblings). Keys: Up/Down, Page Up/Down,
+ * Home/End, Right expands or goes to the first child, Left collapses or
+ * goes to the parent, * expands all siblings, Enter activates. */
+VX_UI_API vx_result vx_tree_view_add_node(vx_widget *tree, uint32_t parent_id, const char *text_utf8,
+                                          uint32_t *out_id);
+/* Removes the node and its descendants. */
+VX_UI_API vx_result vx_tree_view_remove_node(vx_widget *tree, uint32_t id);
+VX_UI_API vx_result vx_tree_view_clear(vx_widget *tree);
+VX_UI_API vx_result vx_tree_view_set_node_text(vx_widget *tree, uint32_t id, const char *text_utf8);
+VX_UI_API size_t vx_tree_view_get_node_text(const vx_widget *tree, uint32_t id, char *buffer,
+                                            size_t buffer_size);
+VX_UI_API vx_result vx_tree_view_set_expanded(vx_widget *tree, uint32_t id, bool expanded);
+VX_UI_API bool vx_tree_view_is_expanded(const vx_widget *tree, uint32_t id);
+VX_UI_API size_t vx_tree_view_node_count(const vx_widget *tree);
+/* Expands the node's ancestors and scrolls it into view. */
+VX_UI_API vx_result vx_tree_view_scroll_to(vx_widget *tree, uint32_t id);
+
+/* MenuBar and Menu. "&File" shows "File" with F as its mnemonic: Alt+F
+ * opens the menu from anywhere in the window, F picks the item while its
+ * menu is open. vx_menu_bar_add_menu returns a MENU widget owned by the
+ * bar. A non-zero `key` (enum vx_key) with `modifiers` is the item's
+ * shortcut: it chooses the item from anywhere in the window (after the
+ * focused widget, like window shortcuts) and is shown at the right of the
+ * item. `out_index` (optional) receives the item's index, which
+ * ON_ACTIVATE reports as the menu's value; separators take an index too. */
+VX_UI_API vx_result vx_menu_bar_add_menu(vx_widget *bar, const char *title_utf8, vx_widget **out_menu);
+VX_UI_API vx_result vx_menu_add_item(vx_widget *menu, const char *text_utf8, uint32_t key, uint32_t modifiers,
+                                     uint32_t flags, uint32_t *out_index);
+VX_UI_API vx_result vx_menu_add_separator(vx_widget *menu, uint32_t *out_index);
+VX_UI_API vx_result vx_menu_set_item_enabled(vx_widget *menu, uint32_t index, bool enabled);
+VX_UI_API vx_result vx_menu_set_item_checked(vx_widget *menu, uint32_t index, bool checked);
+VX_UI_API bool vx_menu_is_item_checked(const vx_widget *menu, uint32_t index);
+
+/* Splitter: false (default) puts the panes side by side, true one above
+ * the other. The divider moves with the pointer, or with the arrow keys
+ * (Shift: 1 px), Home/End and Enter (collapse / restore the first pane)
+ * while it has focus. */
+VX_UI_API vx_result vx_splitter_set_vertical(vx_widget *splitter, bool vertical);
+
+/* Image: copies `width` x `height` RGBA8 pixels (`stride` bytes per row,
+ * straight alpha unless `premultiplied`). The widget's natural size is the
+ * image's in logical pixels; it is resampled once per size and scale. */
+VX_UI_API vx_result vx_image_set_pixels(vx_widget *image, int32_t width, int32_t height, int32_t stride,
+                                        const void *pixels, bool premultiplied);
+/* enum vx_image_fit. */
+VX_UI_API vx_result vx_image_set_fit(vx_widget *image, uint32_t fit);
+
+/* Table: columns, then rows whose cells come from `text_fn` (called only
+ * for the rows on screen). `width` <= 0 shares the remaining width.
+ * Keys: Up/Down, Page Up/Down, Home/End move the selected row, Left/Right
+ * the current cell, Enter activates. */
+VX_UI_API vx_result vx_table_add_column(vx_widget *table, const char *title_utf8, float width);
+VX_UI_API size_t vx_table_column_count(const vx_widget *table);
+VX_UI_API vx_result vx_table_set_source(vx_widget *table, size_t row_count, vx_table_text_fn text_fn,
+                                        void *userdata);
+VX_UI_API vx_result vx_table_scroll_to(vx_widget *table, size_t row);
+/* Column of the current cell (keyboard), from 0. */
+VX_UI_API size_t vx_table_current_column(const vx_widget *table);
+
+/* DatePicker: the date as a proleptic Gregorian calendar date (month 1-12,
+ * day 1-31). VX_ERROR_INVALID_ARGUMENT for dates that do not exist. A new
+ * picker shows today's date. The calendar opens with Alt+Down, F4, Space or
+ * Enter: arrows move a day or a week, Page Up/Down a month (Shift: a
+ * year), Home/End the week's start and end, Enter picks, Escape closes. */
+VX_UI_API vx_result vx_date_picker_set_date(vx_widget *picker, int32_t year, uint32_t month, uint32_t day);
+VX_UI_API vx_result vx_date_picker_get_date(const vx_widget *picker, int32_t *out_year, uint32_t *out_month,
+                                            uint32_t *out_day);
+
+/* ColorPicker: the chosen color (alpha is ignored: colors are opaque).
+ * Its palette opens like a date picker's calendar; arrows move in it. */
+VX_UI_API vx_result vx_color_picker_set_color(vx_widget *picker, vx_color color);
+VX_UI_API vx_result vx_color_picker_get_color(const vx_widget *picker, vx_color *out_color);
 
 VX_EXTERN_C_END
 
