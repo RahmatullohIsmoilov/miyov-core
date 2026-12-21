@@ -23,10 +23,11 @@
 //
 // No measured frame may open a font file (always checked, every build): the
 // faces this window draws with, semibold included, are found by the first
-// frame. A system font lookup is cheap with fontconfig but on Windows took
-// 34-66 ms now and then, in the first frame that showed the Data tab's
-// semibold table header, so on Linux it only showed as a 6 ms frame.
-// VEXEL_FONT_TRACE=1 prints every lookup with its time.
+// frame. A family lookup opens a new font file: 0.2-2 ms when the file is
+// cached, 9.8 ms the first time on a fresh Windows runner (a 19 ms frame),
+// and the likely cause of the 34-66 ms TabView frames seen on Windows, which
+// paid for the Data tab's semibold table header. VEXEL_FONT_TRACE=1 prints
+// every lookup with its time.
 
 #include "vx_test.hpp"
 
