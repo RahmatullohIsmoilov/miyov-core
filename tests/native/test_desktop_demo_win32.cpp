@@ -434,10 +434,23 @@ void click(POINT p, bool right = false, bool tray_ok = false) {
 // Press at `from`, glide to `to` in steps (calling `during` over the
 // target), release. A drag that leaves the demo's window runs in OLE's
 // modal DoDragDrop loop, which follows these moves.
-template <typename F> void drag(POINT from, POINT to, F &&during) {
+// Ctrl held or released (copy_key drags: the way a person asks for a copy).
+void ctrl_key(bool down) {
+    INPUT in{};
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = VK_CONTROL;
+    in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC));
+    in.ki.dwFlags = down ? 0U : static_cast<DWORD>(KEYEVENTF_KEYUP);
+    SendInput(1, &in, sizeof(INPUT));
+}
+
+template <typename F> void drag(POINT from, POINT to, F &&during, bool copy_key = false) {
     press_check(from, false);
     mouse(from, MOUSEEVENTF_LEFTDOWN);
     Sleep(200);
+    if (copy_key) {
+        ctrl_key(true);
+    }
     for (int i = 1; i <= 20; ++i) {
         mouse(POINT{from.x + (to.x - from.x) * i / 20, from.y + (to.y - from.y) * i / 20});
         Sleep(40);
@@ -447,6 +460,9 @@ template <typename F> void drag(POINT from, POINT to, F &&during) {
     Sleep(200);
     during();
     mouse(to, MOUSEEVENTF_LEFTUP);
+    if (copy_key) {
+        ctrl_key(false);
+    }
     Sleep(400);
 }
 
@@ -787,7 +803,13 @@ void step_pointer_drags(Demo &d, HWND helper_target, HWND helper_source, const s
     check(d.status_has(L"Dropped into Basket"), "Banana dropped into the Basket (status line)");
     check(d.zone_has(d.win, L"Basket", L"Banana"), "the Basket lists Banana");
     Sleep(300);
-    check(screen_pixel(edge) == before, "the outline is gone after the drop");
+    // The Basket grew a line: look along its whole left edge for the outline's color.
+    const RECT after = rect_of(basket);
+    bool outline_left = false;
+    for (LONG y = after.top + 1; y < after.bottom - 1; y += 2) {
+        outline_left = outline_left || screen_pixel(POINT{after.left + 1, y}) == during;
+    }
+    check(!outline_left, "the outline is gone after the drop");
 
     // Out of the app: Cherry into another process's RichEdit.
     if (helper_target != nullptr) {
@@ -796,13 +818,16 @@ void step_pointer_drags(Demo &d, HWND helper_target, HWND helper_source, const s
         GetWindowRect(edit, &er);
         const Element cherry = d.find(L"Cherry", UIA_ButtonControlTypeId);
         front(d.main);
-        drag(center_of(cherry), POINT{(er.left + er.right) / 2, (er.top + er.bottom) / 2}, [] {});
+        // With Ctrl, as a person asks for a copy: RichEdit proposes a move otherwise, which a
+        // copy-only source (the fruit stays) refuses.
+        drag(center_of(cherry), POINT{(er.left + er.right) / 2, (er.top + er.bottom) / 2}, [] {}, true);
         wchar_t text[256] = {};
         wait_for([&] {
             GetWindowTextW(edit, text, 256);
             return contains(text, L"Cherry");
         });
-        check(contains(text, L"Cherry"), "another app (RichEdit) received \"Cherry\": \"" + narrow(text) + "\"");
+        check(contains(text, L"Cherry"), "another app (RichEdit) received \"Cherry\": \"" + narrow(text) +
+                                             "\" (status: " + narrow(d.status()) + ")");
     }
     // Into the app: files from another process's DoDragDrop.
     if (helper_source != nullptr) {
@@ -878,6 +903,35 @@ void step_dialogs(Demo &d, const std::wstring &dir) {
         }
         return Done{h, d.u.of(h)};
     };
+    // A step that went wrong must not leave its dialog up for the next one: say what is on
+    // screen, then cancel it.
+    auto close_if_open = [&](const Done &dl, const char *what) {
+        if (IsWindow(dl.dialog) == FALSE || IsWindowVisible(dl.dialog) == FALSE) {
+            return;
+        }
+        std::printf("NOTE  \"%s\" is still open; its windows:\n", what);
+        for (HWND h : windows_of(pid)) {
+            if (h == dl.dialog || GetWindow(h, GW_OWNER) == dl.dialog) {
+                std::printf("NOTE    \"%s\"\n", narrow(title_of(h)).c_str());
+                for (const Element &e : d.u.all(d.u.of(h))) {
+                    const std::wstring n = name_of(e);
+                    if (!n.empty() && h != dl.dialog) {
+                        std::printf("NOTE      %s\n", narrow(n).c_str());
+                    }
+                }
+            }
+        }
+        const Element box = file_name_box(d.u, dl.e);
+        std::printf("NOTE    file name box: \"%s\"\n", narrow(value_of(box)).c_str());
+        for (HWND h : windows_of(pid)) {
+            if (GetWindow(h, GW_OWNER) == dl.dialog) {
+                PostMessageW(h, WM_CLOSE, 0, 0);
+            }
+        }
+        Sleep(300);
+        PostMessageW(dl.dialog, WM_CLOSE, 0, 0);
+        d.status_has(L"Cancelled");
+    };
     auto accept = [&](const Done &dl) {
         // The default button: Open, Save or Select Folder.
         for (const wchar_t *name : {L"Open", L"Save", L"Select Folder"}) {
@@ -906,11 +960,14 @@ void step_dialogs(Demo &d, const std::wstring &dir) {
             const Element box = file_name_box(d.u, dl.e);
             check(box && set_value(box, dir), "the folder typed into the file name box");
             check(accept(dl), "Open (goes to the folder)");
-            Sleep(800);
-            check(box && set_value(box, L"\"a.txt\" \"b.txt\""), "two files typed: \"a.txt\" \"b.txt\"");
+            check(wait_for([&] { return static_cast<bool>(d.u.find(dl.e, L"a.txt", 0, true)); }, 6000),
+                  "the folder's a.txt is listed");
+            const Element box2 = file_name_box(d.u, dl.e); // re-read: the dialog may rebuild it
+            check(box2 && set_value(box2, L"\"a.txt\" \"b.txt\""), "two files typed: \"a.txt\" \"b.txt\"");
             check(accept(dl), "Open");
             check(d.status_has(L"Chose 2 files"), "two files chosen at once (status: " + narrow(d.status()) + ")");
             check(contains(d.status(), L"(ifiledialog)"), "shown by IFileDialog");
+            close_if_open(dl, "Open files");
         }
     }
     // Save: the suggested name, the overwrite question.
@@ -918,7 +975,8 @@ void step_dialogs(Demo &d, const std::wstring &dir) {
         Done dl = open_dialog(L"Save as...", L"Save basket");
         if (dl.dialog != nullptr) {
             const Element box = file_name_box(d.u, dl.e);
-            check(wait_for([&] { return value_of(box) == L"basket.txt"; }),
+            // "basket" when Explorer hides known extensions (the default).
+            check(wait_for([&] { return value_of(box) == L"basket.txt" || value_of(box) == L"basket"; }),
                   "basket.txt is suggested (" + narrow(value_of(box)) + ")");
             check(box && set_value(box, dir + L"\\existing.txt"), "an existing file typed");
             check(accept(dl), "Save");
@@ -937,6 +995,7 @@ void step_dialogs(Demo &d, const std::wstring &dir) {
                 check(invoke(d.u.find(d.u.of(confirm), L"Yes", UIA_ButtonControlTypeId)), "Yes, replace it");
             }
             check(d.status_has(L"existing.txt"), "the chosen file is on the status line (" + narrow(d.status()) + ")");
+            close_if_open(dl, "Save basket");
         }
     }
     // Folder.
