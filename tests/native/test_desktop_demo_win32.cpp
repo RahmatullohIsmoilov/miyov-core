@@ -823,7 +823,10 @@ void step_pointer_drags(Demo &d, HWND helper_target, HWND helper_source, const s
         drag(center_of(cherry), POINT{(er.left + er.right) / 2, (er.top + er.bottom) / 2}, [] {}, true);
         wchar_t text[256] = {};
         wait_for([&] {
-            GetWindowTextW(edit, text, 256);
+            // GetWindowTextW reads only captions of other processes' windows: ask the
+            // control itself.
+            DWORD_PTR got = 0;
+            SendMessageTimeoutW(edit, WM_GETTEXT, 256, reinterpret_cast<LPARAM>(text), SMTO_ABORTIFHUNG, 2000, &got);
             return contains(text, L"Cherry");
         });
         check(d.status_has(L"Copied Cherry to another app"),
@@ -987,7 +990,15 @@ void step_dialogs(Demo &d, const std::wstring &dir) {
             check(wait_for([&] { return value_of(box) == L"basket.txt" || value_of(box) == L"basket"; }),
                   "basket.txt is suggested (" + narrow(value_of(box)) + ")");
             check(box && set_value(box, dir + L"\\existing.txt"), "an existing file typed");
-            check(accept(dl), "Save");
+            // Enter in the file name box, as a person confirms it: the Save dialog takes the
+            // typed name from there (IDOK alone saved the suggested name).
+            check(box && SUCCEEDED(box->SetFocus()), "focus in the file name box");
+            Sleep(300);
+            if (box && value_of(box) != dir + L"\\existing.txt") {
+                set_value(box, dir + L"\\existing.txt"); // focusing may select or restore it
+            }
+            key(VK_RETURN);
+            check(true, "Save (Enter)");
             HWND confirm = nullptr;
             wait_for([&] {
                 for (HWND h : windows_of(pid)) {
