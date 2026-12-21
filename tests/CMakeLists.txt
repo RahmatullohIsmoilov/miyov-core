@@ -434,6 +434,20 @@ if(WIN32)
             set_tests_properties(native.pack.win32 PROPERTIES
                 LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
         endif()
+        # Phase 5: docs/checklists/phase-5.md on the real desktop_demo: the
+        # system file dialogs, the TaskDialog, the tray icon in Explorer's
+        # notification area and its menu, mouse drags into another app and
+        # from it, the keyboard drag as Narrator reads it, owned windows and
+        # the pop-out, through UI Automation and SendInput.
+        if(TARGET desktop_demo)
+            vexel_add_native_test(test_desktop_demo_win32 SOURCES native/test_desktop_demo_win32.cpp
+                LIBS user32 gdi32 ole32 oleaut32 uuid shell32)
+            add_dependencies(test_desktop_demo_win32 desktop_demo)
+            add_test(NAME native.desktop_demo.win32
+                     COMMAND test_desktop_demo_win32 $<TARGET_FILE:desktop_demo>)
+            set_tests_properties(native.desktop_demo.win32 PROPERTIES
+                LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
+        endif()
         # The text_editor example read from another process, like Narrator.
         if(TARGET text_editor)
             vexel_add_native_test(test_text_editor_uia_win32 SOURCES native/test_text_editor_uia_win32.cpp
