@@ -55,6 +55,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cwctype>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -757,7 +758,9 @@ void step_windows(Demo &d) {
     check(d.press(L"Pop out / dock Inspector"), "\"Pop out / dock Inspector\" pressed");
     const HWND insp = wait_window(d.pi.dwProcessId, L"Inspector");
     check(insp != nullptr, "the Inspector opens in its own window");
-    check(insp != nullptr && GetWindow(insp, GW_OWNER) == d.main, "the Inspector window is owned by the main window");
+    // The owner is set right after the window appears: wait for it, not the first look.
+    check(insp != nullptr && wait_for([&] { return GetWindow(insp, GW_OWNER) == d.main; }),
+          "the Inspector window is owned by the main window");
     check(d.status_has(L"Inspector popped out"), "status: Inspector popped out");
     check(insp != nullptr && d.u.find(d.u.of(insp), L"Pop me out into my own window and back.",
                                       UIA_TextControlTypeId),
@@ -1069,13 +1072,39 @@ Element find_tray_button(Uia &u) {
     return {};
 }
 
+// Windows 11 puts a new app's icon behind the taskbar's "Show hidden icons" chevron
+// until the user pins it: open that flyout, as a person would.
+bool open_hidden_icons(Uia &u) {
+    for (HWND h = FindWindowExW(nullptr, nullptr, L"Shell_TrayWnd", nullptr); h != nullptr;
+         h = FindWindowExW(nullptr, h, L"Shell_TrayWnd", nullptr)) {
+        for (const Element &e : u.all(u.of(h))) {
+            std::wstring n = name_of(e);
+            for (wchar_t &c : n) {
+                c = static_cast<wchar_t>(towlower(c));
+            }
+            if (contains(n, L"hidden icons") && invoke(e)) {
+                Sleep(800);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void step_tray(Demo &d) {
     std::puts("---- 3. tray icon");
     Element icon;
     wait_for([&] {
         icon = find_tray_button(d.u);
         return static_cast<bool>(icon);
-    }, 6000);
+    }, 3000);
+    if (!icon && open_hidden_icons(d.u)) {
+        note("the icon is behind \"Show hidden icons\" (Windows 11): opened the flyout");
+        wait_for([&] {
+            icon = find_tray_button(d.u);
+            return static_cast<bool>(icon);
+        }, 4000);
+    }
     check(static_cast<bool>(icon), "the tray icon is in the notification area, named by its tooltip (\"" +
                                        narrow(name_of(icon)) + "\")");
     if (!icon) {
