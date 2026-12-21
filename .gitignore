@@ -11,3 +11,4 @@ __pycache__/
 /build-*/
 /tests/tools/axe_scan/bin/
 /tests/tools/axe_scan/obj/
+.ci-deps/

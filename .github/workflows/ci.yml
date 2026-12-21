@@ -61,6 +61,12 @@ concurrency:
 
 env:
   VEXEL_MAX_BINARY_BYTES: "5000000"
+  # The prebuilt AccessKit archive is a release asset of this repository.
+  # While the repository is private its public download URL answers 404, so
+  # every job fetches it with the workflow token first and CMake uses that
+  # copy (same SHA-256 pin). Keep the tag in step with cmake/VexelA11y.cmake.
+  VEXEL_ACCESSKIT_TAG: accesskit-c-0.24.0-vexel.2
+  VEXEL_ACCESSKIT_ARCHIVE: .ci-deps/accesskit.zip
   # Headers for the X11, Wayland and Vulkan backends, fontconfig for system
   # font lookup, and Noto fonts so the font-fallback tests have CJK/Arabic/
   # Devanagari coverage to find.
@@ -112,6 +118,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch the AccessKit archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
       - name: Install backend headers
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Configure with framework disabled
@@ -141,6 +152,11 @@ jobs:
           - { name: "Windows MSVC", os: windows-2022, cc: cl, cxx: cl }
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch the AccessKit archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
       - name: Install backend headers
         if: runner.os == 'Linux'
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
@@ -266,6 +282,11 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch the AccessKit archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
       - name: Set up MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -334,6 +355,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch the AccessKit archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
       - name: Install backend headers, Xvfb, weston, lavapipe, validation layers
         run: >
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
@@ -442,6 +468,11 @@ jobs:
           - { name: "MSVC ASan (no UBSan on MSVC)", os: windows-2022, cc: cl, cxx: cl }
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch the AccessKit archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
       - name: Install backend headers, Xvfb and weston
         if: runner.os == 'Linux'
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES xvfb weston
@@ -494,6 +525,11 @@ jobs:
         os: [ubuntu-24.04, windows-2022]
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch the AccessKit archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
