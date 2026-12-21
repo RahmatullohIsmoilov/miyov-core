@@ -50,6 +50,9 @@ Reference machines:
 | `native.desktop.win32` | `-L native`, Windows | real dialogs found by title and answered (IFileDialog, TaskDialog, MessageBoxW), the parent disabled meanwhile, the tray icon's window messages, a toast, owned windows (`GWLP_HWNDPARENT`), OLE drag and drop with SendInput between two windows and a foreign window in both directions |
 | `run.desktop_demo`, `budget.idle.desktop_demo` | ctest | the demo runs. After keyboard drags between windows and a pop-out round trip, three windows open and a tray icon idle under 20 MB private, at 0% CPU and at most 1 wakeup per second across all threads |
 | `budget.idle_tray.desktop_demo` | ctest, Linux | the same with the tray icon registered with a (fake) tray host on a private session bus, so its D-Bus connection is idle too |
+| `native.desktop_demo.win32` | `-L native`, Windows | the demo used like a person would, with real mouse and keyboard input and UI Automation (as Narrator reads it): the Open dialog with the "Text files" filter and two files, Save as with `basket.txt` suggested and the replace question, a folder picked; the TaskDialog (Yes / No / Cancel, No the default, Escape is Cancel, Yes empties the basket); the tray icon found in the taskbar, clicked, its menu read and Quit; Banana dragged into the Basket (outlined meanwhile), Cherry into a RichEdit window of another process, files from that process into the Basket; the keyboard drag (Narrator's focus and the active window follow it into Notes and back); Notes owned, without a taskbar button, above the main window and minimized with it; the Inspector popped out and docked by its close button |
+| `native.desktop_demo.x11` | `-L native`, Linux, private Xvfb + openbox + AT-SPI | the same on X11, read as Orca reads it: zenity's file dialogs (filter, two files, replace question, folder) and message box; Banana into the Basket with the outline, Cherry dragged into gedit, text selected in gedit dragged into the Basket; the keyboard drag with the focus and the active window following into Notes and back; Notes transient for the main window, above it and minimized with it; the pop-out and dock |
+| `native.desktop_demo.sway` | `-L native`, Linux, private headless sway | the tray icon in a real waybar tray (StatusNotifierItem): its pixels in the bar, a left click reaching the app, the right-click menu (dbusmenu) with Show windows, Send a notification and Quit; the notification in a real mako with the app's text and both buttons, "Open basket" reaching the app; Quit ending the app with exit code 0 |
 | CI only | GitHub Actions | the demo's idle budget on Xvfb, weston and a real Win32 desktop with a `Shell_NotifyIcon` icon |
 
 ## Get the code and build
@@ -72,8 +75,10 @@ build\windows-release\examples\desktop_demo.exe --exercise --measure-idle 10
 build\windows-release\examples\desktop_demo.exe
 ```
 
-`native.desktop.win32` opens dialogs and drags with the real mouse for
-about 30 seconds: leave the mouse and keyboard alone while it runs.
+`native.desktop.win32` and `native.desktop_demo.win32` open dialogs, click
+the tray icon and drag with the real mouse for about two minutes: leave the
+mouse and keyboard alone while they run. They stop (ABORT) rather than
+send a key to another app's window.
 
 Python (once: `pip install nanobind`):
 
@@ -90,14 +95,16 @@ cd ~/vexel-core
 git fetch origin && git checkout claude/project-thread-n1u2o5 && git pull
 cmake --preset linux-release && cmake --build --preset linux-release
 ctest --preset linux-release --output-on-failure
-ctest --preset linux-native -R "native.dnd" --output-on-failure -V
+ctest --preset linux-native -R "native[.](dnd|desktop_demo)" --output-on-failure -V
 ./build/linux-release/examples/desktop_demo --exercise --measure-idle 10
 ./build/linux-release/examples/desktop_demo
 ```
 
-The native drag tests start their own private X server and sway session,
-so nothing happens on your desktop. They need `sudo apt install xvfb sway
-grim`. Without those they are reported as skipped.
+The native tests start their own private X server, sway session, tray
+(waybar), notification server (mako) and AT-SPI bus, so nothing happens on
+your desktop. They need
+`sudo apt install xvfb openbox sway grim waybar mako-notifier zenity gedit at-spi2-core python3-pyatspi`.
+Without those they are reported as skipped.
 
 Python (once: `pip install nanobind`):
 
@@ -108,48 +115,39 @@ ctest --preset linux-python -R python --output-on-failure
 
 ## What still needs a person
 
-The tests answer the dialogs, click the tray icon and drag with synthetic
-input. They can't see what the shell draws. Once per release, start
-`desktop_demo` (above) and check:
+The tests above do items 1 to 8 of the earlier list by program on both
+systems: dialogs, message boxes, the tray icon and its menu, notifications
+(mako on Linux), drags to and from another app, the keyboard drag, owned
+windows, pop-outs and the idle budgets. What they can't do is look at the
+parts that GNOME or the Windows shell draw, or listen to a screen reader.
+Once per release, start `desktop_demo` (above) and check:
 
-1. **Dialogs.** "Open..." shows the system file dialog (Windows Explorer
-   style. On GNOME the portal's dialog), with the "Text files" filter and
-   multiple selection. "Save as..." suggests `basket.txt` and asks before
-   replacing a file. "Choose folder..." picks a folder. The status line
-   names what was chosen and who showed the dialog. While a dialog is
-   open, the main window takes no input but keeps painting.
-2. **Message box.** "Empty basket..." asks with Yes / No / Cancel. No is
-   the default. Escape answers Cancel. Yes empties the basket.
-3. **Tray.** The icon (a blue square) is in the notification area
-   (Windows) or the top bar (Ubuntu's AppIndicator extension, which is on
-   by default). Its tooltip reads "VexelUI desktop demo". Its menu has Show
-   windows, Send a notification, a separator and Quit. On Windows the menu
-   works from the keyboard too: Win+B, arrows to the icon, Shift+F10.
-4. **Notifications.** "Notify" (or the tray menu item) shows a toast or a
+1. **GNOME's file dialogs (Ubuntu).** On GNOME the dialogs come from the
+   XDG Desktop Portal, not zenity. "Open..." shows the "Text files" filter
+   and allows two files; "Save as..." suggests `basket.txt`; the status
+   line ends with "(portal)".
+2. **The tray icon in the shell.** The blue square is in the notification
+   area (Windows) or in Ubuntu's top bar (the AppIndicator extension, on by
+   default), and its tooltip reads "VexelUI desktop demo". On Windows the
+   menu also opens from the keyboard: Win+B, arrows to the icon, Shift+F10.
+3. **Toasts and GNOME notifications.** "Notify" shows a Windows toast or a
    GNOME notification with the icon and the "Open basket" and "Dismiss"
-   buttons. Clicking it or a button shows up on the status line.
-5. **Drag and drop.** Drag Apple into the Basket: the Basket is outlined
-   while the pointer is over it. Drag Banana into the Notes window. Drag
-   Cherry into Notepad or gedit: the text arrives there. Drag a file from
-   Explorer or Files into the Basket: its path is listed. Drag text from
-   a browser into the Basket.
-6. **Keyboard drag.** Tab to Apple, Ctrl+Shift+D, Tab moves the outline
-   from the Basket to Notes and back. Enter drops, Escape cancels. With
-   Narrator or Orca on, the target's name is read as the outline moves.
-7. **Windows.** Notes stays above the main window, has no taskbar button of
-   its own and minimizes with it. "Pop out / dock Inspector" moves the
-   Inspector into its own window, and its close button puts it back.
-8. **Idle.** With all three windows and the tray icon there, leave the demo
-   alone for 10 seconds. Task Manager (Details tab, "Memory (private
-   working set)") or `top -p $(pgrep desktop_demo)` shows 0% CPU and well
-   under 20 MB. The `--measure-idle 10` run above prints the same numbers
-   and PASS.
-
-Quit from the tray menu. The demo keeps running with every window closed
-while its tray icon exists.
+   buttons. Clicking a button shows up on the status line.
+4. **Drags from real file managers and browsers.** Drag a file from
+   Explorer or Files into the Basket: its path is listed. Drag selected text
+   from a browser into the Basket.
+5. **Screen reader speech.** With Narrator or Orca on: Tab to Apple,
+   Ctrl+Shift+D, Tab. The target's name is read as the outline moves to
+   Notes and back.
 
 ## Notes
 
+- zenity 4 (Ubuntu 24.04) suggests a save name only for a file that
+  already exists, so `basket.txt` is not pre-filled there (the portal and
+  kdialog fill it in), and Escape in its Yes / No / Cancel box answers No.
+- A keyboard drag whose target is in another window activates that window
+  (`vx_window_activate`), because screen readers only follow the focus of
+  the active window. Enter or Escape returns to the window it started in.
 - Linux dialog backend order: portal, then `kdialog` on KDE (otherwise
   `zenity`), then the other helper, then Framework mode's built-in dialogs.
   `VEXEL_DIALOG_BACKEND=portal|kdialog|zenity|none` forces one (`none` also
