@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 5
+          fetch-depth: 10
       - name: Fetch the AccessKit archive
         shell: bash
         env:
@@ -24,7 +24,7 @@ jobs:
           arch: x64
       - name: Worktree without the fix
         shell: bash
-        run: git worktree add ../nofix HEAD~2 && mkdir -p ../nofix/.ci-deps && cp .ci-deps/accesskit.zip ../nofix/.ci-deps/
+        run: git worktree add ../nofix bbcd7d5 && mkdir -p ../nofix/.ci-deps && cp .ci-deps/accesskit.zip ../nofix/.ci-deps/
       - name: Build both
         shell: bash
         run: |
