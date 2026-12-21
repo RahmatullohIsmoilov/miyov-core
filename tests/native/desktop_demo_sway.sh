@@ -64,12 +64,24 @@ export VEXEL_WINDOW_BACKEND=wayland
 
 waybar -c "$runtime/waybar.json" >"$runtime/waybar.log" 2>&1 &
 mako >"$runtime/mako.log" 2>&1 &
-i=0
-until gdbus call --session --dest org.kde.StatusNotifierWatcher --object-path /StatusNotifierWatcher \
+# waybar's tray registers org.kde.StatusNotifierWatcher and a host; mako
+# owns org.freedesktop.Notifications. Allow 20 s: a first start of GTK on a
+# busy machine is slow.
+tray_up() {
+    gdbus call --session --dest org.kde.StatusNotifierWatcher --object-path /StatusNotifierWatcher \
         --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierWatcher \
-        IsStatusNotifierHostRegistered >/dev/null 2>&1 && makoctl list >/dev/null 2>&1; do
+        IsStatusNotifierHostRegistered 2>/dev/null | grep -q true
+}
+i=0
+until tray_up && makoctl list >/dev/null 2>&1; do
     i=$((i + 1))
-    [ $i -gt 100 ] && { echo "FAIL  waybar's tray or mako did not start"; cat "$runtime/waybar.log" "$runtime/mako.log"; exit 1; }
+    if [ $i -gt 200 ]; then
+        tray_up || echo "FAIL  waybar's tray did not register a StatusNotifierItem host in 20 s"
+        makoctl list >/dev/null 2>&1 || echo "FAIL  mako did not start in 20 s"
+        echo "---- waybar log ----"; tail -n 30 "$runtime/waybar.log"
+        echo "---- mako log ----"; tail -n 30 "$runtime/mako.log"
+        exit 1
+    fi
     sleep 0.1
 done
 

@@ -4,7 +4,10 @@
 #
 # Runs a test on a private D-Bus session with its own AT-SPI bus and
 # registry, with accessibility switched on (as a screen reader would), so
-# the test never talks to your desktop's accessibility bus.
+# the test never talks to your desktop's accessibility bus. The session bus
+# has no service activation (tests/tools/dbus-session.conf), so desktop
+# services installed on the machine (xdg-desktop-portal, gvfs, the GNOME
+# keyring) never start inside the test and hold up the programs it runs.
 #   atspi_session.sh <test> [args...]
 # Exits 77 (skipped) when at-spi2-core or dbus-run-session is missing.
 set -u
@@ -18,7 +21,9 @@ if [ -z "$launcher" ] || ! command -v dbus-run-session >/dev/null 2>&1 || ! comm
     exit 77
 fi
 export VEXEL_ATSPI_LAUNCHER="$launcher"
-exec dbus-run-session -- sh -c '
+config="$(cd "$(dirname "$0")/../tools" && pwd)/dbus-session.conf"
+[ -f "$config" ] || { echo "FAIL  $config is missing"; exit 1; }
+exec dbus-run-session --config-file="$config" -- sh -c '
     "$VEXEL_ATSPI_LAUNCHER" --launch-immediately >/dev/null 2>&1 &
     launcher_pid=$!
     i=0
