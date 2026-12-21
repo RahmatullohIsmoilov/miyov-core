@@ -169,6 +169,11 @@ void test_api_validation(Fixture &f) {
     VX_CHECK(vx_font_get_face_family(ok, 0, name, sizeof(name)) > 0);
     VX_CHECK(std::strcmp(name, "Vexel Sans") == 0);
     VX_CHECK_EQ(vx_font_get_face_family(ok, 99, name, sizeof(name)), 0U);
+    // Prefetch reads the chain's files (Vexel Sans is a registered file);
+    // its effect is checked by bench_widget_pack.cold_fonts.
+    VX_CHECK_EQ(vx_font_prefetch(ok), VX_OK);
+    VX_CHECK_EQ(vx_font_prefetch(ok), VX_OK);
+    VX_CHECK_EQ(vx_font_prefetch(nullptr), VX_ERROR_INVALID_ARGUMENT);
     vx_font_destroy(ok);
 
     VX_CHECK_EQ(vx_text_set_antialias(f.ctx, 7U), VX_ERROR_INVALID_ARGUMENT);

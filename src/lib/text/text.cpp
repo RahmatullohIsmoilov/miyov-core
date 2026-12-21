@@ -212,6 +212,20 @@ size_t vx_font_get_face_family(const vx_font *font, size_t index, char *buffer,
     return name.size();
 }
 
+vx_result vx_font_prefetch(vx_font *font) {
+    if (font == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t n = std::min(font->chain_size, font->faces.size());
+    for (size_t i = 0; i < n; ++i) {
+        const vexel::text::Face *face = font->faces[i].face;
+        if (face != nullptr && face->data) {
+            face->data->prefetch();
+        }
+    }
+    return VX_OK;
+}
+
 vx_result vx_text_layout_create(vx_text_context *context, const vx_text_layout_desc *desc,
                                 vx_text_layout **out_layout) {
     if (out_layout != nullptr) {

@@ -28,18 +28,32 @@
 // and the likely cause of the 34-66 ms TabView frames seen on Windows, which
 // paid for the Data tab's semibold table header. VEXEL_FONT_TRACE=1 prints
 // every lookup with its time.
+//
+// No measured frame may read a font file from disk (Linux, with
+// VEXEL_BENCH_COLD_FONTS). Opening a font only maps its file; the outlines are
+// read by the first frame drawing a glyph from it. With a cold disk cache that
+// was a 97 ms TabView frame on Windows CI, the Data tab's semibold header
+// reading SEGUISB.TTF, and is now done after the first frame (vx_font_prefetch).
+// bench_widget_pack.cold_fonts drops every font file from the page cache
+// first (tests/tools/cold_fonts.sh) and counts, around each measured frame,
+// the resident pages of the font files the process has mapped (mincore).
 
 #include "vx_test.hpp"
 
 #include <vexel/vexel.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
+
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 namespace {
 
@@ -157,6 +171,8 @@ class Bench {
     double first_frame_ms = 0.0;
     std::vector<Phase> phases;
     size_t frames_opening_fonts = 0;
+    size_t frames_reading_fonts = 0;
+    bool cold_fonts_ = !vx_test::test_env("VEXEL_BENCH_COLD_FONTS").empty();
 
     Bench() = default;
     ~Bench() { vx_app_destroy(app); }
@@ -286,8 +302,56 @@ class Bench {
         return vx_text_context_get_stats(vx_app_text_context(app), &ts) == VX_OK ? ts.face_count : 0U;
     }
 
+    // Resident pages of the font files mapped into the process (Linux, with
+    // VEXEL_BENCH_COLD_FONTS; 0 otherwise). Read outside the frame's time.
+    // A frame that raises it read a font from disk.
+    size_t font_pages_resident() const {
+        size_t pages = 0;
+#if defined(__linux__)
+        if (!cold_fonts_) {
+            return 0;
+        }
+        std::ifstream maps("/proc/self/maps");
+        std::string line;
+        std::vector<unsigned char> vec;
+        while (std::getline(maps, line)) {
+            const size_t slash = line.find('/');
+            if (slash == std::string::npos) {
+                continue;
+            }
+            std::string path = line.substr(slash);
+            for (char &c : path) {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            const auto ends_with = [&path](const char *ext) {
+                const size_t n = std::strlen(ext);
+                return path.size() >= n && path.compare(path.size() - n, n, ext) == 0;
+            };
+            if (!ends_with(".ttf") && !ends_with(".otf") && !ends_with(".ttc") && !ends_with(".otc")) {
+                continue;
+            }
+            unsigned long begin = 0;
+            unsigned long end = 0;
+            if (std::sscanf(line.c_str(), "%lx-%lx", &begin, &end) != 2 || end <= begin) {
+                continue;
+            }
+            const size_t page = 4096;
+            vec.assign((end - begin + page - 1) / page, 0);
+            // NOLINTNEXTLINE(performance-no-int-to-ptr): addresses from /proc/self/maps
+            if (mincore(reinterpret_cast<void *>(begin), end - begin, vec.data()) != 0) {
+                continue;
+            }
+            for (unsigned char v : vec) {
+                pages += v & 1U;
+            }
+        }
+#endif
+        return pages;
+    }
+
     void frame_after(const vx_event *e, bool count_latency) {
         const uint32_t faces_before = faces_open();
+        const size_t font_pages_before = font_pages_resident();
         vx_ui_frame_stats before{};
         before.struct_size = sizeof(before);
         vx_ui_window_get_frame_stats(win, &before);
@@ -300,11 +364,18 @@ class Bench {
         after.struct_size = sizeof(after);
         vx_ui_window_get_frame_stats(win, &after);
         const uint32_t faces_after = faces_open();
+        const size_t font_pages_after = font_pages_resident();
         Phase &p = phases.back();
         if (faces_after != faces_before) {
             ++frames_opening_fonts;
             std::printf("  font file opened: %-14s frame #%zu opened %u font file(s)\n", p.widget,
                         p.frames.ms.size() + 1U, faces_after - faces_before);
+        }
+        if (font_pages_after > font_pages_before) {
+            ++frames_reading_fonts;
+            std::printf("  font read from disk: %-14s frame #%zu read %zu page(s), %.2f ms\n", p.widget,
+                        p.frames.ms.size() + 1U, font_pages_after - font_pages_before,
+                        static_cast<double>(now_ns() - t0) / 1.0e6);
         }
         if (after.frames == before.frames) {
             return; // nothing changed on screen
@@ -603,6 +674,7 @@ class Bench {
         }
         VX_CHECK(frames > 1000U);
         VX_CHECK_EQ(frames_opening_fonts, size_t{0});
+        VX_CHECK_EQ(frames_reading_fonts, size_t{0});
     }
 
   private:

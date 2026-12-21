@@ -48,6 +48,10 @@ class FontData {
 
     const uint8_t *data() const { return data_; }
     size_t size() const { return size_; }
+    // Reads every page of a mapped file into memory now, so later reads
+    // (glyph outlines, hinting programs, layout tables) don't wait on the
+    // disk. No-op for data held in memory.
+    void prefetch() const;
 
   private:
     std::vector<uint8_t> owned_;

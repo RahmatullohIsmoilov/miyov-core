@@ -494,15 +494,22 @@ void UiWindow::paint(const vx_irect &device_damage) {
 // family lookup is a system font search plus opening a new font file. Warm,
 // that is 0.2-2 ms; the first time on a Windows machine (DirectWrite and the
 // first read of SEGUISB.TTF) it took 9.8 ms on a fresh CI runner, a 19 ms
-// frame, and is the likely cause of the 34-66 ms frames bench_widget_pack hit
-// now and then on the first frame that showed its Data tab. Resolving it here
-// moves that cost to where nothing is being drawn yet.
+// frame. Resolving it here moves that cost to where nothing is being drawn.
+//
+// Resolving a face only maps its file. Its outlines and tables are read from
+// disk by the first frame that draws a glyph from them: on a cold disk cache
+// that was a 97 ms TabView frame on Windows CI (the Data tab's semibold
+// header), and a major page fault in the same frame on Linux with the font
+// files evicted. Both weights' files are read into memory here too.
 void UiWindow::prepare_fonts() {
     if (last_font_ == nullptr || fonts_prepared_for_ == last_font_) {
         return;
     }
     fonts_prepared_for_ = last_font_;
-    app.font(font_family(), theme.font_size, VX_FONT_WEIGHT_SEMIBOLD);
+    vx_font_prefetch(last_font_);
+    if (vx_font *semibold = app.font(font_family(), theme.font_size, VX_FONT_WEIGHT_SEMIBOLD)) {
+        vx_font_prefetch(semibold);
+    }
 }
 
 void UiWindow::paint_widget(vx_widget *w, Painter &p) {
