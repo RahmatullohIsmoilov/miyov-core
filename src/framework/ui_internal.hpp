@@ -578,6 +578,8 @@ class UiWindow {
     Theme theme;
     uint64_t theme_generation = 0;
     vx_font *last_font_ = nullptr; // font of the last theme refresh
+    vx_font *fonts_prepared_for_ = nullptr; // last_font_ when prepare_fonts() last ran
+    void prepare_fonts();
     void refresh_theme();
     std::string font_family() const;
 

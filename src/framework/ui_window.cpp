@@ -483,6 +483,26 @@ void UiWindow::paint(const vx_irect &device_damage) {
     stats.last_damage = d;
     stats.last_widgets_painted = p.widgets_painted;
     app.frame_presented();
+    prepare_fonts();
+}
+
+// Runs right after a frame was presented, outside its time: the first frame,
+// and the first after the theme's font changed (chrome preset, family, size).
+// Widgets draw in two weights, regular and semibold (table headers, group
+// captions, dialog titles). Regular is resolved by the frame itself; semibold
+// was resolved by whichever later frame first showed such a widget, and a
+// family lookup is a system font search plus opening a new font file. That is
+// ~2 ms with fontconfig, but on Windows DirectWrite plus the first read of
+// the file (cold cache, the font cache service, an on-access scan) took
+// 34-66 ms in one frame now and then: the first frame that showed the widget
+// pack's Data tab. Resolving it here moves that cost to where nothing is
+// being drawn yet.
+void UiWindow::prepare_fonts() {
+    if (last_font_ == nullptr || fonts_prepared_for_ == last_font_) {
+        return;
+    }
+    fonts_prepared_for_ = last_font_;
+    app.font(font_family(), theme.font_size, VX_FONT_WEIGHT_SEMIBOLD);
 }
 
 void UiWindow::paint_widget(vx_widget *w, Painter &p) {
