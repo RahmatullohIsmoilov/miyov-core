@@ -453,7 +453,7 @@ struct ForeignApp {
             wc.hInstance = GetModuleHandleW(nullptr);
             wc.lpszClassName = L"VexelTestForeign";
             wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(GRAY_BRUSH));
-            wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+            wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)) /* IDC_ARROW */;
             RegisterClassW(&wc);
             HWND t = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Foreign target",
                                      WS_POPUP | WS_VISIBLE | WS_BORDER, tx, ty, 300, 200, nullptr, nullptr,

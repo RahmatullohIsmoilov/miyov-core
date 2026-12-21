@@ -331,7 +331,7 @@ void App::forget_in_drag(vx_widget *w) {
 
 void App::window_gone(UiWindow *w) {
     for (auto &other : windows) {
-        if (other->owner == w) {
+        if (other != nullptr && other->owner == w) {
             other->owner = nullptr;
         }
     }

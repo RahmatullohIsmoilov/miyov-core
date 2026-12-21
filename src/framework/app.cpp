@@ -271,7 +271,13 @@ App::~App() {
     for (auto &w : windows) {
         w->closed = true;
     }
-    windows.clear(); // widgets unbind from signals as they go
+    // Widgets unbind from signals as they go. One window at a time, after it
+    // left the list: a window's destructor walks the others (owners, pop-outs).
+    while (!windows.empty()) {
+        std::unique_ptr<vx_ui_window> w = std::move(windows.back());
+        windows.pop_back();
+        w.reset();
+    }
     destroy_all_signals(*this);
     fonts.clear();
     faces.clear();
