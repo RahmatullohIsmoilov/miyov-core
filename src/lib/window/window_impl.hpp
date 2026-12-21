@@ -58,6 +58,8 @@ class NativeWindow {
     virtual void minimize() {}
     virtual void maximize() {}
     virtual void restore() {}
+    // vx_window_activate: front and keyboard focus, as far as the system allows.
+    virtual vx_result activate() { return VX_ERROR_UNSUPPORTED; }
     // Fill kind, native_display and native_window.
     virtual void describe_surface(vx_surface_desc &surface) const {
         surface.kind = VX_SURFACE_HEADLESS;

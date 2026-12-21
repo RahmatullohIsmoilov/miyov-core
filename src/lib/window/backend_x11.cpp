@@ -179,6 +179,7 @@ class X11Window final : public NativeWindow {
     void minimize() override;
     void maximize() override;
     void restore() override;
+    vx_result activate() override;
     void describe_surface(vx_surface_desc &surface) const override;
     void set_text_input(bool enabled, const vx_rect &caret) override;
 
@@ -644,6 +645,10 @@ class X11Platform final : public Platform {
     int screen() const { return screen_; }
     Window root() const { return root_; }
     float scale() const { return scale_; }
+    // Of the latest key or button event in any of the app's windows
+    // (vx_window_activate hands it to the WM's focus-stealing rules).
+    Time last_input_time() const { return last_input_time_; }
+    void note_input_time(Time t) { last_input_time_ = t; }
     // Re-read on use while the root's properties are not watched (it costs
     // two round trips, on a maximize, move or resize only).
     bool has_wm() {
@@ -1038,6 +1043,7 @@ class X11Platform final : public Platform {
     Display *display_ = nullptr;
     int screen_ = 0;
     Window root_ = 0;
+    Time last_input_time_ = CurrentTime;
     int wake_fd_ = -1;
     float scale_ = 1.0f;
     bool has_wm_ = false;
@@ -1463,6 +1469,27 @@ void X11Window::restore() {
         return;
     }
     set_wm_state(false);
+}
+
+vx_result X11Window::activate() {
+    Display *d = platform_.display();
+    if (platform_.has_wm()) {
+        // EWMH activation, source 1 (application) with the latest input
+        // time, so the WM's focus-stealing prevention sees a user action.
+        XEvent ev{};
+        ev.xclient.type = ClientMessage;
+        ev.xclient.window = xid_;
+        ev.xclient.message_type = platform_.net_active_window;
+        ev.xclient.format = 32;
+        ev.xclient.data.l[0] = 1;
+        ev.xclient.data.l[1] = static_cast<long>(platform_.last_input_time());
+        XSendEvent(d, platform_.root(), False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+    } else {
+        XMapRaised(d, xid_);
+        XSetInputFocus(d, xid_, RevertToParent, platform_.last_input_time());
+    }
+    XFlush(d);
+    return VX_OK;
 }
 
 void X11Window::describe_surface(vx_surface_desc &surface) const {
@@ -2016,6 +2043,7 @@ bool X11Window::handle_xdnd(XEvent &ev) {
     case ButtonPress:
     case ButtonRelease:
         last_time_ = ev.type == KeyPress || ev.type == KeyRelease ? ev.xkey.time : ev.xbutton.time;
+        p.note_input_time(last_time_);
         break;
     case MotionNotify:
         last_time_ = ev.xmotion.time;

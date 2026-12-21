@@ -930,6 +930,16 @@ vx_result vx_window_show(vx_window *window) {
     return VX_OK;
 }
 
+vx_result vx_window_activate(vx_window *window) {
+    if (window == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    if (!window->native) {
+        return VX_ERROR_UNSUPPORTED;
+    }
+    return window->native->activate();
+}
+
 vx_result vx_window_minimize(vx_window *window) {
     if (window == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;

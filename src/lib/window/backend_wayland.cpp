@@ -36,6 +36,7 @@
 #include "fractional-scale-v1-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -57,6 +58,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <string>
 
 namespace vexel::window {
@@ -123,6 +125,7 @@ class WaylandWindow final : public NativeWindow {
     void minimize() override { xdg_toplevel_set_minimized(toplevel_); }
     void maximize() override { xdg_toplevel_set_maximized(toplevel_); }
     void restore() override { xdg_toplevel_unset_maximized(toplevel_); }
+    vx_result activate() override;
     void describe_surface(vx_surface_desc &surface) const override;
     void before_paint() override;
     bool paint_throttled() const override {
@@ -263,8 +266,18 @@ class WaylandPlatform final : public Platform {
         (void)n;
     }
 
+    // vx_window_activate: an xdg-activation token for the latest input in
+    // the focused window, handed to `target` when the compositor sends it.
+    vx_result activate(WaylandWindow *target);
+    void on_activation_token(xdg_activation_token_v1 *token, const char *token_string);
+
     void forget(WaylandWindow *w) {
         windows_.erase(std::remove(windows_.begin(), windows_.end(), w), windows_.end());
+        for (PendingActivation &a : activations_) {
+            if (a.target == w) {
+                a.target = nullptr;
+            }
+        }
         if (pointer_focus_ == w) {
             pointer_focus_ = nullptr;
         }
@@ -349,6 +362,7 @@ class WaylandPlatform final : public Platform {
     wp_cursor_shape_manager_v1 *cursor_manager = nullptr;
     zwp_text_input_manager_v3 *text_input_manager = nullptr;
     wl_data_device_manager *data_device_manager = nullptr;
+    xdg_activation_v1 *activation = nullptr;
     uint32_t modifiers = 0;
     uint32_t input_serial = 0; // latest key or button press (clipboard)
 
@@ -393,6 +407,11 @@ class WaylandPlatform final : public Platform {
     int wake_fd_ = -1;
     std::vector<std::unique_ptr<Output>> outputs_;
     std::vector<WaylandWindow *> windows_;
+    struct PendingActivation {
+        xdg_activation_token_v1 *token = nullptr;
+        WaylandWindow *target = nullptr; // null once the window is gone
+    };
+    std::vector<PendingActivation> activations_;
     WaylandWindow *pointer_focus_ = nullptr;
     WaylandWindow *keyboard_focus_ = nullptr;
 
@@ -963,6 +982,13 @@ WaylandPlatform::~WaylandPlatform() {
     for (const auto &out : outputs_) {
         wl_output_destroy(out->output);
     }
+    for (PendingActivation &a : activations_) {
+        xdg_activation_token_v1_destroy(a.token);
+    }
+    activations_.clear();
+    if (activation != nullptr) {
+        xdg_activation_v1_destroy(activation);
+    }
     if (cursor_manager != nullptr) {
         wp_cursor_shape_manager_v1_destroy(cursor_manager);
     }
@@ -1078,8 +1104,66 @@ void WaylandPlatform::on_global(wl_registry *registry, uint32_t name, const char
                text_input_manager == nullptr) {
         text_input_manager = static_cast<zwp_text_input_manager_v3 *>(
             bind(&zwp_text_input_manager_v3_interface, 1));
+    } else if (std::strcmp(interface, xdg_activation_v1_interface.name) == 0 && activation == nullptr) {
+        activation = static_cast<xdg_activation_v1 *>(bind(&xdg_activation_v1_interface, 1));
     }
 }
+
+// ---- activation (xdg-activation-v1) ------------------------------------------
+
+const xdg_activation_token_v1_listener kActivationTokenListener = {
+    .done = [](void *data, xdg_activation_token_v1 *token, const char *token_string) {
+        static_cast<WaylandPlatform *>(data)->on_activation_token(token, token_string);
+    },
+};
+
+vx_result WaylandPlatform::activate(WaylandWindow *target) {
+    if (activation == nullptr) {
+        return VX_ERROR_UNSUPPORTED;
+    }
+    if (activations_.size() == activations_.capacity()) {
+        try {
+            activations_.reserve(activations_.size() + 4);
+        } catch (const std::bad_alloc &) {
+            return VX_ERROR_OUT_OF_MEMORY;
+        }
+    }
+    xdg_activation_token_v1 *token = xdg_activation_v1_get_activation_token(activation);
+    if (token == nullptr) {
+        return VX_ERROR_PLATFORM;
+    }
+    xdg_activation_token_v1_add_listener(token, &kActivationTokenListener, this);
+    // Compositors grant the request for the latest input in the window that
+    // has the keyboard focus (the user is in this app).
+    if (seat != nullptr && input_serial != 0) {
+        xdg_activation_token_v1_set_serial(token, input_serial, seat);
+    }
+    if (keyboard_focus_ != nullptr) {
+        xdg_activation_token_v1_set_surface(token, keyboard_focus_->surface());
+    }
+    xdg_activation_token_v1_commit(token);
+    activations_.push_back(PendingActivation{token, target});
+    wl_display_flush(display);
+    return VX_OK;
+}
+
+void WaylandPlatform::on_activation_token(xdg_activation_token_v1 *token, const char *token_string) {
+    for (size_t i = 0; i < activations_.size(); ++i) {
+        if (activations_[i].token != token) {
+            continue;
+        }
+        WaylandWindow *target = activations_[i].target;
+        if (target != nullptr && token_string != nullptr) {
+            xdg_activation_v1_activate(activation, token_string, target->surface());
+        }
+        xdg_activation_token_v1_destroy(token);
+        activations_.erase(activations_.begin() + static_cast<std::ptrdiff_t>(i));
+        wl_display_flush(display);
+        return;
+    }
+}
+
+vx_result WaylandWindow::activate() { return platform_.activate(this); }
 
 // ---- clipboard (wl_data_device) ---------------------------------------------
 

@@ -16,7 +16,9 @@
 // The keyboard alternative walks the accepting targets of every window in
 // tree order (Tab / Shift+Tab), drops with Enter and cancels with Escape;
 // the highlighted target gets the accessibility focus so screen readers
-// announce it.
+// announce it. A target in another window activates that window (screen
+// readers only follow the focus of the active window), and Enter or Escape
+// brings the user back to the window the drag started in.
 
 #include <ui_internal.hpp>
 
@@ -174,6 +176,9 @@ bool enter_candidate(App &app, size_t index) {
     d.answer = answer;
     t->window->set_drop_highlight(t);
     vx_widget_scroll_into_view(t);
+    if (d.keyboard && t->window->window != nullptr && !vx_window_is_focused(t->window->window)) {
+        vx_window_activate(t->window->window);
+    }
     if (t->window->a11y_tree != nullptr && t->a11y != nullptr) {
         vx_a11y_tree_set_focus(t->window->a11y_tree, vx_a11y_node_get_id(t->a11y));
         t->window->a11y_dirty = true;
@@ -190,6 +195,22 @@ void leave_current(App &app) {
         t->window->set_drop_highlight(nullptr);
         call_target(t, VX_EVENT_DRAG_LEAVE, center(t->frame), d.formats, d.actions, 0, d.keyboard, true, d.source,
                     nullptr);
+    }
+}
+
+// After a keyboard drag ends with Enter or Escape: back to the window it
+// started in, if a target in another window took the activation.
+void return_home(App &app, UiWindow *home) {
+    if (home == nullptr || app.drag.active) {
+        return;
+    }
+    for (const auto &w : app.windows) {
+        if (w.get() == home) {
+            if (!home->closed && home->window != nullptr && !vx_window_is_focused(home->window)) {
+                vx_window_activate(home->window);
+            }
+            return;
+        }
     }
 }
 
@@ -505,10 +526,12 @@ bool UiWindow::drag_key(const vx_event_key &k) {
         if (!k.pressed) {
             return true;
         }
+        UiWindow *home = d.source_window;
         switch (k.keycode) {
         case VX_KEY_ESCAPE:
             leave_current(app);
             app.end_drag(VX_DRAG_ACTION_NONE);
+            return_home(app, home);
             break;
         case VX_KEY_TAB: cycle(app, (k.modifiers & VX_MOD_SHIFT) != 0U); break;
         case VX_KEY_ENTER:
@@ -516,6 +539,7 @@ bool UiWindow::drag_key(const vx_event_key &k) {
         case VX_KEY_SPACE:
             if (d.target != nullptr) {
                 drop_on_current(app, center(d.target->frame), k.modifiers);
+                return_home(app, home);
             }
             break;
         default: break; // other keys do nothing while carrying

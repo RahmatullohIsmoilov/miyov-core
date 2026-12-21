@@ -316,6 +316,15 @@ class Win32Window final : public NativeWindow {
     void minimize() override { ShowWindow(hwnd_, SW_MINIMIZE); }
     void maximize() override { ShowWindow(hwnd_, SW_MAXIMIZE); }
     void restore() override { ShowWindow(hwnd_, SW_RESTORE); }
+    vx_result activate() override {
+        if (IsIconic(hwnd_) != FALSE) {
+            ShowWindow(hwnd_, SW_RESTORE);
+        }
+        // Granted while this process owns the foreground (the user is in
+        // one of its windows); otherwise Windows flashes the taskbar button.
+        SetForegroundWindow(hwnd_);
+        return VX_OK;
+    }
 
     void describe_surface(vx_surface_desc &surface) const override {
         surface.kind = VX_SURFACE_WIN32;

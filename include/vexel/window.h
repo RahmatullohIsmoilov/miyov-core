@@ -460,6 +460,21 @@ VX_WINDOW_API bool vx_window_is_maximized(const vx_window *window);
 VX_WINDOW_API bool vx_window_is_focused(const vx_window *window);
 
 /*
+ * Bring the window to the front and give it the keyboard focus (restoring it
+ * first if it is minimized). Meant for moving the user between the app's own
+ * windows while the app is active, e.g. a keyboard drag moving on to a
+ * target in another window, so that screen readers follow.
+ *
+ * The system decides: Windows grants it while the app is in the foreground,
+ * X11 window managers apply their focus-stealing rules to the latest input
+ * time, and Wayland compositors need xdg-activation-v1 and an app that has
+ * the focus. A VX_EVENT_FOCUS follows when it happens. Returns
+ * VX_ERROR_UNSUPPORTED where it cannot be asked (headless windows, Wayland
+ * without xdg-activation-v1), VX_OK when it was asked.
+ */
+VX_WINDOW_API vx_result vx_window_activate(vx_window *window);
+
+/*
  * True when the system blurs what is behind the window's translucent pixels:
  * a VX_WINDOW_TRANSPARENT window on Windows 11 22H2+ that got the acrylic
  * backdrop, with "Transparency effects" on in Settings. False on Windows 10,
