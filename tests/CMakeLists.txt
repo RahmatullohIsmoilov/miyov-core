@@ -329,6 +329,25 @@ if(TARGET widget_pack_gallery)
     endif()
 endif()
 
+# Phase 6: the app features gallery (widget pack 2, a 5,000-row model with
+# a filtered table, five languages, styles and accents, transitions) keeps
+# the idle budgets: < 20 MB private, ~0% CPU, <= 1 wakeup/s and no timer or
+# animation left; after using everything with the keyboard (animations,
+# theme and language switches, filtering, the print preview, the
+# inspector) < 30 MB private and idle again.
+if(TARGET app_features_gallery)
+    add_test(NAME run.app_features_gallery COMMAND app_features_gallery --frames 5)
+    set_tests_properties(run.app_features_gallery PROPERTIES TIMEOUT 30 ENVIRONMENT "${VEXEL_TEST_ENV}")
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        add_test(NAME budget.idle.app_features_gallery
+                 COMMAND app_features_gallery --measure-idle ${VEXEL_IDLE_SECONDS})
+        add_test(NAME budget.load.app_features_gallery
+                 COMMAND app_features_gallery --measure-load ${VEXEL_IDLE_SECONDS})
+        set_tests_properties(budget.idle.app_features_gallery budget.load.app_features_gallery PROPERTIES
+            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+    endif()
+endif()
+
 # Phase 5: the desktop demo (Framework mode) keeps the idle budgets with
 # three windows open (main, an owned window, a pop-out) and a tray icon,
 # after keyboard drags between windows and a pop-out/dock round trip:
