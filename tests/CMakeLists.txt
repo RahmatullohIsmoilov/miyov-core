@@ -91,7 +91,9 @@ if(UNIX AND NOT APPLE AND NOT BUILD_SHARED_LIBS)
     add_dependencies(test_desktop_dbus mock_desktop)
     vexel_configure_target(test_desktop_dbus)
     if(VEXEL_DBUS_RUN_SESSION)
-        add_test(NAME test_desktop_dbus COMMAND ${VEXEL_DBUS_RUN_SESSION} -- $<TARGET_FILE:test_desktop_dbus>)
+        add_test(NAME test_desktop_dbus
+                 COMMAND ${VEXEL_DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tools/dbus-session.conf
+                         -- $<TARGET_FILE:test_desktop_dbus>)
     else()
         add_test(NAME test_desktop_dbus COMMAND test_desktop_dbus)
     endif()
@@ -338,7 +340,8 @@ if(TARGET desktop_demo)
             TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
         if(TARGET mock_desktop AND VEXEL_DBUS_RUN_SESSION)
             add_test(NAME budget.idle_tray.desktop_demo
-                     COMMAND ${VEXEL_DBUS_RUN_SESSION} -- sh
+                     COMMAND ${VEXEL_DBUS_RUN_SESSION}
+                             --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tools/dbus-session.conf -- sh
                              ${CMAKE_CURRENT_SOURCE_DIR}/tools/with_mock_desktop.sh $<TARGET_FILE:mock_desktop>
                              $<TARGET_FILE:desktop_demo> --exercise --require-tray
                              --measure-idle ${VEXEL_IDLE_SECONDS})
@@ -603,6 +606,18 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
                          sh "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi.sh" $<TARGET_FILE:widget_pack_gallery>
                          "${CMAKE_CURRENT_SOURCE_DIR}/native/pack_check_x11.py")
         set_tests_properties(native.pack.x11 PROPERTIES
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
+    # Phase 5: the desktop demo used like a person would (docs/checklists/
+    # phase-5.md): owned windows and the pop-out, keyboard drags with the
+    # screen reader focus, pointer drags in the app and to and from gedit,
+    # zenity's message box and file dialogs.
+    if(TARGET desktop_demo)
+        add_test(NAME native.desktop_demo.x11
+                 COMMAND sh "${x11_session}" wm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/desktop_demo_x11.sh" $<TARGET_FILE:desktop_demo>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/desktop_demo_x11.py")
+        set_tests_properties(native.desktop_demo.x11 PROPERTIES
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     endif()
 endif()
