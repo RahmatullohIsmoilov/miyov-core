@@ -322,12 +322,15 @@ std::vector<std::string> zenity_file_args(const FileDialogRequest &r) {
         a.emplace_back("--save");
         a.push_back("--filename=" + start_folder(r) + "/" + r.file_name);
         break;
+    // zenity 4 (GTK 4) opens a "<folder>/" path in its parent folder, with
+    // the folder selected and the file filters dropped; a name inside the
+    // folder that does not exist opens the folder itself on zenity 3 and 4.
     case VX_FILE_DIALOG_FOLDER:
         a.emplace_back("--directory");
-        a.push_back("--filename=" + start_folder(r) + "/");
+        a.push_back("--filename=" + start_folder(r) + "/.vexel-start");
         break;
     default:
-        a.push_back("--filename=" + start_folder(r) + "/");
+        a.push_back("--filename=" + start_folder(r) + "/.vexel-start");
         if ((r.flags & VX_FILE_DIALOG_MULTIPLE) != 0U) {
             a.emplace_back("--multiple");
             a.emplace_back("--separator=\n");
