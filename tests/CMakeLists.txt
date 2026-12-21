@@ -322,6 +322,32 @@ if(TARGET widget_pack_gallery)
     endif()
 endif()
 
+# Phase 5: the desktop demo (Framework mode) keeps the idle budgets with
+# three windows open (main, an owned window, a pop-out) and a tray icon,
+# after keyboard drags between windows and a pop-out/dock round trip:
+# < 20 MB private, ~0% CPU, <= 1 wakeup/s across all threads. On Linux a
+# second run puts the tray icon on a real (fake-host) StatusNotifierItem
+# watcher on a private session bus, so the D-Bus connection is idle too.
+if(TARGET desktop_demo)
+    add_test(NAME run.desktop_demo COMMAND desktop_demo --frames 5 --no-tray)
+    set_tests_properties(run.desktop_demo PROPERTIES TIMEOUT 30 ENVIRONMENT "${VEXEL_TEST_ENV}")
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        add_test(NAME budget.idle.desktop_demo
+                 COMMAND desktop_demo --exercise --measure-idle ${VEXEL_IDLE_SECONDS})
+        set_tests_properties(budget.idle.desktop_demo PROPERTIES
+            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        if(TARGET mock_desktop AND VEXEL_DBUS_RUN_SESSION)
+            add_test(NAME budget.idle_tray.desktop_demo
+                     COMMAND ${VEXEL_DBUS_RUN_SESSION} -- sh
+                             ${CMAKE_CURRENT_SOURCE_DIR}/tools/with_mock_desktop.sh $<TARGET_FILE:mock_desktop>
+                             $<TARGET_FILE:desktop_demo> --exercise --require-tray
+                             --measure-idle ${VEXEL_IDLE_SECONDS})
+            set_tests_properties(budget.idle_tray.desktop_demo PROPERTIES
+                TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        endif()
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # Native chrome tests: real OS windows driven by synthetic input (SendInput on
 # Windows, XTest on X11). They move windows on the desktop, so they carry the
