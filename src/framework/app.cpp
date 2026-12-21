@@ -272,6 +272,14 @@ void App::themes_changed() {
 }
 
 App::~App() {
+    // Phase 6 state first: models unbind their views, the inspector closes
+    // its window, the frame clock stops.
+    model_destroy_all(*this);
+    inspector.reset();
+    if (appearance_watch != 0) {
+        vx_desktop_unwatch_appearance(appearance_watch);
+        appearance_watch = 0;
+    }
     drag = WidgetDrag{};
     popouts.clear();
     // Built-in dialogs still open are dismissed (file dialogs report
@@ -295,7 +303,11 @@ App::~App() {
         windows.pop_back();
         w.reset();
     }
+    animations.list.clear();
+    animations.timer = 0;
     destroy_all_signals(*this);
+    styles_destroy_all(*this);
+    i18n.reset();
     fonts.clear();
     faces.clear();
     for (vx_font *f : owned_fonts) {
@@ -440,6 +452,7 @@ vx_result vx_app_set_color_scheme(vx_app *app, uint32_t scheme) {
     if (app == nullptr || scheme > VX_COLOR_SCHEME_DARK) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
+    app->follow_system &= ~static_cast<uint32_t>(VX_FOLLOW_COLOR_SCHEME);
     if (app->scheme != scheme) {
         app->scheme = scheme;
         app->themes_changed();

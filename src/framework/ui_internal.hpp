@@ -30,6 +30,19 @@
 //   widget_text_area.cpp  TextArea
 //   widgets_pickers.cpp   DatePicker, ColorPicker
 //
+// Phase 6 widget pack 2 and app features:
+//   widgets_pack2.cpp     Toolbar, StatusBar, GroupBox, Card, Expander,
+//                         Accordion, Hyperlink, Spinner, Separator
+//   widget_toast.cpp      Toast
+//   widget_combo_box.cpp  ComboBox (editable, autocomplete)
+//   widget_calendar.cpp   Calendar
+//   animation.cpp         animations, easing, enter/exit transitions
+//   style.cpp             accent colors, desktop appearance, named styles
+//   model.cpp             model/view binding for lists, tables, trees
+//   i18n.cpp, i18n_data.inc  translations, plural rules, number and date formats
+//   print_ui.cpp          print preview and printing documents
+//   inspector.cpp         widget inspector
+//
 // Phase 5 desktop integration:
 //   desktop_ui.cpp        owned windows, moving widgets between windows,
 //                         pop-out windows, widget drag and drop (pointer,
@@ -49,6 +62,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace vexel::ui {
@@ -56,6 +70,10 @@ namespace vexel::ui {
 class UiWindow;
 class Painter;
 struct App;
+struct ModelBinding; // model.cpp
+struct ModelBindingDeleter {
+    void operator()(ModelBinding *b) const;
+};
 
 using Clock = std::chrono::steady_clock;
 uint64_t now_ns();
@@ -105,10 +123,21 @@ struct Theme {
     vx_color focus_ring{}, selection{}, selection_text{};
     vx_color titlebar_bg{}, titlebar_text{}, titlebar_inactive{}, caption_hover{}, caption_close_hover{};
     vx_color overlay{}, shadow{};
+    vx_color link{};        // derived from the accent
     float control_radius = 4.0f;
     float titlebar_height = 32.0f;
     float font_size = 14.0f;
+    std::string font_family; // empty: the window's (app or preset) family
+    uint32_t font_weight = 0; // 0: regular
 };
+
+// Theme tokens by name (style.cpp): colors and numbers of a Theme.
+vx_color *theme_color_slot(Theme &t, const std::string &token);
+float *theme_number_slot(Theme &t, const std::string &token);
+// Derive accent-based tokens (accent text, focus ring, selection, link).
+void apply_accent(Theme &t, vx_color accent, bool dark);
+// The app's accent (its own or the desktop's) and font size over `t`.
+void apply_app_overrides(App &app, Theme &t);
 
 void register_builtin_themes();
 const char *builtin_theme_name(uint32_t chrome, uint32_t scheme);
@@ -207,6 +236,11 @@ class Painter {
     vx_rect damage;         // logical
     vx_color bg;            // what is behind the widget being painted
     uint32_t widgets_painted = 0;
+    float opacity = 1.0f;         // multiplies every color's alpha (fades)
+    vx_point offset{0.0f, 0.0f};  // added to every coordinate (slides)
+
+    vx_color ink(vx_color c) const { return vx_color{c.r, c.g, c.b, c.a * opacity}; }
+    vx_rect at(const vx_rect &r) const { return vx_rect{r.x + offset.x, r.y + offset.y, r.width, r.height}; }
 
     void fill(const vx_rect &r, vx_color c) const;
     void round(const vx_rect &r, float radius, vx_color c) const;
@@ -219,7 +253,10 @@ class Painter {
     void icon(Icon i, vx_point center, vx_color color) const;
     // A 1 px outline of `r` (inside it).
     void outline(const vx_rect &r, vx_color c, float width = 1.0f) const;
-    void push_clip(const vx_rect &r) const { vx_canvas_push_clip(canvas, &r); }
+    void push_clip(const vx_rect &r) const {
+        const vx_rect a = at(r);
+        vx_canvas_push_clip(canvas, &a);
+    }
     void pop_clip() const { vx_canvas_pop_clip(canvas); }
 };
 
@@ -334,8 +371,8 @@ struct vx_widget {
     bool pressed = false;
     std::vector<std::string> items;
     std::vector<vexel::ui::Connection> connections;
-    vx_signal *bindings[4] = {nullptr, nullptr, nullptr, nullptr};
-    uint32_t binding_subs[4] = {0, 0, 0, 0};
+    vx_signal *bindings[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    uint32_t binding_subs[5] = {0, 0, 0, 0, 0};
     vx_widget *context_menu = nullptr; // non-owning
 
     // ---- drag and drop (desktop_ui.cpp) -------------------------------------
@@ -343,6 +380,48 @@ struct vx_widget {
     uint32_t drop_formats = 0;         // 0: not a drop target
     vx_drop_fn drop_fn = nullptr;
     void *drop_userdata = nullptr;
+
+    // ---- Phase 6 --------------------------------------------------------------
+    float opacity = 1.0f;
+    vx_point translation{0.0f, 0.0f};
+    std::string style_name;             // vx_widget_set_style_name
+    mutable const vexel::ui::Theme *theme_cache = nullptr;
+    mutable uint64_t theme_cache_key = ~0ULL;
+    uint32_t transition = 0;            // enum vx_transition
+    uint32_t transition_ms = 0;
+    uint32_t transition_easing = 0;
+    bool exiting = false;               // an exit transition is running
+    bool destroy_after_exit = false;
+    std::string text_key_context;       // vx_widget_set_text_key
+    std::string text_key;
+    bool has_text_key = false;
+    std::unique_ptr<vexel::ui::ModelBinding, vexel::ui::ModelBindingDeleter> model_binding;
+    // A node inside this widget (or its descendants) screen readers should
+    // see focused instead of the focused descendant's own (combo box
+    // suggestions while the text field keeps the keyboard).
+    virtual vx_a11y_node *a11y_active_descendant() { return nullptr; }
+    // The app's locale changed (calendars relabel).
+    virtual void locale_changed() {}
+    // Model binding (model.cpp): the widget shows `count` rows read from
+    // its binding. Lists, tables and dropdowns implement it.
+    virtual bool accepts_model() const { return false; }
+    // Drawing offset of the widget itself and its ancestors.
+    vx_point paint_offset() const;
+    // Called once the widget is in the tree (layout and a11y nodes exist):
+    // widgets that build children of their own (an expander's content).
+    virtual void attached() {}
+    // Where vx_widget_create puts children (an expander's content column).
+    virtual vx_widget *content_parent() { return this; }
+    // What vx_widget_focus focuses (a combo box's text field).
+    virtual vx_widget *focus_proxy() { return this; }
+    // An EXPANDER child opened (accordions close the others).
+    virtual void child_expanded(vx_widget *expander) { (void)expander; }
+    // Toolbars: one Tab stop for all their items (the last focused one).
+    virtual bool roving_focus() const { return false; }
+    virtual vx_widget *roving_current() const { return nullptr; }
+    virtual void descendant_focused(vx_widget *w) { (void)w; }
+    // A descendant is being destroyed: drop pointers to it.
+    virtual void widget_forgotten(vx_widget *w) { (void)w; }
 
     // ---- accessibility ------------------------------------------------------
     vx_a11y_node *a11y = nullptr; // owned by the window's tree
@@ -493,6 +572,17 @@ std::unique_ptr<vx_widget> make_spin_box(UiWindow *window);
 std::unique_ptr<vx_widget> make_text_area(UiWindow *window);
 std::unique_ptr<vx_widget> make_date_picker(UiWindow *window);
 std::unique_ptr<vx_widget> make_color_picker(UiWindow *window);
+// Phase 6 widget pack 2.
+std::unique_ptr<vx_widget> make_pack2_widget(uint32_t kind, UiWindow *window);
+std::unique_ptr<vx_widget> make_toast(UiWindow *window);
+std::unique_ptr<vx_widget> make_combo_box(UiWindow *window);
+std::unique_ptr<vx_widget> make_calendar(UiWindow *window);
+vx_result toast_show(vx_widget *toast, const char *text, uint32_t duration_ms, bool urgent);
+vx_result toast_set_action(vx_widget *toast, const char *label);
+vx_result combo_box_set_completion(vx_widget *combo, uint32_t completion);
+size_t combo_box_suggestion_count(const vx_widget *combo);
+vx_result calendar_set_days(vx_widget *calendar, int64_t days);
+int64_t calendar_days(const vx_widget *calendar);
 // Attach a new widget under `parent` (layout node, a11y node, theme).
 vx_result attach_widget(vx_widget *parent, std::unique_ptr<vx_widget> w, vx_widget **out);
 // Widget pack APIs (each in its widget's file).
@@ -577,6 +667,14 @@ class UiWindow {
     // Theme in effect.
     Theme theme;
     uint64_t theme_generation = 0;
+    // Themes of named styles over `theme` (style.cpp), rebuilt when the
+    // theme or any style changes.
+    std::map<std::string, std::unique_ptr<Theme>> styled_themes;
+    uint64_t styled_key = 0;
+    const Theme &styled_theme(const std::string &style_name);
+    // Phase 6: toasts shown (bottom of the window, newest last).
+    std::vector<vx_widget *> toasts;
+    void layout_toasts();
     vx_font *last_font_ = nullptr; // font of the last theme refresh
     vx_font *fonts_prepared_for_ = nullptr; // last_font_ when prepare_fonts() last ran
     void prepare_fonts();
@@ -705,6 +803,60 @@ class UiWindow {
     void publish_a11y();
 };
 
+// ---- Phase 6 app state ---------------------------------------------------------
+
+struct Animation {
+    uint32_t id = 0;
+    vx_animation_desc desc{};
+    Clock::time_point start{};   // when the delay ends
+    bool resolved = false;       // `from` read from the property
+    double from = 0.0;
+    double value = 0.0;
+    uint32_t run = 0;            // repeats done
+    bool done = false;
+    bool transition_exit = false; // hide or destroy the widget at the end
+};
+
+struct AnimationClock {
+    std::vector<Animation> list;
+    uint32_t next_id = 1;
+    uint32_t timer = 0;          // the app timer while any runs
+    uint64_t frames = 0;
+    uint32_t mode = VX_ANIMATIONS_SYSTEM;
+    Clock::duration skew{};      // vx_app_advance_animations
+    bool ticking = false;
+};
+void animation_tick(App &app);
+void animations_widget_gone(App &app, vx_widget *w);
+bool animations_enabled(const App &app);
+// Enter / exit transitions of vx_widget_set_visible.
+bool transition_visibility(vx_widget *w, bool visible);
+void set_visible_now(vx_widget *w, bool visible); // no transition
+void model_widget_gone(App &app, vx_widget *w);
+void model_signal_gone(App &app, vx_signal *s);
+void animations_signal_gone(App &app, vx_signal *s);
+void model_view_changed(vx_widget *w); // a bound view's ON_CHANGE
+
+struct I18n;
+struct I18nDeleter {
+    void operator()(I18n *p) const;
+};
+struct Inspector;
+struct InspectorDeleter {
+    void operator()(Inspector *p) const;
+};
+void inspector_window_gone(App &app, UiWindow *w);
+void toast_forget(UiWindow *w, vx_widget *gone);
+void inspector_target_changed(UiWindow *w); // the target repainted
+void inspector_widget_gone(App &app, vx_widget *w);
+// The overlay the inspector draws on its target (bounds outline).
+void inspector_paint_target(UiWindow *w, Painter &p);
+bool inspector_pick(UiWindow *w, vx_point p); // true: consumed by Pick
+bool inspector_key(UiWindow *w, const vx_event_key &k); // Ctrl+Shift+I
+void locale_changed_all(App &app);           // relabel and re-translate
+void model_destroy_all(App &app);
+void styles_destroy_all(App &app);
+
 // ---- the application ---------------------------------------------------------
 
 struct Timer {
@@ -807,6 +959,35 @@ struct App {
     void flush_windows();
     uint32_t next_wait_ms() const;
     void themes_changed();
+
+    // ---- Phase 6 (animation.cpp, style.cpp, model.cpp, i18n.cpp, inspector.cpp)
+    AnimationClock animations;
+    // Theming.
+    uint32_t follow_system = VX_FOLLOW_ACCENT | VX_FOLLOW_REDUCED_MOTION;
+    bool has_accent_override = false;
+    vx_color accent_override{};
+    vx_appearance desktop{};        // last appearance read from the desktop
+    bool desktop_read = false;
+    uint32_t appearance_watch = 0;
+    float font_size_override = 0.0f;
+    std::vector<std::unique_ptr<vx_style>> styles;
+    uint64_t style_generation = 1;
+    void ensure_appearance();       // read the desktop once, start watching
+    void appearance_changed(const vx_appearance &a);
+    bool dark() const { return scheme == VX_COLOR_SCHEME_DARK; }
+    // Models.
+    std::vector<std::unique_ptr<vx_model>> models;
+    // Localization.
+    std::unique_ptr<I18n, I18nDeleter> i18n;
+    I18n &i18n_state();
+    // Inspector.
+    std::unique_ptr<Inspector, InspectorDeleter> inspector;
+    // Expires with the app: work finishing later (print jobs) checks it.
+    std::shared_ptr<int> life_token = std::make_shared<int>(0);
+    bool inspector_shortcut = false;
+    uint32_t inspector_shortcut_id = 0;
+    // Widgets went away (animations and models drop them).
+    void widget_gone_phase6(vx_widget *w);
     ~App();
 };
 
@@ -823,6 +1004,54 @@ struct vx_app : vexel::ui::App {};
 
 struct vx_ui_window : vexel::ui::UiWindow {
     explicit vx_ui_window(vexel::ui::App &a) : UiWindow(a) {}
+};
+
+struct vx_style {
+    vexel::ui::App *app = nullptr;
+    std::string name;
+    std::string base;
+    std::map<std::string, vx_color> colors;
+    std::map<std::string, float> numbers;
+    bool has_family = false;
+    std::string family;
+    float size = 0.0f;
+    uint32_t weight = 0;
+};
+
+struct vx_model {
+    vexel::ui::App *app = nullptr;
+    uint32_t columns = 1;
+    std::vector<std::string> titles;
+    uint32_t display_column = 0;
+    struct Row {
+        uint32_t id = 0;
+        uint32_t parent = 0;
+        uint64_t seq = 0; // insertion order
+        std::vector<std::string> cells;
+        std::vector<uint32_t> children;
+    };
+    std::unordered_map<uint32_t, Row> rows;
+    std::vector<uint32_t> top;
+    uint32_t next_id = 1;
+    uint64_t next_seq = 1;
+    int32_t sort_column = -1;
+    bool sort_descending = false;
+    vx_signal *filter = nullptr;
+    uint32_t filter_subscription = 0;
+    int32_t filter_column = -1;
+    std::string filter_text; // lowercased
+    std::vector<uint32_t> visible;            // top-level rows passing the filter
+    std::unordered_map<uint32_t, bool> shown; // tree: row -> passes or has a passing descendant
+    vx_signal *count_signal = nullptr;
+    struct Subscriber {
+        uint32_t id = 0;
+        vx_model_fn fn = nullptr;
+        void *userdata = nullptr;
+    };
+    std::vector<Subscriber> subscribers;
+    uint32_t next_subscription = 1;
+    std::vector<vx_widget *> views;
+    int notifying = 0;
 };
 
 struct vx_signal {

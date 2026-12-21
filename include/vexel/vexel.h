@@ -24,11 +24,13 @@
 #include "vexel/base.h"
 #include "vexel/window.h"
 #include "vexel/desktop.h"
+#include "vexel/print.h"
 #include "vexel/render.h"
 #include "vexel/text.h"
 #include "vexel/layout.h"
 #include "vexel/a11y.h"
 #include "vexel/ui.h"
+#include "vexel/i18n.h"
 
 /* ========================================================================= */
 /* Plugin hook: widget classes                                               */

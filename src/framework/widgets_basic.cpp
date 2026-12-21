@@ -124,7 +124,13 @@ class Button final : public vx_widget {
         } else if (on && hovered) {
             fill = t.control_hover;
         }
-        p.bordered(frame, r, fill, t.control_border);
+        // Toolbar buttons are flat until the pointer is on them.
+        const bool flat = parent != nullptr && parent->kind == VX_WIDGET_TOOLBAR && !(on && hovered);
+        if (flat) {
+            fill = p.bg;
+        } else {
+            p.bordered(frame, r, fill, t.control_border);
+        }
         block_.update(text_context(), font(), text, -1.0f);
         const vx_size s = block_.size();
         p.text(block_, vx_point{frame.x + (frame.width - s.width) * 0.5f, frame.y + (frame.height - s.height) * 0.5f},
@@ -897,7 +903,7 @@ std::unique_ptr<vx_widget> make_widget(uint32_t kind, UiWindow *window) {
     case VX_WIDGET_COLOR_PICKER:
         return make_color_picker(window);
     default:
-        return nullptr;
+        return make_pack2_widget(kind, window);
     }
 }
 

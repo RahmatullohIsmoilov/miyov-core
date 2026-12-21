@@ -44,6 +44,9 @@
 #include <string>
 
 namespace vexel::window {
+namespace desktop {
+void appearance_changed(); // desktop_extras.cpp
+} // namespace desktop
 namespace {
 
 // Defined locally so older SDK / MinGW headers still build.
@@ -907,12 +910,20 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         // re-read vx_window_has_blur_backdrop().
         if (lp != 0 && std::wcscmp(reinterpret_cast<const wchar_t *>(lp), L"ImmersiveColorSet") == 0) {
             InvalidateRect(hwnd_, nullptr, FALSE);
+            desktop::appearance_changed(); // accent or light/dark
+        }
+        if (wp == SPI_SETCLIENTAREAANIMATION) {
+            desktop::appearance_changed(); // "Animation effects"
         }
         // "Underline access keys" changed: repaint so menus re-read
         // vx_window_access_keys_always_underlined().
         if (wp == SPI_SETKEYBOARDCUES) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
+        break;
+
+    case WM_DWMCOLORIZATIONCOLORCHANGED:
+        desktop::appearance_changed();
         break;
 
     case WM_DPICHANGED: {

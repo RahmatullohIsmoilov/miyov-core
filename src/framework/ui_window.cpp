@@ -14,6 +14,7 @@
 #include <ui_internal.hpp>
 
 #include <algorithm>
+#include <initializer_list>
 #include <cmath>
 #include <cstring>
 #include <new>
@@ -105,6 +106,7 @@ void UiWindow::refresh_theme() {
     const char *builtin = builtin_theme_name(chrome, app.scheme);
     const std::string name = app.theme.empty() ? std::string(builtin) : app.theme;
     resolve_theme(name, builtin, theme);
+    apply_app_overrides(app, theme);
     ++theme_generation;
     // Colors alone change nothing in the layout; a different font (size,
     // family chain resolving to another face) re-measures every widget.
@@ -336,6 +338,7 @@ void UiWindow::layout_now() {
     for (vx_widget *o : overlays) {
         layout_overlay(o);
     }
+    layout_toasts();
     startup_mark("  placed");
     stats.last_layout_ms = static_cast<double>(now_ns() - t0) / 1.0e6;
     unpainted_layout_ms += stats.last_layout_ms; // counted in the next frame's time
@@ -469,6 +472,10 @@ void UiWindow::paint(const vx_irect &device_damage) {
     if (tooltip_shown != nullptr) {
         tooltip_shown->paint_overlay(p);
     }
+    for (vx_widget *t : toasts) {
+        t->paint_overlay(p);
+    }
+    inspector_paint_target(this, p);
     paint_drop_highlight(p);
     startup_mark("  widgets drawn");
     vx_canvas_end_frame(canvas);
@@ -506,29 +513,36 @@ void UiWindow::prepare_fonts() {
 }
 
 void UiWindow::paint_widget(vx_widget *w, Painter &p) {
-    if (!w->shown || !w->placed || w->overlay || empty(w->visible)) {
-        return; // hidden, or scrolled out of its scroll view
+    if (!w->shown || !w->placed || w->overlay || empty(w->visible) || w->opacity <= 0.0f) {
+        return; // hidden, scrolled out of its scroll view, or faded out
     }
+    // Animations may fade (opacity) and slide (translation) a subtree.
+    const vx_point saved_offset = p.offset;
+    const float saved_opacity = p.opacity;
+    p.offset = vx_point{p.offset.x + w->translation.x, p.offset.y + w->translation.y};
     // Focus rings draw up to 3 px outside the widget.
-    if (empty(intersect(inset(w->visible, -4.0f, -4.0f), p.damage))) {
+    if (empty(intersect(inset(p.at(w->visible), -4.0f, -4.0f), p.damage))) {
+        p.offset = saved_offset;
         return;
     }
+    p.opacity *= w->opacity;
     ++p.widgets_painted;
     w->paint(p);
-    if (w->children.empty()) {
-        return;
+    if (!w->children.empty()) {
+        const bool clip = w->clips_children();
+        if (clip) {
+            p.push_clip(w->visible);
+        }
+        for (auto &c : w->children) {
+            paint_widget(c.get(), p);
+        }
+        if (clip) {
+            p.pop_clip();
+        }
+        w->paint_overlay(p); // scroll bars on top of the content
     }
-    const bool clip = w->clips_children();
-    if (clip) {
-        p.push_clip(w->visible);
-    }
-    for (auto &c : w->children) {
-        paint_widget(c.get(), p);
-    }
-    if (clip) {
-        p.pop_clip();
-    }
-    w->paint_overlay(p); // scroll bars on top of the content
+    p.offset = saved_offset;
+    p.opacity = saved_opacity;
 }
 
 // ---- chrome presets -------------------------------------------------------------
@@ -673,11 +687,32 @@ vx_result UiWindow::set_chrome(uint32_t preset) {
 // ---- focus --------------------------------------------------------------------
 
 void UiWindow::collect_focusable(vx_widget *w, std::vector<vx_widget *> &out) {
-    if (!w->shown || !w->is_enabled_in_tree()) {
-        return;
+    if (!w->shown || w->exiting || !w->is_enabled_in_tree()) {
+        return; // hidden, leaving (exit transition) or disabled
     }
     if (w->focusable()) {
         out.push_back(w);
+    }
+    if (w->roving_focus()) {
+        // One Tab stop: the focused item, else the last one used, else the first.
+        std::vector<vx_widget *> items;
+        for (auto &c : w->children) {
+            if (!c->overlay) {
+                collect_focusable(c.get(), items);
+            }
+        }
+        if (items.empty()) {
+            return;
+        }
+        vx_widget *pick = items.front();
+        for (vx_widget *cand : {focus, w->roving_current()}) {
+            if (cand != nullptr && std::find(items.begin(), items.end(), cand) != items.end()) {
+                pick = cand;
+                break;
+            }
+        }
+        out.push_back(pick);
+        return;
     }
     for (auto &c : w->children) {
         if (!c->overlay) {
@@ -735,6 +770,9 @@ void UiWindow::set_focus(vx_widget *w, bool visible) {
         old->on_focus(false);
     }
     if (w != nullptr) {
+        for (vx_widget *a = w->parent; a != nullptr; a = a->parent) {
+            a->descendant_focused(w);
+        }
         w->on_focus(true);
         if (visible) {
             vx_widget_scroll_into_view(w);
@@ -758,12 +796,24 @@ void UiWindow::sync_a11y_focus() {
         n = top->a11y_focus_node();
     } else if (focus != nullptr) {
         n = focus->a11y_focus_node();
+        for (vx_widget *a = focus->parent; a != nullptr; a = a->parent) {
+            if (vx_a11y_node *d = a->a11y_active_descendant()) {
+                n = d;
+                break;
+            }
+        }
     }
     vx_a11y_tree_set_focus(a11y_tree, n != nullptr ? vx_a11y_node_get_id(n) : 0);
     a11y_dirty = true;
 }
 
 void UiWindow::widget_destroyed(vx_widget *w) {
+    for (vx_widget *a = w->parent; a != nullptr; a = a->parent) {
+        a->widget_forgotten(w);
+    }
+    toasts.erase(std::remove(toasts.begin(), toasts.end(), w), toasts.end());
+    toast_forget(this, w);
+    inspector_widget_gone(app, w);
     if (focus == w) {
         focus = nullptr;
         sync_a11y_focus();
@@ -846,6 +896,14 @@ void UiWindow::close_overlay(vx_widget *w) {
 // ---- input --------------------------------------------------------------------
 
 vx_widget *UiWindow::hit(vx_point p) {
+    vx_widget *top = top_overlay();
+    if (top == nullptr || top->kind != VX_WIDGET_MODAL) {
+        for (auto it = toasts.rbegin(); it != toasts.rend(); ++it) {
+            if (vx_widget *h = (*it)->hit_test(p)) {
+                return h;
+            }
+        }
+    }
     for (auto it = overlays.rbegin(); it != overlays.rend(); ++it) {
         vx_widget *o = *it;
         if (vx_widget *h = o->hit_test(p)) {
@@ -1301,7 +1359,9 @@ bool UiWindow::handle_event(const vx_event &ev) {
         break;
     case VX_EVENT_MOUSE_BUTTON:
         input = true;
-        handle_mouse_button(ev.data.mouse);
+        if (!(ev.data.mouse.pressed && inspector_pick(this, ev.data.mouse.position))) {
+            handle_mouse_button(ev.data.mouse);
+        }
         handled = true;
         break;
     case VX_EVENT_MOUSE_WHEEL:
@@ -1311,7 +1371,7 @@ bool UiWindow::handle_event(const vx_event &ev) {
         break;
     case VX_EVENT_KEY:
         input = true;
-        handled = handle_key(ev.data.key);
+        handled = inspector_key(this, ev.data.key) || handle_key(ev.data.key);
         break;
     case VX_EVENT_TEXT_INPUT:
         input = true;

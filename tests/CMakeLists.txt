@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The VexelUI Authors
 
-set(VEXEL_PUBLIC_HEADERS base window desktop render text layout a11y ui vexel)
+set(VEXEL_PUBLIC_HEADERS base window desktop print render text layout a11y ui i18n vexel)
 set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/header_check")
 
 # ---------------------------------------------------------------------------
@@ -51,7 +51,10 @@ endif()
 # are deterministic and need no display. Native backends are exercised by the
 # native_* tests below.
 set(VEXEL_TEST_ENV ${VEXEL_SANITIZER_ENV}
-    "VEXEL_WINDOW_BACKEND=headless" "VEXEL_RENDER_BACKEND=software")
+    "VEXEL_WINDOW_BACKEND=headless" "VEXEL_RENDER_BACKEND=software"
+    # Phase 6: never read the desktop's accent or motion settings, never
+    # reach a real printer.
+    "VEXEL_APPEARANCE=off" "VEXEL_PRINT_BACKEND=none")
 
 function(vexel_add_test name)
     cmake_parse_arguments(ARG "" "" "SOURCES;LIBS" ${ARGN})
@@ -155,6 +158,8 @@ if(VEXEL_BUILD_FRAMEWORK)
     # and drop (pointer, keyboard, OS), built-in dialogs, last-window quit.
     vexel_add_test(test_desktop_ui SOURCES test_desktop_ui.cpp LIBS vexel-ui)
     vexel_add_test(test_widget_pack SOURCES test_widget_pack.cpp LIBS vexel-ui)
+    vexel_add_test(test_widget_pack2 SOURCES test_widget_pack2.cpp LIBS vexel-ui)
+    vexel_add_test(test_app_features SOURCES test_app_features.cpp LIBS vexel-ui)
 
     # Section 5.1 budgets for Layer 2 (see bench_framework.cpp): every frame
     # < 16.7 ms with ~600 widgets, long text and a 10,000-row list; input ->
