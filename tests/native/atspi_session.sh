@@ -51,6 +51,12 @@ dbus-run-session --config-file="$config" -- sh -c '
     done
     gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
         --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled "<true>" >/dev/null
+    # Clients that look at the X display first (libatspi reads the root
+    # window property AT_SPI_BUS) could find another bus there, such as the one an
+    # input method started; the address in the environment comes first.
+    AT_SPI_BUS_ADDRESS="$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
+        --method org.a11y.Bus.GetAddress | sed -e "s/^(.//" -e "s/.,)\$//")"
+    export AT_SPI_BUS_ADDRESS
     "$@"
     rc=$?
     kill $launcher_pid 2>/dev/null
