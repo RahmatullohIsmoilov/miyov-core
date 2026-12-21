@@ -733,6 +733,61 @@ void test_run_and_last_window() {
     vx_app_destroy(app);
 }
 
+// A screen reader presses a button whose callback opens a window (a
+// pop-out) while vx_app_run walks its windows to answer such requests.
+struct A11yPopOut {
+    vx_app *app = nullptr;
+    vx_ui_window *win = nullptr;
+    vx_widget *button = nullptr;
+    vx_widget *panel = nullptr;
+    int popped = 0;
+};
+
+void pop_panel(vx_widget *, uint32_t, void *userdata) {
+    auto *t = static_cast<A11yPopOut *>(userdata);
+    vx_ui_window *pw = nullptr;
+    if (vx_widget_pop_out(t->panel, nullptr, &pw) == VX_OK && pw != nullptr) {
+        ++t->popped;
+    }
+}
+
+void press_from_screen_reader(void *userdata) {
+    auto *t = static_cast<A11yPopOut *>(userdata);
+    vx_a11y_action_request r{};
+    r.struct_size = sizeof(r);
+    r.action = VX_A11Y_ACTION_CLICK;
+    r.target = vx_a11y_node_get_id(vx_widget_a11y_node(t->button));
+    VX_CHECK_EQ(vx_a11y_tree_dispatch_action(vx_ui_window_a11y_tree(t->win), &r), VX_OK);
+}
+
+void check_popped_then_quit(void *userdata) {
+    auto *t = static_cast<A11yPopOut *>(userdata);
+    if (t->popped == 0 && vx_app_window_count(t->app) < 2) {
+        VX_CHECK_EQ(vx_loop_post(check_popped_then_quit, t), VX_OK); // not handled yet
+        return;
+    }
+    vx_app_quit(t->app, 0);
+}
+
+void test_a11y_action_opens_window_in_run() {
+    A11yPopOut t;
+    t.app = make_app();
+    t.win = make_window(t.app, "Main");
+    vx_widget *root = vx_ui_window_root(t.win);
+    t.button = create(root, VX_WIDGET_BUTTON, "Pop out");
+    t.panel = create(root, VX_WIDGET_COLUMN);
+    vx_widget_set_accessible_label(t.panel, "Panel");
+    create(t.panel, VX_WIDGET_LABEL, "inside");
+    VX_CHECK_EQ(vx_widget_connect(t.button, VX_WIDGET_ON_ACTIVATE, pop_panel, &t, nullptr), VX_OK);
+    vx_ui_window_update(t.win);
+    VX_CHECK_EQ(vx_loop_post(press_from_screen_reader, &t), VX_OK);
+    VX_CHECK_EQ(vx_loop_post(check_popped_then_quit, &t), VX_OK);
+    VX_CHECK_EQ(vx_app_run(t.app), 0);
+    VX_CHECK_EQ(t.popped, 1);
+    VX_CHECK_EQ(vx_app_window_count(t.app), 2U);
+    vx_app_destroy(t.app);
+}
+
 } // namespace
 
 int main() {
@@ -741,5 +796,6 @@ int main() {
     test_drag_and_drop();
     test_builtin_dialogs();
     test_run_and_last_window();
+    test_a11y_action_opens_window_in_run();
     VX_TEST_MAIN_END();
 }

@@ -213,7 +213,24 @@ void App::run_trims() {
 }
 
 void App::flush_windows() {
+    // A screen reader's action runs app callbacks, which may open windows
+    // (a pop-out, a dialog) or destroy them: walk a snapshot, and skip a
+    // window that is gone by its turn.
+    std::vector<UiWindow *> list;
+    try {
+        list.reserve(windows.size());
+    } catch (const std::bad_alloc &) {
+        return;
+    }
     for (auto &w : windows) {
+        list.push_back(w.get());
+    }
+    for (UiWindow *w : list) {
+        if (std::find_if(windows.begin(), windows.end(), [w](const std::unique_ptr<vx_ui_window> &p) {
+                return p.get() == w;
+            }) == windows.end()) {
+            continue;
+        }
         if (!w->closed) {
             w->process_a11y_actions();
             w->flush();
