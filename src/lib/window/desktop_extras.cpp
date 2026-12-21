@@ -73,8 +73,8 @@ AppearanceState &appearance_state() {
 }
 
 bool appearance_off() {
-    const char *v = std::getenv("VEXEL_APPEARANCE");
-    return v != nullptr && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0 || std::strcmp(v, "none") == 0);
+    const std::string v = vexel::window::get_env("VEXEL_APPEARANCE");
+    return v == "off" || v == "0" || v == "none";
 }
 
 vx_appearance empty_appearance() {
@@ -634,8 +634,15 @@ vx_result vx_desktop_open_url(const char *url_utf8) {
     if (!dk::url_ok(url)) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
-    if (const char *log = std::getenv("VEXEL_OPEN_URL_LOG"); log != nullptr && log[0] != '\0') {
-        std::FILE *f = std::fopen(log, "ab");
+    if (const std::string log = vexel::window::get_env("VEXEL_OPEN_URL_LOG"); !log.empty()) {
+#if defined(_MSC_VER)
+        std::FILE *f = nullptr;
+        if (fopen_s(&f, log.c_str(), "ab") != 0) {
+            f = nullptr;
+        }
+#else
+        std::FILE *f = std::fopen(log.c_str(), "ab");
+#endif
         if (f == nullptr) {
             return VX_ERROR_UNKNOWN;
         }

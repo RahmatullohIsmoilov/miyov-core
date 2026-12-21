@@ -65,9 +65,18 @@ inline std::string temp_dir() {
     return d;
 }
 
+inline std::FILE *open_file(const std::string &path, const char *mode) {
+#if defined(_MSC_VER)
+    std::FILE *f = nullptr;
+    return fopen_s(&f, path.c_str(), mode) == 0 ? f : nullptr;
+#else
+    return std::fopen(path.c_str(), mode);
+#endif
+}
+
 inline std::string read_file(const std::string &path) {
     std::string out;
-    std::FILE *f = std::fopen(path.c_str(), "rb");
+    std::FILE *f = open_file(path, "rb");
     if (f == nullptr) {
         return out;
     }
@@ -81,7 +90,7 @@ inline std::string read_file(const std::string &path) {
 }
 
 inline bool write_file(const std::string &path, const std::string &data) {
-    std::FILE *f = std::fopen(path.c_str(), "wb");
+    std::FILE *f = open_file(path, "wb");
     if (f == nullptr) {
         return false;
     }

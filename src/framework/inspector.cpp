@@ -517,6 +517,27 @@ vx_result vx_app_set_inspector_shortcut(vx_app *app, bool enabled) {
 
 namespace vexel::ui {
 
+namespace {
+
+// VEXEL_INSPECTOR=1 turns the shortcut on in any app.
+bool inspector_env_on() {
+#if defined(_MSC_VER)
+    char *value = nullptr;
+    size_t length = 0;
+    bool on = false;
+    if (_dupenv_s(&value, &length, "VEXEL_INSPECTOR") == 0 && value != nullptr) {
+        on = std::strcmp(value, "1") == 0;
+    }
+    std::free(value);
+    return on;
+#else
+    const char *value = std::getenv("VEXEL_INSPECTOR");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+#endif
+}
+
+} // namespace
+
 // Ctrl+Shift+I from any window (vx_app_set_inspector_shortcut, VEXEL_INSPECTOR=1).
 bool inspector_key(UiWindow *w, const vx_event_key &k) {
     if (!k.pressed || k.repeat || k.keycode != VX_KEY_I ||
@@ -524,8 +545,7 @@ bool inspector_key(UiWindow *w, const vx_event_key &k) {
         return false;
     }
     App &app = w->app;
-    const char *env = std::getenv("VEXEL_INSPECTOR");
-    if (!app.inspector_shortcut && !(env != nullptr && std::strcmp(env, "1") == 0)) {
+    if (!app.inspector_shortcut && !inspector_env_on()) {
         return false;
     }
     if (app.inspector && app.inspector->window == w) {

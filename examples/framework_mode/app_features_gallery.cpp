@@ -175,7 +175,9 @@ void load_translations(vx_app *app) {
 }
 
 const char *const kLanguages[] = {"en", "de", "fr", "ru", "uz"};
-const char *const kLanguageNames[] = {"English", "Deutsch", "Fran\xC3\xA7" "ais",
+// "Français" (the hex escape is split so that "a" is not read as a digit).
+constexpr char kFrancais[] = "Fran\xC3\xA7" "ais";
+const char *const kLanguageNames[] = {"English", "Deutsch", kFrancais,
                                       "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9", "O'zbek"};
 
 // Labels whose text is computed: the row count, the date and an amount.

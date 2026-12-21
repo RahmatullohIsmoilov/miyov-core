@@ -80,8 +80,7 @@ namespace vexel::window::print {
 namespace {
 
 bool backend_off() {
-    const char *v = std::getenv("VEXEL_PRINT_BACKEND");
-    return v != nullptr && std::strcmp(v, "none") == 0;
+    return vexel::window::get_env("VEXEL_PRINT_BACKEND") == "none";
 }
 
 // Letter where it is the custom paper, else A4.
@@ -428,7 +427,8 @@ std::FILE *open_file(const std::string &path) {
     }
     std::wstring w(static_cast<size_t>(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, w.data(), n);
-    return _wfopen(w.c_str(), L"wb");
+    std::FILE *f = nullptr;
+    return _wfopen_s(&f, w.c_str(), L"wb") == 0 ? f : nullptr;
 #else
     return std::fopen(path.c_str(), "wb");
 #endif
@@ -1181,7 +1181,7 @@ vx_result vx_print_dialog_show(const vx_print_dialog_desc *desc, vx_print_dialog
                 if (pd.hDevMode != nullptr) {
                     auto *dm = static_cast<DEVMODEW *>(GlobalLock(pd.hDevMode));
                     dm->dmSize = sizeof(DEVMODEW);
-                    std::wcsncpy(dm->dmDeviceName, wprinter.c_str(), CCHDEVICENAME - 1);
+                    wcsncpy_s(dm->dmDeviceName, CCHDEVICENAME, wprinter.c_str(), _TRUNCATE);
                     dm->dmFields = DM_ORIENTATION | DM_COPIES;
                     dm->dmOrientation = static_cast<short>(landscape0 ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT);
                     dm->dmCopies = static_cast<short>(copies0);

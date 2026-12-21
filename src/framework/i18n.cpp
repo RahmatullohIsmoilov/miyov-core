@@ -78,7 +78,6 @@ struct LocaleData {
 
 #include <i18n_data.inc>
 
-constexpr size_t kLocaleCount = sizeof(kLocales) / sizeof(kLocales[0]);
 constexpr size_t kCurrencyCount = sizeof(kCurrencyDigits) / sizeof(kCurrencyDigits[0]);
 static_assert(kCurrencyCount <= 32, "currency_symbols is too small");
 
