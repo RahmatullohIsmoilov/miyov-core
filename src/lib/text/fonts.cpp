@@ -15,7 +15,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <new>
 
@@ -33,6 +37,56 @@
 #endif
 
 namespace vexel::text {
+
+// ---- lookup trace ----------------------------------------------------------------
+//
+// VEXEL_FONT_TRACE=1 prints every system font lookup (family or fallback
+// character), the face it loaded and how long it took, to stderr. Lookups
+// run on the thread that shapes text, inside a frame, so this names the
+// frames that paid for one.
+
+namespace {
+
+bool font_trace_on() {
+    static const int enabled = [] {
+        char *env = nullptr;
+#if defined(_MSC_VER)
+        size_t len = 0;
+        if (_dupenv_s(&env, &len, "VEXEL_FONT_TRACE") != 0) {
+            env = nullptr;
+        }
+#else
+        env = std::getenv("VEXEL_FONT_TRACE");
+#endif
+        const int on = env != nullptr && env[0] != '\0' && std::strcmp(env, "0") != 0 ? 1 : 0;
+#if defined(_MSC_VER)
+        std::free(env);
+#endif
+        return on;
+    }();
+    return enabled != 0;
+}
+
+using TraceClock = std::chrono::steady_clock;
+
+double ms_since(TraceClock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(TraceClock::now() - t0).count();
+}
+
+void trace_lookup(const char *kind, const std::string &what, uint32_t weight, bool italic, double ms,
+                  const SystemFontMatch *match) {
+    std::fprintf(stderr, "font lookup: %-8s %-12s weight %u%s %7.2f ms -> %s\n", kind, what.c_str(), weight,
+                 italic ? " italic" : "", ms, match != nullptr ? match->path.c_str() : "(none)");
+    std::fflush(stderr);
+}
+
+std::string codepoint_name(uint32_t cp) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "U+%04X", cp);
+    return buf;
+}
+
+} // namespace
 
 // ---- FontData ------------------------------------------------------------------
 
@@ -299,10 +353,15 @@ Face *resolve_family(vx_text_context &ctx, const std::string &name, uint32_t wei
             return f->second.get();
         }
     }
+    const auto t0 = TraceClock::now();
     SystemFontMatch match;
     Face *face = nullptr;
-    if (system_find_family(name, weight, italic, match)) {
+    const bool found = system_find_family(name, weight, italic, match);
+    if (found) {
         face = load_system(ctx, match);
+    }
+    if (font_trace_on()) {
+        trace_lookup("family", name, weight, italic, ms_since(t0), face != nullptr ? &match : nullptr);
     }
     ctx.family_cache[cache_key] = face != nullptr ? face->key : std::string();
     return face;
@@ -452,12 +511,17 @@ int32_t face_for_cluster(vx_font &font, const std::string &text, size_t begin, s
         if (auto cached = font.fallback_by_codepoint.find(key); cached != font.fallback_by_codepoint.end()) {
             chosen = cached->second;
         } else {
+            const auto t0 = TraceClock::now();
             SystemFontMatch match;
             if (system_find_fallback(base, font.weight, font.italic, font.preferred_fallback, true, match)) {
                 if (Face *face = load_system(*font.context, match);
                     face != nullptr && face->color && face->has_codepoint(base)) {
                     chosen = add_face(font, face);
                 }
+            }
+            if (font_trace_on()) {
+                trace_lookup("emoji", codepoint_name(base), font.weight, font.italic, ms_since(t0),
+                             chosen >= 0 ? &match : nullptr);
             }
             font.fallback_by_codepoint[key] = chosen;
         }
@@ -491,6 +555,7 @@ int32_t face_for_cluster(vx_font &font, const std::string &text, size_t begin, s
         cached != font.fallback_by_codepoint.end()) {
         return cached->second >= 0 ? cached->second : fallback_choice;
     }
+    const auto t0 = TraceClock::now();
     int32_t chosen = -1;
     SystemFontMatch match;
     if (system_find_fallback(base, font.weight, font.italic, font.preferred_fallback, false, match)) {
@@ -498,6 +563,10 @@ int32_t face_for_cluster(vx_font &font, const std::string &text, size_t begin, s
                                                             face->has_codepoint(base)) {
             chosen = add_face(font, face);
         }
+    }
+    if (font_trace_on()) {
+        trace_lookup("fallback", codepoint_name(base), font.weight, font.italic, ms_since(t0),
+                     chosen >= 0 ? &match : nullptr);
     }
     font.fallback_by_codepoint[base] = chosen;
     return chosen >= 0 ? chosen : fallback_choice;

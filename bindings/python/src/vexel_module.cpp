@@ -42,6 +42,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace nb = nanobind;
@@ -62,6 +63,8 @@ const char *result_name(vx_result r) {
         return "unsupported";
     case VX_ERROR_INVALID_STATE:
         return "invalid state";
+    case VX_ERROR_CANCELLED:
+        return "cancelled";
     case VX_ERROR_LIMIT_REACHED:
         return "limit reached";
     default:
@@ -116,6 +119,7 @@ class App;
 struct Callback {
     App *app = nullptr;
     nb::object fn;
+    nb::object fn2; // a second callable where a C API takes two (drag source: provide, finished)
 };
 
 class App {
@@ -140,12 +144,18 @@ class App {
     }
     bool alive() const { return app_ != nullptr; }
 
+    // Windows made with vexel.Window(...): they stay allocated, closed or
+    // not, until Window.destroy() or the App goes. Every other window (a
+    // pop-out, a built-in dialog) the App frees once it closes.
+    std::unordered_set<const vx_ui_window *> user_windows;
+
     void destroy() {
         if (app_ != nullptr) {
             vx_app_destroy(app_);
             app_ = nullptr;
         }
         live_.clear();
+        user_windows.clear();
         callbacks_.clear(); // after the C objects that call them are gone
     }
 
@@ -209,6 +219,7 @@ class App {
     int traverse(visitproc visit, void *arg) const {
         for (const auto &cb : callbacks_) {
             Py_VISIT(cb->fn.ptr());
+            Py_VISIT(cb->fn2.ptr());
         }
         return 0;
     }
@@ -400,7 +411,25 @@ class Window {
             }
         }
         win_ = w;
+        app_->user_windows.insert(w);
     }
+
+    // Still one of the app's open windows (vx_app_window_* list only those).
+    bool is_open() const {
+        if (win_ == nullptr || !app_obj_.is_valid() || !app_->alive()) {
+            return false;
+        }
+        vx_app *a = app_->get();
+        for (size_t i = 0; i < vx_app_window_count(a); ++i) {
+            if (vx_app_window_at(a, i) == win_) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // A window the App made itself (pop-out, built-in dialog).
+    Window(nb::object app_obj, App *app, vx_ui_window *w) : app_obj_(std::move(app_obj)), app_(app), win_(w) {}
 
     int traverse(visitproc visit, void *arg) const {
         Py_VISIT(app_obj_.ptr());
@@ -410,10 +439,18 @@ class Window {
         app_obj_.reset();
         win_ = nullptr;
     }
+    App *app() const { return app_; }
+    const nb::object &app_obj() const { return app_obj_; }
+    uintptr_t id() const { return reinterpret_cast<uintptr_t>(win_); }
 
     vx_ui_window *get() const {
         if (win_ == nullptr || !app_obj_.is_valid() || !app_->alive()) {
             throw std::runtime_error("this window was destroyed");
+        }
+        // The App frees a closed window (a docked pop-out, an answered
+        // dialog) on its own: never hand out a pointer it may have freed.
+        if (app_->user_windows.count(win_) == 0 && !is_open()) {
+            throw std::runtime_error("this window was closed");
         }
         return win_;
     }
@@ -423,10 +460,14 @@ class Window {
         vx_ui_window *w = get();
         app_->forget_tree(vx_ui_window_root(w));
         vx_ui_window_destroy(w);
+        app_->user_windows.erase(w);
         win_ = nullptr;
     }
     void show() { check(vx_ui_window_show(get()), "vx_ui_window_show"); }
     void update() {
+        if (!is_open()) {
+            return; // closed by the input just sent (a dialog answered, a pop-out docked)
+        }
         vx_ui_window *w = get();
         vx_result r = VX_OK;
         {
@@ -461,6 +502,9 @@ class Window {
 
     // ---- input injection (tests, automation, embedding) ----
     bool dispatch(const vx_event &e) {
+        if (!is_open()) {
+            return false; // e.g. the key release after a press that closed it
+        }
         vx_ui_window *w = get();
         bool consumed = false;
         {
@@ -592,6 +636,112 @@ uint32_t connect(Widget &self, uint32_t signal, nb::object fn) {
 }
 
 
+// ---- Phase 5: windows, pop-outs, drag and drop, dialogs ---------------------------------
+
+std::optional<Window> wrap_window(const nb::object &app_obj, App *app, vx_ui_window *w) {
+    if (w == nullptr) {
+        return std::nullopt;
+    }
+    return Window(app_obj, app, w);
+}
+
+// Drag source: fn = provide(widget) -> None | (text, files, actions);
+// fn2 = finished(widget, action) or None.
+bool drag_provide_trampoline(vx_widget *source, vx_drag_data *data, uint32_t *actions, void *userdata) {
+    auto *cb = static_cast<Callback *>(userdata);
+    // Copied by the framework right after this returns.
+    static thread_local std::string text;
+    static thread_local std::vector<std::string> files;
+    static thread_local std::vector<const char *> ptrs;
+    bool start = false;
+    call_python(cb, [&] {
+        nb::handle app_obj = nb::find(cb->app);
+        nb::object r = cb->fn(Widget(nb::borrow(app_obj), cb->app, source));
+        if (r.is_none()) {
+            return;
+        }
+        auto t = nb::cast<std::tuple<std::optional<std::string>, std::optional<std::vector<std::string>>, uint32_t>>(r);
+        files = std::get<1>(t).value_or(std::vector<std::string>());
+        ptrs.clear();
+        for (const std::string &f : files) {
+            ptrs.push_back(f.c_str());
+        }
+        data->files = ptrs.empty() ? nullptr : ptrs.data();
+        data->file_count = static_cast<uint32_t>(ptrs.size());
+        if (std::get<0>(t)) {
+            text = *std::get<0>(t);
+            data->text = text.c_str();
+            data->text_length = text.size();
+        }
+        *actions = std::get<2>(t);
+        start = true;
+    });
+    return start;
+}
+
+void drag_finished_trampoline(vx_widget *source, uint32_t action, void *userdata) {
+    auto *cb = static_cast<Callback *>(userdata);
+    if (!cb->fn2.is_valid() || cb->fn2.is_none()) {
+        return;
+    }
+    call_python(cb, [&] {
+        nb::handle app_obj = nb::find(cb->app);
+        cb->fn2(Widget(nb::borrow(app_obj), cb->app, source), action);
+    });
+}
+
+uint32_t drop_trampoline(vx_widget *target, const vx_drop_event *ev, void *userdata) {
+    auto *cb = static_cast<Callback *>(userdata);
+    uint32_t answer = VX_DRAG_ACTION_NONE;
+    call_python(cb, [&] {
+        nb::handle app_obj = nb::find(cb->app);
+        nb::object app_ref = nb::borrow(app_obj);
+        nb::dict d;
+        d["type"] = ev->type;
+        d["x"] = ev->position.x;
+        d["y"] = ev->position.y;
+        d["formats"] = ev->formats;
+        d["actions"] = ev->actions;
+        d["modifiers"] = ev->modifiers;
+        d["from_keyboard"] = ev->from_keyboard;
+        d["from_self"] = ev->from_self;
+        if (ev->source != nullptr) {
+            d["source"] = Widget(app_ref, cb->app, ev->source);
+        } else {
+            d["source"] = nb::none();
+        }
+        if (ev->type == VX_EVENT_DROP) {
+            d["text"] = ev->text != nullptr ? nb::object(nb::str(ev->text)) : nb::none();
+            nb::list files;
+            for (uint32_t i = 0; i < ev->file_count; ++i) {
+                files.append(nb::str(ev->files[i]));
+            }
+            d["files"] = files;
+        }
+        nb::object r = cb->fn(Widget(app_ref, cb->app, target), d);
+        answer = r.is_none() ? static_cast<uint32_t>(VX_DRAG_ACTION_NONE) : nb::cast<uint32_t>(r);
+    });
+    return answer;
+}
+
+void ui_dialog_trampoline(const vx_dialog_result *r, void *userdata) {
+    auto *cb = static_cast<Callback *>(userdata);
+    call_python(cb, [&] {
+        nb::dict d;
+        d["status"] = r->status;
+        nb::list paths;
+        for (uint32_t i = 0; i < r->path_count; ++i) {
+            paths.append(nb::str(r->paths[i]));
+        }
+        d["paths"] = paths;
+        d["filter_index"] = r->filter_index;
+        d["button"] = r->button;
+        d["backend"] = std::string(r->backend != nullptr ? r->backend : "");
+        cb->fn(d);
+    });
+}
+
+
 template <typename T> PyType_Slot *gc_slots() {
     static PyType_Slot slots[] = {
         {Py_tp_traverse, reinterpret_cast<void *>(+[](PyObject *self, visitproc visit, void *arg) -> int {
@@ -613,10 +763,17 @@ template <typename T> PyType_Slot *gc_slots() {
 
 } // namespace
 
+namespace vexel_py {
+void check_result(vx_result r, const char *what) { check(r, what); }
+void register_core(nb::module_ &m);
+} // namespace vexel_py
+
 NB_MODULE(_vexel, m) {
     m.doc() = "VexelUI native module: Framework mode (Layer 2) widgets, windows and the app loop.";
     m.def("api_version", &vx_api_version, "Runtime C ABI version (packed major.minor.patch).");
     m.def("api_version_string", &vx_api_version_string, "Runtime C ABI version as text.");
+    nb::module_ core = m.def_submodule("core", "Library mode (Layer 1).");
+    vexel_py::register_core(core);
 
     // ---- constants ----
     auto kind = m.def_submodule("Kind", "Widget kinds (enum vx_widget_kind).");
@@ -646,6 +803,7 @@ NB_MODULE(_vexel, m) {
     sig.attr("SUBMIT") = static_cast<uint32_t>(VX_WIDGET_ON_SUBMIT);
     sig.attr("CLOSE") = static_cast<uint32_t>(VX_WIDGET_ON_CLOSE);
     sig.attr("FOCUS") = static_cast<uint32_t>(VX_WIDGET_ON_FOCUS);
+    sig.attr("DOCK") = static_cast<uint32_t>(VX_WIDGET_ON_DOCK);
 
     auto mod = m.def_submodule("Mod", "Modifier flags (enum vx_modifier_flags).");
     mod.attr("SHIFT") = static_cast<uint32_t>(VX_MOD_SHIFT);
@@ -768,6 +926,82 @@ NB_MODULE(_vexel, m) {
              nb::arg("delay_ms"), nb::arg("interval_ms"), nb::arg("callback"),
              "Call `callback()` after delay_ms, then every interval_ms if non-zero.")
         .def("remove_timer", [](App &a, uint32_t id) { check(vx_app_remove_timer(a.get(), id), "remove_timer"); })
+        // ---- Phase 5 ----
+        .def_prop_ro("windows", [](nb::object self) {
+            App &a = nb::cast<App &>(self);
+            std::vector<Window> out;
+            for (size_t i = 0; i < vx_app_window_count(a.get()); ++i) {
+                out.emplace_back(self, &a, vx_app_window_at(a.get(), i));
+            }
+            return out;
+        }, "Open windows (pop-outs and built-in dialogs included).")
+        .def("set_quit_on_last_window_closed", [](App &a, bool quit) {
+            check(vx_app_set_quit_on_last_window_closed(a.get(), quit), "set_quit_on_last_window_closed");
+        })
+        .def_prop_ro("drag_active", [](App &a) { return vx_app_drag_active(a.get()); })
+        .def("file_dialog",
+             [](nb::object self, nb::object callback, uint32_t dialog_kind, std::optional<Window *> parent,
+                std::optional<std::string> title, std::optional<std::string> folder,
+                std::optional<std::string> file_name,
+                std::optional<std::vector<std::pair<std::string, std::string>>> filters, uint32_t filter_index,
+                bool multiple) {
+                 App &a = nb::cast<App &>(self);
+                 std::vector<vx_file_filter> f;
+                 if (filters) {
+                     for (const auto &p : *filters) {
+                         f.push_back(vx_file_filter{p.first.c_str(), p.second.c_str()});
+                     }
+                 }
+                 vx_file_dialog_desc d{};
+                 d.struct_size = sizeof(d);
+                 d.kind = dialog_kind;
+                 d.flags = multiple ? static_cast<uint32_t>(VX_FILE_DIALOG_MULTIPLE) : 0U;
+                 d.title = title ? title->c_str() : nullptr;
+                 d.folder = folder ? folder->c_str() : nullptr;
+                 d.file_name = file_name ? file_name->c_str() : nullptr;
+                 d.filters = f.empty() ? nullptr : f.data();
+                 d.filter_count = static_cast<uint32_t>(f.size());
+                 d.filter_index = filter_index;
+                 Callback *cb = a.keep(std::move(callback));
+                 vx_ui_window *pw = parent && *parent != nullptr ? (*parent)->get() : nullptr;
+                 vx_result r = VX_OK;
+                 {
+                     nb::gil_scoped_release release; // a built-in dialog lays out its window
+                     r = vx_ui_file_dialog(a.get(), pw, &d, ui_dialog_trampoline, cb);
+                 }
+                 a.raise_pending();
+                 check(r, "vx_ui_file_dialog");
+             },
+             nb::arg("callback"), nb::arg("kind") = 0U, nb::arg("parent") = nb::none(), nb::arg("title") = nb::none(),
+             nb::arg("folder") = nb::none(), nb::arg("file_name") = nb::none(), nb::arg("filters") = nb::none(),
+             nb::arg("filter_index") = 0U, nb::arg("multiple") = false,
+             "Native file dialog, or VexelUI's own where the desktop has none; callback(result: dict).")
+        .def("message_box",
+             [](nb::object self, nb::object callback, const std::string &message, std::optional<Window *> parent,
+                std::optional<std::string> title, std::optional<std::string> detail, uint32_t icon, uint32_t buttons,
+                uint32_t default_button) {
+                 App &a = nb::cast<App &>(self);
+                 vx_message_box_desc d{};
+                 d.struct_size = sizeof(d);
+                 d.title = title ? title->c_str() : nullptr;
+                 d.message = message.c_str();
+                 d.detail = detail ? detail->c_str() : nullptr;
+                 d.icon = icon;
+                 d.buttons = buttons;
+                 d.default_button = default_button;
+                 Callback *cb = a.keep(std::move(callback));
+                 vx_ui_window *pw = parent && *parent != nullptr ? (*parent)->get() : nullptr;
+                 vx_result r = VX_OK;
+                 {
+                     nb::gil_scoped_release release;
+                     r = vx_ui_message_box(a.get(), pw, &d, ui_dialog_trampoline, cb);
+                 }
+                 a.raise_pending();
+                 check(r, "vx_ui_message_box");
+             },
+             nb::arg("callback"), nb::arg("message"), nb::arg("parent") = nb::none(), nb::arg("title") = nb::none(),
+             nb::arg("detail") = nb::none(), nb::arg("icon") = 0U, nb::arg("buttons") = 0U,
+             nb::arg("default_button") = 0U, "Native message box, or VexelUI's own; callback(result: dict).")
         .def("__enter__", [](nb::object self) { return self; })
         .def("__exit__", [](App &a, nb::args) { a.destroy(); });
 
@@ -801,11 +1035,59 @@ NB_MODULE(_vexel, m) {
         .def("a11y_nodes", &Window::a11y_nodes, "Every accessibility node, depth first, as dicts.")
         .def("a11y_action", &Window::a11y_action, nb::arg("node_id"), nb::arg("action"), nb::arg("value") = nb::none(),
              "Send an action as assistive technology would.")
-        .def("frame_stats", &Window::frame_stats);
+        .def("frame_stats", &Window::frame_stats)
+        // ---- Phase 5 ----
+        .def("__eq__", [](const Window &a, nb::handle b) {
+            return nb::isinstance<Window>(b) && a.id() == nb::cast<const Window &>(b).id();
+        })
+        .def("__hash__", [](const Window &a) { return static_cast<Py_hash_t>(a.id()); })
+        .def_prop_rw("owner",
+                     [](const Window &w) { return wrap_window(w.app_obj(), w.app(), vx_ui_window_get_owner(w.get())); },
+                     [](Window &w, std::optional<Window *> o) {
+                         check(vx_ui_window_set_owner(w.get(), o && *o != nullptr ? (*o)->get() : nullptr), "set_owner");
+                     }, nb::arg("owner").none())
+        .def_prop_ro("drop_highlight", [](const Window &w) {
+            vx_widget *h = vx_ui_window_drop_highlight(w.get());
+            return h != nullptr ? std::optional<Widget>(Widget(w.app_obj(), w.app(), h)) : std::nullopt;
+        }, "The drop target outlined right now, or None.")
+        .def("simulate_drop",
+             [](Window &w, uint32_t type, float x, float y, std::optional<std::string> text,
+                std::optional<std::vector<std::string>> files, uint32_t actions) {
+                 std::vector<std::string> fs = files.value_or(std::vector<std::string>());
+                 std::vector<const char *> ptrs;
+                 for (const std::string &f : fs) {
+                     ptrs.push_back(f.c_str());
+                 }
+                 vx_drag_data d{};
+                 d.struct_size = sizeof(d);
+                 d.text = text ? text->c_str() : nullptr;
+                 d.text_length = text ? text->size() : 0;
+                 d.files = ptrs.empty() ? nullptr : ptrs.data();
+                 d.file_count = static_cast<uint32_t>(ptrs.size());
+                 const bool has = text.has_value() || files.has_value();
+                 check(vx_window_simulate_drop(vx_ui_window_native(w.get()), type, vx_point{x, y}, has ? &d : nullptr,
+                                               actions),
+                       "vx_window_simulate_drop");
+                 {
+                     nb::gil_scoped_release release;
+                     vx_poll_events(); // dispatch the queued drag event
+                 }
+                 w.update();
+             },
+             nb::arg("type"), nb::arg("x"), nb::arg("y"), nb::arg("text") = nb::none(), nb::arg("files") = nb::none(),
+             nb::arg("actions") = 0U, "Tests: deliver an OS drag event (vexel.core.Event.DRAG_ENTER ... DROP).")
+        .def_prop_ro("is_open", &Window::is_open)
+        .def("close", [](Window &w) {
+            vx_event e = make_event(VX_EVENT_CLOSE_REQUESTED);
+            w.dispatch(e);
+            w.app()->raise_pending();
+        }, "Close as the close button would (pop-outs dock, dialogs cancel).");
 
     // ---- Widget ----
     nb::class_<Widget>(m, "Widget", "A widget in a window's tree (vx_widget).", nb::type_slots(gc_slots<Widget>()))
-        .def("__eq__", [](const Widget &a, const Widget &b) { return a.id() == b.id(); })
+        .def("__eq__", [](const Widget &a, nb::handle b) {
+            return nb::isinstance<Widget>(b) && a.id() == nb::cast<const Widget &>(b).id();
+        })
         .def("__hash__", [](const Widget &a) { return static_cast<Py_hash_t>(a.id()); })
         .def("__repr__", [](const Widget &w) {
             if (!w.alive()) {
@@ -901,6 +1183,94 @@ NB_MODULE(_vexel, m) {
         .def("on_change", [](Widget &w, nb::object fn) { connect(w, VX_WIDGET_ON_CHANGE, std::move(fn)); return w; })
         .def("on_submit", [](Widget &w, nb::object fn) { connect(w, VX_WIDGET_ON_SUBMIT, std::move(fn)); return w; })
         .def("on_close", [](Widget &w, nb::object fn) { connect(w, VX_WIDGET_ON_CLOSE, std::move(fn)); return w; })
+        // ---- Phase 5: windows, pop-outs, drag and drop ----
+        .def("on_dock", [](Widget &w, nb::object fn) { connect(w, VX_WIDGET_ON_DOCK, std::move(fn)); return w; })
+        .def_prop_ro("window", [](Widget &w) { return wrap_window(w.app_obj(), w.app(), vx_widget_window(w.get())); })
+        .def("reparent", [](Widget &w, Widget &parent, int64_t index) {
+            vx_widget *c = w.get();
+            vx_widget *p = parent.get();
+            vx_result r = VX_OK;
+            {
+                nb::gil_scoped_release release;
+                r = vx_widget_reparent(c, p, index < 0 ? SIZE_MAX : static_cast<size_t>(index));
+            }
+            w.app()->raise_pending();
+            check(r, "vx_widget_reparent");
+        }, nb::arg("new_parent"), nb::arg("index") = -1, "Move this subtree under new_parent (any window of the app).")
+        .def("pop_out", [](Widget &w, std::optional<std::string> title, int32_t width, int32_t height) {
+            vx_widget *c = w.get();
+            vx_ui_window_desc d{};
+            d.struct_size = sizeof(d);
+            d.title = title ? title->c_str() : nullptr;
+            d.width = width;
+            d.height = height;
+            d.chrome = VX_CHROME_APP_DEFAULT;
+            d.flags = VX_WINDOW_RESIZABLE;
+            const bool custom = title.has_value() && width > 0 && height > 0;
+            vx_ui_window *out = nullptr;
+            vx_result r = VX_OK;
+            {
+                nb::gil_scoped_release release; // creates and lays out a window
+                r = vx_widget_pop_out(c, custom ? &d : nullptr, &out);
+            }
+            w.app()->raise_pending();
+            check(r, "vx_widget_pop_out");
+            return Window(w.app_obj(), w.app(), out);
+        }, nb::arg("title") = nb::none(), nb::arg("width") = 0, nb::arg("height") = 0,
+           "Move this widget into its own window (owned by its window); returns it.")
+        .def("dock", [](Widget &w) {
+            vx_widget *c = w.get();
+            vx_result r = VX_OK;
+            {
+                nb::gil_scoped_release release;
+                r = vx_widget_dock(c);
+            }
+            w.app()->raise_pending();
+            check(r, "vx_widget_dock");
+        }, "Put a popped-out widget back where it was.")
+        .def_prop_ro("popout_window", [](Widget &w) {
+            return wrap_window(w.app_obj(), w.app(), vx_widget_popout_window(w.get()));
+        })
+        .def("set_drag_source", [](Widget &w, nb::object provide, nb::object finished) {
+            if (provide.is_none()) {
+                check(vx_widget_set_drag_source(w.get(), nullptr), "vx_widget_set_drag_source");
+                return;
+            }
+            if (!PyCallable_Check(provide.ptr()) || (!finished.is_none() && !PyCallable_Check(finished.ptr()))) {
+                throw nb::type_error("set_drag_source: provide and finished must be callable");
+            }
+            Callback *cb = w.app()->keep(std::move(provide));
+            cb->fn2 = std::move(finished);
+            vx_drag_source_desc d{};
+            d.struct_size = sizeof(d);
+            d.provide = drag_provide_trampoline;
+            d.finished = drag_finished_trampoline;
+            d.userdata = cb;
+            check(vx_widget_set_drag_source(w.get(), &d), "vx_widget_set_drag_source");
+        }, nb::arg("provide").none(), nb::arg("finished") = nb::none(),
+           "provide(widget) -> None or (text, files, actions); finished(widget, action).")
+        .def("set_drop_target", [](Widget &w, uint32_t formats, nb::object fn) {
+            if (formats == 0U || fn.is_none()) {
+                check(vx_widget_set_drop_target(w.get(), 0U, nullptr, nullptr), "vx_widget_set_drop_target");
+                return;
+            }
+            if (!PyCallable_Check(fn.ptr())) {
+                throw nb::type_error("set_drop_target: callback must be callable");
+            }
+            Callback *cb = w.app()->keep(std::move(fn));
+            check(vx_widget_set_drop_target(w.get(), formats, drop_trampoline, cb), "vx_widget_set_drop_target");
+        }, nb::arg("formats"), nb::arg("callback").none(),
+           "callback(widget, event: dict) -> action (vexel.core.DragAction) for ENTER/OVER/DROP.")
+        .def("start_keyboard_drag", [](Widget &w) {
+            vx_widget *c = w.get();
+            vx_result r = VX_OK;
+            {
+                nb::gil_scoped_release release;
+                r = vx_widget_start_keyboard_drag(c);
+            }
+            w.app()->raise_pending();
+            check(r, "vx_widget_start_keyboard_drag");
+        }, "What Ctrl+Shift+D does on the focused drag source.")
         .def("a11y", [](Widget &w) { return a11y_info(vx_widget_a11y_node(w.get())); },
              "This widget's accessibility node, as a dict.")
         // ListView

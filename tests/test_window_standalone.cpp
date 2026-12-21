@@ -267,6 +267,9 @@ void test_hit_test_and_state() {
     VX_CHECK_EQ(hit(200, 20), static_cast<uint32_t>(VX_HIT_CLIENT));
     VX_CHECK(vx_window_is_focused(w)); // headless windows start focused
     VX_CHECK_EQ(vx_window_show(w), VX_OK);
+    // Headless windows cannot be activated: there is no window system to ask.
+    VX_CHECK_EQ(vx_window_activate(w), VX_ERROR_UNSUPPORTED);
+    VX_CHECK_EQ(vx_window_activate(nullptr), VX_ERROR_INVALID_ARGUMENT);
     VX_CHECK_EQ(vx_window_set_title(w, "renamed"), VX_OK);
     VX_CHECK_EQ(vx_window_set_chrome(w, VX_CHROME_MACOS), VX_OK);
     VX_CHECK_EQ(vx_window_set_chrome(w, 99U), VX_ERROR_INVALID_ARGUMENT);

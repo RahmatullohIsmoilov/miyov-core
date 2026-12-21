@@ -30,6 +30,14 @@ set(VEXEL_ACCESSKIT_BUILD "vexel.2")
 set(VEXEL_ACCESSKIT_URL
     "https://github.com/RahmatullohIsmoilov/vexel-core/releases/download/accesskit-c-${VEXEL_ACCESSKIT_VERSION}-${VEXEL_ACCESSKIT_BUILD}/accesskit-c-${VEXEL_ACCESSKIT_VERSION}-${VEXEL_ACCESSKIT_BUILD}.zip")
 set(VEXEL_ACCESSKIT_SHA256 "8ddfc9706f569c1b3d3cde551b90c692c74e70fbaedddfd1c74ddad865748631")
+# A local copy of that archive, used instead of the download (checked
+# against the same SHA-256): for a private repository, whose release URL
+# answers 404 without credentials, fetch it first with
+#   gh release download accesskit-c-0.24.0-vexel.2 -R <owner>/vexel-core -p "*.zip" -O accesskit.zip
+# and pass -DVEXEL_ACCESSKIT_ARCHIVE=<path> (or set the environment variable).
+# A relative path is relative to the source folder.
+set(VEXEL_ACCESSKIT_ARCHIVE "$ENV{VEXEL_ACCESSKIT_ARCHIVE}" CACHE FILEPATH
+    "Local copy of the prebuilt AccessKit archive (empty: download it)")
 
 set(VEXEL_HAVE_ACCESSKIT OFF)
 
@@ -73,8 +81,18 @@ function(vexel_add_accesskit)
         return()
     endif()
 
+    set(url "${VEXEL_ACCESSKIT_URL}")
+    if(VEXEL_ACCESSKIT_ARCHIVE)
+        file(TO_CMAKE_PATH "${VEXEL_ACCESSKIT_ARCHIVE}" url)
+        if(NOT IS_ABSOLUTE "${url}")
+            set(url "${PROJECT_SOURCE_DIR}/${url}")
+        endif()
+        if(NOT EXISTS "${url}")
+            message(FATAL_ERROR "VEXEL_ACCESSKIT_ARCHIVE: ${url} does not exist")
+        endif()
+    endif()
     FetchContent_Declare(vexel_accesskit
-        URL "${VEXEL_ACCESSKIT_URL}"
+        URL "${url}"
         URL_HASH SHA256=${VEXEL_ACCESSKIT_SHA256}
         # Extraction time, not the archive's: a new pin must relink everything.
         DOWNLOAD_EXTRACT_TIMESTAMP FALSE

@@ -212,6 +212,8 @@ x_errors = []
 def _on_x_error(_dpy, event):
     e = event.contents
     x_errors.append((e.error_code, e.request_code))
+    if e.error_code == 3:  # BadWindow: a window closed while the tree was walked
+        return 0
     print("NOTE  X error %d on request %d (ignored)" % (e.error_code, e.request_code))
     return 0
 

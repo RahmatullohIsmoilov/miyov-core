@@ -20,6 +20,14 @@
 // enforced with VEXEL_BENCH_ENFORCE (optimized builds without sanitizers)
 // unless VEXEL_BENCH_REPORT_ONLY is set. VEXEL_SCALE sets the display scale
 // (headless backend); VEXEL_BENCH_VERBOSE lists frames over 4 ms.
+//
+// No measured frame may open a font file (always checked, every build): the
+// faces this window draws with, semibold included, are found by the first
+// frame. A family lookup opens a new font file: 0.2-2 ms when the file is
+// cached, 9.8 ms the first time on a fresh Windows runner (a 19 ms frame),
+// and the likely cause of the 34-66 ms TabView frames seen on Windows, which
+// paid for the Data tab's semibold table header. VEXEL_FONT_TRACE=1 prints
+// every lookup with its time.
 
 #include "vx_test.hpp"
 
@@ -148,6 +156,7 @@ class Bench {
     vx_widget *table = nullptr;
     double first_frame_ms = 0.0;
     std::vector<Phase> phases;
+    size_t frames_opening_fonts = 0;
 
     Bench() = default;
     ~Bench() { vx_app_destroy(app); }
@@ -271,7 +280,14 @@ class Bench {
         phase_t0_ = 0;
     }
 
+    uint32_t faces_open() const {
+        vx_text_stats ts{};
+        ts.struct_size = sizeof(ts);
+        return vx_text_context_get_stats(vx_app_text_context(app), &ts) == VX_OK ? ts.face_count : 0U;
+    }
+
     void frame_after(const vx_event *e, bool count_latency) {
+        const uint32_t faces_before = faces_open();
         vx_ui_frame_stats before{};
         before.struct_size = sizeof(before);
         vx_ui_window_get_frame_stats(win, &before);
@@ -283,15 +299,23 @@ class Bench {
         vx_ui_frame_stats after{};
         after.struct_size = sizeof(after);
         vx_ui_window_get_frame_stats(win, &after);
+        const uint32_t faces_after = faces_open();
+        Phase &p = phases.back();
+        if (faces_after != faces_before) {
+            ++frames_opening_fonts;
+            std::printf("  font file opened: %-14s frame #%zu opened %u font file(s)\n", p.widget,
+                        p.frames.ms.size() + 1U, faces_after - faces_before);
+        }
         if (after.frames == before.frames) {
             return; // nothing changed on screen
         }
-        Phase &p = phases.back();
         p.frames.add(after.last_frame_ms);
-        if (verbose_ && after.last_frame_ms > 4.0) {
-            std::printf("  slow frame: %-14s %6.2f ms (layout %.2f ms), damage %dx%d, %u widgets painted\n", p.widget,
-                        after.last_frame_ms, after.last_layout_ms, after.last_damage.width, after.last_damage.height,
-                        after.last_widgets_painted);
+        // Over-budget frames are always described (frame number in the phase, layout share,
+        // damage, widgets painted), so a rare spike on CI shows where it went.
+        if ((verbose_ && after.last_frame_ms > 4.0) || after.last_frame_ms >= kFrameBudgetMs) {
+            std::printf("  slow frame: %-14s #%zu %6.2f ms (layout %.2f ms), damage %dx%d, %u widgets painted\n",
+                        p.widget, p.frames.ms.size(), after.last_frame_ms, after.last_layout_ms,
+                        after.last_damage.width, after.last_damage.height, after.last_widgets_painted);
         }
         if (count_latency) {
             p.latency.add(static_cast<double>(after.last_present_ns - t0) / 1.0e6);
@@ -578,6 +602,7 @@ class Bench {
             }
         }
         VX_CHECK(frames > 1000U);
+        VX_CHECK_EQ(frames_opening_fonts, size_t{0});
     }
 
   private:

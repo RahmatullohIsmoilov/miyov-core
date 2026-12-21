@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The VexelUI Authors
 
-set(VEXEL_PUBLIC_HEADERS base window render text layout a11y ui vexel)
+set(VEXEL_PUBLIC_HEADERS base window desktop render text layout a11y ui vexel)
 set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/header_check")
 
 # ---------------------------------------------------------------------------
@@ -71,6 +71,36 @@ add_test(NAME test_window_standalone.scale150 COMMAND test_window_standalone)
 set_tests_properties(test_window_standalone.scale150 PROPERTIES
     TIMEOUT 60
     ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
+# Phase 5 desktop integration, Layer 1 only: owned windows, loop tasks,
+# drag and drop between windows, and every service missing (no session bus).
+vexel_add_test(test_desktop_window SOURCES test_desktop_window.cpp LIBS vexel-window)
+# Linux: the D-Bus and helper paths end to end on a private session bus:
+# no services, a fake zenity, then mock portal / tray host / notification
+# services (tools/mock_desktop links vexel-window's private D-Bus client, so
+# it needs the static library).
+if(UNIX AND NOT APPLE AND NOT BUILD_SHARED_LIBS)
+    find_program(VEXEL_DBUS_RUN_SESSION dbus-run-session)
+    add_executable(mock_desktop tools/mock_desktop.cpp)
+    target_include_directories(mock_desktop PRIVATE "${PROJECT_SOURCE_DIR}/src/lib/window")
+    target_link_libraries(mock_desktop PRIVATE vexel-window)
+    vexel_configure_target(mock_desktop)
+    add_executable(test_desktop_dbus test_desktop_dbus.cpp)
+    target_link_libraries(test_desktop_dbus PRIVATE vexel-window)
+    target_include_directories(test_desktop_dbus PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(test_desktop_dbus PRIVATE "VEXEL_MOCK_DESKTOP=\"$<TARGET_FILE:mock_desktop>\"")
+    add_dependencies(test_desktop_dbus mock_desktop)
+    vexel_configure_target(test_desktop_dbus)
+    if(VEXEL_DBUS_RUN_SESSION)
+        add_test(NAME test_desktop_dbus
+                 COMMAND ${VEXEL_DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tools/dbus-session.conf
+                         -- $<TARGET_FILE:test_desktop_dbus>)
+    else()
+        add_test(NAME test_desktop_dbus COMMAND test_desktop_dbus)
+    endif()
+    set_tests_properties(test_desktop_dbus PROPERTIES
+        TIMEOUT 120 SKIP_RETURN_CODE 77
+        ENVIRONMENT "${VEXEL_TEST_ENV}")
+endif()
 vexel_add_test(test_render SOURCES test_render.cpp LIBS vexel-render)
 vexel_add_test(test_layout SOURCES test_layout.cpp LIBS vexel-layout)
 
@@ -121,6 +151,9 @@ set_tests_properties(bench_long_document.scale2 PROPERTIES LABELS bench TIMEOUT 
 if(VEXEL_BUILD_FRAMEWORK)
     vexel_add_test(test_plugins SOURCES test_plugins.cpp LIBS vexel-ui)
     vexel_add_test(test_framework SOURCES test_framework.cpp LIBS vexel-ui)
+    # Phase 5 in Framework mode: windows, reparenting, pop-outs, widget drag
+    # and drop (pointer, keyboard, OS), built-in dialogs, last-window quit.
+    vexel_add_test(test_desktop_ui SOURCES test_desktop_ui.cpp LIBS vexel-ui)
     vexel_add_test(test_widget_pack SOURCES test_widget_pack.cpp LIBS vexel-ui)
 
     # Section 5.1 budgets for Layer 2 (see bench_framework.cpp): every frame
@@ -291,6 +324,33 @@ if(TARGET widget_pack_gallery)
     endif()
 endif()
 
+# Phase 5: the desktop demo (Framework mode) keeps the idle budgets with
+# three windows open (main, an owned window, a pop-out) and a tray icon,
+# after keyboard drags between windows and a pop-out/dock round trip:
+# < 20 MB private, ~0% CPU, <= 1 wakeup/s across all threads. On Linux a
+# second run puts the tray icon on a real (fake-host) StatusNotifierItem
+# watcher on a private session bus, so the D-Bus connection is idle too.
+if(TARGET desktop_demo)
+    add_test(NAME run.desktop_demo COMMAND desktop_demo --frames 5 --no-tray)
+    set_tests_properties(run.desktop_demo PROPERTIES TIMEOUT 30 ENVIRONMENT "${VEXEL_TEST_ENV}")
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        add_test(NAME budget.idle.desktop_demo
+                 COMMAND desktop_demo --exercise --measure-idle ${VEXEL_IDLE_SECONDS})
+        set_tests_properties(budget.idle.desktop_demo PROPERTIES
+            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        if(TARGET mock_desktop AND VEXEL_DBUS_RUN_SESSION)
+            add_test(NAME budget.idle_tray.desktop_demo
+                     COMMAND ${VEXEL_DBUS_RUN_SESSION}
+                             --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tools/dbus-session.conf -- sh
+                             ${CMAKE_CURRENT_SOURCE_DIR}/tools/with_mock_desktop.sh $<TARGET_FILE:mock_desktop>
+                             $<TARGET_FILE:desktop_demo> --exercise --require-tray
+                             --measure-idle ${VEXEL_IDLE_SECONDS})
+            set_tests_properties(budget.idle_tray.desktop_demo PROPERTIES
+                TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        endif()
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # Native chrome tests: real OS windows driven by synthetic input (SendInput on
 # Windows, XTest on X11). They move windows on the desktop, so they carry the
@@ -316,6 +376,13 @@ if(WIN32)
     add_test(NAME native.chrome.win32 COMMAND test_chrome_win32)
     set_tests_properties(native.chrome.win32 PROPERTIES
         LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    # Phase 5: dialogs, tray, toasts, owned windows and OLE drag and drop
+    # (SendInput, only onto the test's own windows and its "foreign app").
+    vexel_add_native_test(test_desktop_win32 SOURCES native/test_desktop_win32.cpp
+        LIBS user32 ole32 shell32 comctl32)
+    add_test(NAME native.desktop.win32 COMMAND test_desktop_win32)
+    set_tests_properties(native.desktop.win32 PROPERTIES
+        LABELS native TIMEOUT 180 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     # WM_CHAR and IMM32 compositions, posted to the test's own window only.
     vexel_add_native_test(test_text_input_win32 SOURCES native/test_text_input_win32.cpp LIBS user32 imm32)
     add_test(NAME native.text_input.win32 COMMAND test_text_input_win32)
@@ -370,6 +437,20 @@ if(WIN32)
             set_tests_properties(native.pack.win32 PROPERTIES
                 LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
         endif()
+        # Phase 5: docs/checklists/phase-5.md on the real desktop_demo: the
+        # system file dialogs, the TaskDialog, the tray icon in Explorer's
+        # notification area and its menu, mouse drags into another app and
+        # from it, the keyboard drag as Narrator reads it, owned windows and
+        # the pop-out, through UI Automation and SendInput.
+        if(TARGET desktop_demo)
+            vexel_add_native_test(test_desktop_demo_win32 SOURCES native/test_desktop_demo_win32.cpp
+                LIBS user32 gdi32 ole32 oleaut32 uuid shell32)
+            add_dependencies(test_desktop_demo_win32 desktop_demo)
+            add_test(NAME native.desktop_demo.win32
+                     COMMAND test_desktop_demo_win32 $<TARGET_FILE:desktop_demo>)
+            set_tests_properties(native.desktop_demo.win32 PROPERTIES
+                LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
+        endif()
         # The text_editor example read from another process, like Narrator.
         if(TARGET text_editor)
             vexel_add_native_test(test_text_editor_uia_win32 SOURCES native/test_text_editor_uia_win32.cpp
@@ -412,6 +493,14 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
             ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11;VEXEL_SCALE=${scale}")
     endforeach()
+    # Phase 5: XDND between the app's windows, from and to another X client.
+    vexel_add_native_test(test_dnd_x11 SOURCES native/test_dnd_x11.cpp)
+    target_include_directories(test_dnd_x11 SYSTEM PRIVATE ${X11_INCLUDE_DIR})
+    target_link_libraries(test_dnd_x11 PRIVATE ${X11_LIBRARIES} ${X11_XTest_LIB})
+    add_test(NAME native.dnd.x11 COMMAND sh "${x11_session}" nowm $<TARGET_FILE:test_dnd_x11>)
+    set_tests_properties(native.dnd.x11 PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+        ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11")
     # Typed text, non-Latin keysyms and dead-key composition through XIM.
     vexel_add_native_test(test_text_input_x11 SOURCES native/test_text_input_x11.cpp)
     target_include_directories(test_text_input_x11 SYSTEM PRIVATE ${X11_INCLUDE_DIR})
@@ -519,6 +608,18 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
         set_tests_properties(native.pack.x11 PROPERTIES
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     endif()
+    # Phase 5: the desktop demo used like a person would (docs/checklists/
+    # phase-5.md): owned windows and the pop-out, keyboard drags with the
+    # screen reader focus, pointer drags in the app and to and from gedit,
+    # zenity's message box and file dialogs.
+    if(TARGET desktop_demo)
+        add_test(NAME native.desktop_demo.x11
+                 COMMAND sh "${x11_session}" wm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/desktop_demo_x11.sh" $<TARGET_FILE:desktop_demo>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/desktop_demo_x11.py")
+        set_tests_properties(native.desktop_demo.x11 PROPERTIES
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
 endif()
 
 # Wayland: test_chrome_wayland under a headless compositor started by
@@ -553,6 +654,32 @@ if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
     set_tests_properties(native.chrome.wayland.sway native.chrome.wayland.weston.scale1
                          native.chrome.wayland.weston.scale2 PROPERTIES
         LABELS native TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+
+    # Phase 5: wl_data_device drag and drop between the app's windows and
+    # with another process (the same test run with --peer), and owned windows.
+    vexel_add_native_test(test_dnd_wayland SOURCES native/test_dnd_wayland.cpp
+        ${wlr-virtual-pointer-unstable-v1_src})
+    target_include_directories(test_dnd_wayland SYSTEM PRIVATE "${vp_gen}")
+    vexel_link_system(test_dnd_wayland vexel_wayland_client)
+    add_test(NAME native.dnd.wayland.sway COMMAND sh "${wl_session}" sway $<TARGET_FILE:test_dnd_wayland>)
+    set_tests_properties(native.dnd.wayland.sway PROPERTIES
+        LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+
+    # Phase 5: the desktop demo's tray icon in a real waybar tray and its
+    # notifications in a real mako, under a private headless sway; clicks
+    # come from a long-lived virtual pointer (vpointer_wayland).
+    vexel_add_native_test(vpointer_wayland SOURCES native/vpointer_wayland.cpp
+        ${wlr-virtual-pointer-unstable-v1_src})
+    target_include_directories(vpointer_wayland SYSTEM PRIVATE "${vp_gen}")
+    vexel_link_system(vpointer_wayland vexel_wayland_client)
+    if(TARGET desktop_demo)
+        add_test(NAME native.desktop_demo.sway
+                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/desktop_demo_sway.sh" $<TARGET_FILE:desktop_demo>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/desktop_demo_sway.py" $<TARGET_FILE:vpointer_wayland>)
+        set_tests_properties(native.desktop_demo.sway PROPERTIES
+            LABELS native TIMEOUT 180 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
 
     # Typed text (xkbcommon), key repeat and text-input-v3 IME under sway,
     # with a virtual keyboard and a stand-in input method.

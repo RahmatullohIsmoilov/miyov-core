@@ -133,6 +133,7 @@ if(UNIX AND NOT APPLE)
                     "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
                     "staging/fractional-scale/fractional-scale-v1.xml"
                     "staging/cursor-shape/cursor-shape-v1.xml"
+                    "staging/xdg-activation/xdg-activation-v1.xml"
                     "unstable/text-input/text-input-unstable-v3.xml"
                     "unstable/tablet/tablet-unstable-v2.xml|stable/tablet/tablet-v2.xml")
                 string(REPLACE "|" ";" choices "${xml}")
@@ -213,6 +214,7 @@ function(vexel_wayland_protocols out_sources out_include)
             "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
             "staging/fractional-scale/fractional-scale-v1.xml"
             "staging/cursor-shape/cursor-shape-v1.xml"
+            "staging/xdg-activation/xdg-activation-v1.xml"
             "unstable/text-input/text-input-unstable-v3.xml"
             "unstable/tablet/tablet-unstable-v2.xml|stable/tablet/tablet-v2.xml") # cursor-shape references zwp_tablet_tool_v2
         string(REPLACE "|" ";" choices "${xml}")

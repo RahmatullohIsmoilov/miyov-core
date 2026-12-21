@@ -29,4 +29,11 @@ if(VEXEL_BUILD_FRAMEWORK)
     add_executable(widget_pack_gallery framework_mode/widget_pack_gallery.cpp)
     target_link_libraries(widget_pack_gallery PRIVATE vexel-ui)
     vexel_configure_target(widget_pack_gallery)
+
+    # Phase 5: several windows, a pop-out, drag and drop, native dialogs, a
+    # tray icon and notifications; also the child process of the idle
+    # budgets with a tray icon and three windows open.
+    add_executable(desktop_demo framework_mode/desktop_demo.cpp)
+    target_link_libraries(desktop_demo PRIVATE vexel-ui)
+    vexel_configure_target(desktop_demo)
 endif()
