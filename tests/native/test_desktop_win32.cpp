@@ -825,10 +825,6 @@ void test_drag(vx_window *a, Recorder &ra, vx_window *b, Recorder &rb, ForeignAp
 } // namespace
 
 int main() {
-    if (std::strcmp(vx_window_backend_name(), "win32") != 0) {
-        std::puts("SKIP  not the Win32 backend");
-        return 77;
-    }
     check(vx_desktop_set_app_info("dev.vexelui.DesktopTestWin32", "VexelUI desktop test") == VX_OK, "app info");
     Recorder ra;
     Recorder rb;
@@ -837,6 +833,13 @@ int main() {
     if (a == nullptr || b == nullptr) {
         std::puts("FAIL  could not open windows");
         return 1;
+    }
+    // The backend is chosen when the first window opens ("none" before).
+    if (std::strcmp(vx_window_backend_name(), "win32") != 0) {
+        std::printf("SKIP  not the Win32 backend (%s)\n", vx_window_backend_name());
+        vx_window_destroy(a);
+        vx_window_destroy(b);
+        return 77;
     }
     check(vx_window_set_drop_target(b, VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES) == VX_OK,
           "B registered as an OLE drop target");
