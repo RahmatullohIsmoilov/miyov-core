@@ -665,6 +665,22 @@ if(VEXEL_HAVE_WAYLAND AND NOT WIN32)
     set_tests_properties(native.dnd.wayland.sway PROPERTIES
         LABELS native TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 
+    # Phase 5: the desktop demo's tray icon in a real waybar tray and its
+    # notifications in a real mako, under a private headless sway; clicks
+    # come from a long-lived virtual pointer (vpointer_wayland).
+    vexel_add_native_test(vpointer_wayland SOURCES native/vpointer_wayland.cpp
+        ${wlr-virtual-pointer-unstable-v1_src})
+    target_include_directories(vpointer_wayland SYSTEM PRIVATE "${vp_gen}")
+    vexel_link_system(vpointer_wayland vexel_wayland_client)
+    if(TARGET desktop_demo)
+        add_test(NAME native.desktop_demo.sway
+                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/desktop_demo_sway.sh" $<TARGET_FILE:desktop_demo>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/desktop_demo_sway.py" $<TARGET_FILE:vpointer_wayland>)
+        set_tests_properties(native.desktop_demo.sway PROPERTIES
+            LABELS native TIMEOUT 180 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
+
     # Typed text (xkbcommon), key repeat and text-input-v3 IME under sway,
     # with a virtual keyboard and a stand-in input method.
     if(VEXEL_HAVE_XKBCOMMON)
