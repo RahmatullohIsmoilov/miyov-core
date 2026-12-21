@@ -748,25 +748,10 @@ void step_keyboard_drag(Demo &d) {
     check(wait_for([&] { return name_of(d.u.focused()) == L"Basket"; }),
           "Ctrl+Shift+D: Narrator's focus is on the Basket (" + narrow(name_of(d.u.focused())) + ")");
     key(VK_TAB);
-    const bool on_notes = wait_for([&] { return name_of(d.u.focused()) == L"Notes"; }, 2000);
-    if (!on_notes) {
-        // The outline moved into the other window: its tree has the focus
-        // even while Windows' keyboard focus stays on the main window.
-        Element f;
-        if (d.notes_win) {
-            Com<IUIAutomationCondition> cond;
-            VARIANT v;
-            VariantInit(&v);
-            v.vt = VT_BOOL;
-            v.boolVal = VARIANT_TRUE;
-            d.u.a->CreatePropertyCondition(UIA_HasKeyboardFocusPropertyId, v, cond.out());
-            d.notes_win->FindFirst(TreeScope_Descendants, cond.p, f.out());
-        }
-        check(f && name_of(f) == L"Notes",
-              "Tab: the highlight moves to Notes, in the other window (" + narrow(name_of(d.u.focused())) + ")");
-    } else {
-        check(true, "Tab: Narrator's focus moves to Notes, in the other window");
-    }
+    // The target is in the Notes window: it is activated, so Narrator follows.
+    check(wait_for([&] { return name_of(d.u.focused()) == L"Notes"; }),
+          "Tab: Narrator's focus moves to Notes, in the other window (" + narrow(name_of(d.u.focused())) + ")");
+    check(wait_for([&] { return GetForegroundWindow() == d.notes; }), "the Notes window is activated with it");
     key(VK_TAB);
     check(wait_for([&] { return name_of(d.u.focused()) == L"Basket"; }), "Tab again: back to the Basket");
     key(VK_ESCAPE);
@@ -778,6 +763,8 @@ void step_keyboard_drag(Demo &d) {
     key(VK_RETURN);
     check(d.status_has(L"Dropped into Notes with the keyboard"), "Enter drops into Notes (status line)");
     check(d.zone_has(d.notes_win, L"Notes", L"Apple"), "Notes lists Apple");
+    check(wait_for([&] { return GetForegroundWindow() == d.main; }),
+          "the main window, where the drag started, is active again");
 }
 
 // 5. Drags with the real mouse.
