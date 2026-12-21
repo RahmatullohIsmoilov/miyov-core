@@ -28,6 +28,10 @@ export VEXEL_ATSPI_LAUNCHER="$launcher"
 # property of its root window), which would leave Orca with no bus. So the
 # launcher always gets a runtime directory of its own and no X display;
 # clients find its bus through org.a11y.Bus on the private session bus.
+# Its settings live in memory (GSETTINGS_BACKEND=memory): IsEnabled is a
+# GSettings key, and with no dconf service on the private bus a write to
+# dconf would be lost (and with one it would switch on accessibility in
+# your own desktop's settings).
 private_runtime="$(mktemp -d)"
 chmod 700 "$private_runtime"
 export VEXEL_ATSPI_RUNTIME="$private_runtime"
@@ -35,7 +39,7 @@ trap 'rm -rf "$private_runtime"' EXIT
 config="$(cd "$(dirname "$0")/../tools" && pwd)/dbus-session.conf"
 [ -f "$config" ] || { echo "FAIL  $config is missing"; exit 1; }
 dbus-run-session --config-file="$config" -- sh -c '
-    env -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$VEXEL_ATSPI_RUNTIME" \
+    env -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$VEXEL_ATSPI_RUNTIME" GSETTINGS_BACKEND=memory \
         "$VEXEL_ATSPI_LAUNCHER" --launch-immediately >/dev/null 2>&1 &
     launcher_pid=$!
     i=0
