@@ -288,10 +288,12 @@ class Bench {
         }
         Phase &p = phases.back();
         p.frames.add(after.last_frame_ms);
-        if (verbose_ && after.last_frame_ms > 4.0) {
-            std::printf("  slow frame: %-14s %6.2f ms (layout %.2f ms), damage %dx%d, %u widgets painted\n", p.widget,
-                        after.last_frame_ms, after.last_layout_ms, after.last_damage.width, after.last_damage.height,
-                        after.last_widgets_painted);
+        // Over-budget frames are always described (frame number in the phase, layout share,
+        // damage, widgets painted), so a rare spike on CI shows where it went.
+        if ((verbose_ && after.last_frame_ms > 4.0) || after.last_frame_ms >= kFrameBudgetMs) {
+            std::printf("  slow frame: %-14s #%zu %6.2f ms (layout %.2f ms), damage %dx%d, %u widgets painted\n",
+                        p.widget, p.frames.ms.size(), after.last_frame_ms, after.last_layout_ms,
+                        after.last_damage.width, after.last_damage.height, after.last_widgets_painted);
         }
         if (count_latency) {
             p.latency.add(static_cast<double>(after.last_present_ns - t0) / 1.0e6);
