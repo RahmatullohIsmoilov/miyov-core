@@ -27,8 +27,8 @@
  * the functions here on the UI thread.
  *
  * Environment: VEXEL_DIALOG_BACKEND=portal|kdialog|zenity|none picks one
- * Linux dialog service (none: every dialog reports VX_ERROR_UNSUPPORTED,
- * which tests the Framework fallback).
+ * Linux dialog service; none (Linux and Windows) makes every dialog report
+ * VX_ERROR_UNSUPPORTED, which tests the Framework fallback.
  */
 #ifndef VEXEL_DESKTOP_H
 #define VEXEL_DESKTOP_H

@@ -473,13 +473,20 @@ template <typename Fn> vx_result run_on_dialog_thread(Fn fn) {
     return VX_OK;
 }
 
+// VEXEL_DIALOG_BACKEND=none: every dialog reports VX_ERROR_UNSUPPORTED (as on
+// Linux), so tests and CI can check the Framework fallback without a desktop.
+bool dialogs_disabled() { return get_env("VEXEL_DIALOG_BACKEND") == "none"; }
+
 } // namespace
 
 vx_result platform_file_dialog(FileDialogRequest request, DialogDone done) {
     HWND owner = hwnd_of(request.parent);
-    return run_on_dialog_thread([request = std::move(request), done = std::move(done), owner](bool com_ok) {
+    const bool disabled = dialogs_disabled();
+    return run_on_dialog_thread([request = std::move(request), done = std::move(done), owner, disabled](bool com_ok) {
         DialogOutcome out;
-        if (!com_ok) {
+        if (disabled) {
+            out.status = VX_ERROR_UNSUPPORTED;
+        } else if (!com_ok) {
             out.status = VX_ERROR_PLATFORM;
         } else {
             try {
@@ -496,8 +503,14 @@ vx_result platform_file_dialog(FileDialogRequest request, DialogDone done) {
 vx_result platform_message_box(MessageBoxRequest request, DialogDone done) {
     HWND owner = hwnd_of(request.parent);
     (void)app_info(); // fill the defaults on the UI thread
-    return run_on_dialog_thread([request = std::move(request), done = std::move(done), owner](bool) {
+    const bool disabled = dialogs_disabled();
+    return run_on_dialog_thread([request = std::move(request), done = std::move(done), owner, disabled](bool) {
         DialogOutcome out;
+        if (disabled) {
+            out.status = VX_ERROR_UNSUPPORTED;
+            done(std::move(out));
+            return;
+        }
         try {
             out = run_message_box(request, owner);
         } catch (const std::bad_alloc &) {

@@ -22,7 +22,7 @@ find_package(nanobind CONFIG REQUIRED)
 
 set(VEXEL_PY_PACKAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/vexel")
 
-nanobind_add_module(_vexel NB_STATIC src/vexel_module.cpp)
+nanobind_add_module(_vexel NB_STATIC src/vexel_module.cpp src/core_module.cpp)
 target_link_libraries(_vexel PRIVATE vexel-ui)
 # Strict warnings apply to our binding code; CPython and nanobind headers are
 # third-party and are included as SYSTEM so they cannot fail -Werror.
@@ -55,4 +55,10 @@ if(VEXEL_BUILD_TESTS)
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bindings.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(python.bindings PROPERTIES TIMEOUT 60)
+    # Phase 5: vexel.core (windows, drag and drop, dialogs, tray,
+    # notifications) and vexel (pop-outs, widget drag and drop, dialogs).
+    add_test(NAME python.desktop
+        COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_desktop.py"
+                "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(python.desktop PROPERTIES TIMEOUT 60)
 endif()
