@@ -250,6 +250,22 @@ bool dispatch_pending(bool pump) {
             callback(&ev, userdata);
         }
     }
+    {
+        // No callback runs between collecting and calling: nothing here can
+        // destroy a window.
+        std::vector<NativeWindow *> natives;
+        {
+            std::lock_guard<std::mutex> lock(loop.mutex);
+            for (vx_window *w : loop.windows) {
+                if (!w->closed && w->native) {
+                    natives.push_back(w->native.get());
+                }
+            }
+        }
+        for (NativeWindow *n : natives) {
+            n->events_dispatched();
+        }
+    }
     for (const LoopTask &t : tasks) {
         t.fn(t.userdata);
     }
