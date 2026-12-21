@@ -59,6 +59,19 @@ set_app_info = _core.set_app_info
 tray_count = _core.tray_count
 wait_events = _core.wait_events
 wake = _core.wake
+# Phase 6: appearance, links, file watching, printing.
+ColorScheme = _core.ColorScheme
+PrintJob = _core.PrintJob
+appearance = _core.appearance
+file_watch_add = _core.file_watch_add
+file_watch_count = _core.file_watch_count
+file_watch_remove = _core.file_watch_remove
+open_url = _core.open_url
+print_dpi_size = _core.print_dpi_size
+printers = _core.printers
+simulate_appearance = _core.simulate_appearance
+unwatch_appearance = _core.unwatch_appearance
+watch_appearance = _core.watch_appearance
 
 __all__ = [
     "DragAction", "DragFormat", "Event", "FileDialog", "MessageButton", "MessageButtons", "MessageIcon",
@@ -66,4 +79,6 @@ __all__ = [
     "api_version", "api_version_string", "backend_name", "close_notification", "dialog_pending_count",
     "file_dialog", "loop_post", "loop_release", "loop_retain", "message_box", "notify", "open_window_count",
     "poll_events", "set_app_info", "tray_count", "wait_events", "wake",
+    "ColorScheme", "PrintJob", "appearance", "file_watch_add", "file_watch_count", "file_watch_remove", "open_url",
+    "print_dpi_size", "printers", "simulate_appearance", "unwatch_appearance", "watch_appearance",
 ]

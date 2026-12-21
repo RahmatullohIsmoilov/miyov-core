@@ -761,6 +761,8 @@ template <typename T> PyType_Slot *gc_slots() {
     return slots;
 }
 
+#include "phase6_bindings.inc"
+
 } // namespace
 
 namespace vexel_py {
@@ -898,7 +900,9 @@ NB_MODULE(_vexel, m) {
     act.attr("COLLAPSE") = static_cast<uint32_t>(VX_A11Y_ACTION_COLLAPSE);
 
     // ---- App ----
-    nb::class_<App>(m, "App", "The application: owns windows and runs the loop (vx_app).", nb::type_slots(gc_slots<App>()))
+    nb::class_<App> app_cls(m, "App", "The application: owns windows and runs the loop (vx_app).",
+                            nb::type_slots(gc_slots<App>()));
+    app_cls
         .def("__init__",
              [](App *self, const std::string &name, uint32_t chrome_preset, const std::string &theme) {
                  new (self) App(name, chrome_preset, theme);
@@ -1006,8 +1010,9 @@ NB_MODULE(_vexel, m) {
         .def("__exit__", [](App &a, nb::args) { a.destroy(); });
 
     // ---- Window ----
-    nb::class_<Window>(m, "Window", "A framework window (vx_ui_window) with a root column widget.",
-                      nb::type_slots(gc_slots<Window>()))
+    nb::class_<Window> win_cls(m, "Window", "A framework window (vx_ui_window) with a root column widget.",
+                               nb::type_slots(gc_slots<Window>()));
+    win_cls
         .def("__init__",
              [](Window *self, nb::object app, const std::string &title, int32_t width, int32_t height,
                 uint32_t chrome_preset, bool hidden) { new (self) Window(app, title, width, height, chrome_preset, hidden); },
@@ -1084,7 +1089,9 @@ NB_MODULE(_vexel, m) {
         }, "Close as the close button would (pop-outs dock, dialogs cancel).");
 
     // ---- Widget ----
-    nb::class_<Widget>(m, "Widget", "A widget in a window's tree (vx_widget).", nb::type_slots(gc_slots<Widget>()))
+    nb::class_<Widget> widget_cls(m, "Widget", "A widget in a window's tree (vx_widget).",
+                                  nb::type_slots(gc_slots<Widget>()));
+    widget_cls
         .def("__eq__", [](const Widget &a, nb::handle b) {
             return nb::isinstance<Widget>(b) && a.id() == nb::cast<const Widget &>(b).id();
         })
@@ -1381,4 +1388,7 @@ NB_MODULE(_vexel, m) {
                          check(vx_color_picker_set_color(w.get(), vx_color{std::get<0>(v), std::get<1>(v), std::get<2>(v), 1.0f}),
                                "set_color");
                      });
+
+    // ---- Phase 6 ----
+    register_phase6(m, app_cls, win_cls, widget_cls);
 }

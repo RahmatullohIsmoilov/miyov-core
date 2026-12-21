@@ -27,6 +27,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <vexel/desktop.h>
+#include <vexel/print.h>
 #include <vexel/window.h>
 
 #include <cstdint>
@@ -35,6 +36,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -547,6 +549,8 @@ void set_constants(nb::module_ &m, const char *name, const char *doc,
     }
 }
 
+#include "core_phase6.inc"
+
 } // namespace
 
 void register_core(nb::module_ &m) {
@@ -706,6 +710,7 @@ void register_core(nb::module_ &m) {
     m.def("close_notification", [](uint32_t id) {
         check_result(vx_notification_close(id), "vx_notification_close");
     });
+    register_core_phase6(m);
 }
 
 } // namespace vexel_py

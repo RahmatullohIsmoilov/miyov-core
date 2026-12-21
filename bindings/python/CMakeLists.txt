@@ -46,7 +46,7 @@ set_target_properties(_vexel PROPERTIES
 
 # Pure-Python package files next to the native module, so
 # PYTHONPATH=<build>/bindings/python works without installing.
-foreach(py __init__.py core.py)
+foreach(py __init__.py core.py reload.py)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/vexel/${py}" "${VEXEL_PY_PACKAGE_DIR}/${py}" COPYONLY)
 endforeach()
 
@@ -61,4 +61,10 @@ if(VEXEL_BUILD_TESTS)
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_desktop.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(python.desktop PROPERTIES TIMEOUT 60)
+    # Phase 6: widget pack 2, animations, theming, models, i18n, printing,
+    # the inspector and hot reload.
+    add_test(NAME python.phase6
+        COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_phase6.py"
+                "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(python.phase6 PROPERTIES TIMEOUT 120)
 endif()

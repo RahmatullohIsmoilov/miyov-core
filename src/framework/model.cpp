@@ -298,9 +298,9 @@ void notify(vx_model &m, uint32_t change, uint32_t row) {
         }
         ModelBinding &b = *w->model_binding;
         const uint32_t before = b.selected;
-        if (change == VX_MODEL_CELLS_CHANGED && (w->kind == VX_WIDGET_LIST_VIEW || w->kind == VX_WIDGET_TABLE)) {
-            w->invalidate(); // cells are read on demand
-        } else if (change == VX_MODEL_CELLS_CHANGED && w->kind == VX_WIDGET_TREE_VIEW &&
+        // Lists and tables read cells on demand, but cache the rows on screen
+        // (text and accessibility names): refresh_view drops that cache.
+        if (change == VX_MODEL_CELLS_CHANGED && w->kind == VX_WIDGET_TREE_VIEW &&
                    b.row_node.count(row) != 0U && m.filter_text.empty() && m.sort_column < 0) {
             b.syncing = true;
             vx_tree_view_set_node_text(w, b.row_node.at(row), cell(m.rows.at(row), m.display_column).c_str());
