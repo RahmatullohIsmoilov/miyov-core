@@ -73,8 +73,11 @@ Phase 1 recap:
   caller-owned `while (vx_poll_events())` loop, 120 Hz while animating and
   0% CPU and at most 1 wakeup per second (all threads) when idle.
 
-Nothing from Phase 4 onwards (full Python bindings, ABI freeze) is
-implemented.
+Later phases each have a checklist in `docs/checklists/`: Phase 4 the core
+widget pack and Python bindings, Phase 5 desktop integration (native
+dialogs, tray icon and notifications, drag and drop, several windows and
+pop-outs; `include/vexel/desktop.h`, `examples/framework_mode/desktop_demo.cpp`,
+`docs/checklists/phase-5.md`).
 
 > **Placeholders:** every entry point whose real implementation belongs to a
 > later phase is tagged `PHASE 0 PLACEHOLDER` in its header and source, with
@@ -92,14 +95,15 @@ implemented.
 include/vexel/          Public C11 ABI (the only thing consumers and vexel-pro see)
   base.h                export macros, vx_api_version(), vx_result error codes, POD types
   window.h  render.h  text.h  layout.h
+  desktop.h             dialogs, tray icon, notifications (vexel-window)
   a11y.h                accessibility tree, published through AccessKit (UIA / AT-SPI)
   ui.h                  Layer 2: vx_app_run, windows with chrome presets, widgets, signals
   vexel.h               master header: includes all of the above + plugin hooks
 src/lib/<module>/       Layer 1 (libvexel), C++20, private *_impl.hpp per module
 src/framework/          Layer 2 (vexel-ui), includes only <vexel/*.h>
-bindings/python/        VEXEL_BUILD_PYTHON skeleton (full bindings: Phase 4)
+bindings/python/        nanobind bindings: import vexel (Layer 2), import vexel.core (Layer 1)
 examples/library_mode/hello_window.cpp, text_editor.cpp
-examples/framework_mode/hello_app.cpp, widget_gallery.cpp
+examples/framework_mode/hello_app.cpp, widget_gallery.cpp, widget_pack_gallery.cpp, desktop_demo.cpp
 tests/                  unit tests + generated C11/C++20 header checks
 cmake/                  warnings/sanitizers, size gate, layering gate
 .github/workflows/ci.yml
