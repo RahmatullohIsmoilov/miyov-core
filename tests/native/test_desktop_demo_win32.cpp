@@ -492,6 +492,25 @@ void key(WORD vk, std::vector<WORD> mods = {}) {
     Sleep(150);
 }
 
+// Types text as keyboard input (KEYEVENTF_UNICODE), like a person at the keyboard.
+void type_text(const std::wstring &text) {
+    if (!ours(GetForegroundWindow())) {
+        abort_input("typing would go to another app's window");
+    }
+    std::vector<INPUT> in;
+    for (const wchar_t c : text) {
+        for (const bool up : {false, true}) {
+            INPUT i{};
+            i.type = INPUT_KEYBOARD;
+            i.ki.wScan = c;
+            i.ki.dwFlags = KEYEVENTF_UNICODE | (up ? static_cast<DWORD>(KEYEVENTF_KEYUP) : 0U);
+            in.push_back(i);
+        }
+    }
+    SendInput(static_cast<UINT>(in.size()), in.data(), sizeof(INPUT));
+    Sleep(300);
+}
+
 void front(HWND hwnd) {
     for (int i = 0; i < 5 && GetForegroundWindow() != hwnd; ++i) {
         INPUT nudge{};
@@ -989,14 +1008,14 @@ void step_dialogs(Demo &d, const std::wstring &dir) {
             // "basket" when Explorer hides known extensions (the default).
             check(wait_for([&] { return value_of(box) == L"basket.txt" || value_of(box) == L"basket"; }),
                   "basket.txt is suggested (" + narrow(value_of(box)) + ")");
-            check(box && set_value(box, dir + L"\\existing.txt"), "an existing file typed");
-            // Enter in the file name box, as a person confirms it: the Save dialog takes the
-            // typed name from there (IDOK alone saved the suggested name).
-            check(box && SUCCEEDED(box->SetFocus()), "focus in the file name box");
-            Sleep(300);
-            if (box && value_of(box) != dir + L"\\existing.txt") {
-                set_value(box, dir + L"\\existing.txt"); // focusing may select or restore it
-            }
+            // Typed, as a person does: Alt+N (the File name box), select all, the path, Enter.
+            // Setting the box through UI Automation is not seen by the Save dialog.
+            front(dl.dialog);
+            key('N', {VK_MENU});
+            key('A', {VK_CONTROL});
+            type_text(dir + L"\\existing.txt");
+            check(value_of(file_name_box(d.u, dl.e)) == dir + L"\\existing.txt",
+                  "an existing file typed (" + narrow(value_of(file_name_box(d.u, dl.e))) + ")");
             key(VK_RETURN);
             check(true, "Save (Enter)");
             HWND confirm = nullptr;
