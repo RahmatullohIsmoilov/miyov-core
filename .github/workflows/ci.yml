@@ -41,7 +41,7 @@ jobs:
           for i in $(seq 1 25); do
             for v in nofix fix; do
               exe=../nofix/build/tests/bench_widget_pack.exe; [ $v = fix ] && exe=build/tests/bench_widget_pack.exe
-              out=$($exe 2>&1)
+              out=$($exe 2>&1) || true
               echo "run $i $v: $(echo "$out" | grep -E 'first frame' | sed 's/,.*//') | $(echo "$out" | grep -E '^  TabView ' | tr -s ' ') | $(echo "$out" | grep -E '^  TextArea ' | tr -s ' ')"
               echo "$out" | grep -E "font lookup|font file opened|slow frame" | sed 's/^/    /'
             done
