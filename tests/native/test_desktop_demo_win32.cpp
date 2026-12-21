@@ -826,6 +826,8 @@ void step_pointer_drags(Demo &d, HWND helper_target, HWND helper_source, const s
             GetWindowTextW(edit, text, 256);
             return contains(text, L"Cherry");
         });
+        check(d.status_has(L"Copied Cherry to another app"),
+              "the demo learns the other app took a copy (status: " + narrow(d.status()) + ")");
         check(contains(text, L"Cherry"), "another app (RichEdit) received \"Cherry\": \"" + narrow(text) +
                                              "\" (status: " + narrow(d.status()) + ")");
     }
@@ -933,12 +935,17 @@ void step_dialogs(Demo &d, const std::wstring &dir) {
         d.status_has(L"Cancelled");
     };
     auto accept = [&](const Done &dl) {
-        // The default button: Open, Save or Select Folder.
-        for (const wchar_t *name : {L"Open", L"Save", L"Select Folder"}) {
+        // The folder picker's Select Folder takes UI Automation's Invoke. The Open and Save
+        // buttons (a split button in Open) ignore it, so those get the dialog's default
+        // command, as Enter in the file name box sends: WM_COMMAND IDOK.
+        const Element folder = d.u.find(dl.e, L"Select Folder", UIA_ButtonControlTypeId);
+        if (folder) {
+            return invoke(folder);
+        }
+        for (const wchar_t *name : {L"Open", L"Save"}) {
             for (const CONTROLTYPEID t : {UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId}) {
-                const Element b = d.u.find(dl.e, name, t);
-                if (b && invoke(b)) {
-                    return true;
+                if (d.u.find(dl.e, name, t)) {
+                    return PostMessageW(dl.dialog, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0) != FALSE;
                 }
             }
         }
@@ -960,7 +967,8 @@ void step_dialogs(Demo &d, const std::wstring &dir) {
             const Element box = file_name_box(d.u, dl.e);
             check(box && set_value(box, dir), "the folder typed into the file name box");
             check(accept(dl), "Open (goes to the folder)");
-            check(wait_for([&] { return static_cast<bool>(d.u.find(dl.e, L"a.txt", 0, true)); }, 6000),
+            // "a" when Explorer hides known extensions (the default).
+            check(wait_for([&] { return d.u.find(dl.e, L"a.txt") || d.u.find(dl.e, L"a"); }, 6000),
                   "the folder's a.txt is listed");
             const Element box2 = file_name_box(d.u, dl.e); // re-read: the dialog may rebuild it
             check(box2 && set_value(box2, L"\"a.txt\" \"b.txt\""), "two files typed: \"a.txt\" \"b.txt\"");

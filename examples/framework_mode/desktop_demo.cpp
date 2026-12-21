@@ -78,6 +78,7 @@ struct Demo {
     vx_tray *tray = nullptr;
     std::vector<uint8_t> icon;
     int drops = 0;
+    int drops_at_drag_start = 0; // a fruit drag that adds none went to another app
 
     // --measure-idle
     int phase = 0;
@@ -290,7 +291,8 @@ void message_box(Demo &d) {
 
 // ---- drag and drop ------------------------------------------------------------------
 
-bool provide_fruit(vx_widget *source, vx_drag_data *data, uint32_t *actions, void *) {
+bool provide_fruit(vx_widget *source, vx_drag_data *data, uint32_t *actions, void *userdata) {
+    static_cast<Demo *>(userdata)->drops_at_drag_start = static_cast<Demo *>(userdata)->drops;
     // The strings are copied right after this call.
     static thread_local char text[64];
     vx_widget_get_text(source, text, sizeof(text));
@@ -300,10 +302,14 @@ bool provide_fruit(vx_widget *source, vx_drag_data *data, uint32_t *actions, voi
     return true;
 }
 
-void fruit_finished(vx_widget *, uint32_t action, void *userdata) {
+void fruit_finished(vx_widget *source, uint32_t action, void *userdata) {
     auto *d = static_cast<Demo *>(userdata);
     if (action == VX_DRAG_ACTION_NONE) {
         set_status(*d, "Drag cancelled");
+    } else if (d->drops == d->drops_at_drag_start) {
+        char text[64];
+        vx_widget_get_text(source, text, sizeof(text));
+        set_status(*d, std::string("Copied ") + text + " to another app");
     }
 }
 
@@ -325,7 +331,7 @@ uint32_t on_drop(vx_widget *target, const vx_drop_event *e, void *userdata) {
     ++d->drops;
     const char *where = target == d->basket ? "Basket" : "Notes";
     set_status(*d, std::string("Dropped into ") + where + (e->from_keyboard ? " with the keyboard" : "") +
-                       (e->from_self ? "" : " from another app"));
+                       (e->from_self ? "" : " from another app") + ": " + what);
     return VX_DRAG_ACTION_COPY;
 }
 

@@ -391,6 +391,7 @@ def step_pointer_drags(d):
         cherry = d.node("Cherry", "push button")
         vx, vy, vw, vh = extents(view)
         drag(d.x11, *center(cherry), vx + vw // 2, vy + vh // 2)
+        check(d.status_has("Copied Cherry to another app"), "the demo learns gedit took a copy (%s)" % d.status())
         check(wait_for(lambda: "Cherry" in text_of(view), 5.0),
               "gedit received \"Cherry\" (%r)" % text_of(view)[:60])
         # Into the app: text selected in gedit, dragged into the Basket.
