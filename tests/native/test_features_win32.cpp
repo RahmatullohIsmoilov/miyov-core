@@ -1852,10 +1852,14 @@ void step_reader(Gallery &g, EventLog *log) {
     wait_for([&] { return static_cast<bool>(g.card()); }, 2000);
     Sleep(600);
     check(g.focus_is("Animate"), fmt("focus on Animate in the toolbar (%s)", g.u.focus_name().c_str()));
-    const std::pair<WORD, const char *> moves[] = {{VK_RIGHT, "Accent"}, {VK_RIGHT, "Bigger text"},
-                                                   {VK_RIGHT, "Notify"}, {VK_RIGHT, "Print"},
-                                                   {VK_LEFT, "Notify"},  {VK_END, "Inspector"},
-                                                   {VK_HOME, "Animate"}};
+    struct Move {
+        WORD vk;
+        const char *want;
+    };
+    const Move moves[] = {{VK_RIGHT, "Accent"}, {VK_RIGHT, "Bigger text"},
+                          {VK_RIGHT, "Notify"}, {VK_RIGHT, "Print"},
+                          {VK_LEFT, "Notify"},  {VK_END, "Inspector"},
+                          {VK_HOME, "Animate"}};
     for (const auto &[vk, want] : moves) {
         g.k(vk);
         check(g.focus_is(want), fmt("%s: %s", vk == VK_RIGHT ? "Right" : vk == VK_LEFT ? "Left" : vk == VK_END ? "End" : "Home",
@@ -1893,7 +1897,11 @@ void step_reader(Gallery &g, EventLog *log) {
           fmt("Tab reaches the calendar: \"%s\"", g.u.focus_name().c_str()));
     const std::string start = g.u.focus_name();
     check(start == uname(g.selected_day()), fmt("on the selected day, read with its date (\"%s\")", start.c_str()));
-    const std::pair<WORD, int> steps[] = {{VK_RIGHT, 1}, {VK_DOWN, 8}, {VK_LEFT, 7}, {VK_UP, 0}};
+    struct Step {
+        WORD vk;
+        int delta;
+    };
+    const Step steps[] = {{VK_RIGHT, 1}, {VK_DOWN, 8}, {VK_LEFT, 7}, {VK_UP, 0}};
     for (const auto &[vk, delta] : steps) {
         g.k(vk);
         const std::string want = shifted(start, delta);
