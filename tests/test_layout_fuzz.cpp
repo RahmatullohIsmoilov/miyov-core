@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Layout fuzz test. Builds random flex/grid trees from a byte stream and
 // checks invariants that must hold for ANY input:
-//   - vx_layout_compute succeeds and terminates;
+//   - mv_layout_compute succeeds and terminates;
 //   - every frame is finite with non-negative size;
 //   - solving is deterministic (two identical trees give identical frames);
 //   - incremental relayout after random style edits equals a fresh solve;
 //   - nothing leaks or reads out of bounds (run under ASan/UBSan in CI).
 //
 // Two entry points share the generator:
-//   - default build: a ctest that runs VEXEL_LAYOUT_FUZZ_ITERATIONS seeds
+//   - default build: a ctest that runs MIYOV_LAYOUT_FUZZ_ITERATIONS seeds
 //     (default 2000) from a fixed PRNG, so failures reproduce exactly;
-//   - -DVEXEL_LIBFUZZER=ON with clang: LLVMFuzzerTestOneInput for
+//   - -DMIYOV_LIBFUZZER=ON with clang: LLVMFuzzerTestOneInput for
 //     coverage-guided fuzzing (see tests/CMakeLists.txt).
 
-#include <vexel/layout.h>
+#include <miyov/layout.h>
 
 #include <cmath>
 #include <cstdint>
@@ -64,20 +64,20 @@ class Bytes {
             return static_cast<float>(u8());
         }
     }
-    vx_dimension dimension() {
+    mv_dimension dimension() {
         switch (pick(6)) {
         case 0:
         case 1:
         case 2:
-            return vx_dimension{0.0f, VX_UNIT_AUTO};
+            return mv_dimension{0.0f, MV_UNIT_AUTO};
         case 3:
-            return vx_dimension{static_cast<float>(pick(201)), VX_UNIT_PERCENT};
+            return mv_dimension{static_cast<float>(pick(201)), MV_UNIT_PERCENT};
         default:
-            return vx_dimension{length(), VX_UNIT_POINTS};
+            return mv_dimension{length(), MV_UNIT_POINTS};
         }
     }
-    vx_edges edges(bool allow_negative) {
-        vx_edges e{};
+    mv_edges edges(bool allow_negative) {
+        mv_edges e{};
         if (chance(60)) {
             return e;
         }
@@ -90,21 +90,21 @@ class Bytes {
         }
         return e;
     }
-    vx_track_size track_size(bool is_max) {
+    mv_track_size track_size(bool is_max) {
         const uint32_t unit = pick(6);
         float v = static_cast<float>(pick(200));
-        if (unit == VX_TRACK_FR) {
+        if (unit == MV_TRACK_FR) {
             v = static_cast<float>(pick(5)) * 0.5f;
             if (!is_max) {
-                return vx_track_size{0.0f, VX_TRACK_AUTO};
+                return mv_track_size{0.0f, MV_TRACK_AUTO};
             }
         }
-        if (unit == VX_TRACK_PERCENT) {
+        if (unit == MV_TRACK_PERCENT) {
             v = static_cast<float>(pick(101));
         }
-        return vx_track_size{v, unit};
+        return mv_track_size{v, unit};
     }
-    vx_grid_track track() { return vx_grid_track{track_size(false), track_size(true)}; }
+    mv_grid_track track() { return mv_grid_track{track_size(false), track_size(true)}; }
 
   private:
     const uint8_t *data_;
@@ -118,29 +118,29 @@ struct Leaf {
     float line_h;
 };
 
-vx_size measure_leaf(vx_layout_node *node, vx_size avail, void *) {
-    const auto *leaf = static_cast<const Leaf *>(vx_layout_node_get_measure_userdata(node));
+mv_size measure_leaf(mv_layout_node *node, mv_size avail, void *) {
+    const auto *leaf = static_cast<const Leaf *>(mv_layout_node_get_measure_userdata(node));
     if (!(avail.width >= 0.0f)) {
         std::fprintf(stderr, "measure got invalid width\n");
         std::abort();
     }
     if (avail.width >= leaf->w) {
-        return vx_size{leaf->w, leaf->line_h};
+        return mv_size{leaf->w, leaf->line_h};
     }
     const float word = std::fmin(leaf->w, 30.0f);
     const float width = std::fmax(avail.width, word);
     const float lines = std::ceil(leaf->w / width);
-    return vx_size{width, lines * leaf->line_h};
+    return mv_size{width, lines * leaf->line_h};
 }
 
-vx_layout_style random_style(Bytes &b, bool is_root) {
-    vx_layout_style s;
-    vx_layout_style_init(&s);
-    s.display = b.pick(10) < 6 ? VX_DISPLAY_FLEX : (b.chance(80) ? VX_DISPLAY_GRID : VX_DISPLAY_NONE);
-    if (is_root && s.display == VX_DISPLAY_NONE) {
-        s.display = VX_DISPLAY_FLEX;
+mv_layout_style random_style(Bytes &b, bool is_root) {
+    mv_layout_style s;
+    mv_layout_style_init(&s);
+    s.display = b.pick(10) < 6 ? MV_DISPLAY_FLEX : (b.chance(80) ? MV_DISPLAY_GRID : MV_DISPLAY_NONE);
+    if (is_root && s.display == MV_DISPLAY_NONE) {
+        s.display = MV_DISPLAY_FLEX;
     }
-    s.position = !is_root && b.chance(10) ? VX_POSITION_ABSOLUTE : VX_POSITION_RELATIVE;
+    s.position = !is_root && b.chance(10) ? MV_POSITION_ABSOLUTE : MV_POSITION_RELATIVE;
     s.direction = b.pick(4);
     s.wrap = b.pick(3);
     s.justify_content = b.pick(8);
@@ -173,7 +173,7 @@ vx_layout_style random_style(Bytes &b, bool is_root) {
     s.border = b.edges(false);
     s.margin = b.edges(true);
     s.margin_auto = b.chance(15) ? b.pick(16) : 0U;
-    if (s.position == VX_POSITION_ABSOLUTE) {
+    if (s.position == MV_POSITION_ABSOLUTE) {
         s.inset_left = b.dimension();
         s.inset_top = b.dimension();
         s.inset_right = b.dimension();
@@ -200,9 +200,9 @@ vx_layout_style random_style(Bytes &b, bool is_root) {
 // A flat description of a tree, so it can be built twice identically.
 struct NodeSpec {
     int parent;
-    vx_layout_style style;
-    std::vector<vx_grid_track> cols;
-    std::vector<vx_grid_track> rows;
+    mv_layout_style style;
+    std::vector<mv_grid_track> cols;
+    std::vector<mv_grid_track> rows;
     bool has_measure;
     Leaf leaf;
 };
@@ -233,60 +233,60 @@ class Built {
   public:
     explicit Built(std::vector<NodeSpec> &specs) {
         for (auto &spec : specs) {
-            vx_layout_node *n = nullptr;
-            if (vx_layout_node_create(&n) != VX_OK) {
+            mv_layout_node *n = nullptr;
+            if (mv_layout_node_create(&n) != MV_OK) {
                 std::abort();
             }
             apply(n, spec);
             if (spec.parent >= 0) {
-                vx_layout_node_append_child(nodes_[static_cast<size_t>(spec.parent)], n);
+                mv_layout_node_append_child(nodes_[static_cast<size_t>(spec.parent)], n);
             }
             nodes_.push_back(n);
         }
     }
-    ~Built() { vx_layout_node_destroy(nodes_.front()); }
+    ~Built() { mv_layout_node_destroy(nodes_.front()); }
     Built(const Built &) = delete;
     Built &operator=(const Built &) = delete;
 
-    static void apply(vx_layout_node *n, NodeSpec &spec) {
-        if (vx_layout_node_set_style(n, &spec.style) != VX_OK) {
+    static void apply(mv_layout_node *n, NodeSpec &spec) {
+        if (mv_layout_node_set_style(n, &spec.style) != MV_OK) {
             std::fprintf(stderr, "generated style rejected\n");
             std::abort();
         }
-        vx_layout_node_set_grid_template(n, VX_GRID_COLUMNS, spec.cols.data(), spec.cols.size());
-        vx_layout_node_set_grid_template(n, VX_GRID_ROWS, spec.rows.data(), spec.rows.size());
-        vx_layout_node_set_measure(n, spec.has_measure ? measure_leaf : nullptr, &spec.leaf);
+        mv_layout_node_set_grid_template(n, MV_GRID_COLUMNS, spec.cols.data(), spec.cols.size());
+        mv_layout_node_set_grid_template(n, MV_GRID_ROWS, spec.rows.data(), spec.rows.size());
+        mv_layout_node_set_measure(n, spec.has_measure ? measure_leaf : nullptr, &spec.leaf);
     }
-    vx_layout_node *root() const { return nodes_.front(); }
-    vx_layout_node *at(size_t i) const { return nodes_[i]; }
+    mv_layout_node *root() const { return nodes_.front(); }
+    mv_layout_node *at(size_t i) const { return nodes_[i]; }
     size_t size() const { return nodes_.size(); }
 
   private:
-    std::vector<vx_layout_node *> nodes_;
+    std::vector<mv_layout_node *> nodes_;
 };
 
 struct Edit {
     size_t index;
     bool restyle;
-    vx_layout_style style;
+    mv_layout_style style;
     float leaf_w;
 };
 
 struct Case {
     std::vector<NodeSpec> specs;
-    vx_size avail;
+    mv_size avail;
     std::vector<Edit> edits;
-    vx_size avail2;
+    mv_size avail2;
 };
 
 struct Failure {
     const char *what = nullptr;
     size_t node = 0;
-    vx_rect a{};
-    vx_rect b{};
+    mv_rect a{};
+    mv_rect b{};
 };
 
-bool bad_frame(const vx_rect &r) {
+bool bad_frame(const mv_rect &r) {
     return !std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.width) ||
            !std::isfinite(r.height) || r.width < 0.0f || r.height < 0.0f;
 }
@@ -295,8 +295,8 @@ bool equal(float a, float b) { return std::fabs(a - b) <= 1e-3f * std::fmax(1.0f
 
 bool check_finite(const Built &t, Failure &f) {
     for (size_t i = 0; i < t.size(); ++i) {
-        vx_rect r{};
-        vx_layout_node_get_frame(t.at(i), &r);
+        mv_rect r{};
+        mv_layout_node_get_frame(t.at(i), &r);
         if (bad_frame(r)) {
             f = Failure{"non-finite or negative frame", i, r, r};
             return false;
@@ -307,10 +307,10 @@ bool check_finite(const Built &t, Failure &f) {
 
 bool check_same(const Built &a, const Built &b, const char *what, Failure &f) {
     for (size_t i = 0; i < a.size(); ++i) {
-        vx_rect ra{};
-        vx_rect rb{};
-        vx_layout_node_get_frame(a.at(i), &ra);
-        vx_layout_node_get_frame(b.at(i), &rb);
+        mv_rect ra{};
+        mv_rect rb{};
+        mv_layout_node_get_frame(a.at(i), &ra);
+        mv_layout_node_get_frame(b.at(i), &rb);
         if (!equal(ra.x, rb.x) || !equal(ra.y, rb.y) || !equal(ra.width, rb.width) ||
             !equal(ra.height, rb.height)) {
             f = Failure{what, i, ra, rb};
@@ -320,15 +320,15 @@ bool check_same(const Built &a, const Built &b, const char *what, Failure &f) {
     return true;
 }
 
-bool compute(const Built &t, vx_size avail, Failure &f) {
-    if (vx_layout_compute(t.root(), avail) != VX_OK) {
-        f = Failure{"vx_layout_compute failed", 0, {}, {}};
+bool compute(const Built &t, mv_size avail, Failure &f) {
+    if (mv_layout_compute(t.root(), avail) != MV_OK) {
+        f = Failure{"mv_layout_compute failed", 0, {}, {}};
         return false;
     }
     return true;
 }
 
-vx_size random_avail(Bytes &b) {
+mv_size random_avail(Bytes &b) {
     auto axis = [&]() {
         switch (b.pick(5)) {
         case 0:
@@ -340,7 +340,7 @@ vx_size random_avail(Bytes &b) {
         }
     };
     const float w = axis();
-    return vx_size{w, axis()};
+    return mv_size{w, axis()};
 }
 
 Case make_case(const uint8_t *data, size_t size) {
@@ -384,7 +384,7 @@ bool run_case(const Case &input, Failure &f) {
             specs[ed.index].style = ed.style;
         } else {
             specs[ed.index].leaf.w = ed.leaf_w;
-            vx_layout_node_mark_dirty(t1.at(ed.index));
+            mv_layout_node_mark_dirty(t1.at(ed.index));
         }
         Built::apply(t1.at(ed.index), specs[ed.index]);
     }
@@ -397,7 +397,7 @@ bool run_case(const Case &input, Failure &f) {
            check_same(t1, fresh, "incremental layout differs from a fresh solve", f);
 }
 
-// ---- test-case reduction (VEXEL_LAYOUT_FUZZ_REDUCE=1) ----------------------------------
+// ---- test-case reduction (MIYOV_LAYOUT_FUZZ_REDUCE=1) ----------------------------------
 
 Case remove_subtree(const Case &c, size_t root) {
     std::vector<bool> gone(c.specs.size(), false);
@@ -428,49 +428,49 @@ Case remove_subtree(const Case &c, size_t root) {
     return out;
 }
 
-using StyleFix = void (*)(vx_layout_style &);
+using StyleFix = void (*)(mv_layout_style &);
 
 const StyleFix kStyleFixes[] = {
-    [](vx_layout_style &s) { s.display = VX_DISPLAY_FLEX; },
-    [](vx_layout_style &s) { s.position = VX_POSITION_RELATIVE; },
-    [](vx_layout_style &s) { s.direction = VX_FLEX_ROW; },
-    [](vx_layout_style &s) { s.wrap = VX_FLEX_NOWRAP; },
-    [](vx_layout_style &s) { s.justify_content = VX_ALIGN_AUTO; },
-    [](vx_layout_style &s) { s.align_items = VX_ALIGN_AUTO; },
-    [](vx_layout_style &s) { s.align_self = VX_ALIGN_AUTO; },
-    [](vx_layout_style &s) { s.align_content = VX_ALIGN_AUTO; },
-    [](vx_layout_style &s) { s.justify_items = VX_ALIGN_AUTO; },
-    [](vx_layout_style &s) { s.justify_self = VX_ALIGN_AUTO; },
-    [](vx_layout_style &s) { s.width = vx_dimension{0, VX_UNIT_AUTO}; },
-    [](vx_layout_style &s) { s.height = vx_dimension{0, VX_UNIT_AUTO}; },
-    [](vx_layout_style &s) { s.min_width = vx_dimension{0, VX_UNIT_AUTO}; },
-    [](vx_layout_style &s) { s.min_height = vx_dimension{0, VX_UNIT_AUTO}; },
-    [](vx_layout_style &s) { s.max_width = vx_dimension{0, VX_UNIT_AUTO}; },
-    [](vx_layout_style &s) { s.max_height = vx_dimension{0, VX_UNIT_AUTO}; },
-    [](vx_layout_style &s) { s.aspect_ratio = 0.0f; },
-    [](vx_layout_style &s) { s.flex_grow = 0.0f; },
-    [](vx_layout_style &s) { s.flex_shrink = 1.0f; },
-    [](vx_layout_style &s) { s.flex_basis = vx_dimension{0, VX_UNIT_AUTO}; },
-    [](vx_layout_style &s) { s.row_gap = 0.0f; },
-    [](vx_layout_style &s) { s.column_gap = 0.0f; },
-    [](vx_layout_style &s) { s.padding = vx_edges{}; },
-    [](vx_layout_style &s) { s.border = vx_edges{}; },
-    [](vx_layout_style &s) { s.margin = vx_edges{}; },
-    [](vx_layout_style &s) { s.margin_auto = 0U; },
-    [](vx_layout_style &s) {
-        s.inset_left = s.inset_top = s.inset_right = s.inset_bottom = vx_dimension{0, VX_UNIT_AUTO};
+    [](mv_layout_style &s) { s.display = MV_DISPLAY_FLEX; },
+    [](mv_layout_style &s) { s.position = MV_POSITION_RELATIVE; },
+    [](mv_layout_style &s) { s.direction = MV_FLEX_ROW; },
+    [](mv_layout_style &s) { s.wrap = MV_FLEX_NOWRAP; },
+    [](mv_layout_style &s) { s.justify_content = MV_ALIGN_AUTO; },
+    [](mv_layout_style &s) { s.align_items = MV_ALIGN_AUTO; },
+    [](mv_layout_style &s) { s.align_self = MV_ALIGN_AUTO; },
+    [](mv_layout_style &s) { s.align_content = MV_ALIGN_AUTO; },
+    [](mv_layout_style &s) { s.justify_items = MV_ALIGN_AUTO; },
+    [](mv_layout_style &s) { s.justify_self = MV_ALIGN_AUTO; },
+    [](mv_layout_style &s) { s.width = mv_dimension{0, MV_UNIT_AUTO}; },
+    [](mv_layout_style &s) { s.height = mv_dimension{0, MV_UNIT_AUTO}; },
+    [](mv_layout_style &s) { s.min_width = mv_dimension{0, MV_UNIT_AUTO}; },
+    [](mv_layout_style &s) { s.min_height = mv_dimension{0, MV_UNIT_AUTO}; },
+    [](mv_layout_style &s) { s.max_width = mv_dimension{0, MV_UNIT_AUTO}; },
+    [](mv_layout_style &s) { s.max_height = mv_dimension{0, MV_UNIT_AUTO}; },
+    [](mv_layout_style &s) { s.aspect_ratio = 0.0f; },
+    [](mv_layout_style &s) { s.flex_grow = 0.0f; },
+    [](mv_layout_style &s) { s.flex_shrink = 1.0f; },
+    [](mv_layout_style &s) { s.flex_basis = mv_dimension{0, MV_UNIT_AUTO}; },
+    [](mv_layout_style &s) { s.row_gap = 0.0f; },
+    [](mv_layout_style &s) { s.column_gap = 0.0f; },
+    [](mv_layout_style &s) { s.padding = mv_edges{}; },
+    [](mv_layout_style &s) { s.border = mv_edges{}; },
+    [](mv_layout_style &s) { s.margin = mv_edges{}; },
+    [](mv_layout_style &s) { s.margin_auto = 0U; },
+    [](mv_layout_style &s) {
+        s.inset_left = s.inset_top = s.inset_right = s.inset_bottom = mv_dimension{0, MV_UNIT_AUTO};
     },
-    [](vx_layout_style &s) {
+    [](mv_layout_style &s) {
         s.grid_column_start = 0;
         s.grid_column_span = 1;
     },
-    [](vx_layout_style &s) {
+    [](mv_layout_style &s) {
         s.grid_row_start = 0;
         s.grid_row_span = 1;
     },
-    [](vx_layout_style &s) { s.grid_auto_flow = VX_GRID_FLOW_ROW; },
-    [](vx_layout_style &s) { s.grid_auto_columns = vx_grid_track{}; },
-    [](vx_layout_style &s) { s.grid_auto_rows = vx_grid_track{}; },
+    [](mv_layout_style &s) { s.grid_auto_flow = MV_GRID_FLOW_ROW; },
+    [](mv_layout_style &s) { s.grid_auto_columns = mv_grid_track{}; },
+    [](mv_layout_style &s) { s.grid_auto_rows = mv_grid_track{}; },
 };
 
 bool still_fails(const Case &c) {
@@ -503,7 +503,7 @@ Case reduce(Case c) {
             for (StyleFix fix : kStyleFixes) {
                 Case t = c;
                 fix(t.specs[i].style);
-                if (std::memcmp(&t.specs[i].style, &c.specs[i].style, sizeof(vx_layout_style)) != 0 &&
+                if (std::memcmp(&t.specs[i].style, &c.specs[i].style, sizeof(mv_layout_style)) != 0 &&
                     still_fails(t)) {
                     c = t;
                     progress = true;
@@ -530,7 +530,7 @@ Case reduce(Case c) {
             for (StyleFix fix : kStyleFixes) {
                 Case t = c;
                 fix(t.edits[e].style);
-                if (std::memcmp(&t.edits[e].style, &c.edits[e].style, sizeof(vx_layout_style)) != 0 &&
+                if (std::memcmp(&t.edits[e].style, &c.edits[e].style, sizeof(mv_layout_style)) != 0 &&
                     still_fails(t)) {
                     c = t;
                     progress = true;
@@ -541,9 +541,9 @@ Case reduce(Case c) {
     return c;
 }
 
-void dump_style(const char *label, const vx_layout_style &s) {
-    vx_layout_style d;
-    vx_layout_style_init(&d);
+void dump_style(const char *label, const mv_layout_style &s) {
+    mv_layout_style d;
+    mv_layout_style_init(&d);
     std::fprintf(stderr, "  %s:", label);
     auto u = [&](const char *name, uint32_t v, uint32_t def) {
         if (v != def) {
@@ -560,20 +560,20 @@ void dump_style(const char *label, const vx_layout_style &s) {
             std::fprintf(stderr, " %s=%g", name, static_cast<double>(v));
         }
     };
-    auto dim = [&](const char *name, const vx_dimension &v) {
-        if (v.unit != VX_UNIT_AUTO) {
+    auto dim = [&](const char *name, const mv_dimension &v) {
+        if (v.unit != MV_UNIT_AUTO) {
             std::fprintf(stderr, " %s=%g%s", name, static_cast<double>(v.value),
-                         v.unit == VX_UNIT_PERCENT ? "%" : "px");
+                         v.unit == MV_UNIT_PERCENT ? "%" : "px");
         }
     };
-    auto edges = [&](const char *name, const vx_edges &e) {
+    auto edges = [&](const char *name, const mv_edges &e) {
         if (e.left != 0.0f || e.top != 0.0f || e.right != 0.0f || e.bottom != 0.0f) {
             std::fprintf(stderr, " %s=(l%g t%g r%g b%g)", name, static_cast<double>(e.left),
                          static_cast<double>(e.top), static_cast<double>(e.right),
                          static_cast<double>(e.bottom));
         }
     };
-    auto track = [&](const char *name, const vx_grid_track &t) {
+    auto track = [&](const char *name, const mv_grid_track &t) {
         if (t.min.unit != 0U || t.max.unit != 0U) {
             std::fprintf(stderr, " %s=minmax(%g/%u,%g/%u)", name, static_cast<double>(t.min.value),
                          t.min.unit, static_cast<double>(t.max.value), t.max.unit);
@@ -662,7 +662,7 @@ void run_one(const uint8_t *data, size_t size) {
                  static_cast<double>(f.a.width), static_cast<double>(f.a.height),
                  static_cast<double>(f.b.x), static_cast<double>(f.b.y),
                  static_cast<double>(f.b.width), static_cast<double>(f.b.height));
-    if (!test_env("VEXEL_LAYOUT_FUZZ_REDUCE").empty()) {
+    if (!test_env("MIYOV_LAYOUT_FUZZ_REDUCE").empty()) {
         const Case r = reduce(c);
         Failure rf;
         run_case(r, rf);
@@ -673,14 +673,14 @@ void run_one(const uint8_t *data, size_t size) {
                      static_cast<double>(rf.b.width), static_cast<double>(rf.b.height));
         dump_case(r);
     } else {
-        std::fprintf(stderr, "set VEXEL_LAYOUT_FUZZ_REDUCE=1 to print a minimized tree\n");
+        std::fprintf(stderr, "set MIYOV_LAYOUT_FUZZ_REDUCE=1 to print a minimized tree\n");
     }
     std::abort();
 }
 
 } // namespace
 
-#if defined(VEXEL_LIBFUZZER)
+#if defined(MIYOV_LIBFUZZER)
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     run_one(data, size);
     return 0;
@@ -688,12 +688,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 #else
 int main() {
     long iterations = 2000;
-    if (const std::string env = test_env("VEXEL_LAYOUT_FUZZ_ITERATIONS"); !env.empty()) {
+    if (const std::string env = test_env("MIYOV_LAYOUT_FUZZ_ITERATIONS"); !env.empty()) {
         iterations = std::strtol(env.c_str(), nullptr, 10);
     }
     uint64_t state = 0x9E3779B97F4A7C15ULL;
     std::vector<uint8_t> buf(4096);
-    const bool verbose = !test_env("VEXEL_LAYOUT_FUZZ_VERBOSE").empty();
+    const bool verbose = !test_env("MIYOV_LAYOUT_FUZZ_VERBOSE").empty();
     for (long it = 0; it < iterations; ++it) {
         for (auto &byte : buf) {
             state ^= state << 13;

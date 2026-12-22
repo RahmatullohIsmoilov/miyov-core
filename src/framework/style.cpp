@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2), Phase 6 theming: accent colors (the desktop's by
-// default, read through vx_desktop_get_appearance and followed live),
+// miyov-ui (Layer 2), Phase 6 theming: accent colors (the desktop's by
+// default, read through mv_desktop_get_appearance and followed live),
 // app-wide font size, and named styles (token overrides inherited down the
 // widget tree).
 //
@@ -18,40 +18,40 @@
 #include <cstring>
 #include <new>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
-float luminance(vx_color c) {
+float luminance(mv_color c) {
     auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
     return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
 }
 
-float contrast(vx_color a, vx_color b) {
+float contrast(mv_color a, mv_color b) {
     const float la = luminance(a) + 0.05f;
     const float lb = luminance(b) + 0.05f;
     return la > lb ? la / lb : lb / la;
 }
 
-vx_color opaque(vx_color c) { return vx_color{c.r, c.g, c.b, 1.0f}; }
+mv_color opaque(mv_color c) { return mv_color{c.r, c.g, c.b, 1.0f}; }
 
 // Lighten or darken `c` toward `toward` until it reaches `ratio` against
 // `bg` (WCAG 1.4.11 asks 3:1 for controls, 4.5:1 for text such as links).
-vx_color with_contrast(vx_color c, vx_color bg, vx_color toward, float ratio) {
-    vx_color out = c;
+mv_color with_contrast(mv_color c, mv_color bg, mv_color toward, float ratio) {
+    mv_color out = c;
     for (int i = 0; i < 20 && contrast(out, bg) < ratio; ++i) {
         out = mix(out, toward, 0.1f);
     }
     return out;
 }
 
-void appearance_cb(const vx_appearance *a, void *userdata) {
+void appearance_cb(const mv_appearance *a, void *userdata) {
     if (a != nullptr) {
         static_cast<App *>(userdata)->appearance_changed(*a);
     }
 }
 
-const vx_style *find_style(const App &app, const std::string &name) {
+const mv_style *find_style(const App &app, const std::string &name) {
     for (const auto &s : app.styles) {
         if (s->name == name) {
             return s.get();
@@ -60,12 +60,12 @@ const vx_style *find_style(const App &app, const std::string &name) {
     return nullptr;
 }
 
-void apply_style(const App &app, const vx_style &st, Theme &t, bool dark, int depth) {
+void apply_style(const App &app, const mv_style &st, Theme &t, bool dark, int depth) {
     if (depth > 16) {
         return; // a cycle of bases
     }
     if (!st.base.empty()) {
-        if (const vx_style *b = find_style(app, st.base)) {
+        if (const mv_style *b = find_style(app, st.base)) {
             apply_style(app, *b, t, dark, depth + 1);
         }
     }
@@ -78,7 +78,7 @@ void apply_style(const App &app, const vx_style &st, Theme &t, bool dark, int de
         if (token == "accent") {
             continue;
         }
-        if (vx_color *slot = theme_color_slot(t, token)) {
+        if (mv_color *slot = theme_color_slot(t, token)) {
             *slot = c;
         }
     }
@@ -107,16 +107,16 @@ void restyle_all(App &app) {
     }
 }
 
-bool valid_color(vx_color c) {
+bool valid_color(mv_color c) {
     return std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::isfinite(c.a);
 }
 
 } // namespace
 
-vx_color *theme_color_slot(Theme &t, const std::string &token) {
+mv_color *theme_color_slot(Theme &t, const std::string &token) {
     struct Entry {
         const char *name;
-        vx_color Theme::*field;
+        mv_color Theme::*field;
     };
     static const Entry kEntries[] = {
         {"window.background", &Theme::window_bg},
@@ -164,21 +164,21 @@ float *theme_number_slot(Theme &t, const std::string &token) {
     return nullptr;
 }
 
-void apply_accent(Theme &t, vx_color accent, bool dark) {
+void apply_accent(Theme &t, mv_color accent, bool dark) {
     accent = opaque(accent);
     // Fills (buttons, toggles, checked boxes): the accent itself on light
     // themes; on dark ones a lighter tint, as Windows 11 and GNOME do, so
     // it stands out from the dark surface.
-    vx_color fill = dark ? with_contrast(mix(accent, vx_color{1, 1, 1, 1}, 0.35f), t.window_bg, vx_color{1, 1, 1, 1}, 3.0f)
-                         : with_contrast(accent, t.window_bg, vx_color{0, 0, 0, 1}, 3.0f);
+    mv_color fill = dark ? with_contrast(mix(accent, mv_color{1, 1, 1, 1}, 0.35f), t.window_bg, mv_color{1, 1, 1, 1}, 3.0f)
+                         : with_contrast(accent, t.window_bg, mv_color{0, 0, 0, 1}, 3.0f);
     t.accent = fill;
-    const vx_color white{1.0f, 1.0f, 1.0f, 1.0f};
-    const vx_color black{0.0f, 0.0f, 0.0f, 1.0f};
+    const mv_color white{1.0f, 1.0f, 1.0f, 1.0f};
+    const mv_color black{0.0f, 0.0f, 0.0f, 1.0f};
     // Text on the accent: white whenever it is readable (4.5:1), as Windows
     // and GNOME draw it; black only on light accents. Picking the higher
     // contrast alone chose black on Windows' default blue (#0078D4: 4.5 vs
     // 4.6), dark digits on the calendar's selected day.
-    const auto text_on = [&white, &black](vx_color bg) {
+    const auto text_on = [&white, &black](mv_color bg) {
         const float cw = contrast(white, bg);
         return cw >= 4.5f || cw >= contrast(black, bg) ? white : black;
     };
@@ -199,7 +199,7 @@ const Theme &UiWindow::styled_theme(const std::string &style_name) {
     if (it != styled_themes.end()) {
         return *it->second;
     }
-    const vx_style *st = find_style(app, style_name);
+    const mv_style *st = find_style(app, style_name);
     if (st == nullptr) {
         return theme;
     }
@@ -220,27 +220,27 @@ void App::ensure_appearance() {
         return;
     }
     desktop_read = true;
-    desktop = vx_appearance{};
+    desktop = mv_appearance{};
     desktop.struct_size = sizeof(desktop);
-    vx_desktop_get_appearance(&desktop);
+    mv_desktop_get_appearance(&desktop);
     if (appearance_watch == 0) {
-        vx_desktop_watch_appearance(appearance_cb, this, &appearance_watch);
+        mv_desktop_watch_appearance(appearance_cb, this, &appearance_watch);
     }
-    if ((follow_system & VX_FOLLOW_COLOR_SCHEME) != 0U && desktop.color_scheme != VX_APPEARANCE_SCHEME_NO_PREFERENCE) {
-        scheme = desktop.color_scheme == VX_APPEARANCE_SCHEME_DARK ? VX_COLOR_SCHEME_DARK : VX_COLOR_SCHEME_LIGHT;
+    if ((follow_system & MV_FOLLOW_COLOR_SCHEME) != 0U && desktop.color_scheme != MV_APPEARANCE_SCHEME_NO_PREFERENCE) {
+        scheme = desktop.color_scheme == MV_APPEARANCE_SCHEME_DARK ? MV_COLOR_SCHEME_DARK : MV_COLOR_SCHEME_LIGHT;
     }
 }
 
-void App::appearance_changed(const vx_appearance &a) {
+void App::appearance_changed(const mv_appearance &a) {
     const bool accent_changed = a.has_accent != desktop.has_accent ||
                                 (a.has_accent && (a.accent.r != desktop.accent.r || a.accent.g != desktop.accent.g ||
                                                   a.accent.b != desktop.accent.b));
     desktop = a;
     desktop.struct_size = sizeof(desktop);
     desktop_read = true;
-    bool retheme = accent_changed && (follow_system & VX_FOLLOW_ACCENT) != 0U && !has_accent_override;
-    if ((follow_system & VX_FOLLOW_COLOR_SCHEME) != 0U && a.color_scheme != VX_APPEARANCE_SCHEME_NO_PREFERENCE) {
-        const uint32_t s = a.color_scheme == VX_APPEARANCE_SCHEME_DARK ? VX_COLOR_SCHEME_DARK : VX_COLOR_SCHEME_LIGHT;
+    bool retheme = accent_changed && (follow_system & MV_FOLLOW_ACCENT) != 0U && !has_accent_override;
+    if ((follow_system & MV_FOLLOW_COLOR_SCHEME) != 0U && a.color_scheme != MV_APPEARANCE_SCHEME_NO_PREFERENCE) {
+        const uint32_t s = a.color_scheme == MV_APPEARANCE_SCHEME_DARK ? MV_COLOR_SCHEME_DARK : MV_COLOR_SCHEME_LIGHT;
         if (s != scheme) {
             scheme = s;
             retheme = true;
@@ -252,7 +252,7 @@ void App::appearance_changed(const vx_appearance &a) {
     if (!animations_enabled(*this)) {
         // Motion turned off: running animations jump to their end.
         for (const Animation &an : animations.list) {
-            vx_animation_cancel(static_cast<vx_app *>(this), an.id, true);
+            mv_animation_cancel(static_cast<mv_app *>(this), an.id, true);
         }
     }
 }
@@ -264,28 +264,28 @@ void apply_app_overrides(App &app, Theme &t) {
     app.ensure_appearance();
     if (app.has_accent_override) {
         apply_accent(t, app.accent_override, app.dark());
-    } else if ((app.follow_system & VX_FOLLOW_ACCENT) != 0U && app.desktop.has_accent) {
+    } else if ((app.follow_system & MV_FOLLOW_ACCENT) != 0U && app.desktop.has_accent) {
         apply_accent(t, app.desktop.accent, app.dark());
     } else {
-        t.link = with_contrast(t.accent, t.window_bg, app.dark() ? vx_color{1, 1, 1, 1} : vx_color{0, 0, 0, 1}, 4.5f);
+        t.link = with_contrast(t.accent, t.window_bg, app.dark() ? mv_color{1, 1, 1, 1} : mv_color{0, 0, 0, 1}, 4.5f);
     }
     if (app.font_size_override > 0.0f) {
         t.font_size = app.font_size_override;
     }
 }
 
-} // namespace vexel::ui
+} // namespace miyov::ui
 
-using vexel::ui::App;
+using miyov::ui::App;
 
 // ---- the widget's theme -------------------------------------------------------------
 
-const vexel::ui::Theme &vx_widget::theme() const {
+const miyov::ui::Theme &mv_widget::theme() const {
     const uint64_t key = window->theme_generation ^ (window->app.style_generation << 32U);
     if (theme_cache != nullptr && theme_cache_key == key) {
         return *theme_cache;
     }
-    const vx_widget *styled = this;
+    const mv_widget *styled = this;
     while (styled != nullptr && styled->style_name.empty()) {
         styled = styled->parent;
     }
@@ -296,68 +296,68 @@ const vexel::ui::Theme &vx_widget::theme() const {
 
 extern "C" {
 
-vx_result vx_app_set_follow_system(vx_app *app, uint32_t flags) {
-    constexpr uint32_t kAll = VX_FOLLOW_ACCENT | VX_FOLLOW_COLOR_SCHEME | VX_FOLLOW_REDUCED_MOTION;
+mv_result mv_app_set_follow_system(mv_app *app, uint32_t flags) {
+    constexpr uint32_t kAll = MV_FOLLOW_ACCENT | MV_FOLLOW_COLOR_SCHEME | MV_FOLLOW_REDUCED_MOTION;
     if (app == nullptr || (flags & ~kAll) != 0U) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     app->follow_system = flags;
     app->desktop_read = false; // re-read: the scheme may apply now
     app->ensure_appearance();
     app->themes_changed();
-    return VX_OK;
+    return MV_OK;
 }
 
-uint32_t vx_app_get_follow_system(const vx_app *app) { return app != nullptr ? app->follow_system : 0U; }
+uint32_t mv_app_get_follow_system(const mv_app *app) { return app != nullptr ? app->follow_system : 0U; }
 
-vx_result vx_app_set_accent_color(vx_app *app, const vx_color *accent) {
-    if (app == nullptr || (accent != nullptr && !vexel::ui::valid_color(*accent))) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_app_set_accent_color(mv_app *app, const mv_color *accent) {
+    if (app == nullptr || (accent != nullptr && !miyov::ui::valid_color(*accent))) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     app->has_accent_override = accent != nullptr;
     if (accent != nullptr) {
-        app->accent_override = vx_color{std::clamp(accent->r, 0.0f, 1.0f), std::clamp(accent->g, 0.0f, 1.0f),
+        app->accent_override = mv_color{std::clamp(accent->r, 0.0f, 1.0f), std::clamp(accent->g, 0.0f, 1.0f),
                                         std::clamp(accent->b, 0.0f, 1.0f), 1.0f};
     }
     app->themes_changed();
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_color vx_app_get_accent_color(const vx_app *app) {
+mv_color mv_app_get_accent_color(const mv_app *app) {
     if (app == nullptr) {
-        return vx_color{0.0f, 0.0f, 0.0f, 0.0f};
+        return mv_color{0.0f, 0.0f, 0.0f, 0.0f};
     }
     if (!app->windows.empty()) {
         return app->windows.front()->theme.accent;
     }
-    vexel::ui::Theme t;
-    vexel::ui::resolve_theme(vexel::ui::builtin_theme_name(app->chrome, app->scheme),
-                             vexel::ui::builtin_theme_name(app->chrome, app->scheme), t);
-    vexel::ui::apply_app_overrides(*const_cast<vx_app *>(app), t);
+    miyov::ui::Theme t;
+    miyov::ui::resolve_theme(miyov::ui::builtin_theme_name(app->chrome, app->scheme),
+                             miyov::ui::builtin_theme_name(app->chrome, app->scheme), t);
+    miyov::ui::apply_app_overrides(*const_cast<mv_app *>(app), t);
     return t.accent;
 }
 
-vx_result vx_app_set_font_size(vx_app *app, float size) {
+mv_result mv_app_set_font_size(mv_app *app, float size) {
     if (app == nullptr || !std::isfinite(size) || size < 0.0f || (size > 0.0f && (size < 6.0f || size > 48.0f))) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     app->font_size_override = size;
     app->themes_changed();
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_style_create(vx_app *app, const char *name, const char *base_name, vx_style **out_style) {
+mv_result mv_style_create(mv_app *app, const char *name, const char *base_name, mv_style **out_style) {
     if (out_style != nullptr) {
         *out_style = nullptr;
     }
     if (app == nullptr || name == nullptr || name[0] == '\0' || out_style == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    if (vexel::ui::find_style(*app, name) != nullptr) {
-        return VX_ERROR_ALREADY_EXISTS;
+    if (miyov::ui::find_style(*app, name) != nullptr) {
+        return MV_ERROR_ALREADY_EXISTS;
     }
     try {
-        auto s = std::make_unique<vx_style>();
+        auto s = std::make_unique<mv_style>();
         s->app = app;
         s->name = name;
         s->base = base_name != nullptr ? base_name : "";
@@ -365,55 +365,55 @@ vx_result vx_style_create(vx_app *app, const char *name, const char *base_name, 
         app->styles.push_back(std::move(s));
     } catch (const std::bad_alloc &) {
         *out_style = nullptr;
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_style *vx_style_find(const vx_app *app, const char *name) {
+mv_style *mv_style_find(const mv_app *app, const char *name) {
     if (app == nullptr || name == nullptr) {
         return nullptr;
     }
-    return const_cast<vx_style *>(vexel::ui::find_style(*app, name));
+    return const_cast<mv_style *>(miyov::ui::find_style(*app, name));
 }
 
-vx_result vx_style_set_color(vx_style *style, const char *token, vx_color color) {
-    if (style == nullptr || token == nullptr || !vexel::ui::valid_color(color)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_style_set_color(mv_style *style, const char *token, mv_color color) {
+    if (style == nullptr || token == nullptr || !miyov::ui::valid_color(color)) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    vexel::ui::Theme probe;
-    if (vexel::ui::theme_color_slot(probe, token) == nullptr) {
-        return VX_ERROR_NOT_FOUND;
+    miyov::ui::Theme probe;
+    if (miyov::ui::theme_color_slot(probe, token) == nullptr) {
+        return MV_ERROR_NOT_FOUND;
     }
     try {
         style->colors[token] = color;
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    vexel::ui::restyle_all(*style->app);
-    return VX_OK;
+    miyov::ui::restyle_all(*style->app);
+    return MV_OK;
 }
 
-vx_result vx_style_set_number(vx_style *style, const char *token, float value) {
+mv_result mv_style_set_number(mv_style *style, const char *token, float value) {
     if (style == nullptr || token == nullptr || !std::isfinite(value)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    vexel::ui::Theme probe;
-    if (vexel::ui::theme_number_slot(probe, token) == nullptr) {
-        return VX_ERROR_NOT_FOUND;
+    miyov::ui::Theme probe;
+    if (miyov::ui::theme_number_slot(probe, token) == nullptr) {
+        return MV_ERROR_NOT_FOUND;
     }
     try {
         style->numbers[token] = value;
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    vexel::ui::restyle_all(*style->app);
-    return VX_OK;
+    miyov::ui::restyle_all(*style->app);
+    return MV_OK;
 }
 
-vx_result vx_style_set_font(vx_style *style, const char *family_chain, float size, uint32_t weight) {
+mv_result mv_style_set_font(mv_style *style, const char *family_chain, float size, uint32_t weight) {
     if (style == nullptr || !std::isfinite(size) || weight > 1000U) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     try {
         if (family_chain != nullptr) {
@@ -421,7 +421,7 @@ vx_result vx_style_set_font(vx_style *style, const char *family_chain, float siz
             style->family = family_chain;
         }
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     if (size > 0.0f) {
         style->size = size;
@@ -429,33 +429,33 @@ vx_result vx_style_set_font(vx_style *style, const char *family_chain, float siz
     if (weight != 0U) {
         style->weight = weight;
     }
-    vexel::ui::restyle_all(*style->app);
-    return VX_OK;
+    miyov::ui::restyle_all(*style->app);
+    return MV_OK;
 }
 
-vx_result vx_widget_set_style_name(vx_widget *widget, const char *style_name) {
+mv_result mv_widget_set_style_name(mv_widget *widget, const char *style_name) {
     if (widget == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     const std::string name = style_name != nullptr ? style_name : "";
     if (name == widget->style_name) {
-        return VX_OK;
+        return MV_OK;
     }
     try {
         widget->style_name = name;
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     // Every widget's cached theme pointer is keyed by the style generation.
     ++widget->window->app.style_generation;
     // Its subtree may change fonts: re-measure and repaint it.
-    std::vector<vx_widget *> stack{widget};
+    std::vector<mv_widget *> stack{widget};
     while (!stack.empty()) {
-        vx_widget *w = stack.back();
+        mv_widget *w = stack.back();
         stack.pop_back();
         w->on_theme_changed();
         if (w->node != nullptr) {
-            vx_layout_node_mark_dirty(w->node);
+            mv_layout_node_mark_dirty(w->node);
         }
         for (auto &c : w->children) {
             stack.push_back(c.get());
@@ -463,37 +463,37 @@ vx_result vx_widget_set_style_name(vx_widget *widget, const char *style_name) {
     }
     widget->relayout();
     widget->window->damage(widget->visible);
-    return VX_OK;
+    return MV_OK;
 }
 
-size_t vx_widget_get_style_name(const vx_widget *widget, char *buffer, size_t buffer_size) {
-    return vexel::ui::copy_out(widget != nullptr ? widget->style_name : std::string(), buffer, buffer_size);
+size_t mv_widget_get_style_name(const mv_widget *widget, char *buffer, size_t buffer_size) {
+    return miyov::ui::copy_out(widget != nullptr ? widget->style_name : std::string(), buffer, buffer_size);
 }
 
-vx_result vx_widget_get_theme_color(const vx_widget *widget, const char *token, vx_color *out_color) {
+mv_result mv_widget_get_theme_color(const mv_widget *widget, const char *token, mv_color *out_color) {
     if (widget == nullptr || token == nullptr || out_color == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    vexel::ui::Theme t = widget->theme();
-    const vx_color *slot = vexel::ui::theme_color_slot(t, token);
+    miyov::ui::Theme t = widget->theme();
+    const mv_color *slot = miyov::ui::theme_color_slot(t, token);
     if (slot == nullptr) {
-        return VX_ERROR_NOT_FOUND;
+        return MV_ERROR_NOT_FOUND;
     }
     *out_color = *slot;
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_widget_get_theme_number(const vx_widget *widget, const char *token, float *out_value) {
+mv_result mv_widget_get_theme_number(const mv_widget *widget, const char *token, float *out_value) {
     if (widget == nullptr || token == nullptr || out_value == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    vexel::ui::Theme t = widget->theme();
-    const float *slot = vexel::ui::theme_number_slot(t, token);
+    miyov::ui::Theme t = widget->theme();
+    const float *slot = miyov::ui::theme_number_slot(t, token);
     if (slot == nullptr) {
-        return VX_ERROR_NOT_FOUND;
+        return MV_ERROR_NOT_FOUND;
     }
     *out_value = *slot;
-    return VX_OK;
+    return MV_OK;
 }
 
 } // extern "C"

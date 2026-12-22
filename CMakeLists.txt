@@ -1,40 +1,40 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
-# vexel-core: Layer 1 (libvexel) modules + Layer 2 (vexel-ui) framework.
+# miyov-core: Layer 1 (libmiyov) modules + Layer 2 (miyov-ui) framework.
 #
 # Phase 1: native windowing (Win32 / Wayland / X11) and the 2D renderer
-# (Direct2D / Vulkan / Blend2D). Install rules and the find_package(VexelCore)
-# package for vexel-pro are added with the ABI freeze (Phase 4) / vexel-pro
+# (Direct2D / Vulkan / Blend2D). Install rules and the find_package(MiyovCore)
+# package for miyov-pro are added with the ABI freeze (Phase 4) / miyov-pro
 # (Phase 5).
 
 cmake_minimum_required(VERSION 3.24)
 
-project(VexelCore
+project(MiyovCore
     VERSION 0.0.1
-    DESCRIPTION "VexelUI core: dual-mode C++20/C11 GUI engine"
-    HOMEPAGE_URL "https://vexelui.dev"
+    DESCRIPTION "MiyovUI core: dual-mode C++20/C11 GUI engine"
+    HOMEPAGE_URL "https://miyovui.dev"
     LANGUAGES C CXX)
 
 # ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
-option(VEXEL_ENABLE_SANITIZERS "Build with AddressSanitizer + UndefinedBehaviorSanitizer (MSVC: ASan only)" OFF)
-option(VEXEL_BUILD_PYTHON "Build the nanobind Python module skeleton (full bindings: Phase 4)" OFF)
-option(VEXEL_BUILD_FRAMEWORK "Build the Layer 2 vexel-ui framework target" ON)
-option(VEXEL_BUILD_EXAMPLES "Build examples" ${PROJECT_IS_TOP_LEVEL})
-option(VEXEL_BUILD_TESTS "Build tests and CI gates (C11 header check, size gate)" ${PROJECT_IS_TOP_LEVEL})
-option(VEXEL_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
+option(MIYOV_ENABLE_SANITIZERS "Build with AddressSanitizer + UndefinedBehaviorSanitizer (MSVC: ASan only)" OFF)
+option(MIYOV_BUILD_PYTHON "Build the nanobind Python module skeleton (full bindings: Phase 4)" OFF)
+option(MIYOV_BUILD_FRAMEWORK "Build the Layer 2 miyov-ui framework target" ON)
+option(MIYOV_BUILD_EXAMPLES "Build examples" ${PROJECT_IS_TOP_LEVEL})
+option(MIYOV_BUILD_TESTS "Build tests and CI gates (C11 header check, size gate)" ${PROJECT_IS_TOP_LEVEL})
+option(MIYOV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 option(BUILD_SHARED_LIBS "Build Layer 1/2 modules as shared libraries" OFF)
-set(VEXEL_MAX_BINARY_BYTES "5000000" CACHE STRING "Ceiling for the stripped hello_window binary (bytes)")
+set(MIYOV_MAX_BINARY_BYTES "5000000" CACHE STRING "Ceiling for the stripped hello_window binary (bytes)")
 
-if(VEXEL_BUILD_PYTHON AND VEXEL_ENABLE_SANITIZERS)
+if(MIYOV_BUILD_PYTHON AND MIYOV_ENABLE_SANITIZERS)
     message(FATAL_ERROR
-        "VEXEL_BUILD_PYTHON and VEXEL_ENABLE_SANITIZERS cannot be combined: an ASan-instrumented "
+        "MIYOV_BUILD_PYTHON and MIYOV_ENABLE_SANITIZERS cannot be combined: an ASan-instrumented "
         "extension needs the sanitizer runtime preloaded into the Python interpreter.")
 endif()
-if(VEXEL_BUILD_PYTHON AND NOT VEXEL_BUILD_FRAMEWORK)
-    message(FATAL_ERROR "VEXEL_BUILD_PYTHON requires VEXEL_BUILD_FRAMEWORK=ON")
+if(MIYOV_BUILD_PYTHON AND NOT MIYOV_BUILD_FRAMEWORK)
+    message(FATAL_ERROR "MIYOV_BUILD_PYTHON requires MIYOV_BUILD_FRAMEWORK=ON")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -58,38 +58,38 @@ if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYP
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
-include(VexelCompilerOptions)
-include(VexelPlatform)
-include(VexelText)
-include(VexelA11y)
-vexel_setup_sanitizers()
+include(MiyovCompilerOptions)
+include(MiyovPlatform)
+include(MiyovText)
+include(MiyovA11y)
+miyov_setup_sanitizers()
 # After the sanitizer flags so third-party code is instrumented consistently.
-vexel_add_blend2d()
-vexel_add_text_dependencies()
-vexel_add_accesskit()
+miyov_add_blend2d()
+miyov_add_text_dependencies()
+miyov_add_accesskit()
 
 find_package(Threads REQUIRED)
 
 # ---------------------------------------------------------------------------
 # Module helper
 # ---------------------------------------------------------------------------
-# vexel_add_module(<target> <EXPORT_TAG> <private-src-dir> SOURCES ... DEPENDS ...)
+# miyov_add_module(<target> <EXPORT_TAG> <private-src-dir> SOURCES ... DEPENDS ...)
 #   - public include dir: include/ (C11 ABI headers only)
 #   - private include dir: the module's own src/ directory
-#   - VX_BUILDING_<TAG> while compiling, VX_STATIC for static builds
-function(vexel_add_module target tag private_dir)
+#   - MV_BUILDING_<TAG> while compiling, MV_STATIC for static builds
+function(miyov_add_module target tag private_dir)
     cmake_parse_arguments(ARG "" "" "SOURCES;DEPENDS" ${ARGN})
     add_library(${target} ${ARG_SOURCES})
-    string(REPLACE "vexel-" "" short_name "${target}")
-    add_library(Vexel::${short_name} ALIAS ${target})
+    string(REPLACE "miyov-" "" short_name "${target}")
+    add_library(Miyov::${short_name} ALIAS ${target})
     target_include_directories(${target}
         PUBLIC
             ${PROJECT_SOURCE_DIR}/include
         PRIVATE
             ${private_dir})
-    target_compile_definitions(${target} PRIVATE VX_BUILDING_${tag})
+    target_compile_definitions(${target} PRIVATE MV_BUILDING_${tag})
     if(NOT BUILD_SHARED_LIBS)
-        target_compile_definitions(${target} PUBLIC VX_STATIC)
+        target_compile_definitions(${target} PUBLIC MV_STATIC)
     endif()
     if(ARG_DEPENDS)
         target_link_libraries(${target} PUBLIC ${ARG_DEPENDS})
@@ -98,137 +98,137 @@ function(vexel_add_module target tag private_dir)
         EXPORT_NAME ${short_name}
         VERSION ${PROJECT_VERSION}
         SOVERSION ${PROJECT_VERSION_MAJOR})
-    vexel_configure_target(${target})
+    miyov_configure_target(${target})
 endfunction()
 
 # ---------------------------------------------------------------------------
-# Layer 1: libvexel (each module is link-independent of every other module
-# and of Layer 2; they share only vexel-base)
+# Layer 1: libmiyov (each module is link-independent of every other module
+# and of Layer 2; they share only miyov-base)
 # ---------------------------------------------------------------------------
-set(VEXEL_LIB_DIR "${PROJECT_SOURCE_DIR}/src/lib")
+set(MIYOV_LIB_DIR "${PROJECT_SOURCE_DIR}/src/lib")
 
-vexel_add_module(vexel-base BASE "${VEXEL_LIB_DIR}/base"
-    SOURCES "${VEXEL_LIB_DIR}/base/base.cpp")
+miyov_add_module(miyov-base BASE "${MIYOV_LIB_DIR}/base"
+    SOURCES "${MIYOV_LIB_DIR}/base/base.cpp")
 
-vexel_add_module(vexel-window WINDOW "${VEXEL_LIB_DIR}/window"
+miyov_add_module(miyov-window WINDOW "${MIYOV_LIB_DIR}/window"
     SOURCES
-        "${VEXEL_LIB_DIR}/window/window.cpp"
-        "${VEXEL_LIB_DIR}/window/keymap.cpp"
-        "${VEXEL_LIB_DIR}/window/backend_headless.cpp"
-        "${VEXEL_LIB_DIR}/window/backend_win32.cpp"
-        "${VEXEL_LIB_DIR}/window/screen_bounds_win32.cpp"
-        "${VEXEL_LIB_DIR}/window/clipboard_win32.cpp"
-        "${VEXEL_LIB_DIR}/window/backend_x11.cpp"
-        "${VEXEL_LIB_DIR}/window/backend_wayland.cpp"
-        "${VEXEL_LIB_DIR}/window/dnd.cpp"
-        "${VEXEL_LIB_DIR}/window/dnd_win32.cpp"
-        "${VEXEL_LIB_DIR}/window/desktop.cpp"
-        "${VEXEL_LIB_DIR}/window/desktop_win32.cpp"
-        "${VEXEL_LIB_DIR}/window/desktop_linux.cpp"
-        "${VEXEL_LIB_DIR}/window/dbus.cpp"
-        "${VEXEL_LIB_DIR}/window/desktop_extras.cpp"
-        "${VEXEL_LIB_DIR}/window/print.cpp"
-    DEPENDS vexel-base Threads::Threads)
+        "${MIYOV_LIB_DIR}/window/window.cpp"
+        "${MIYOV_LIB_DIR}/window/keymap.cpp"
+        "${MIYOV_LIB_DIR}/window/backend_headless.cpp"
+        "${MIYOV_LIB_DIR}/window/backend_win32.cpp"
+        "${MIYOV_LIB_DIR}/window/screen_bounds_win32.cpp"
+        "${MIYOV_LIB_DIR}/window/clipboard_win32.cpp"
+        "${MIYOV_LIB_DIR}/window/backend_x11.cpp"
+        "${MIYOV_LIB_DIR}/window/backend_wayland.cpp"
+        "${MIYOV_LIB_DIR}/window/dnd.cpp"
+        "${MIYOV_LIB_DIR}/window/dnd_win32.cpp"
+        "${MIYOV_LIB_DIR}/window/desktop.cpp"
+        "${MIYOV_LIB_DIR}/window/desktop_win32.cpp"
+        "${MIYOV_LIB_DIR}/window/desktop_linux.cpp"
+        "${MIYOV_LIB_DIR}/window/dbus.cpp"
+        "${MIYOV_LIB_DIR}/window/desktop_extras.cpp"
+        "${MIYOV_LIB_DIR}/window/print.cpp"
+    DEPENDS miyov-base Threads::Threads)
 
-vexel_add_module(vexel-render RENDER "${VEXEL_LIB_DIR}/render"
+miyov_add_module(miyov-render RENDER "${MIYOV_LIB_DIR}/render"
     SOURCES
-        "${VEXEL_LIB_DIR}/render/canvas.cpp"
-        "${VEXEL_LIB_DIR}/render/render_pass.cpp"
-        "${VEXEL_LIB_DIR}/render/backend_software.cpp"
-        "${VEXEL_LIB_DIR}/render/backend_d2d.cpp"
-        "${VEXEL_LIB_DIR}/render/backend_vulkan.cpp"
-    DEPENDS vexel-base Threads::Threads)
-vexel_link_system(vexel-render blend2d::blend2d)
+        "${MIYOV_LIB_DIR}/render/canvas.cpp"
+        "${MIYOV_LIB_DIR}/render/render_pass.cpp"
+        "${MIYOV_LIB_DIR}/render/backend_software.cpp"
+        "${MIYOV_LIB_DIR}/render/backend_d2d.cpp"
+        "${MIYOV_LIB_DIR}/render/backend_vulkan.cpp"
+    DEPENDS miyov-base Threads::Threads)
+miyov_link_system(miyov-render blend2d::blend2d)
 
 if(WIN32)
-    foreach(t vexel-window vexel-render)
+    foreach(t miyov-window miyov-render)
         target_compile_definitions(${t} PRIVATE
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     endforeach()
     # Phase 5: ole32/shell32/comctl32/shlwapi for drag and drop, dialogs and
     # the tray icon (WinRT toasts load combase.dll at run time).
-    target_link_libraries(vexel-window PRIVATE user32 dwmapi advapi32 imm32 ole32 oleaut32 shell32 uuid gdi32
+    target_link_libraries(miyov-window PRIVATE user32 dwmapi advapi32 imm32 ole32 oleaut32 shell32 uuid gdi32
         comdlg32 winspool)
-    target_link_libraries(vexel-render PRIVATE user32 gdi32 d2d1 d3d11 dxgi dxguid dcomp)
+    target_link_libraries(miyov-render PRIVATE user32 gdi32 d2d1 d3d11 dxgi dxguid dcomp)
 endif()
-if(VEXEL_HAVE_X11)
-    foreach(t vexel-window vexel-render)
-        target_compile_definitions(${t} PRIVATE VEXEL_HAVE_X11)
+if(MIYOV_HAVE_X11)
+    foreach(t miyov-window miyov-render)
+        target_compile_definitions(${t} PRIVATE MIYOV_HAVE_X11)
         target_include_directories(${t} SYSTEM PRIVATE ${X11_INCLUDE_DIR})
         target_link_libraries(${t} PRIVATE ${X11_LIBRARIES})
     endforeach()
 endif()
-if(VEXEL_HAVE_WAYLAND)
-    vexel_wayland_protocols(vexel_wl_sources vexel_wl_include)
-    target_sources(vexel-window PRIVATE ${vexel_wl_sources})
-    foreach(t vexel-window vexel-render)
-        target_compile_definitions(${t} PRIVATE VEXEL_HAVE_WAYLAND)
-        target_include_directories(${t} SYSTEM PRIVATE ${vexel_wl_include})
-        vexel_link_system(${t} vexel_wayland_client)
+if(MIYOV_HAVE_WAYLAND)
+    miyov_wayland_protocols(miyov_wl_sources miyov_wl_include)
+    target_sources(miyov-window PRIVATE ${miyov_wl_sources})
+    foreach(t miyov-window miyov-render)
+        target_compile_definitions(${t} PRIVATE MIYOV_HAVE_WAYLAND)
+        target_include_directories(${t} SYSTEM PRIVATE ${miyov_wl_include})
+        miyov_link_system(${t} miyov_wayland_client)
     endforeach()
-    if(VEXEL_HAVE_XKBCOMMON)
-        target_compile_definitions(vexel-window PRIVATE VEXEL_HAVE_XKBCOMMON)
-        vexel_link_system(vexel-window vexel_xkbcommon)
+    if(MIYOV_HAVE_XKBCOMMON)
+        target_compile_definitions(miyov-window PRIVATE MIYOV_HAVE_XKBCOMMON)
+        miyov_link_system(miyov-window miyov_xkbcommon)
     endif()
 endif()
-if(VEXEL_HAVE_VULKAN)
-    target_compile_definitions(vexel-render PRIVATE VEXEL_HAVE_VULKAN)
-    vexel_link_system(vexel-render Vulkan::Headers)
-    target_link_libraries(vexel-render PRIVATE ${CMAKE_DL_LIBS})
+if(MIYOV_HAVE_VULKAN)
+    target_compile_definitions(miyov-render PRIVATE MIYOV_HAVE_VULKAN)
+    miyov_link_system(miyov-render Vulkan::Headers)
+    target_link_libraries(miyov-render PRIVATE ${CMAKE_DL_LIBS})
 endif()
-message(STATUS "VexelUI backends: x11=${VEXEL_HAVE_X11} wayland=${VEXEL_HAVE_WAYLAND} xkbcommon=${VEXEL_HAVE_XKBCOMMON} "
-               "vulkan=${VEXEL_HAVE_VULKAN} direct2d=${WIN32} software=blend2d")
+message(STATUS "MiyovUI backends: x11=${MIYOV_HAVE_X11} wayland=${MIYOV_HAVE_WAYLAND} xkbcommon=${MIYOV_HAVE_XKBCOMMON} "
+               "vulkan=${MIYOV_HAVE_VULKAN} direct2d=${WIN32} software=blend2d")
 
-vexel_add_module(vexel-text TEXT "${VEXEL_LIB_DIR}/text"
+miyov_add_module(miyov-text TEXT "${MIYOV_LIB_DIR}/text"
     SOURCES
-        "${VEXEL_LIB_DIR}/text/text.cpp"
-        "${VEXEL_LIB_DIR}/text/fonts.cpp"
-        "${VEXEL_LIB_DIR}/text/system_fonts.cpp"
-        "${VEXEL_LIB_DIR}/text/atlas.cpp"
-        "${VEXEL_LIB_DIR}/text/shaper.cpp"
-        "${VEXEL_LIB_DIR}/text/layout_query.cpp"
-    DEPENDS vexel-base)
-foreach(dep vexel_harfbuzz vexel_freetype vexel_sheenbidi vexel_libunibreak)
-    vexel_link_system(vexel-text ${dep})
+        "${MIYOV_LIB_DIR}/text/text.cpp"
+        "${MIYOV_LIB_DIR}/text/fonts.cpp"
+        "${MIYOV_LIB_DIR}/text/system_fonts.cpp"
+        "${MIYOV_LIB_DIR}/text/atlas.cpp"
+        "${MIYOV_LIB_DIR}/text/shaper.cpp"
+        "${MIYOV_LIB_DIR}/text/layout_query.cpp"
+    DEPENDS miyov-base)
+foreach(dep miyov_harfbuzz miyov_freetype miyov_sheenbidi miyov_libunibreak)
+    miyov_link_system(miyov-text ${dep})
 endforeach()
 if(WIN32)
-    target_compile_definitions(vexel-text PRIVATE
+    target_compile_definitions(miyov-text PRIVATE
         WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(vexel-text PRIVATE dwrite)
-elseif(VEXEL_HAVE_FONTCONFIG)
-    target_compile_definitions(vexel-text PRIVATE VEXEL_HAVE_FONTCONFIG)
-    target_link_libraries(vexel-text PRIVATE Fontconfig::Fontconfig)
+    target_link_libraries(miyov-text PRIVATE dwrite)
+elseif(MIYOV_HAVE_FONTCONFIG)
+    target_compile_definitions(miyov-text PRIVATE MIYOV_HAVE_FONTCONFIG)
+    target_link_libraries(miyov-text PRIVATE Fontconfig::Fontconfig)
 endif()
-if(VEXEL_HAVE_PNG_GLYPHS)
-    target_compile_definitions(vexel-text PRIVATE VEXEL_HAVE_PNG_GLYPHS)
+if(MIYOV_HAVE_PNG_GLYPHS)
+    target_compile_definitions(miyov-text PRIVATE MIYOV_HAVE_PNG_GLYPHS)
 endif()
-message(STATUS "VexelUI text: harfbuzz ${VEXEL_HARFBUZZ_TAG}, freetype ${VEXEL_FREETYPE_TAG}, "
-               "fontconfig=${VEXEL_HAVE_FONTCONFIG}, png glyphs=${VEXEL_HAVE_PNG_GLYPHS}")
+message(STATUS "MiyovUI text: harfbuzz ${MIYOV_HARFBUZZ_TAG}, freetype ${MIYOV_FREETYPE_TAG}, "
+               "fontconfig=${MIYOV_HAVE_FONTCONFIG}, png glyphs=${MIYOV_HAVE_PNG_GLYPHS}")
 
-vexel_add_module(vexel-layout LAYOUT "${VEXEL_LIB_DIR}/layout"
-    SOURCES "${VEXEL_LIB_DIR}/layout/layout.cpp" "${VEXEL_LIB_DIR}/layout/solver.cpp"
-    DEPENDS vexel-base)
+miyov_add_module(miyov-layout LAYOUT "${MIYOV_LIB_DIR}/layout"
+    SOURCES "${MIYOV_LIB_DIR}/layout/layout.cpp" "${MIYOV_LIB_DIR}/layout/solver.cpp"
+    DEPENDS miyov-base)
 
-vexel_add_module(vexel-a11y A11Y "${VEXEL_LIB_DIR}/a11y"
-    SOURCES "${VEXEL_LIB_DIR}/a11y/a11y.cpp"
-    DEPENDS vexel-base)
-if(VEXEL_HAVE_ACCESSKIT)
-    target_compile_definitions(vexel-a11y PRIVATE VEXEL_HAVE_ACCESSKIT)
-    vexel_link_system(vexel-a11y vexel_accesskit)
+miyov_add_module(miyov-a11y A11Y "${MIYOV_LIB_DIR}/a11y"
+    SOURCES "${MIYOV_LIB_DIR}/a11y/a11y.cpp"
+    DEPENDS miyov-base)
+if(MIYOV_HAVE_ACCESSKIT)
+    target_compile_definitions(miyov-a11y PRIVATE MIYOV_HAVE_ACCESSKIT)
+    miyov_link_system(miyov-a11y miyov_accesskit)
 endif()
 if(WIN32)
-    target_compile_definitions(vexel-a11y PRIVATE
+    target_compile_definitions(miyov-a11y PRIVATE
         WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(vexel-a11y PRIVATE user32)
+    target_link_libraries(miyov-a11y PRIVATE user32)
 endif()
-message(STATUS "VexelUI a11y: accesskit=${VEXEL_HAVE_ACCESSKIT} (${VEXEL_ACCESSKIT_VERSION}-${VEXEL_ACCESSKIT_BUILD})")
+message(STATUS "MiyovUI a11y: accesskit=${MIYOV_HAVE_ACCESSKIT} (${MIYOV_ACCESSKIT_VERSION}-${MIYOV_ACCESSKIT_BUILD})")
 
 # ---------------------------------------------------------------------------
-# Layer 2: vexel-ui (framework). Builds strictly on the public C11 ABI: its
+# Layer 2: miyov-ui (framework). Builds strictly on the public C11 ABI: its
 # private include dir is src/framework only, never src/lib.
 # ---------------------------------------------------------------------------
-if(VEXEL_BUILD_FRAMEWORK)
-    vexel_add_module(vexel-ui UI "${PROJECT_SOURCE_DIR}/src/framework"
+if(MIYOV_BUILD_FRAMEWORK)
+    miyov_add_module(miyov-ui UI "${PROJECT_SOURCE_DIR}/src/framework"
         SOURCES
             "${PROJECT_SOURCE_DIR}/src/framework/app.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/paint.cpp"
@@ -260,25 +260,25 @@ if(VEXEL_BUILD_FRAMEWORK)
             "${PROJECT_SOURCE_DIR}/src/framework/i18n.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/inspector.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/print_ui.cpp"
-        DEPENDS vexel-window vexel-render vexel-text vexel-layout vexel-a11y)
+        DEPENDS miyov-window miyov-render miyov-text miyov-layout miyov-a11y)
 endif()
 
 # ---------------------------------------------------------------------------
 # Subprojects
 # ---------------------------------------------------------------------------
-if(VEXEL_BUILD_EXAMPLES)
+if(MIYOV_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
 
-if(VEXEL_BUILD_TESTS)
+if(MIYOV_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
 
-if(VEXEL_BUILD_PYTHON)
+if(MIYOV_BUILD_PYTHON)
     add_subdirectory(bindings/python)
 endif()
 
-message(STATUS "VexelCore ${PROJECT_VERSION}: sanitizers=${VEXEL_ENABLE_SANITIZERS} "
-               "python=${VEXEL_BUILD_PYTHON} framework=${VEXEL_BUILD_FRAMEWORK} "
+message(STATUS "MiyovCore ${PROJECT_VERSION}: sanitizers=${MIYOV_ENABLE_SANITIZERS} "
+               "python=${MIYOV_BUILD_PYTHON} framework=${MIYOV_BUILD_FRAMEWORK} "
                "shared=${BUILD_SHARED_LIBS}")

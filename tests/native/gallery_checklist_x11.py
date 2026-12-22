@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # docs/checklists/phase-3.md, steps 1-9, 11 and 12, done by a program on
 # the real widget_gallery: real mouse clicks and key presses through XTest
@@ -24,7 +24,7 @@ import time
 import pyatspi
 
 failures = 0
-TITLE = "VexelUI Widget Gallery"
+TITLE = "MiyovUI Widget Gallery"
 PINYIN = "--pinyin" in sys.argv[2:]
 
 

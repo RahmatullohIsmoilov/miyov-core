@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2), Phase 6: ComboBox (editable, with autocomplete).
+// miyov-ui (Layer 2), Phase 6: ComboBox (editable, with autocomplete).
 //
 // The structure of a native editable combo box (Win32 COMBOBOX with an
 // EDIT child, GTK GtkComboBox with entry): a COMBO_BOX node whose child is
@@ -20,7 +20,7 @@
 #include <cmath>
 #include <new>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
@@ -37,52 +37,52 @@ std::string fold(const std::string &s) {
     return out;
 }
 
-void child_changed(vx_widget *w, uint32_t signal, void *userdata);
+void child_changed(mv_widget *w, uint32_t signal, void *userdata);
 
-class ComboBox final : public vx_widget {
+class ComboBox final : public mv_widget {
   public:
-    explicit ComboBox(UiWindow *w) : vx_widget(VX_WIDGET_COMBO_BOX, w) {}
+    explicit ComboBox(UiWindow *w) : mv_widget(MV_WIDGET_COMBO_BOX, w) {}
     ~ComboBox() override {
         if (open_) {
             window->close_overlay(this);
         }
         drop_options();
     }
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_COMBO_BOX; }
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_COMBO_BOX; }
     bool popup_in_self() const override { return true; }
-    void default_style(vx_layout_style &st) override {
-        st.direction = VX_FLEX_ROW;
-        st.align_items = VX_ALIGN_STRETCH;
-        st.padding = vx_edges{0.0f, 0.0f, kButton + 2.0f, 0.0f};
-        st.min_width = vx_dimension{180.0f, VX_UNIT_POINTS};
+    void default_style(mv_layout_style &st) override {
+        st.direction = MV_FLEX_ROW;
+        st.align_items = MV_ALIGN_STRETCH;
+        st.padding = mv_edges{0.0f, 0.0f, kButton + 2.0f, 0.0f};
+        st.min_width = mv_dimension{180.0f, MV_UNIT_POINTS};
     }
     void attached() override {
-        std::unique_ptr<vx_widget> in = make_text_input(window);
-        if (!in || attach_widget(this, std::move(in), &input_) != VX_OK) {
+        std::unique_ptr<mv_widget> in = make_text_input(window);
+        if (!in || attach_widget(this, std::move(in), &input_) != MV_OK) {
             input_ = nullptr;
             return;
         }
-        vx_layout_style st{};
-        vx_layout_node_get_style(input_->node, &st);
+        mv_layout_style st{};
+        mv_layout_node_get_style(input_->node, &st);
         st.flex_grow = 1.0f;
         st.flex_shrink = 1.0f;
-        st.width = vx_dimension{0.0f, VX_UNIT_AUTO};
-        st.min_width = vx_dimension{60.0f, VX_UNIT_POINTS};
-        vx_layout_node_set_style(input_->node, &st);
+        st.width = mv_dimension{0.0f, MV_UNIT_AUTO};
+        st.min_width = mv_dimension{60.0f, MV_UNIT_POINTS};
+        mv_layout_node_set_style(input_->node, &st);
         try {
-            input_->connections.push_back(Connection{0xC0B0C0B0U, VX_WIDGET_ON_CHANGE, child_changed, this});
-            input_->connections.push_back(Connection{0xC0B0C0B1U, VX_WIDGET_ON_SUBMIT, child_changed, this});
+            input_->connections.push_back(Connection{0xC0B0C0B0U, MV_WIDGET_ON_CHANGE, child_changed, this});
+            input_->connections.push_back(Connection{0xC0B0C0B1U, MV_WIDGET_ON_SUBMIT, child_changed, this});
         } catch (const std::bad_alloc &) {
         }
         if (input_->a11y != nullptr) {
-            vx_a11y_node_set_auto_complete(input_->a11y, VX_A11Y_AUTO_COMPLETE_LIST);
+            mv_a11y_node_set_auto_complete(input_->a11y, MV_A11Y_AUTO_COMPLETE_LIST);
         }
         if (!text.empty()) {
             push_text_to_input();
         }
         update_a11y();
     }
-    vx_widget *focus_proxy() override { return input_ != nullptr ? input_ : this; }
+    mv_widget *focus_proxy() override { return input_ != nullptr ? input_ : this; }
 
     // ---- text and value ----------------------------------------------------------
     void text_changed(bool from_user) override {
@@ -128,11 +128,11 @@ class ComboBox final : public vx_widget {
 
     // From the text field.
     void input_signal(uint32_t signal) {
-        if (signal == VX_WIDGET_ON_SUBMIT) {
+        if (signal == MV_WIDGET_ON_SUBMIT) {
             if (open_) {
                 close();
             }
-            emit(VX_WIDGET_ON_SUBMIT);
+            emit(MV_WIDGET_ON_SUBMIT);
             return;
         }
         if (syncing_ || input_ == nullptr) {
@@ -156,12 +156,12 @@ class ComboBox final : public vx_widget {
         }
         update_value();
         notify_text_binding();
-        emit(VX_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_ON_CHANGE);
         update_a11y();
     }
 
     // ---- popup -------------------------------------------------------------------
-    bool open(const vx_point *at) override {
+    bool open(const mv_point *at) override {
         (void)at;
         if (open_ || !is_enabled_in_tree() || !is_shown_in_tree()) {
             return open_;
@@ -202,13 +202,13 @@ class ComboBox final : public vx_widget {
 
     // Keys reach the open popup first (it is the top overlay), then the
     // text field, then on_ancestor_key here.
-    bool on_key(const vx_event_key &k) override {
+    bool on_key(const mv_event_key &k) override {
         if (!open_) {
             return false;
         }
         const uint32_t mods = k.modifiers & kModMask;
         const long n = static_cast<long>(matches_.size());
-        if (mods == VX_MOD_ALT && k.keycode == VX_KEY_UP) {
+        if (mods == MV_MOD_ALT && k.keycode == MV_KEY_UP) {
             if (highlight_ >= 0) {
                 choose_match(highlight_);
             } else {
@@ -221,43 +221,43 @@ class ComboBox final : public vx_widget {
         }
         const long page = static_cast<long>(kMaxRows) - 1;
         switch (k.keycode) {
-        case VX_KEY_DOWN:
+        case MV_KEY_DOWN:
             move_highlight(highlight_ < 0 ? 0 : std::min(n - 1, highlight_ + 1));
             return true;
-        case VX_KEY_UP:
+        case MV_KEY_UP:
             move_highlight(highlight_ <= 0 ? -1 : highlight_ - 1);
             return true;
-        case VX_KEY_PAGE_DOWN:
+        case MV_KEY_PAGE_DOWN:
             move_highlight(std::min(n - 1, std::max(0L, highlight_) + page));
             return true;
-        case VX_KEY_PAGE_UP:
+        case MV_KEY_PAGE_UP:
             move_highlight(std::max(0L, highlight_ - page));
             return true;
-        case VX_KEY_ENTER:
-        case VX_KEY_KP_ENTER:
+        case MV_KEY_ENTER:
+        case MV_KEY_KP_ENTER:
             if (highlight_ >= 0) {
                 choose_match(highlight_);
                 return true;
             }
             close();
             return false; // the text field submits
-        case VX_KEY_ESCAPE:
-        case VX_KEY_F4:
+        case MV_KEY_ESCAPE:
+        case MV_KEY_F4:
             close();
             return true;
         default:
             return false; // typing, caret keys, Tab
         }
     }
-    bool on_ancestor_key(const vx_event_key &k) override {
+    bool on_ancestor_key(const mv_event_key &k) override {
         const uint32_t mods = k.modifiers & kModMask;
-        if ((mods == VX_MOD_ALT && k.keycode == VX_KEY_DOWN) || (mods == 0U && k.keycode == VX_KEY_F4) ||
-            (mods == 0U && k.keycode == VX_KEY_DOWN)) {
-            if (completion_ != VX_COMBO_NONE && !(mods == 0U && k.keycode == VX_KEY_DOWN)) {
+        if ((mods == MV_MOD_ALT && k.keycode == MV_KEY_DOWN) || (mods == 0U && k.keycode == MV_KEY_F4) ||
+            (mods == 0U && k.keycode == MV_KEY_DOWN)) {
+            if (completion_ != MV_COMBO_NONE && !(mods == 0U && k.keycode == MV_KEY_DOWN)) {
                 filter_all_ = true; // the button and Alt+Down show every item
             }
             refilter();
-            if (open(nullptr) && k.keycode == VX_KEY_DOWN && mods == 0U) {
+            if (open(nullptr) && k.keycode == MV_KEY_DOWN && mods == 0U) {
                 move_highlight(0);
             }
             return true;
@@ -265,7 +265,7 @@ class ComboBox final : public vx_widget {
         return false;
     }
 
-    vx_widget *hit_test(vx_point p) override {
+    mv_widget *hit_test(mv_point p) override {
         if (open_ && contains(popup_rect(), p)) {
             return this;
         }
@@ -275,10 +275,10 @@ class ComboBox final : public vx_widget {
         if (contains(button_rect(), p)) {
             return this;
         }
-        return vx_widget::hit_test(p);
+        return mv_widget::hit_test(p);
     }
     bool on_mouse_down(const MouseEvent &e) override {
-        if (e.button != VX_MOUSE_LEFT) {
+        if (e.button != MV_MOUSE_LEFT) {
             return false;
         }
         if (open_ && contains(popup_rect(), e.pos)) {
@@ -302,14 +302,14 @@ class ComboBox final : public vx_widget {
         }
         return false;
     }
-    void on_mouse_move(vx_point p) override {
+    void on_mouse_move(mv_point p) override {
         const long row = open_ ? row_at(p) : -1;
         if (row != hot_) {
             hot_ = row;
             window->damage(popup_rect());
         }
     }
-    bool on_wheel(const vx_event_wheel &w, vx_point p) override {
+    bool on_wheel(const mv_event_wheel &w, mv_point p) override {
         (void)p;
         if (!open_ || matches_.size() <= kMaxRows || w.delta_y == 0.0f) {
             return open_;
@@ -323,13 +323,13 @@ class ComboBox final : public vx_widget {
 
     void paint(Painter &p) override {
         const Theme &t = theme();
-        const vx_rect b = button_rect();
+        const mv_rect b = button_rect();
         const bool on = is_enabled_in_tree();
-        const vx_color fill = on && (hovered || open_) ? t.control_hover : t.control_bg;
+        const mv_color fill = on && (hovered || open_) ? t.control_hover : t.control_bg;
         p.bordered(b, t.control_radius, fill, open_ ? t.accent : t.control_border);
-        const vx_color saved = p.bg;
+        const mv_color saved = p.bg;
         p.bg = fill;
-        p.icon(Icon::ChevronDown, vx_point{b.x + b.width * 0.5f, b.y + b.height * 0.5f},
+        p.icon(Icon::ChevronDown, mv_point{b.x + b.width * 0.5f, b.y + b.height * 0.5f},
                on ? t.text_secondary : t.text_disabled);
         p.bg = saved;
     }
@@ -338,15 +338,15 @@ class ComboBox final : public vx_widget {
             return;
         }
         const Theme &t = theme();
-        const vx_rect pr = popup_rect();
+        const mv_rect pr = popup_rect();
         if (empty(intersect(inset(pr, -16.0f, -16.0f), p.damage))) {
             return;
         }
         const float r = t.control_radius;
-        p.shadow(pr, r, 6.0f, vx_point{0.0f, 3.0f}, t.shadow);
+        p.shadow(pr, r, 6.0f, mv_point{0.0f, 3.0f}, t.shadow);
         p.bordered(pr, r, t.surface, t.surface_border);
         p.push_clip(inset(pr, 1.0f, 1.0f));
-        const vx_color saved = p.bg;
+        const mv_color saved = p.bg;
         const float rh = row_height();
         const size_t first = static_cast<size_t>(scroll_);
         const size_t last = std::min(matches_.size(), first + kMaxRows);
@@ -356,9 +356,9 @@ class ComboBox final : public vx_widget {
         }
         const std::string typed = fold(text);
         for (size_t i = first; i < last; ++i) {
-            const vx_rect row{pr.x + 4.0f, pr.y + 4.0f + static_cast<float>(i - first) * rh, pr.width - 8.0f, rh};
+            const mv_rect row{pr.x + 4.0f, pr.y + 4.0f + static_cast<float>(i - first) * rh, pr.width - 8.0f, rh};
             const bool hl = static_cast<long>(i) == highlight_;
-            vx_color fg = t.text;
+            mv_color fg = t.text;
             p.bg = t.surface;
             if (hl) {
                 p.round(row, r, t.selection);
@@ -370,16 +370,16 @@ class ComboBox final : public vx_widget {
             }
             const std::string &item = items[matches_[i]];
             rows_[i].update(text_context(), font(), item, -1.0f);
-            const vx_size s = rows_[i].size();
-            const vx_rect clip = inset(row, 6.0f, 0.0f);
-            p.text(rows_[i], vx_point{row.x + 10.0f, row.y + std::round((rh - s.height) * 0.5f)}, fg, &clip);
+            const mv_size s = rows_[i].size();
+            const mv_rect clip = inset(row, 6.0f, 0.0f);
+            p.text(rows_[i], mv_point{row.x + 10.0f, row.y + std::round((rh - s.height) * 0.5f)}, fg, &clip);
         }
         if (matches_.size() > kMaxRows) {
             const float track = pr.height - 8.0f;
             const float h = std::max(16.0f, track * static_cast<float>(kMaxRows) / static_cast<float>(matches_.size()));
             const float y = pr.y + 4.0f + (track - h) * static_cast<float>(scroll_) /
                                               static_cast<float>(matches_.size() - kMaxRows);
-            p.round(vx_rect{pr.x + pr.width - 6.0f, y, 3.0f, h}, 1.5f, with_alpha(t.text_secondary, 0.5f));
+            p.round(mv_rect{pr.x + pr.width - 6.0f, y, 3.0f, h}, 1.5f, with_alpha(t.text_secondary, 0.5f));
         }
         (void)typed;
         p.bg = saved;
@@ -388,20 +388,20 @@ class ComboBox final : public vx_widget {
 
     // ---- accessibility -------------------------------------------------------------
     void update_a11y() override {
-        vx_widget::update_a11y();
+        mv_widget::update_a11y();
         if (a11y == nullptr) {
             return;
         }
-        vx_a11y_node_set_value(a11y, text.c_str());
-        uint32_t st = vx_a11y_node_get_state(a11y) | VX_A11Y_STATE_EXPANDABLE;
+        mv_a11y_node_set_value(a11y, text.c_str());
+        uint32_t st = mv_a11y_node_get_state(a11y) | MV_A11Y_STATE_EXPANDABLE;
         if (open_) {
-            st |= VX_A11Y_STATE_EXPANDED;
+            st |= MV_A11Y_STATE_EXPANDED;
         }
-        vx_a11y_node_set_state(a11y, st);
-        vx_a11y_node_set_auto_complete(a11y, VX_A11Y_AUTO_COMPLETE_LIST);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_EXPAND);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_COLLAPSE);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_SET_VALUE);
+        mv_a11y_node_set_state(a11y, st);
+        mv_a11y_node_set_auto_complete(a11y, MV_A11Y_AUTO_COMPLETE_LIST);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_EXPAND);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_COLLAPSE);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_SET_VALUE);
         if (input_ != nullptr) {
             // The field is named like the combo box ("City, edit"), as its
             // own label: the field's update_a11y (when the combo box is
@@ -409,69 +409,69 @@ class ComboBox final : public vx_widget {
             input_->has_label_override = true;
             input_->a11y_label_override = a11y_label();
             if (input_->a11y != nullptr) {
-                vx_a11y_node_set_label(input_->a11y, input_->a11y_label_override.c_str());
+                mv_a11y_node_set_label(input_->a11y, input_->a11y_label_override.c_str());
             }
         }
         sync_options();
     }
-    vx_a11y_node *a11y_active_descendant() override {
+    mv_a11y_node *a11y_active_descendant() override {
         if (open_ && highlight_ >= 0 && static_cast<size_t>(highlight_) < options_.size()) {
             return options_[static_cast<size_t>(highlight_)];
         }
         return nullptr;
     }
-    bool owns_a11y_node(vx_a11y_node_id id) const override {
-        if (vx_widget::owns_a11y_node(id) || (list_ != nullptr && vx_a11y_node_get_id(list_) == id)) {
+    bool owns_a11y_node(mv_a11y_node_id id) const override {
+        if (mv_widget::owns_a11y_node(id) || (list_ != nullptr && mv_a11y_node_get_id(list_) == id)) {
             return true;
         }
         return option_of(id) >= 0;
     }
     bool on_a11y_action(const A11yAction &a) override {
         if (const long i = option_of(a.target); i >= 0) {
-            if (a.action == VX_A11Y_ACTION_CLICK) {
+            if (a.action == MV_A11Y_ACTION_CLICK) {
                 choose_match(i);
                 return true;
             }
-            if (a.action == VX_A11Y_ACTION_FOCUS || a.action == VX_A11Y_ACTION_SCROLL_INTO_VIEW) {
+            if (a.action == MV_A11Y_ACTION_FOCUS || a.action == MV_A11Y_ACTION_SCROLL_INTO_VIEW) {
                 move_highlight(i);
                 return true;
             }
             return false;
         }
         switch (a.action) {
-        case VX_A11Y_ACTION_EXPAND:
+        case MV_A11Y_ACTION_EXPAND:
             filter_all_ = true;
             refilter();
             return open(nullptr);
-        case VX_A11Y_ACTION_COLLAPSE:
+        case MV_A11Y_ACTION_COLLAPSE:
             return close();
-        case VX_A11Y_ACTION_SET_VALUE:
-            vx_widget_set_text(this, a.value.c_str());
-            emit(VX_WIDGET_ON_CHANGE);
+        case MV_A11Y_ACTION_SET_VALUE:
+            mv_widget_set_text(this, a.value.c_str());
+            emit(MV_WIDGET_ON_CHANGE);
             return true;
-        case VX_A11Y_ACTION_FOCUS:
+        case MV_A11Y_ACTION_FOCUS:
             if (input_ != nullptr && input_->can_focus()) {
                 window->set_focus(input_, true);
                 return true;
             }
             return false;
         default:
-            return vx_widget::on_a11y_action(a);
+            return mv_widget::on_a11y_action(a);
         }
     }
 
   private:
     float row_height() const {
-        vx_font_metrics m{};
-        if (vx_font *f = font()) {
-            vx_font_get_metrics(f, &m);
+        mv_font_metrics m{};
+        if (mv_font *f = font()) {
+            mv_font_get_metrics(f, &m);
         }
         return std::round(std::max(m.line_height, theme().font_size * 1.2f) + 10.0f);
     }
-    vx_rect button_rect() const {
-        return vx_rect{frame.x + frame.width - kButton, frame.y, kButton, frame.height};
+    mv_rect button_rect() const {
+        return mv_rect{frame.x + frame.width - kButton, frame.y, kButton, frame.height};
     }
-    vx_rect popup_rect() const {
+    mv_rect popup_rect() const {
         const float rh = row_height();
         const size_t rows = std::min(matches_.size(), kMaxRows);
         const float h = static_cast<float>(rows) * rh + 8.0f;
@@ -480,10 +480,10 @@ class ComboBox final : public vx_widget {
         if (below + h > window->height - 4.0f && frame.y - 4.0f - h >= window->titlebar_height()) {
             y = frame.y - 4.0f - h;
         }
-        return vx_rect{frame.x, std::round(y), std::max(frame.width, 160.0f), h};
+        return mv_rect{frame.x, std::round(y), std::max(frame.width, 160.0f), h};
     }
-    long row_at(vx_point p) const {
-        const vx_rect pr = popup_rect();
+    long row_at(mv_point p) const {
+        const mv_rect pr = popup_rect();
         if (!contains(pr, p)) {
             return -1;
         }
@@ -495,7 +495,7 @@ class ComboBox final : public vx_widget {
         const std::string typed = fold(text);
         // filter_all_ (the button, Alt+Down, F4) lasts while the popup is
         // open, until the user types.
-        const bool all = filter_all_ || completion_ == VX_COMBO_NONE || typed.empty();
+        const bool all = filter_all_ || completion_ == MV_COMBO_NONE || typed.empty();
         for (size_t i = 0; i < items.size(); ++i) {
             if (all) {
                 matches_.push_back(i);
@@ -503,7 +503,7 @@ class ComboBox final : public vx_widget {
             }
             const std::string item = fold(items[i]);
             const size_t at = item.find(typed);
-            if ((completion_ == VX_COMBO_PREFIX && at == 0) || (completion_ == VX_COMBO_CONTAINS && at != std::string::npos)) {
+            if ((completion_ == MV_COMBO_PREFIX && at == 0) || (completion_ == MV_COMBO_CONTAINS && at != std::string::npos)) {
                 matches_.push_back(i);
             }
         }
@@ -531,7 +531,7 @@ class ComboBox final : public vx_widget {
             return;
         }
         syncing_ = true;
-        vx_widget_set_text(input_, text.c_str());
+        mv_widget_set_text(input_, text.c_str());
         syncing_ = false;
     }
     void choose_match(long m) {
@@ -558,7 +558,7 @@ class ComboBox final : public vx_widget {
         update_a11y();
         if (!same || was_open) {
             notify_text_binding();
-            emit(VX_WIDGET_ON_CHANGE);
+            emit(MV_WIDGET_ON_CHANGE);
         }
     }
     void move_highlight(long i) {
@@ -579,25 +579,25 @@ class ComboBox final : public vx_widget {
         if (a11y == nullptr || !open_) {
             return;
         }
-        if (vx_a11y_node_add_child(a11y, VX_A11Y_ROLE_LIST_BOX, &list_) != VX_OK) {
+        if (mv_a11y_node_add_child(a11y, MV_A11Y_ROLE_LIST_BOX, &list_) != MV_OK) {
             list_ = nullptr;
             return;
         }
         window->register_node(this, list_);
-        vx_a11y_node_set_label(list_, a11y_label().c_str());
+        mv_a11y_node_set_label(list_, a11y_label().c_str());
         for (size_t m = 0; m < matches_.size(); ++m) {
-            vx_a11y_node *o = nullptr;
-            if (vx_a11y_node_add_child(list_, VX_A11Y_ROLE_LIST_BOX_OPTION, &o) != VX_OK) {
+            mv_a11y_node *o = nullptr;
+            if (mv_a11y_node_add_child(list_, MV_A11Y_ROLE_LIST_BOX_OPTION, &o) != MV_OK) {
                 break;
             }
             try {
                 options_.push_back(o);
             } catch (const std::bad_alloc &) {
-                vx_a11y_node_remove(o);
+                mv_a11y_node_remove(o);
                 break;
             }
-            vx_a11y_node_set_label(o, items[matches_[m]].c_str());
-            vx_a11y_node_add_action(o, VX_A11Y_ACTION_CLICK);
+            mv_a11y_node_set_label(o, items[matches_[m]].c_str());
+            mv_a11y_node_add_action(o, MV_A11Y_ACTION_CLICK);
             window->register_node(this, o);
         }
         sync_options();
@@ -606,97 +606,97 @@ class ComboBox final : public vx_widget {
         if (!open_ || list_ == nullptr) {
             return;
         }
-        const vx_rect pr = popup_rect();
-        vx_a11y_node_set_bounds(list_, &pr);
+        const mv_rect pr = popup_rect();
+        mv_a11y_node_set_bounds(list_, &pr);
         const float rh = row_height();
         const auto total = static_cast<uint32_t>(options_.size());
         for (size_t i = 0; i < options_.size(); ++i) {
-            uint32_t st = VX_A11Y_STATE_FOCUSABLE;
+            uint32_t st = MV_A11Y_STATE_FOCUSABLE;
             if (static_cast<long>(i) == highlight_) {
-                st |= VX_A11Y_STATE_SELECTED;
+                st |= MV_A11Y_STATE_SELECTED;
             }
             const long row = static_cast<long>(i) - scroll_;
             if (row < 0 || row >= static_cast<long>(kMaxRows)) {
-                st |= VX_A11Y_STATE_HIDDEN;
+                st |= MV_A11Y_STATE_HIDDEN;
             } else {
-                const vx_rect b{pr.x + 4.0f, pr.y + 4.0f + static_cast<float>(row) * rh, pr.width - 8.0f, rh};
-                vx_a11y_node_set_bounds(options_[i], &b);
+                const mv_rect b{pr.x + 4.0f, pr.y + 4.0f + static_cast<float>(row) * rh, pr.width - 8.0f, rh};
+                mv_a11y_node_set_bounds(options_[i], &b);
             }
-            vx_a11y_node_set_state(options_[i], st);
-            vx_a11y_node_set_position_in_set(options_[i], static_cast<uint32_t>(i + 1), total);
+            mv_a11y_node_set_state(options_[i], st);
+            mv_a11y_node_set_position_in_set(options_[i], static_cast<uint32_t>(i + 1), total);
         }
         window->a11y_dirty = true;
     }
     void drop_options() {
-        for (vx_a11y_node *o : options_) {
+        for (mv_a11y_node *o : options_) {
             window->unregister_node(o);
         }
         options_.clear();
         if (list_ != nullptr) {
             window->unregister_node(list_);
-            vx_a11y_node_remove(list_);
+            mv_a11y_node_remove(list_);
             list_ = nullptr;
             window->a11y_dirty = true;
         }
     }
-    long option_of(vx_a11y_node_id id) const {
+    long option_of(mv_a11y_node_id id) const {
         for (size_t i = 0; i < options_.size(); ++i) {
-            if (vx_a11y_node_get_id(options_[i]) == id) {
+            if (mv_a11y_node_get_id(options_[i]) == id) {
                 return static_cast<long>(i);
             }
         }
         return -1;
     }
 
-    vx_widget *input_ = nullptr; // child 0
+    mv_widget *input_ = nullptr; // child 0
     std::vector<size_t> matches_;
     std::vector<TextBlock> rows_;
     long highlight_ = -1;
     long hot_ = -1;
     long scroll_ = 0;
     long value_ = -1;
-    uint32_t completion_ = VX_COMBO_PREFIX;
+    uint32_t completion_ = MV_COMBO_PREFIX;
     bool open_ = false;
     bool syncing_ = false;
     bool filter_all_ = false;
-    vx_a11y_node *list_ = nullptr;
-    std::vector<vx_a11y_node *> options_;
+    mv_a11y_node *list_ = nullptr;
+    std::vector<mv_a11y_node *> options_;
 };
 
-void child_changed(vx_widget *w, uint32_t signal, void *userdata) {
+void child_changed(mv_widget *w, uint32_t signal, void *userdata) {
     (void)w;
     static_cast<ComboBox *>(userdata)->input_signal(signal);
 }
 
 } // namespace
 
-std::unique_ptr<vx_widget> make_combo_box(UiWindow *window) { return std::make_unique<ComboBox>(window); }
+std::unique_ptr<mv_widget> make_combo_box(UiWindow *window) { return std::make_unique<ComboBox>(window); }
 
-vx_result combo_box_set_completion(vx_widget *combo, uint32_t completion) {
+mv_result combo_box_set_completion(mv_widget *combo, uint32_t completion) {
     static_cast<ComboBox *>(combo)->set_completion(completion);
-    return VX_OK;
+    return MV_OK;
 }
 
-size_t combo_box_suggestion_count(const vx_widget *combo) {
+size_t combo_box_suggestion_count(const mv_widget *combo) {
     return static_cast<const ComboBox *>(combo)->suggestion_count();
 }
 
-} // namespace vexel::ui
+} // namespace miyov::ui
 
 extern "C" {
 
-vx_result vx_combo_box_set_completion(vx_widget *combo, uint32_t completion) {
-    if (combo == nullptr || combo->kind != VX_WIDGET_COMBO_BOX || completion > VX_COMBO_NONE) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_combo_box_set_completion(mv_widget *combo, uint32_t completion) {
+    if (combo == nullptr || combo->kind != MV_WIDGET_COMBO_BOX || completion > MV_COMBO_NONE) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return vexel::ui::combo_box_set_completion(combo, completion);
+    return miyov::ui::combo_box_set_completion(combo, completion);
 }
 
-size_t vx_combo_box_suggestion_count(const vx_widget *combo) {
-    if (combo == nullptr || combo->kind != VX_WIDGET_COMBO_BOX) {
+size_t mv_combo_box_suggestion_count(const mv_widget *combo) {
+    if (combo == nullptr || combo->kind != MV_WIDGET_COMBO_BOX) {
         return 0;
     }
-    return vexel::ui::combo_box_suggestion_count(combo);
+    return miyov::ui::combo_box_suggestion_count(combo);
 }
 
 } // extern "C"

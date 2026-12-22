@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
-# Phase 1 platform dependencies for vexel-window and vexel-render.
+# Phase 1 platform dependencies for miyov-window and miyov-render.
 #
 #   Blend2D (Zlib license)  CPU rasterizer for the SOFTWARE backend. Built
 #                           from source (static, no JIT) via FetchContent at a
@@ -22,22 +22,22 @@
 include_guard(GLOBAL)
 include(FetchContent)
 
-option(VEXEL_WITH_X11 "Build the X11 window backend (Linux)" ON)
-option(VEXEL_WITH_WAYLAND "Build the Wayland window backend (Linux)" ON)
-option(VEXEL_WITH_VULKAN "Build the Vulkan render backend (Linux)" ON)
-option(VEXEL_REQUIRE_LINUX_BACKENDS
+option(MIYOV_WITH_X11 "Build the X11 window backend (Linux)" ON)
+option(MIYOV_WITH_WAYLAND "Build the Wayland window backend (Linux)" ON)
+option(MIYOV_WITH_VULKAN "Build the Vulkan render backend (Linux)" ON)
+option(MIYOV_REQUIRE_LINUX_BACKENDS
     "Fail configuration on Linux unless X11, Wayland and Vulkan are all found (CI)" OFF)
 
-set(VEXEL_BLEND2D_COMMIT "58ca9460b4138af6e793184682e9324e0a8053b2"
+set(MIYOV_BLEND2D_COMMIT "58ca9460b4138af6e793184682e9324e0a8053b2"
     CACHE STRING "Pinned Blend2D commit (zlib license)")
 
 # ---------------------------------------------------------------------------
 # Blend2D
 # ---------------------------------------------------------------------------
-function(vexel_add_blend2d)
+function(miyov_add_blend2d)
     find_package(blend2d CONFIG QUIET)
     if(TARGET blend2d::blend2d)
-        message(STATUS "VexelUI: using installed Blend2D")
+        message(STATUS "MiyovUI: using installed Blend2D")
         return()
     endif()
     set(BLEND2D_STATIC ON CACHE BOOL "" FORCE)
@@ -48,7 +48,7 @@ function(vexel_add_blend2d)
     set(BLEND2D_NO_NATVIS ON CACHE BOOL "" FORCE)
     FetchContent_Declare(blend2d
         GIT_REPOSITORY https://github.com/blend2d/blend2d.git
-        GIT_TAG ${VEXEL_BLEND2D_COMMIT}
+        GIT_TAG ${MIYOV_BLEND2D_COMMIT}
         GIT_SHALLOW FALSE)
     FetchContent_MakeAvailable(blend2d)
     if(NOT TARGET blend2d::blend2d)
@@ -61,71 +61,71 @@ endfunction()
 # ---------------------------------------------------------------------------
 # Linux display servers
 # ---------------------------------------------------------------------------
-set(VEXEL_HAVE_X11 OFF)
-set(VEXEL_HAVE_WAYLAND OFF)
-set(VEXEL_HAVE_VULKAN OFF)
+set(MIYOV_HAVE_X11 OFF)
+set(MIYOV_HAVE_WAYLAND OFF)
+set(MIYOV_HAVE_VULKAN OFF)
 
 if(UNIX AND NOT APPLE)
-    if(VEXEL_WITH_X11)
+    if(MIYOV_WITH_X11)
         find_package(X11 QUIET)
         if(X11_FOUND)
-            set(VEXEL_HAVE_X11 ON)
+            set(MIYOV_HAVE_X11 ON)
         else()
-            message(STATUS "VexelUI: X11 headers not found, X11 backend disabled (apt install libx11-dev)")
+            message(STATUS "MiyovUI: X11 headers not found, X11 backend disabled (apt install libx11-dev)")
         endif()
     endif()
 
-    if(VEXEL_WITH_WAYLAND)
+    if(MIYOV_WITH_WAYLAND)
         # pkg-config is preferred, but Ubuntu does not install it by default,
         # so every piece also has a plain file lookup. Each missing piece is
         # named on its own in the status message.
         find_package(PkgConfig QUIET)
         if(PkgConfig_FOUND)
-            pkg_check_modules(VEXEL_WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client)
-            pkg_check_modules(VEXEL_WAYLAND_PROTOCOLS QUIET wayland-protocols)
-            if(VEXEL_WAYLAND_PROTOCOLS_FOUND)
-                pkg_get_variable(VEXEL_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+            pkg_check_modules(MIYOV_WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client)
+            pkg_check_modules(MIYOV_WAYLAND_PROTOCOLS QUIET wayland-protocols)
+            if(MIYOV_WAYLAND_PROTOCOLS_FOUND)
+                pkg_get_variable(MIYOV_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
             endif()
-            pkg_get_variable(VEXEL_WAYLAND_SCANNER_BIN wayland-scanner wayland_scanner)
+            pkg_get_variable(MIYOV_WAYLAND_SCANNER_BIN wayland-scanner wayland_scanner)
         endif()
 
-        if(TARGET PkgConfig::VEXEL_WAYLAND_CLIENT)
-            add_library(vexel_wayland_client INTERFACE IMPORTED GLOBAL)
-            target_link_libraries(vexel_wayland_client INTERFACE PkgConfig::VEXEL_WAYLAND_CLIENT)
+        if(TARGET PkgConfig::MIYOV_WAYLAND_CLIENT)
+            add_library(miyov_wayland_client INTERFACE IMPORTED GLOBAL)
+            target_link_libraries(miyov_wayland_client INTERFACE PkgConfig::MIYOV_WAYLAND_CLIENT)
         else()
-            find_path(VEXEL_WAYLAND_CLIENT_INCLUDE_DIR wayland-client.h)
-            find_library(VEXEL_WAYLAND_CLIENT_LIBRARY wayland-client)
-            if(VEXEL_WAYLAND_CLIENT_INCLUDE_DIR AND VEXEL_WAYLAND_CLIENT_LIBRARY)
-                add_library(vexel_wayland_client INTERFACE IMPORTED GLOBAL)
-                set_target_properties(vexel_wayland_client PROPERTIES
-                    INTERFACE_INCLUDE_DIRECTORIES "${VEXEL_WAYLAND_CLIENT_INCLUDE_DIR}"
-                    INTERFACE_LINK_LIBRARIES "${VEXEL_WAYLAND_CLIENT_LIBRARY}")
+            find_path(MIYOV_WAYLAND_CLIENT_INCLUDE_DIR wayland-client.h)
+            find_library(MIYOV_WAYLAND_CLIENT_LIBRARY wayland-client)
+            if(MIYOV_WAYLAND_CLIENT_INCLUDE_DIR AND MIYOV_WAYLAND_CLIENT_LIBRARY)
+                add_library(miyov_wayland_client INTERFACE IMPORTED GLOBAL)
+                set_target_properties(miyov_wayland_client PROPERTIES
+                    INTERFACE_INCLUDE_DIRECTORIES "${MIYOV_WAYLAND_CLIENT_INCLUDE_DIR}"
+                    INTERFACE_LINK_LIBRARIES "${MIYOV_WAYLAND_CLIENT_LIBRARY}")
             endif()
         endif()
 
-        if(NOT VEXEL_WAYLAND_PROTOCOLS_DIR OR NOT EXISTS "${VEXEL_WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml")
-            unset(VEXEL_WAYLAND_PROTOCOLS_DIR)
-            unset(VEXEL_WAYLAND_PROTOCOLS_DIR CACHE)
-            find_path(VEXEL_WAYLAND_PROTOCOLS_DIR stable/xdg-shell/xdg-shell.xml
+        if(NOT MIYOV_WAYLAND_PROTOCOLS_DIR OR NOT EXISTS "${MIYOV_WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml")
+            unset(MIYOV_WAYLAND_PROTOCOLS_DIR)
+            unset(MIYOV_WAYLAND_PROTOCOLS_DIR CACHE)
+            find_path(MIYOV_WAYLAND_PROTOCOLS_DIR stable/xdg-shell/xdg-shell.xml
                 PATHS /usr/share/wayland-protocols /usr/local/share/wayland-protocols
                 PATH_SUFFIXES share/wayland-protocols)
         endif()
 
-        if(NOT VEXEL_WAYLAND_SCANNER_BIN)
-            find_program(VEXEL_WAYLAND_SCANNER_BIN wayland-scanner)
+        if(NOT MIYOV_WAYLAND_SCANNER_BIN)
+            find_program(MIYOV_WAYLAND_SCANNER_BIN wayland-scanner)
         endif()
 
         # Every protocol file the backend needs. cursor-shape-v1 is the
         # newest one (wayland-protocols 1.32). tablet-v2 may be in stable/ or
         # unstable/ depending on the release.
         set(missing "")
-        if(NOT TARGET vexel_wayland_client)
+        if(NOT TARGET miyov_wayland_client)
             list(APPEND missing "wayland-client library and headers (apt install libwayland-dev)")
         endif()
-        if(NOT VEXEL_WAYLAND_SCANNER_BIN)
+        if(NOT MIYOV_WAYLAND_SCANNER_BIN)
             list(APPEND missing "wayland-scanner program (apt install libwayland-bin)")
         endif()
-        if(NOT VEXEL_WAYLAND_PROTOCOLS_DIR)
+        if(NOT MIYOV_WAYLAND_PROTOCOLS_DIR)
             list(APPEND missing "wayland-protocols XML files (apt install wayland-protocols)")
         else()
             foreach(xml IN ITEMS
@@ -139,70 +139,70 @@ if(UNIX AND NOT APPLE)
                 string(REPLACE "|" ";" choices "${xml}")
                 set(found OFF)
                 foreach(choice IN LISTS choices)
-                    if(EXISTS "${VEXEL_WAYLAND_PROTOCOLS_DIR}/${choice}")
+                    if(EXISTS "${MIYOV_WAYLAND_PROTOCOLS_DIR}/${choice}")
                         set(found ON)
                     endif()
                 endforeach()
                 if(NOT found)
                     list(GET choices 0 first)
-                    list(APPEND missing "${first} in ${VEXEL_WAYLAND_PROTOCOLS_DIR} (wayland-protocols 1.32 or newer)")
+                    list(APPEND missing "${first} in ${MIYOV_WAYLAND_PROTOCOLS_DIR} (wayland-protocols 1.32 or newer)")
                 endif()
             endforeach()
         endif()
 
         # xkbcommon turns Wayland key codes into text (keymap, dead keys and
         # compose sequences). Optional: without it Wayland windows still get
-        # VX_EVENT_KEY and IME text from text-input-v3, but no typed text.
-        set(VEXEL_HAVE_XKBCOMMON OFF)
+        # MV_EVENT_KEY and IME text from text-input-v3, but no typed text.
+        set(MIYOV_HAVE_XKBCOMMON OFF)
         if(PkgConfig_FOUND)
-            pkg_check_modules(VEXEL_XKBCOMMON QUIET IMPORTED_TARGET xkbcommon)
+            pkg_check_modules(MIYOV_XKBCOMMON QUIET IMPORTED_TARGET xkbcommon)
         endif()
-        if(TARGET PkgConfig::VEXEL_XKBCOMMON)
-            add_library(vexel_xkbcommon INTERFACE IMPORTED GLOBAL)
-            target_link_libraries(vexel_xkbcommon INTERFACE PkgConfig::VEXEL_XKBCOMMON)
-            set(VEXEL_HAVE_XKBCOMMON ON)
+        if(TARGET PkgConfig::MIYOV_XKBCOMMON)
+            add_library(miyov_xkbcommon INTERFACE IMPORTED GLOBAL)
+            target_link_libraries(miyov_xkbcommon INTERFACE PkgConfig::MIYOV_XKBCOMMON)
+            set(MIYOV_HAVE_XKBCOMMON ON)
         else()
-            find_path(VEXEL_XKBCOMMON_INCLUDE_DIR xkbcommon/xkbcommon.h)
-            find_library(VEXEL_XKBCOMMON_LIBRARY xkbcommon)
-            if(VEXEL_XKBCOMMON_INCLUDE_DIR AND VEXEL_XKBCOMMON_LIBRARY)
-                add_library(vexel_xkbcommon INTERFACE IMPORTED GLOBAL)
-                set_target_properties(vexel_xkbcommon PROPERTIES
-                    INTERFACE_INCLUDE_DIRECTORIES "${VEXEL_XKBCOMMON_INCLUDE_DIR}"
-                    INTERFACE_LINK_LIBRARIES "${VEXEL_XKBCOMMON_LIBRARY}")
-                set(VEXEL_HAVE_XKBCOMMON ON)
+            find_path(MIYOV_XKBCOMMON_INCLUDE_DIR xkbcommon/xkbcommon.h)
+            find_library(MIYOV_XKBCOMMON_LIBRARY xkbcommon)
+            if(MIYOV_XKBCOMMON_INCLUDE_DIR AND MIYOV_XKBCOMMON_LIBRARY)
+                add_library(miyov_xkbcommon INTERFACE IMPORTED GLOBAL)
+                set_target_properties(miyov_xkbcommon PROPERTIES
+                    INTERFACE_INCLUDE_DIRECTORIES "${MIYOV_XKBCOMMON_INCLUDE_DIR}"
+                    INTERFACE_LINK_LIBRARIES "${MIYOV_XKBCOMMON_LIBRARY}")
+                set(MIYOV_HAVE_XKBCOMMON ON)
             else()
-                message(STATUS "VexelUI: xkbcommon not found, Wayland windows get no typed text (apt install libxkbcommon-dev)")
+                message(STATUS "MiyovUI: xkbcommon not found, Wayland windows get no typed text (apt install libxkbcommon-dev)")
             endif()
         endif()
 
         if(missing STREQUAL "")
-            set(VEXEL_HAVE_WAYLAND ON)
-            message(STATUS "VexelUI: Wayland protocols from ${VEXEL_WAYLAND_PROTOCOLS_DIR}, scanner ${VEXEL_WAYLAND_SCANNER_BIN}")
+            set(MIYOV_HAVE_WAYLAND ON)
+            message(STATUS "MiyovUI: Wayland protocols from ${MIYOV_WAYLAND_PROTOCOLS_DIR}, scanner ${MIYOV_WAYLAND_SCANNER_BIN}")
         else()
             string(REPLACE ";" "; " missing "${missing}")
-            message(STATUS "VexelUI: Wayland disabled, missing: ${missing}")
+            message(STATUS "MiyovUI: Wayland disabled, missing: ${missing}")
         endif()
     endif()
 
-    if(VEXEL_WITH_VULKAN AND (VEXEL_HAVE_X11 OR VEXEL_HAVE_WAYLAND))
+    if(MIYOV_WITH_VULKAN AND (MIYOV_HAVE_X11 OR MIYOV_HAVE_WAYLAND))
         find_package(Vulkan QUIET)
         if(TARGET Vulkan::Headers)
-            set(VEXEL_HAVE_VULKAN ON)
+            set(MIYOV_HAVE_VULKAN ON)
         else()
-            message(STATUS "VexelUI: Vulkan headers not found, Vulkan backend disabled (apt install libvulkan-dev)")
+            message(STATUS "MiyovUI: Vulkan headers not found, Vulkan backend disabled (apt install libvulkan-dev)")
         endif()
     endif()
 
-    if(VEXEL_REQUIRE_LINUX_BACKENDS AND NOT (VEXEL_HAVE_X11 AND VEXEL_HAVE_WAYLAND AND VEXEL_HAVE_VULKAN))
-        message(FATAL_ERROR "VEXEL_REQUIRE_LINUX_BACKENDS: x11=${VEXEL_HAVE_X11} "
-            "wayland=${VEXEL_HAVE_WAYLAND} vulkan=${VEXEL_HAVE_VULKAN}")
+    if(MIYOV_REQUIRE_LINUX_BACKENDS AND NOT (MIYOV_HAVE_X11 AND MIYOV_HAVE_WAYLAND AND MIYOV_HAVE_VULKAN))
+        message(FATAL_ERROR "MIYOV_REQUIRE_LINUX_BACKENDS: x11=${MIYOV_HAVE_X11} "
+            "wayland=${MIYOV_HAVE_WAYLAND} vulkan=${MIYOV_HAVE_VULKAN}")
     endif()
 endif()
 
-# vexel_wayland_protocols(<out-var-sources> <out-var-include-dir>)
-#   Generates client headers + glue code for the protocols vexel uses.
-function(vexel_wayland_protocols out_sources out_include)
-    set(dir "${VEXEL_WAYLAND_PROTOCOLS_DIR}")
+# miyov_wayland_protocols(<out-var-sources> <out-var-include-dir>)
+#   Generates client headers + glue code for the protocols miyov uses.
+function(miyov_wayland_protocols out_sources out_include)
+    set(dir "${MIYOV_WAYLAND_PROTOCOLS_DIR}")
     set(gen "${CMAKE_BINARY_DIR}/wayland-protocols")
     file(MAKE_DIRECTORY "${gen}")
     # First existing location of each protocol file (tablet-v2 is in stable/
@@ -234,10 +234,10 @@ function(vexel_wayland_protocols out_sources out_include)
         set(header "${gen}/${name}-client-protocol.h")
         set(code "${gen}/${name}-protocol.c")
         add_custom_command(OUTPUT "${header}"
-            COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" client-header "${xml}" "${header}"
+            COMMAND "${MIYOV_WAYLAND_SCANNER_BIN}" client-header "${xml}" "${header}"
             DEPENDS "${xml}" VERBATIM)
         add_custom_command(OUTPUT "${code}"
-            COMMAND "${VEXEL_WAYLAND_SCANNER_BIN}" private-code "${xml}" "${code}"
+            COMMAND "${MIYOV_WAYLAND_SCANNER_BIN}" private-code "${xml}" "${code}"
             DEPENDS "${xml}" "${header}" VERBATIM)
         list(APPEND sources "${header}" "${code}")
         # Generated code is third-party: no project warning policy.
@@ -247,10 +247,10 @@ function(vexel_wayland_protocols out_sources out_include)
     set(${out_include} "${gen}" PARENT_SCOPE)
 endfunction()
 
-# vexel_link_system(<target> <imported-target>)
+# miyov_link_system(<target> <imported-target>)
 #   Link a third-party target and mark its headers as SYSTEM so their
 #   warnings never trip -Werror.
-function(vexel_link_system target dep)
+function(miyov_link_system target dep)
     get_target_property(inc ${dep} INTERFACE_INCLUDE_DIRECTORIES)
     if(inc)
         target_include_directories(${target} SYSTEM PRIVATE ${inc})

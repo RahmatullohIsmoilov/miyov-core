@@ -1,32 +1,32 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
-"""VexelUI, Library mode (Layer 1): the caller owns the loop.
+# Copyright (c) 2026 The MiyovUI Authors
+"""MiyovUI, Library mode (Layer 1): the caller owns the loop.
 
 Windows with drag and drop and owners, native dialogs, the system tray and
-OS notifications, on the public C11 API (vexel/window.h, vexel/desktop.h)::
+OS notifications, on the public C11 API (miyov/window.h, miyov/desktop.h)::
 
-    import vexel.core as vxc
+    import miyov.core as mvc
 
-    win = vxc.Window("Drop files here", 480, 320)
-    win.set_drop_target(vxc.DragFormat.FILES)
+    win = mvc.Window("Drop files here", 480, 320)
+    win.set_drop_target(mvc.DragFormat.FILES)
 
     def on_event(e):
-        if e["type"] in (vxc.Event.DRAG_ENTER, vxc.Event.DRAG_OVER):
-            win.set_drop_action(vxc.DragAction.COPY)
-        elif e["type"] == vxc.Event.DROP:
+        if e["type"] in (mvc.Event.DRAG_ENTER, mvc.Event.DRAG_OVER):
+            win.set_drop_action(mvc.DragAction.COPY)
+        elif e["type"] == mvc.Event.DROP:
             print(win.drop_files())
 
     win.on_event(on_event)
-    vxc.file_dialog(lambda r: print(r["paths"]), title="Open")
-    while vxc.wait_events():
+    mvc.file_dialog(lambda r: print(r["paths"]), title="Open")
+    while mvc.wait_events():
         pass
 
 poll_events() and wait_events() run with the GIL released; callbacks run
 on the calling (UI) thread with the GIL held.
 """
 
-from ._vexel import api_version, api_version_string  # noqa: F401
-from ._vexel import core as _core
+from ._miyov import api_version, api_version_string  # noqa: F401
+from ._miyov import core as _core
 
 DragAction = _core.DragAction
 DragFormat = _core.DragFormat

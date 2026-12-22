@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # docs/checklists/phase-5.md on Linux (X11), done by a program on the real
 # desktop_demo: XTest clicks, drags and key presses on a private Xvfb with
@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gallery_checklist_x11 as gx  # noqa: E402  (AT-SPI and XTest helpers)
 
 failures = 0
-MAIN = "VexelUI desktop demo"
+MAIN = "MiyovUI desktop demo"
 HOME = os.environ.get("HOME", "/tmp")
 
 
@@ -592,7 +592,7 @@ def main():
             return
         d = Demo(x11, xe, win, notes, xmain, xnotes)
         d.front()
-        only = os.environ.get("VEXEL_DEMO_STEPS", "")  # e.g. "dialogs,keyboard_drag" while debugging
+        only = os.environ.get("MIYOV_DEMO_STEPS", "")  # e.g. "dialogs,keyboard_drag" while debugging
         for step in (step_windows, step_keyboard_drag, step_pointer_drags, step_message_box, step_dialogs):
             if only and step.__name__[len("step_"):] not in only.split(","):
                 continue

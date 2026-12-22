@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-text: font files, faces and fallback chains.
+// miyov-text: font files, faces and fallback chains.
 //
-// A Face is one face of one font file, shared by every vx_font of a context.
+// A Face is one face of one font file, shared by every mv_font of a context.
 // Its FreeType face rasterizes glyphs (one FT_Size per pixel size) and its
 // HarfBuzz face shapes with HarfBuzz's own OpenType functions, so shaping
-// never touches FreeType state. A vx_font is an ordered list of faces: the
+// never touches FreeType state. A mv_font is an ordered list of faces: the
 // families of its chain first, then system fallback faces appended the
 // first time a character needs one.
 
@@ -36,11 +36,11 @@
 #include <unistd.h>
 #endif
 
-namespace vexel::text {
+namespace miyov::text {
 
 // ---- lookup trace ----------------------------------------------------------------
 //
-// VEXEL_FONT_TRACE=1 prints every system font lookup (family or fallback
+// MIYOV_FONT_TRACE=1 prints every system font lookup (family or fallback
 // character), the face it loaded and how long it took, to stderr. Lookups
 // run on the thread that shapes text, inside a frame, so this names the
 // frames that paid for one.
@@ -52,11 +52,11 @@ bool font_trace_on() {
         char *env = nullptr;
 #if defined(_MSC_VER)
         size_t len = 0;
-        if (_dupenv_s(&env, &len, "VEXEL_FONT_TRACE") != 0) {
+        if (_dupenv_s(&env, &len, "MIYOV_FONT_TRACE") != 0) {
             env = nullptr;
         }
 #else
-        env = std::getenv("VEXEL_FONT_TRACE");
+        env = std::getenv("MIYOV_FONT_TRACE");
 #endif
         const int on = env != nullptr && env[0] != '\0' && std::strcmp(env, "0") != 0 ? 1 : 0;
 #if defined(_MSC_VER)
@@ -284,7 +284,7 @@ std::vector<std::string> split_chain(const char *chain) {
 
 // Load (or find) the face `key` from `data`. Returns nullptr when FreeType
 // cannot use it (unsupported format, bitmap-only color fonts).
-Face *load_face(vx_text_context &ctx, const std::string &key, const std::shared_ptr<FontData> &data,
+Face *load_face(mv_text_context &ctx, const std::string &key, const std::shared_ptr<FontData> &data,
                 int index, const std::string &family) {
     auto found = ctx.faces.find(key);
     if (found != ctx.faces.end()) {
@@ -305,7 +305,7 @@ Face *load_face(vx_text_context &ctx, const std::string &key, const std::shared_
     // Scalable outlines (TrueType, CFF, COLR layers), plus bitmap-only
     // color fonts (CBDT/sbix PNG strikes) when built with libpng: the atlas
     // scales their one strike to any size.
-#if defined(VEXEL_HAVE_PNG_GLYPHS)
+#if defined(MIYOV_HAVE_PNG_GLYPHS)
     const bool usable = FT_IS_SCALABLE(face->ft) || (FT_HAS_COLOR(face->ft) && FT_HAS_FIXED_SIZES(face->ft));
 #else
     const bool usable = FT_IS_SCALABLE(face->ft);
@@ -336,7 +336,7 @@ Face *load_face(vx_text_context &ctx, const std::string &key, const std::shared_
     return raw;
 }
 
-Face *load_system(vx_text_context &ctx, const SystemFontMatch &m) {
+Face *load_system(mv_text_context &ctx, const SystemFontMatch &m) {
     const std::string key = m.path + "#" + std::to_string(m.index);
     auto found = ctx.faces.find(key);
     if (found != ctx.faces.end()) {
@@ -346,7 +346,7 @@ Face *load_system(vx_text_context &ctx, const SystemFontMatch &m) {
     return data ? load_face(ctx, key, data, m.index, m.family) : nullptr;
 }
 
-Face *resolve_family(vx_text_context &ctx, const std::string &name, uint32_t weight,
+Face *resolve_family(mv_text_context &ctx, const std::string &name, uint32_t weight,
                      bool italic) {
     const std::string folded = fold_family(name);
     if (auto mem = ctx.memory_fonts.find(folded); mem != ctx.memory_fonts.end()) {
@@ -385,7 +385,7 @@ Face *resolve_family(vx_text_context &ctx, const std::string &name, uint32_t wei
     return face;
 }
 
-bool make_font_face(vx_font &font, Face *face, FontFace &out) {
+bool make_font_face(mv_font &font, Face *face, FontFace &out) {
     out.face = face;
     out.hb = hb_font_create(face->hb);
     if (out.hb == nullptr || out.hb == hb_font_get_empty()) {
@@ -393,7 +393,7 @@ bool make_font_face(vx_font &font, Face *face, FontFace &out) {
     }
     const int scale = static_cast<int>(std::lround(font.size * 64.0f));
     hb_font_set_scale(out.hb, scale, scale);
-    out.synth_bold = font.weight >= VX_FONT_WEIGHT_SEMIBOLD && !face->bold;
+    out.synth_bold = font.weight >= MV_FONT_WEIGHT_SEMIBOLD && !face->bold;
     out.synth_italic = font.italic && !face->italic;
     if (out.synth_bold) {
         hb_font_set_synthetic_bold(out.hb, 0.02f, 0.0f, false);
@@ -418,7 +418,7 @@ bool make_font_face(vx_font &font, Face *face, FontFace &out) {
     return true;
 }
 
-int32_t add_face(vx_font &font, Face *face) {
+int32_t add_face(mv_font &font, Face *face) {
     for (size_t i = 0; i < font.faces.size(); ++i) {
         if (font.faces[i].face == face) {
             return static_cast<int32_t>(i);
@@ -437,11 +437,11 @@ int32_t add_face(vx_font &font, Face *face) {
 
 } // namespace
 
-vx_result create_font(vx_text_context &ctx, const vx_font_desc &desc, vx_font *&out) {
-    auto font = std::make_unique<vx_font>();
+mv_result create_font(mv_text_context &ctx, const mv_font_desc &desc, mv_font *&out) {
+    auto font = std::make_unique<mv_font>();
     font->context = &ctx;
     font->size = desc.size;
-    font->weight = desc.weight == 0 ? static_cast<uint32_t>(VX_FONT_WEIGHT_REGULAR)
+    font->weight = desc.weight == 0 ? static_cast<uint32_t>(MV_FONT_WEIGHT_REGULAR)
                                     : std::clamp<uint32_t>(desc.weight, 1U, 1000U);
     font->italic = desc.italic;
     std::vector<std::string> chain = split_chain(desc.family);
@@ -460,12 +460,12 @@ vx_result create_font(vx_text_context &ctx, const vx_font_desc &desc, vx_font *&
         }
     }
     if (font->faces.empty()) {
-        return VX_ERROR_NOT_FOUND;
+        return MV_ERROR_NOT_FOUND;
     }
     font->chain_size = font->faces.size();
     ++ctx.live_fonts;
     out = font.release(); // ownership passes to the caller
-    return VX_OK;
+    return MV_OK;
 }
 
 namespace {
@@ -474,7 +474,7 @@ namespace {
 constexpr uint32_t kEmojiLookupBit = 0x80000000U;
 } // namespace
 
-int32_t face_for_cluster(vx_font &font, const std::string &text, size_t begin, size_t end,
+int32_t face_for_cluster(mv_font &font, const std::string &text, size_t begin, size_t end,
                          int32_t preferred) {
     uint32_t cps[16];
     size_t n = 0;
@@ -590,9 +590,9 @@ int32_t face_for_cluster(vx_font &font, const std::string &text, size_t begin, s
     return chosen >= 0 ? chosen : fallback_choice;
 }
 
-} // namespace vexel::text
+} // namespace miyov::text
 
-vx_font::~vx_font() {
+mv_font::~mv_font() {
     for (auto &ff : faces) {
         if (ff.hb != nullptr) {
             hb_font_destroy(ff.hb);

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # The running widget_gallery (Framework mode) read and operated through
 # AT-SPI with pyatspi, the way Orca does: every one of the 12 core widgets
@@ -16,7 +16,7 @@ import time
 import pyatspi
 
 failures = 0
-TITLE = "VexelUI Widget Gallery"
+TITLE = "MiyovUI Widget Gallery"
 
 
 def check(ok, what):
@@ -184,7 +184,7 @@ def main():
             check(has_state(node, pyatspi.STATE_FOCUSABLE), "%s is focusable (Tab reaches it)" % kind)
 
     title = find(window, "label", None)
-    check(title is not None and label_text(title) == "VexelUI widget gallery",
+    check(title is not None and label_text(title) == "MiyovUI widget gallery",
           "Label: text '%s' is readable" % (label_text(title) if title else ""))
 
     radios = [n for n in children(found["RadioGroup"])] if found["RadioGroup"] else []

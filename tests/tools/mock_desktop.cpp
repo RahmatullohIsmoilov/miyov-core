@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Test helper (Linux): fake desktop services on the session bus, so the
-// D-Bus paths of vexel/desktop.h run end to end in CI without a desktop.
+// D-Bus paths of miyov/desktop.h run end to end in CI without a desktop.
 //
 //   org.freedesktop.portal.Desktop    FileChooser.OpenFile / SaveFile: the
 //                                     Request.Response signal on the
@@ -19,16 +19,16 @@
 //   org.freedesktop.portal.Settings   ReadOne of the accent color,
 //                                     color scheme and enable-animations;
 //                                     the test changes them with
-//                                     org.vexel.MockDesktop.SetAccent(ddd),
+//                                     org.miyov.MockDesktop.SetAccent(ddd),
 //                                     UnsetAccent() and SetAnimations(b),
 //                                     which emit SettingChanged like a desktop
 //                                     whose settings were changed.
 //   org.freedesktop.portal.Print      PreparePrint: answers printer
-//                                     "vexel-test-pdf", 1 copy, all pages
+//                                     "miyov-test-pdf", 1 copy, all pages
 //                                     (the print dialog, as if the person
 //                                     picked that printer and pressed Print).
 //
-// It speaks the protocol with vexel-window's own D-Bus client (a private
+// It speaks the protocol with miyov-window's own D-Bus client (a private
 // header; this helper links the static library). Prints "ready" once it
 // owns all three names, and a line per call it served.
 
@@ -39,7 +39,7 @@
 #include <thread>
 #include <unistd.h>
 
-using namespace vexel::window::dbus;
+using namespace miyov::window::dbus;
 
 namespace {
 
@@ -178,7 +178,7 @@ bool on_print(const Message &call) {
     w.variant("a{sv}");
     const Writer::ArrayMark st = w.begin_array(8);
     dict_key(w, "printer");
-    w.variant_str("vexel-test-pdf");
+    w.variant_str("miyov-test-pdf");
     dict_key(w, "n-copies");
     w.variant_str("1");
     dict_key(w, "print-pages");
@@ -199,7 +199,7 @@ bool on_portal(const Message &call) {
     if (call.interface == "org.freedesktop.portal.Settings") {
         return on_settings(call);
     }
-    if (call.interface == "org.vexel.MockDesktop") {
+    if (call.interface == "org.miyov.MockDesktop") {
         return on_test_control(call);
     }
     if (call.interface == "org.freedesktop.portal.Print") {
@@ -239,10 +239,10 @@ bool on_portal(const Message &call) {
             const Value *name = a[2].find("current_name");
             w.str("file:///tmp/" + (name != nullptr ? name->as_str() : std::string("unnamed")));
         } else {
-            w.str("file:///tmp/vexel%20mock/picked.txt");
+            w.str("file:///tmp/miyov%20mock/picked.txt");
             const Value *multiple = a[2].find("multiple");
             if (multiple != nullptr && multiple->as_bool()) {
-                w.str("file:///tmp/vexel%20mock/second%C3%A9.txt");
+                w.str("file:///tmp/miyov%20mock/second%C3%A9.txt");
             }
         }
         w.end_array(uris);
@@ -419,7 +419,7 @@ bool on_notifications(const Message &call) {
     if (call.member == "GetServerInformation") {
         Writer w;
         w.str("mock");
-        w.str("vexel");
+        w.str("miyov");
         w.str("1");
         w.str("1.2");
         bus->reply(call, "ssss", std::move(w.bytes()));

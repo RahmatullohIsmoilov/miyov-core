@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Automated version of the Windows part of docs/checklists/phase-1.md.
 // Opens real borderless windows, drives them with SendInput (mouse and
@@ -43,7 +43,7 @@
 #include <thread>
 #include <vector>
 
-using namespace vx_native;
+using namespace mv_native;
 
 namespace {
 
@@ -84,8 +84,8 @@ void send(std::vector<INPUT> inputs) {
 void mouse_to(int x, int y) { send({mouse_input(x, y, 0)}); }
 
 HWND hwnd_of(const App &app) {
-    vx_surface_desc surface{};
-    vx_window_get_surface(app.window, &surface);
+    mv_surface_desc surface{};
+    mv_window_get_surface(app.window, &surface);
     return static_cast<HWND>(surface.native_window);
 }
 
@@ -427,7 +427,7 @@ void check_hitboxes(Report &report, const App &app, HWND hwnd, const char *when)
     static const UINT kLights[3] = {HTCLOSE, HTMINBUTTON, HTMAXBUTTON};
     static const char *const kLightNames[3] = {"red light", "yellow light", "green light"};
     for (int i = 0; i < 3; ++i) {
-        const vx_rect l = App::light_rect(i);
+        const mv_rect l = App::light_rect(i);
         probes.push_back({kLightNames[i], r.left + px(l.x + l.width / 2.0f), r.top + px(l.y + l.height / 2.0f),
                           kLights[i]});
     }
@@ -445,7 +445,7 @@ void check_hitboxes(Report &report, const App &app, HWND hwnd, const char *when)
                                  when + fmt(", scale %.2f)", static_cast<double>(s)));
 }
 
-// vx_window_get_screen_bounds (queried on each call) matches what Windows
+// mv_window_get_screen_bounds (queried on each call) matches what Windows
 // says about the client area (physical pixels; borderless, so the frame is
 // the client area).
 void check_screen_bounds(Report &report, const App &app, HWND hwnd, const char *when) {
@@ -453,10 +453,10 @@ void check_screen_bounds(Report &report, const App &app, HWND hwnd, const char *
     GetClientRect(hwnd, &client);
     POINT origin{0, 0};
     ClientToScreen(hwnd, &origin);
-    vx_irect c{};
-    vx_irect f{};
-    const vx_result r = vx_window_get_screen_bounds(app.window, &c, &f);
-    report.check(r == VX_OK && c.x == origin.x && c.y == origin.y && c.width == width(client) &&
+    mv_irect c{};
+    mv_irect f{};
+    const mv_result r = mv_window_get_screen_bounds(app.window, &c, &f);
+    report.check(r == MV_OK && c.x == origin.x && c.y == origin.y && c.width == width(client) &&
                      c.height == height(client) && f.x == c.x && f.y == c.y && f.width == c.width &&
                      f.height == c.height,
                  fmt("screen bounds = client area at (%.0f,%.0f) %.0fx%.0f", origin.x, origin.y, width(client),
@@ -491,7 +491,7 @@ void check_partial_redraws(Report &report, App &app, HWND hwnd, const char *when
     struct Probe {
         float x;
         float y;
-        vx_color expect;
+        mv_color expect;
     };
     const Probe probes[] = {
         {kSidebarWidth / 2.0f, 300.0f, kSidebar},      // sidebar
@@ -500,7 +500,7 @@ void check_partial_redraws(Report &report, App &app, HWND hwnd, const char *when
         {300.0f, 120.0f, kContent},                    // content, top left
     };
     // Small rects away from every probe.
-    const vx_rect spots[] = {
+    const mv_rect spots[] = {
         {20.0f, 80.0f, 30.0f, 30.0f},  {400.0f, 250.0f, 30.0f, 30.0f}, {600.0f, 100.0f, 30.0f, 30.0f},
         {100.0f, 450.0f, 30.0f, 30.0f}, {450.0f, 400.0f, 30.0f, 30.0f}, {300.0f, 5.0f, 30.0f, 30.0f},
         {650.0f, 300.0f, 30.0f, 30.0f}, {150.0f, 200.0f, 30.0f, 30.0f},
@@ -510,10 +510,10 @@ void check_partial_redraws(Report &report, App &app, HWND hwnd, const char *when
         const int count = round == 0 ? 7 : 1; // 7 then 8 partial frames in total
         for (int i = 0; i < count; ++i) {
             const int before = app.paints;
-            vx_window_invalidate_rect(app.window, &spots[frames_done % 8]);
+            mv_window_invalidate_rect(app.window, &spots[frames_done % 8]);
             const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
             while (app.paints == before && std::chrono::steady_clock::now() < end) {
-                vx_wait_events(5);
+                mv_wait_events(5);
             }
             app.pump(40);
             ++frames_done;
@@ -538,7 +538,7 @@ void check_partial_redraws(Report &report, App &app, HWND hwnd, const char *when
 // in the z-order: something known for the acrylic backdrop to blur.
 HWND color_window(const RECT &r, COLORREF color, HWND above) {
     wchar_t name[48];
-    std::swprintf(name, 48, L"VexelBackdropProbe%06lX", static_cast<unsigned long>(color));
+    std::swprintf(name, 48, L"MiyovBackdropProbe%06lX", static_cast<unsigned long>(color));
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = DefWindowProcW;
@@ -592,7 +592,7 @@ BlurProbe probe_blur(App &glass, HWND hwnd) {
     HWND blue = color_window(RECT{edge, top, r.left + static_cast<int>(kSidebarWidth * s) + 60, bottom},
                              RGB(0, 0, 255), hwnd);
     glass.sidebar_alpha = 0.0f;
-    vx_window_invalidate_rect(glass.window, nullptr);
+    mv_window_invalidate_rect(glass.window, nullptr);
     // Acrylic turns into a solid color while the window is inactive, and the
     // red/blue windows just created can take the foreground: retry focus.
     focus(hwnd);
@@ -627,17 +627,17 @@ BlurProbe probe_blur(App &glass, HWND hwnd) {
     DestroyWindow(red);
     DestroyWindow(blue);
     glass.sidebar_alpha = 1.0f;
-    vx_window_invalidate_rect(glass.window, nullptr);
+    mv_window_invalidate_rect(glass.window, nullptr);
     glass.pump(300);
     return p;
 }
 
 void check_acrylic(Report &report, App &glass, HWND hwnd) {
     char description[200] = {};
-    vx_window_backdrop_description(glass.window, description, sizeof(description));
+    mv_window_backdrop_description(glass.window, description, sizeof(description));
     report.note(std::string("backdrop: ") + description);
     const DWORD build = windows_build();
-    const bool blur = vx_window_has_blur_backdrop(glass.window);
+    const bool blur = mv_window_has_blur_backdrop(glass.window);
     if (!blur) {
         // Every Windows 10 and 11 build has at least the accent blur.
         const bool expected = build >= 10240 && transparency_effects_on();
@@ -661,29 +661,29 @@ void check_acrylic(Report &report, App &glass, HWND hwnd) {
 //   - the window keeps showing its last frame through the release;
 //   - the first frame after it draws on the CPU at once (no stall), and the
 //     GPU comes back from a background thread without a blank frame.
-// VEXEL_GPU_RELEASE_ON_WARP=1 lets machines without a GPU (CI) run it too.
+// MIYOV_GPU_RELEASE_ON_WARP=1 lets machines without a GPU (CI) run it too.
 bool has(const char *text, const char *part) { return std::strstr(text, part) != nullptr; }
 
 void check_gpu_release(Report &report, uint32_t flags, const char *which) {
-    _putenv_s("VEXEL_GPU_IDLE_RELEASE_SECONDS", "3");
-    _putenv_s("VEXEL_GPU_RELEASE_ON_WARP", "1");
+    _putenv_s("MIYOV_GPU_IDLE_RELEASE_SECONDS", "3");
+    _putenv_s("MIYOV_GPU_RELEASE_ON_WARP", "1");
     App app;
     if (!app.open(flags)) {
         report.check(false, std::string("could not open the window for the GPU release test (") + which + ")");
         return;
     }
-    vx_surface_desc surface{};
-    vx_window_get_surface(app.window, &surface);
+    mv_surface_desc surface{};
+    mv_window_get_surface(app.window, &surface);
     HWND hwnd = static_cast<HWND>(surface.native_window);
     SetWindowPos(hwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-    const bool opaque = (flags & VX_WINDOW_TRANSPARENT) == 0U;
+    const bool opaque = (flags & MV_WINDOW_TRANSPARENT) == 0U;
     const std::string w = std::string(" (") + which + ")";
-    auto desc = [&] { return std::string(vx_canvas_backend_description(app.canvas)); };
-    auto released = [&] { return has(vx_canvas_backend_description(app.canvas), "GPU released while idle"); };
+    auto desc = [&] { return std::string(mv_canvas_backend_description(app.canvas)); };
+    auto released = [&] { return has(mv_canvas_backend_description(app.canvas), "GPU released while idle"); };
     auto redraw_spot = [&] {
-        const vx_rect spot{400.0f, 250.0f, 30.0f, 30.0f};
+        const mv_rect spot{400.0f, 250.0f, 30.0f, 30.0f};
         const int before = app.paints;
-        vx_window_invalidate_rect(app.window, &spot);
+        mv_window_invalidate_rect(app.window, &spot);
         for (int i = 0; i < 50 && app.paints == before; ++i) {
             app.pump(10);
         }
@@ -694,14 +694,14 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
     app.pump(600);
     redraw_spot();
     focus(hwnd);
-    vx_canvas_trim(app.canvas);
+    mv_canvas_trim(app.canvas);
     report.check(!released(), "GPU kept right after drawing stops, window in the foreground" + w);
 
-    // Idle in the foreground past VEXEL_GPU_IDLE_RELEASE_SECONDS.
+    // Idle in the foreground past MIYOV_GPU_IDLE_RELEASE_SECONDS.
     focus(hwnd);
     app.pump(3300);
     focus(hwnd);
-    vx_canvas_trim(app.canvas);
+    mv_canvas_trim(app.canvas);
     report.check(released() && has(desc().c_str(), "last when idle"),
                  "GPU released after the idle time: " + desc() + w);
     if (opaque) {
@@ -741,7 +741,7 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
     // Minimized: released at the next trim, without the idle time.
     ShowWindow(hwnd, SW_MINIMIZE);
     app.pump(400);
-    vx_canvas_trim(app.canvas);
+    mv_canvas_trim(app.canvas);
     report.check(released() && has(desc().c_str(), "last when minimized"), "GPU released when minimized" + w);
     ShowWindow(hwnd, SW_RESTORE);
     app.pump(600);
@@ -762,7 +762,7 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(GRAY_BRUSH));
-    wc.lpszClassName = L"VexelForegroundProbe";
+    wc.lpszClassName = L"MiyovForegroundProbe";
     RegisterClassExW(&wc); // fails harmlessly if already registered
     HWND other = CreateWindowExW(0, wc.lpszClassName, L"other app", WS_POPUP | WS_VISIBLE, r.right + 10, r.top,
                                  200, 200, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -771,7 +771,7 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
         app.pump(200);
     }
     app.pump(400);
-    vx_canvas_trim(app.canvas);
+    mv_canvas_trim(app.canvas);
     report.check(GetForegroundWindow() != hwnd && released() && has(desc().c_str(), "last when in the background"),
                  "GPU released when the window is in the background" + w);
     DestroyWindow(other);
@@ -785,8 +785,8 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
     report.note("renderer after the GPU release test" + w + ": " + desc());
     report.check(!app.failed, "no rendering errors through GPU release and return" + w);
     app.close();
-    _putenv_s("VEXEL_GPU_IDLE_RELEASE_SECONDS", "");
-    _putenv_s("VEXEL_GPU_RELEASE_ON_WARP", "");
+    _putenv_s("MIYOV_GPU_IDLE_RELEASE_SECONDS", "");
+    _putenv_s("MIYOV_GPU_RELEASE_ON_WARP", "");
 }
 
 // Which backdrop works on this machine: every tier, with and without the
@@ -796,23 +796,23 @@ void backdrop_matrix(Report &report) {
     static const char *const kTiers[] = {"system", "accent-acrylic", "accent-blur", "mica"};
     for (const char *tier : kTiers) {
         for (int redirection = 0; redirection < 2; ++redirection) {
-            _putenv_s("VEXEL_BACKDROP", tier);
-            _putenv_s("VEXEL_WIN32_REDIRECTION", redirection != 0 ? "1" : "0");
+            _putenv_s("MIYOV_BACKDROP", tier);
+            _putenv_s("MIYOV_WIN32_REDIRECTION", redirection != 0 ? "1" : "0");
             App glass;
-            if (!glass.open(VX_WINDOW_TRANSPARENT)) {
+            if (!glass.open(MV_WINDOW_TRANSPARENT)) {
                 report.note(std::string("matrix ") + tier + ": could not open the window");
                 continue;
             }
-            vx_surface_desc surface{};
-            vx_window_get_surface(glass.window, &surface);
+            mv_surface_desc surface{};
+            mv_window_get_surface(glass.window, &surface);
             HWND hwnd = static_cast<HWND>(surface.native_window);
             SetWindowPos(hwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
             glass.pump(300);
             char description[200] = {};
-            vx_window_backdrop_description(glass.window, description, sizeof(description));
+            mv_window_backdrop_description(glass.window, description, sizeof(description));
             std::string line = std::string("matrix ") + tier + (redirection != 0 ? " +redirection" : "") + ": " +
                                description;
-            if (vx_window_has_blur_backdrop(glass.window)) {
+            if (mv_window_has_blur_backdrop(glass.window)) {
                 const BlurProbe p = probe_blur(glass, hwnd);
                 line += std::string(" -> shows through: ") + (p.through ? "yes" : "no") +
                         ", blurred: " + (p.blurred ? "yes" : "no") + " (" + p.text + ")";
@@ -823,8 +823,8 @@ void backdrop_matrix(Report &report) {
             glass.close();
         }
     }
-    _putenv_s("VEXEL_BACKDROP", "");
-    _putenv_s("VEXEL_WIN32_REDIRECTION", "");
+    _putenv_s("MIYOV_BACKDROP", "");
+    _putenv_s("MIYOV_WIN32_REDIRECTION", "");
 }
 
 } // namespace
@@ -849,11 +849,11 @@ int main() {
         std::puts("FAIL  could not open window and canvas");
         return 1;
     }
-    report.check(std::strcmp(vx_window_backend_name(), "win32") == 0, "window backend is win32");
-    report.check(vx_canvas_backend(app.canvas) == VX_RENDER_BACKEND_DIRECT2D,
-                 std::string("renderer is Direct2D: ") + vx_canvas_backend_description(app.canvas));
-    vx_surface_desc surface{};
-    vx_window_get_surface(app.window, &surface);
+    report.check(std::strcmp(mv_window_backend_name(), "win32") == 0, "window backend is win32");
+    report.check(mv_canvas_backend(app.canvas) == MV_RENDER_BACKEND_DIRECT2D,
+                 std::string("renderer is Direct2D: ") + mv_canvas_backend_description(app.canvas));
+    mv_surface_desc surface{};
+    mv_window_get_surface(app.window, &surface);
     HWND hwnd = static_cast<HWND>(surface.native_window);
     SetWindowPos(hwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
     focus(hwnd);
@@ -868,7 +868,7 @@ int main() {
         GetClientRect(hwnd, &client);
         int32_t lw = 0;
         int32_t lh = 0;
-        vx_window_get_size(app.window, &lw, &lh);
+        mv_window_get_size(app.window, &lw, &lh);
         report.check(lw == kWidth && lh == kHeight && within(width(client), px(kWidth), 1) &&
                          within(height(client), px(kHeight), 1),
                      fmt("opens at logical 800x500 = %.0fx%.0f px (client %.0fx%.0f)", px(kWidth),
@@ -906,7 +906,7 @@ int main() {
                          width(after) == width(before),
                      fmt("title bar drag moves window by (120,60) (got %.0f,%.0f)", after.left - before.left,
                          after.top - before.top));
-        report.check(app.moves == moves_before, "no VX_EVENT_MOVE on Windows (the position is queried)");
+        report.check(app.moves == moves_before, "no MV_EVENT_MOVE on Windows (the position is queried)");
         check_screen_bounds(report, app, hwnd, "after the drag");
     }
 
@@ -924,7 +924,7 @@ int main() {
         ClientToScreen(hwnd, &origin);
         const bool fills = origin.x == mi.rcWork.left && origin.y == mi.rcWork.top &&
                            width(client) == width(mi.rcWork) && height(client) == height(mi.rcWork);
-        report.check(IsZoomed(hwnd) != FALSE && vx_window_is_maximized(app.window),
+        report.check(IsZoomed(hwnd) != FALSE && mv_window_is_maximized(app.window),
                      "double-click on title bar maximizes");
         report.check(fills, "maximized client fills the work area exactly (taskbar not covered)");
         check_pixels(report, app, hwnd, "maximized");
@@ -1057,8 +1057,8 @@ int main() {
         int32_t lh = 0;
         int32_t pw = 0;
         int32_t ph = 0;
-        vx_window_get_size(app.window, &lw, &lh);
-        vx_window_get_pixel_size(app.window, &pw, &ph);
+        mv_window_get_size(app.window, &lw, &lh);
+        mv_window_get_pixel_size(app.window, &pw, &ph);
         report.check(std::fabs(app.scale() - high) < 0.01f && lw == kDpiWidth && lh == kDpiHeight &&
                          within(pw, width(suggested), 1) && within(ph, height(suggested), 1),
                      fmt("WM_DPICHANGED to %.2fx: logical size kept, %.0fx%.0f px", static_cast<double>(high),
@@ -1070,7 +1070,7 @@ int main() {
                          g.top + static_cast<LONG>(std::lround(kDpiHeight * base))};
         SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(base_dpi, base_dpi), reinterpret_cast<LPARAM>(&suggested));
         app.pump(500);
-        vx_window_get_size(app.window, &lw, &lh);
+        mv_window_get_size(app.window, &lw, &lh);
         report.check(std::fabs(app.scale() - base) < 0.01f && lw == kDpiWidth && lh == kDpiHeight,
                      "WM_DPICHANGED back: original scale and logical size");
         check_hitboxes(report, app, hwnd, "after DPI change back");
@@ -1087,7 +1087,7 @@ int main() {
         // screen by the hidden frame, the client area does not.
         POINT o{0, 0};
         ClientToScreen(hwnd, &o);
-        const vx_rect l = App::light_rect(index);
+        const mv_rect l = App::light_rect(index);
         click(app, o.x + px(l.x + l.width / 2.0f), o.y + px(l.y + l.height / 2.0f));
     };
     focus(hwnd);
@@ -1122,13 +1122,13 @@ int main() {
 
     // ===== transparent (acrylic) window: no DWM caption glyphs ===============
     App glass;
-    if (glass.open(VX_WINDOW_TRANSPARENT)) {
-        vx_window_get_surface(glass.window, &surface);
+    if (glass.open(MV_WINDOW_TRANSPARENT)) {
+        mv_window_get_surface(glass.window, &surface);
         HWND ghwnd = static_cast<HWND>(surface.native_window);
         glass.pump(500);
-        report.check(vx_canvas_supports_transparency(glass.canvas),
+        report.check(mv_canvas_supports_transparency(glass.canvas),
                      std::string("transparent window composes with alpha: ") +
-                         vx_canvas_backend_description(glass.canvas));
+                         mv_canvas_backend_description(glass.canvas));
         // The DirectComposition path: the window the demo uses.
         SetWindowPos(ghwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         glass.pump(300);
@@ -1158,7 +1158,7 @@ int main() {
     }
 
     check_gpu_release(report, 0U, "opaque window");
-    check_gpu_release(report, VX_WINDOW_TRANSPARENT, "transparent window");
+    check_gpu_release(report, MV_WINDOW_TRANSPARENT, "transparent window");
     backdrop_matrix(report);
     return report.finish();
 }

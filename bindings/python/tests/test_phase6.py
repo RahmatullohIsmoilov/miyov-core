@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 """Phase 6 from Python, on the headless backend:
 
 widget pack 2 driven by the keyboard and checked as a screen reader sees
 it, animations and transitions (no timer left once they end), theming,
 reactive values and model/view binding, localization, printing to PDF
 (with and without the preview window), the widget inspector, the Layer 1
-pieces in vexel.core (appearance, links, file watching, print jobs) and
+pieces in miyov.core (appearance, links, file watching, print jobs) and
 hot reload.
 
 Usage: test_phase6.py <build/bindings/python>
@@ -19,20 +19,20 @@ import textwrap
 import time
 
 sys.path.insert(0, sys.argv[1])
-os.environ.setdefault("VEXEL_WINDOW_BACKEND", "headless")
-os.environ.setdefault("VEXEL_RENDER_BACKEND", "software")
+os.environ.setdefault("MIYOV_WINDOW_BACKEND", "headless")
+os.environ.setdefault("MIYOV_RENDER_BACKEND", "software")
 # Never read the desktop's accent or motion settings, never reach a printer.
-os.environ["VEXEL_APPEARANCE"] = "off"
-os.environ["VEXEL_PRINT_BACKEND"] = "none"
-os.environ.pop("VEXEL_INSPECTOR", None)
-TMP = tempfile.mkdtemp(prefix="vexel_phase6_")
+os.environ["MIYOV_APPEARANCE"] = "off"
+os.environ["MIYOV_PRINT_BACKEND"] = "none"
+os.environ.pop("MIYOV_INSPECTOR", None)
+TMP = tempfile.mkdtemp(prefix="miyov_phase6_")
 URL_LOG = os.path.join(TMP, "urls.log")
-os.environ["VEXEL_OPEN_URL_LOG"] = URL_LOG
+os.environ["MIYOV_OPEN_URL_LOG"] = URL_LOG
 
-import vexel  # noqa: E402
-import vexel.core as vxc  # noqa: E402
-import vexel.reload  # noqa: E402
-from vexel import Action, Animate, Easing, Key, Kind, Mod, Prop, Role, State  # noqa: E402
+import miyov  # noqa: E402
+import miyov.core as mvc  # noqa: E402
+import miyov.reload  # noqa: E402
+from miyov import Action, Animate, Easing, Key, Kind, Mod, Prop, Role, State  # noqa: E402
 
 
 def nodes(win, role):
@@ -57,8 +57,8 @@ def run_until(app, cond, limit_ms=10000):
     return cond()
 
 
-app = vexel.App("phase6", chrome=vexel.Chrome.WIN11)
-win = vexel.Window(app, "Phase 6", 900, 900)
+app = miyov.App("phase6", chrome=miyov.Chrome.WIN11)
+win = miyov.Window(app, "Phase 6", 900, 900)
 root = win.root
 
 # ---- widget pack 2 ------------------------------------------------------------------------
@@ -187,7 +187,7 @@ assert win.a11y_focus()["label"] == "Apple"
 win.key(Key.DOWN)
 win.key(Key.ENTER)
 assert combo.text == "Apricot" and combo.value == 1.0
-combo.set_completion(vexel.Completion.CONTAINS)
+combo.set_completion(miyov.Completion.CONTAINS)
 combo.text = ""
 win.update()
 win.type_text("berry")
@@ -207,12 +207,12 @@ win.key(Key.PAGE_DOWN)
 assert win.a11y_focus()["label"] == "Sunday, April 19, 2026", win.a11y_focus()
 win.key(Key.ENTER)
 assert cal.date == (2026, 4, 19)
-assert cal.days == vexel.days_from_date(2026, 4, 19)
+assert cal.days == miyov.days_from_date(2026, 4, 19)
 cal.destroy()
 
 # ---- animations and transitions -------------------------------------------------------------
 
-app.set_animations(vexel.Animations.ON)
+app.set_animations(miyov.Animations.ON)
 btn = root.add(Kind.BUTTON, "Fade")
 win.update()
 btn.animate(Animate.OPACITY, 0.0, 200, Easing.LINEAR)
@@ -229,11 +229,11 @@ app.advance_animations(50)
 app.advance_animations(100)
 assert values and abs(values[0] - 5) < 0.5 and done == [10.0], (values, done)
 assert not app.animation_running(aid)
-assert abs(vexel.easing(Easing.IN_OUT, 0.5) - 0.5) < 1e-3
+assert abs(miyov.easing(Easing.IN_OUT, 0.5) - 0.5) < 1e-3
 
 panel = root.add(Kind.COLUMN)
 panel.add(Kind.LABEL, "Panel")
-panel.set_transition(vexel.Transition.SLIDE_UP, 200, Easing.LINEAR)
+panel.set_transition(miyov.Transition.SLIDE_UP, 200, Easing.LINEAR)
 win.update()
 panel.visible = False
 assert not panel.visible
@@ -250,25 +250,25 @@ panel.destroy_animated()
 assert not panel.alive
 app.advance_animations(300)
 assert app.stats()["timers"] == 0
-app.set_animations(vexel.Animations.OFF)
+app.set_animations(miyov.Animations.OFF)
 btn.animate(Animate.OPACITY, 1.0, 500)
 assert btn.opacity == 1.0 and app.stats()["animations"] == 0
-app.set_animations(vexel.Animations.SYSTEM)
+app.set_animations(miyov.Animations.SYSTEM)
 
 # ---- theming ------------------------------------------------------------------------------------
 
 base_accent = btn.theme_color("accent")
-vxc.simulate_appearance({"accent": (0.8, 0.1, 0.4)})
+mvc.simulate_appearance({"accent": (0.8, 0.1, 0.4)})
 sel = btn.theme_color("selection")
 assert abs(sel[0] - 0.8) < 0.01 and abs(sel[2] - 0.4) < 0.01, sel
 app.accent_color = "#1a9950"
 sel = btn.theme_color("selection")
 assert abs(sel[1] - 0x99 / 255) < 0.01, sel
 app.accent_color = None
-vxc.simulate_appearance(None)
+mvc.simulate_appearance(None)
 app.follow_system = 0
 assert btn.theme_color("accent") == base_accent
-app.follow_system = vexel.Follow.ACCENT | vexel.Follow.REDUCED_MOTION
+app.follow_system = miyov.Follow.ACCENT | miyov.Follow.REDUCED_MOTION
 danger = app.create_style("danger")
 danger.set_color("accent", (0.8, 0, 0)).set_number("control.radius", 10)
 big = app.create_style("big", base="danger").set_font(size=20)
@@ -289,7 +289,7 @@ btn.destroy()
 
 # ---- reactive values and models -------------------------------------------------------------------
 
-v = vexel.Value(app, 3.0)
+v = miyov.Value(app, 3.0)
 changes = []
 v.on_change(lambda: changes.append(v.value))
 lbl = root.add(Kind.LABEL)
@@ -299,7 +299,7 @@ win.update()
 assert lbl.text == "7" and changes == [7.0], (lbl.text, changes)
 lbl.destroy()
 
-model = vexel.Model(app, ["Name", "Size"])
+model = miyov.Model(app, ["Name", "Size"])
 a = model.append("alpha.txt", 10)
 b = model.append("beta.png", 2048)
 c = model.insert(["gamma.md", "7"])
@@ -307,7 +307,7 @@ assert len(model) == 3 and model.row(b) == ["beta.png", "2048"]
 events = []
 model.subscribe(lambda change, row: events.append(change))
 search = root.add(Kind.TEXT_INPUT)
-query = vexel.Value(app, "")
+query = miyov.Value(app, "")
 search.bind(Prop.TEXT, query)
 model.set_filter(query)
 lst = root.add(Kind.LIST_VIEW)
@@ -340,13 +340,13 @@ assert lst.model_row == b
 model.set_cell(b, 0, "BETA.png")
 win.update()
 assert nodes(win, Role.LIST_ITEM)[0]["label"] == "BETA.png", [n["label"] for n in nodes(win, Role.LIST_ITEM)]
-row = vexel.Value(app, 0)
+row = miyov.Value(app, 0)
 table.bind_model_row(row)
 row.value = c
 assert table.model_row == c
 table.model_row = a
 assert row.value == a
-tree_model = vexel.Model(app, ["Name"])
+tree_model = miyov.Model(app, ["Name"])
 docs = tree_model.append("Documents")
 tree_model.insert(["report.pdf"], parent=docs)
 tree = root.add(Kind.TREE_VIEW)
@@ -354,7 +354,7 @@ tree.set_size(300, 200)
 tree.set_model(tree_model)
 win.update()
 assert [n["label"] for n in nodes(win, Role.TREE_ITEM)][0] == "Documents"
-assert vexel.ModelChange.CELLS_CHANGED in events
+assert miyov.ModelChange.CELLS_CHANGED in events
 model.destroy()
 win.update()
 assert app.stats()["models"] == 1
@@ -364,19 +364,19 @@ tree_model.destroy()
 
 # ---- localization ------------------------------------------------------------------------------------
 
-assert vexel.format_number("de", 1234.5) == "1.234,5"
-assert vexel.format_number("en", 1234.5, grouping=False) == "1234.5"
-assert vexel.format_currency("en", 1234.5, "USD") == "$1,234.50"
-assert vexel.format_percent("en", 0.25) == "25%"
-assert vexel.parse_number("de", "1.234,5") == 1234.5 and vexel.parse_number("en", "x") is None
-assert vexel.format_date("en", (2026, 3, 18), vexel.DateStyle.FULL) == "Wednesday, March 18, 2026"
-assert vexel.format_date("de", vexel.days_from_date(2026, 3, 18), vexel.DateStyle.LONG) == "18. März 2026"
-assert vexel.date_from_days(0) == (1970, 1, 1)
-assert vexel.format_time("de", 15 * 3600 + 4 * 60) == "15:04"
-assert vexel.plural_category("ru", 3) == vexel.Plural.FEW
-assert vexel.locale_resolve("pt_PT.UTF-8") == "pt-PT"
-assert vexel.locale_is_rtl("ar") and vexel.first_weekday("de") == 0
-assert vexel.month_name("fr", 2) == "février" and vexel.weekday_name("en", 0) == "Monday"
+assert miyov.format_number("de", 1234.5) == "1.234,5"
+assert miyov.format_number("en", 1234.5, grouping=False) == "1234.5"
+assert miyov.format_currency("en", 1234.5, "USD") == "$1,234.50"
+assert miyov.format_percent("en", 0.25) == "25%"
+assert miyov.parse_number("de", "1.234,5") == 1234.5 and miyov.parse_number("en", "x") is None
+assert miyov.format_date("en", (2026, 3, 18), miyov.DateStyle.FULL) == "Wednesday, March 18, 2026"
+assert miyov.format_date("de", miyov.days_from_date(2026, 3, 18), miyov.DateStyle.LONG) == "18. März 2026"
+assert miyov.date_from_days(0) == (1970, 1, 1)
+assert miyov.format_time("de", 15 * 3600 + 4 * 60) == "15:04"
+assert miyov.plural_category("ru", 3) == miyov.Plural.FEW
+assert miyov.locale_resolve("pt_PT.UTF-8") == "pt-PT"
+assert miyov.locale_is_rtl("ar") and miyov.first_weekday("de") == 0
+assert miyov.month_name("fr", 2) == "février" and miyov.weekday_name("en", 0) == "Monday"
 app.load_po_data("de", textwrap.dedent('''\
     msgid ""
     msgstr "Plural-Forms: nplurals=2; plural=(n != 1);\\n"
@@ -477,29 +477,29 @@ win.key(Key.I, Mod.CTRL | Mod.SHIFT)
 assert app.inspector_close()
 col.destroy()
 
-# ---- vexel.core: appearance, links, file watching, print jobs ------------------------------------------------
+# ---- miyov.core: appearance, links, file watching, print jobs ------------------------------------------------
 
-ap = vxc.appearance()
-assert ap["accent"] is None and ap["color_scheme"] == vxc.ColorScheme.NO_PREFERENCE  # VEXEL_APPEARANCE=off
+ap = mvc.appearance()
+assert ap["accent"] is None and ap["color_scheme"] == mvc.ColorScheme.NO_PREFERENCE  # MIYOV_APPEARANCE=off
 seen = []
-wid = vxc.watch_appearance(seen.append)
-vxc.simulate_appearance({"color_scheme": vxc.ColorScheme.DARK, "reduced_motion": True})
-assert seen and seen[-1]["color_scheme"] == vxc.ColorScheme.DARK and seen[-1]["reduced_motion"]
+wid = mvc.watch_appearance(seen.append)
+mvc.simulate_appearance({"color_scheme": mvc.ColorScheme.DARK, "reduced_motion": True})
+assert seen and seen[-1]["color_scheme"] == mvc.ColorScheme.DARK and seen[-1]["reduced_motion"]
 assert not app.animations_enabled  # the app follows reduced motion
-vxc.simulate_appearance(None)
-vxc.unwatch_appearance(wid)
+mvc.simulate_appearance(None)
+mvc.unwatch_appearance(wid)
 assert app.animations_enabled
-vxc.open_url("mailto:team@example.org")
+mvc.open_url("mailto:team@example.org")
 with open(URL_LOG) as f:
     assert f.read().splitlines()[-1] == "mailto:team@example.org"
 try:
-    vxc.open_url("ftp://example.org/")
+    mvc.open_url("ftp://example.org/")
     raise AssertionError("ftp opened")
 except ValueError:
     pass
-assert vxc.printers() == []
+assert mvc.printers() == []
 
-job = vxc.PrintJob("Raw", output_file=os.path.join(TMP, "raw.pdf"), dpi=72)
+job = mvc.PrintJob("Raw", output_file=os.path.join(TMP, "raw.pdf"), dpi=72)
 w, h = job.page_pixels
 assert (w, h) in ((595, 842), (612, 792)), (w, h)
 job.add_page(bytes([255, 0, 0, 255]) * (50 * 20), 50, 20)
@@ -515,14 +515,14 @@ watched = os.path.join(TMP, "watched.txt")
 with open(watched, "w") as f:
     f.write("one")
 hits = []
-fw = vxc.file_watch_add(watched, hits.append)
-assert vxc.file_watch_count() == 1
+fw = mvc.file_watch_add(watched, hits.append)
+assert mvc.file_watch_count() == 1
 with open(watched, "w") as f:
     f.write("two")
 assert run_until(app, lambda: hits, 5000), "no file change seen"
 assert hits[0].endswith("watched.txt")
-vxc.file_watch_remove(fw)
-assert vxc.file_watch_count() == 0
+mvc.file_watch_remove(fw)
+assert mvc.file_watch_count() == 0
 
 # ---- hot reload -------------------------------------------------------------------------------------------------
 
@@ -533,7 +533,7 @@ ui_file = os.path.join(ui_dir, "phase6_ui.py")
 
 def write_ui(text):
     with open(ui_file, "w") as f:
-        f.write("import vexel\n\ndef build(root):\n" + textwrap.indent(text, "    ") + "\n")
+        f.write("import miyov\n\ndef build(root):\n" + textwrap.indent(text, "    ") + "\n")
     # A distinct mtime, so the import system does not use a stale .pyc.
     st = os.stat(ui_file)
     os.utime(ui_file, (st.st_atime, st.st_mtime + write_ui.n))
@@ -541,7 +541,7 @@ def write_ui(text):
 
 
 write_ui.n = 2
-write_ui('root.add(vexel.Kind.LABEL, "Version 1")\nroot.add(vexel.Kind.BUTTON, "Go")')
+write_ui('root.add(miyov.Kind.LABEL, "Version 1")\nroot.add(miyov.Kind.BUTTON, "Go")')
 sys.path.insert(0, ui_dir)
 import phase6_ui  # noqa: E402
 
@@ -550,9 +550,9 @@ for child in root.children:
 phase6_ui.build(root)
 win.update()
 root.children[1].focus()
-reloader = vexel.reload.hot_reload(app, win, phase6_ui)
+reloader = miyov.reload.hot_reload(app, win, phase6_ui)
 assert reloader.watching and reloader.paths == [os.path.abspath(ui_file)]
-write_ui('root.add(vexel.Kind.LABEL, "Version 2")\nroot.add(vexel.Kind.BUTTON, "Go")')
+write_ui('root.add(miyov.Kind.LABEL, "Version 2")\nroot.add(miyov.Kind.BUTTON, "Go")')
 assert run_until(app, lambda: reloader.reloads >= 1, 5000), reloader.last_error
 assert [c.text for c in root.children] == ["Version 2", "Go"]
 assert win.focus == root.children[1]  # focus kept across the rebuild
@@ -560,11 +560,11 @@ assert win.focus == root.children[1]  # focus kept across the rebuild
 write_ui('raise RuntimeError("oops")')
 assert run_until(app, lambda: reloader.failures >= 1, 5000)
 assert "oops" in reloader.last_error and "Reload failed" in root.children[0].text
-write_ui('root.add(vexel.Kind.LABEL, "Version 3")')
+write_ui('root.add(miyov.Kind.LABEL, "Version 3")')
 assert run_until(app, lambda: reloader.reloads >= 2, 5000), reloader.last_error
 assert [c.text for c in root.children] == ["Version 3"]
 reloader.stop()
-assert vxc.file_watch_count() == 0
+assert mvc.file_watch_count() == 0
 assert app.stats()["timers"] == 0
 
 app.destroy()

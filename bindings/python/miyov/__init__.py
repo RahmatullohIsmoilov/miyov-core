@@ -1,27 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
-"""VexelUI, Framework mode (Layer 2).
+# Copyright (c) 2026 The MiyovUI Authors
+"""MiyovUI, Framework mode (Layer 2).
 
 A retained widget tree, keyboard and screen-reader support, and the
 ``App.run()`` loop, on the public C11 API::
 
-    import vexel
+    import miyov
 
-    app = vexel.App("Notes")
-    win = vexel.Window(app, "Notes", 640, 480)
-    bar = win.root.add(vexel.Kind.MENU_BAR)
+    app = miyov.App("Notes")
+    win = miyov.Window(app, "Notes", 640, 480)
+    bar = win.root.add(miyov.Kind.MENU_BAR)
     file_menu = bar.add_menu("&File")
-    file_menu.add_menu_item("&Quit", vexel.Key.Q, vexel.Mod.CTRL)
+    file_menu.add_menu_item("&Quit", miyov.Key.Q, miyov.Mod.CTRL)
     file_menu.on_activate(lambda menu: app.quit())
-    win.root.add(vexel.Kind.TEXT_AREA)
+    win.root.add(miyov.Kind.TEXT_AREA)
     app.run()
 
 Layout, painting and waiting for events run with the GIL released;
 callbacks run on the UI thread with the GIL held. For Library mode (a
-caller-owned loop), ``import vexel.core``.
+caller-owned loop), ``import miyov.core``.
 """
 
-from ._vexel import (  # noqa: F401
+from ._miyov import (  # noqa: F401
     Action,
     Animate,
     Animations,

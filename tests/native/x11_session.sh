@@ -1,19 +1,19 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # Runs an X11 native test on its own private X server (Xvfb), never on the
 # desktop you are logged in to: the test's synthetic clicks, window moves and
 # Xft.dpi/XSETTINGS changes stay inside that server.
 #   x11_session.sh wm <test> [args]     with a window manager (openbox, or
-#                                       the command in VEXEL_TEST_X11_WM)
+#                                       the command in MIYOV_TEST_X11_WM)
 #   x11_session.sh nowm <test> [args]   with no window manager at all
 # Exits 77 (skipped) when Xvfb or the window manager is not installed.
 #
 # To try the test against another window manager:
-#   VEXEL_TEST_X11_WM="mutter --x11 --replace" ctest --preset linux-native
-#   VEXEL_TEST_X11_WM="kwin_x11 --replace"     ctest --preset linux-native
-#   VEXEL_TEST_X11_WM="xfwm4 --replace"        ctest --preset linux-native
+#   MIYOV_TEST_X11_WM="mutter --x11 --replace" ctest --preset linux-native
+#   MIYOV_TEST_X11_WM="kwin_x11 --replace"     ctest --preset linux-native
+#   MIYOV_TEST_X11_WM="xfwm4 --replace"        ctest --preset linux-native
 set -u
 mode="$1"
 shift
@@ -22,7 +22,7 @@ command -v Xvfb >/dev/null 2>&1 || {
     echo "SKIP  Xvfb not installed (sudo apt install xvfb)"
     exit 77
 }
-wm="${VEXEL_TEST_X11_WM:-openbox}"
+wm="${MIYOV_TEST_X11_WM:-openbox}"
 if [ "$mode" = wm ]; then
     wm_bin="${wm%% *}"
     command -v "$wm_bin" >/dev/null 2>&1 || {
@@ -58,7 +58,7 @@ unset WAYLAND_DISPLAY SWAYSOCK XDG_SESSION_TYPE XDG_CURRENT_DESKTOP DESKTOP_SESS
 DISPLAY=":$(head -n 1 "$tmp/display")"
 export DISPLAY
 export XDG_RUNTIME_DIR="$tmp"
-export VEXEL_TEST_PRIVATE_DISPLAY=1
+export MIYOV_TEST_PRIVATE_DISPLAY=1
 echo "NOTE  private X server $DISPLAY (Xvfb 1920x1080)"
 
 if [ "$mode" = wm ]; then
@@ -70,7 +70,7 @@ if [ "$mode" = wm ]; then
     wpid=$!
     echo "NOTE  window manager: $wm"
     # The test waits until a WM owns WM_S0 (and fails if none does).
-    export VEXEL_TEST_EXPECT_WM=1
+    export MIYOV_TEST_EXPECT_WM=1
 fi
 
 "$@"

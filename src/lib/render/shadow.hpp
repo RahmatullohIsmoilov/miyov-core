@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Analytic Gaussian shadow of a rounded rectangle (after Evan Wallace,
 // "Fast rounded rectangle shadows"): exact erf integral along x, 4-tap
 // quadrature along y. The Vulkan fragment shader uses the same formula, so
-// CPU and GPU shadows match. Private to vexel-render.
+// CPU and GPU shadows match. Private to miyov-render.
 
 #pragma once
 
 #include <algorithm>
 #include <cmath>
 
-namespace vexel::render::shadow {
+namespace miyov::render::shadow {
 
 inline float erf_approx(float x) {
     const float s = x < 0.0f ? -1.0f : 1.0f;
@@ -60,4 +60,4 @@ inline float rounded_box_shadow(float px, float py, float half_w, float half_h, 
     return std::clamp(value, 0.0f, 1.0f);
 }
 
-} // namespace vexel::render::shadow
+} // namespace miyov::render::shadow

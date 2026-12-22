@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// Phase 5, Linux: the D-Bus and helper-process paths of vexel/desktop.h end
+// Phase 5, Linux: the D-Bus and helper-process paths of miyov/desktop.h end
 // to end, on a private session bus (run under `dbus-run-session --`).
 //
 //   1. The bus has no desktop services: a tray icon reports UNAVAILABLE, a
 //      notification FAILED, and with no helper on PATH every dialog reports
-//      VX_ERROR_UNSUPPORTED (the portal is missing too).
+//      MV_ERROR_UNSUPPORTED (the portal is missing too).
 //   2. A fake `zenity` on PATH answers file dialogs and message boxes
 //      (the GTK-free fallback, driven through its command line).
 //   3. tests/tools/mock_desktop starts the portal, the StatusNotifierWatcher
@@ -16,10 +16,10 @@
 //
 // Exits 77 (skipped) when there is no session bus.
 
-#include "vx_test.hpp"
+#include "mv_test.hpp"
 
-#include <vexel/desktop.h>
-#include <vexel/window.h>
+#include <miyov/desktop.h>
+#include <miyov/window.h>
 
 #include <cerrno>
 #include <csignal>
@@ -34,22 +34,22 @@
 #include <unistd.h>
 #include <vector>
 
-#ifndef VEXEL_MOCK_DESKTOP
-#error "VEXEL_MOCK_DESKTOP must name the mock_desktop executable"
+#ifndef MIYOV_MOCK_DESKTOP
+#error "MIYOV_MOCK_DESKTOP must name the mock_desktop executable"
 #endif
 
 namespace {
 
 struct DialogResult {
     bool called = false;
-    vx_result status = VX_OK;
+    mv_result status = MV_OK;
     std::string backend;
     std::vector<std::string> paths;
     uint32_t filter_index = 0;
     uint32_t button = 0;
 };
 
-void on_dialog(const vx_dialog_result *r, void *userdata) {
+void on_dialog(const mv_dialog_result *r, void *userdata) {
     auto *out = static_cast<DialogResult *>(userdata);
     out->called = true;
     out->status = r->status;
@@ -63,26 +63,26 @@ void on_dialog(const vx_dialog_result *r, void *userdata) {
 }
 
 struct TrayLog {
-    std::vector<vx_tray_event> events;
+    std::vector<mv_tray_event> events;
 };
 
-void on_tray(const vx_tray_event *ev, void *userdata) {
+void on_tray(const mv_tray_event *ev, void *userdata) {
     static_cast<TrayLog *>(userdata)->events.push_back(*ev);
 }
 
 size_t tray_count(const TrayLog &log, uint32_t type) {
     size_t n = 0;
-    for (const vx_tray_event &e : log.events) {
+    for (const mv_tray_event &e : log.events) {
         n += e.type == type ? 1U : 0U;
     }
     return n;
 }
 
 struct NotificationLog {
-    std::vector<vx_notification_event> events;
+    std::vector<mv_notification_event> events;
 };
 
-void on_notification(const vx_notification_event *ev, void *userdata) {
+void on_notification(const mv_notification_event *ev, void *userdata) {
     static_cast<NotificationLog *>(userdata)->events.push_back(*ev);
 }
 
@@ -92,36 +92,36 @@ template <typename F> bool pump_until(F done) {
         if (done()) {
             return true;
         }
-        vx_wait_events(10);
+        mv_wait_events(10);
     }
     return done();
 }
 
-DialogResult run_file_dialog(const vx_file_dialog_desc &d) {
+DialogResult run_file_dialog(const mv_file_dialog_desc &d) {
     DialogResult r;
-    VX_CHECK_EQ(vx_file_dialog_show(&d, on_dialog, &r), VX_OK);
-    VX_CHECK(!r.called);
-    VX_CHECK(pump_until([&] { return r.called; }));
+    MV_CHECK_EQ(mv_file_dialog_show(&d, on_dialog, &r), MV_OK);
+    MV_CHECK(!r.called);
+    MV_CHECK(pump_until([&] { return r.called; }));
     return r;
 }
 
-DialogResult run_message_box(const vx_message_box_desc &d) {
+DialogResult run_message_box(const mv_message_box_desc &d) {
     DialogResult r;
-    VX_CHECK_EQ(vx_message_box_show(&d, on_dialog, &r), VX_OK);
-    VX_CHECK(pump_until([&] { return r.called; }));
+    MV_CHECK_EQ(mv_message_box_show(&d, on_dialog, &r), MV_OK);
+    MV_CHECK(pump_until([&] { return r.called; }));
     return r;
 }
 
-vx_file_dialog_desc file_desc(uint32_t kind, const char *title) {
-    vx_file_dialog_desc d{};
+mv_file_dialog_desc file_desc(uint32_t kind, const char *title) {
+    mv_file_dialog_desc d{};
     d.struct_size = sizeof(d);
     d.kind = kind;
     d.title = title;
     return d;
 }
 
-vx_message_box_desc message_desc(uint32_t buttons, const char *message) {
-    vx_message_box_desc d{};
+mv_message_box_desc message_desc(uint32_t buttons, const char *message) {
+    mv_message_box_desc d{};
     d.struct_size = sizeof(d);
     d.title = "Question";
     d.message = message;
@@ -131,52 +131,52 @@ vx_message_box_desc message_desc(uint32_t buttons, const char *message) {
 
 uint8_t g_icon[16 * 16 * 4];
 
-const vx_tray_menu_item kMenu[] = {
+const mv_tray_menu_item kMenu[] = {
     {1, 0, "&Open", 0},
-    {2, 0, nullptr, VX_TRAY_ITEM_SEPARATOR},
+    {2, 0, nullptr, MV_TRAY_ITEM_SEPARATOR},
     {3, 0, "Mock Click", 0},
     {4, 0, "More", 0},
-    {5, 4, "Disabled", VX_TRAY_ITEM_DISABLED},
-    {6, 4, "Checked", VX_TRAY_ITEM_CHECKABLE | VX_TRAY_ITEM_CHECKED},
+    {5, 4, "Disabled", MV_TRAY_ITEM_DISABLED},
+    {6, 4, "Checked", MV_TRAY_ITEM_CHECKABLE | MV_TRAY_ITEM_CHECKED},
 };
 
-vx_tray *make_tray(TrayLog *log, const char *tooltip) {
+mv_tray *make_tray(TrayLog *log, const char *tooltip) {
     for (size_t i = 0; i < sizeof(g_icon); i += 4) {
         g_icon[i] = 0x30;
         g_icon[i + 1] = 0x80;
         g_icon[i + 2] = 0xF0;
         g_icon[i + 3] = 0xFF;
     }
-    vx_tray_desc td{};
+    mv_tray_desc td{};
     td.struct_size = sizeof(td);
     td.tooltip = tooltip;
-    td.icon = vx_icon_image{16, 16, 16 * 4, g_icon};
+    td.icon = mv_icon_image{16, 16, 16 * 4, g_icon};
     td.callback = on_tray;
     td.userdata = log;
-    vx_tray *tray = nullptr;
-    VX_CHECK_EQ(vx_tray_create(&td, &tray), VX_OK);
-    VX_CHECK(tray != nullptr);
+    mv_tray *tray = nullptr;
+    MV_CHECK_EQ(mv_tray_create(&td, &tray), MV_OK);
+    MV_CHECK(tray != nullptr);
     if (tray != nullptr) {
-        VX_CHECK_EQ(vx_tray_set_menu(tray, kMenu, sizeof(kMenu) / sizeof(kMenu[0])), VX_OK);
+        MV_CHECK_EQ(mv_tray_set_menu(tray, kMenu, sizeof(kMenu) / sizeof(kMenu[0])), MV_OK);
     }
     return tray;
 }
 
 uint32_t notify(NotificationLog *log, const char *title, const char *const *actions = nullptr,
                 uint32_t action_count = 0) {
-    vx_notification_desc nd{};
+    mv_notification_desc nd{};
     nd.struct_size = sizeof(nd);
     nd.title = title;
     nd.body = "Body text";
-    nd.icon = vx_icon_image{16, 16, 16 * 4, g_icon};
+    nd.icon = mv_icon_image{16, 16, 16 * 4, g_icon};
     nd.actions = actions;
     nd.action_count = action_count;
-    nd.urgency = VX_NOTIFICATION_NORMAL;
+    nd.urgency = MV_NOTIFICATION_NORMAL;
     nd.callback = on_notification;
     nd.userdata = log;
     uint32_t id = 0;
-    VX_CHECK_EQ(vx_notification_show(&nd, &id), VX_OK);
-    VX_CHECK(id != 0);
+    MV_CHECK_EQ(mv_notification_show(&nd, &id), MV_OK);
+    MV_CHECK(id != 0);
     return id;
 }
 
@@ -226,7 +226,7 @@ struct Mock {
             close(to_child[1]);
             close(from_child[0]);
             close(from_child[1]);
-            execl(VEXEL_MOCK_DESKTOP, VEXEL_MOCK_DESKTOP, static_cast<char *>(nullptr));
+            execl(MIYOV_MOCK_DESKTOP, MIYOV_MOCK_DESKTOP, static_cast<char *>(nullptr));
             _exit(127);
         }
         close(to_child[0]);
@@ -292,32 +292,32 @@ struct Mock {
 
 // ---- 1. a bus without services ------------------------------------------------
 
-void test_no_services(vx_tray **tray, TrayLog *tray_log, const std::string &empty_dir) {
+void test_no_services(mv_tray **tray, TrayLog *tray_log, const std::string &empty_dir) {
     setenv("PATH", empty_dir.c_str(), 1);
 
     *tray = make_tray(tray_log, "Waiting tray");
-    VX_CHECK(vx_tray_count() == 1U);
-    VX_CHECK(pump_until([&] { return vx_tray_get_status(*tray) == VX_TRAY_STATUS_UNAVAILABLE; }));
-    VX_CHECK(tray_count(*tray_log, VX_TRAY_EVENT_STATUS) >= 1U);
+    MV_CHECK(mv_tray_count() == 1U);
+    MV_CHECK(pump_until([&] { return mv_tray_get_status(*tray) == MV_TRAY_STATUS_UNAVAILABLE; }));
+    MV_CHECK(tray_count(*tray_log, MV_TRAY_EVENT_STATUS) >= 1U);
     // No host: simulated clicks still reach the item's real D-Bus object.
-    VX_CHECK_EQ(vx_tray_simulate(*tray, VX_TRAY_EVENT_MENU_ITEM, 1), VX_OK);
-    VX_CHECK(pump_until([&] { return tray_count(*tray_log, VX_TRAY_EVENT_MENU_ITEM) == 1U; }));
-    VX_CHECK(!tray_log->events.empty() && tray_log->events.back().item_id == 1U);
-    VX_CHECK_EQ(vx_tray_simulate(*tray, VX_TRAY_EVENT_MENU_ITEM, 5), VX_ERROR_INVALID_STATE); // disabled
-    VX_CHECK_EQ(vx_tray_simulate(*tray, VX_TRAY_EVENT_MENU_ITEM, 99), VX_ERROR_NOT_FOUND);
+    MV_CHECK_EQ(mv_tray_simulate(*tray, MV_TRAY_EVENT_MENU_ITEM, 1), MV_OK);
+    MV_CHECK(pump_until([&] { return tray_count(*tray_log, MV_TRAY_EVENT_MENU_ITEM) == 1U; }));
+    MV_CHECK(!tray_log->events.empty() && tray_log->events.back().item_id == 1U);
+    MV_CHECK_EQ(mv_tray_simulate(*tray, MV_TRAY_EVENT_MENU_ITEM, 5), MV_ERROR_INVALID_STATE); // disabled
+    MV_CHECK_EQ(mv_tray_simulate(*tray, MV_TRAY_EVENT_MENU_ITEM, 99), MV_ERROR_NOT_FOUND);
 
     NotificationLog nlog;
     const uint32_t id = notify(&nlog, "nobody listens");
-    VX_CHECK(pump_until([&] { return !nlog.events.empty(); }));
-    VX_CHECK(!nlog.events.empty() && nlog.events[0].type == VX_NOTIFICATION_EVENT_FAILED && nlog.events[0].id == id);
+    MV_CHECK(pump_until([&] { return !nlog.events.empty(); }));
+    MV_CHECK(!nlog.events.empty() && nlog.events[0].type == MV_NOTIFICATION_EVENT_FAILED && nlog.events[0].id == id);
 
     // No portal and no helper: unsupported, so Framework mode shows its own.
-    DialogResult r = run_file_dialog(file_desc(VX_FILE_DIALOG_OPEN, "Open"));
-    VX_CHECK_EQ(r.status, VX_ERROR_UNSUPPORTED);
-    VX_CHECK_EQ(r.backend, std::string("none"));
-    r = run_message_box(message_desc(VX_MESSAGE_BUTTONS_OK, "Hello"));
-    VX_CHECK_EQ(r.status, VX_ERROR_UNSUPPORTED);
-    VX_CHECK_EQ(vx_dialog_pending_count(), 0U);
+    DialogResult r = run_file_dialog(file_desc(MV_FILE_DIALOG_OPEN, "Open"));
+    MV_CHECK_EQ(r.status, MV_ERROR_UNSUPPORTED);
+    MV_CHECK_EQ(r.backend, std::string("none"));
+    r = run_message_box(message_desc(MV_MESSAGE_BUTTONS_OK, "Hello"));
+    MV_CHECK_EQ(r.status, MV_ERROR_UNSUPPORTED);
+    MV_CHECK_EQ(mv_dialog_pending_count(), 0U);
 }
 
 // ---- 2. the zenity fallback ---------------------------------------------------------
@@ -344,52 +344,52 @@ void test_zenity(const std::string &dir) {
                                "[ -n \"$q\" ] && exit 0\n"
                                "case \"$*\" in *--file-selection*) printf '/tmp/zenity-picked.txt\\n' ;; esac\n"
                                "exit 0\n";
-    VX_CHECK(write_file(dir + "/zenity", script, 0755));
-    setenv("VEXEL_DIALOG_BACKEND", "zenity", 1);
+    MV_CHECK(write_file(dir + "/zenity", script, 0755));
+    setenv("MIYOV_DIALOG_BACKEND", "zenity", 1);
 
-    vx_file_filter filters[] = {{"Text", "*.txt"}, {"Images", "*.png;*.jpg"}};
-    vx_file_dialog_desc d = file_desc(VX_FILE_DIALOG_OPEN, "Pick");
+    mv_file_filter filters[] = {{"Text", "*.txt"}, {"Images", "*.png;*.jpg"}};
+    mv_file_dialog_desc d = file_desc(MV_FILE_DIALOG_OPEN, "Pick");
     d.filters = filters;
     d.filter_count = 2;
     d.folder = "/tmp";
     DialogResult r = run_file_dialog(d);
-    VX_CHECK_EQ(r.status, VX_OK);
-    VX_CHECK_EQ(r.backend, std::string("zenity"));
-    VX_CHECK(r.paths.size() == 1 && r.paths[0] == "/tmp/zenity-picked.txt");
+    MV_CHECK_EQ(r.status, MV_OK);
+    MV_CHECK_EQ(r.backend, std::string("zenity"));
+    MV_CHECK(r.paths.size() == 1 && r.paths[0] == "/tmp/zenity-picked.txt");
     const std::string args = read_file(log);
-    VX_CHECK(args.find("--file-selection\n") != std::string::npos);
-    VX_CHECK(args.find("--title=Pick\n") != std::string::npos);
-    VX_CHECK(args.find("--file-filter=Images | *.png *.jpg\n") != std::string::npos);
+    MV_CHECK(args.find("--file-selection\n") != std::string::npos);
+    MV_CHECK(args.find("--title=Pick\n") != std::string::npos);
+    MV_CHECK(args.find("--file-filter=Images | *.png *.jpg\n") != std::string::npos);
 
-    d.flags = VX_FILE_DIALOG_MULTIPLE;
+    d.flags = MV_FILE_DIALOG_MULTIPLE;
     r = run_file_dialog(d);
-    VX_CHECK(r.status == VX_OK && r.paths.size() == 2);
-    VX_CHECK(r.paths.size() == 2 && r.paths[1] == "/tmp/two words.txt");
+    MV_CHECK(r.status == MV_OK && r.paths.size() == 2);
+    MV_CHECK(r.paths.size() == 2 && r.paths[1] == "/tmp/two words.txt");
 
-    r = run_file_dialog(file_desc(VX_FILE_DIALOG_FOLDER, "cancel"));
-    VX_CHECK_EQ(r.status, VX_ERROR_CANCELLED);
-    VX_CHECK(r.paths.empty());
+    r = run_file_dialog(file_desc(MV_FILE_DIALOG_FOLDER, "cancel"));
+    MV_CHECK_EQ(r.status, MV_ERROR_CANCELLED);
+    MV_CHECK(r.paths.empty());
 
-    r = run_message_box(message_desc(VX_MESSAGE_BUTTONS_YES_NO, "yes"));
-    VX_CHECK(r.status == VX_OK && r.button == VX_MESSAGE_BUTTON_YES);
-    r = run_message_box(message_desc(VX_MESSAGE_BUTTONS_YES_NO, "no"));
-    VX_CHECK(r.status == VX_OK && r.button == VX_MESSAGE_BUTTON_NO);
-    r = run_message_box(message_desc(VX_MESSAGE_BUTTONS_OK_CANCEL, "no"));
-    VX_CHECK(r.status == VX_OK && r.button == VX_MESSAGE_BUTTON_CANCEL);
-    r = run_message_box(message_desc(VX_MESSAGE_BUTTONS_YES_NO_CANCEL, "extra"));
-    VX_CHECK(r.status == VX_OK && r.button == VX_MESSAGE_BUTTON_CANCEL);
-    r = run_message_box(message_desc(VX_MESSAGE_BUTTONS_OK, "info"));
-    VX_CHECK(r.status == VX_OK && r.button == VX_MESSAGE_BUTTON_OK);
-    VX_CHECK(read_file(log).find("--text=info\n") != std::string::npos);
-    unsetenv("VEXEL_DIALOG_BACKEND");
+    r = run_message_box(message_desc(MV_MESSAGE_BUTTONS_YES_NO, "yes"));
+    MV_CHECK(r.status == MV_OK && r.button == MV_MESSAGE_BUTTON_YES);
+    r = run_message_box(message_desc(MV_MESSAGE_BUTTONS_YES_NO, "no"));
+    MV_CHECK(r.status == MV_OK && r.button == MV_MESSAGE_BUTTON_NO);
+    r = run_message_box(message_desc(MV_MESSAGE_BUTTONS_OK_CANCEL, "no"));
+    MV_CHECK(r.status == MV_OK && r.button == MV_MESSAGE_BUTTON_CANCEL);
+    r = run_message_box(message_desc(MV_MESSAGE_BUTTONS_YES_NO_CANCEL, "extra"));
+    MV_CHECK(r.status == MV_OK && r.button == MV_MESSAGE_BUTTON_CANCEL);
+    r = run_message_box(message_desc(MV_MESSAGE_BUTTONS_OK, "info"));
+    MV_CHECK(r.status == MV_OK && r.button == MV_MESSAGE_BUTTON_OK);
+    MV_CHECK(read_file(log).find("--text=info\n") != std::string::npos);
+    unsetenv("MIYOV_DIALOG_BACKEND");
 }
 
 // ---- 3. the mock desktop ---------------------------------------------------------------
 
-void test_with_services(vx_tray *tray, TrayLog *tray_log) {
+void test_with_services(mv_tray *tray, TrayLog *tray_log) {
     Mock mock;
-    VX_CHECK(mock.start());
-    VX_CHECK(mock.wait_ready());
+    MV_CHECK(mock.start());
+    MV_CHECK(mock.wait_ready());
     if (mock.pid <= 0) {
         mock.stop();
         return;
@@ -397,147 +397,147 @@ void test_with_services(vx_tray *tray, TrayLog *tray_log) {
 
     // The waiting tray icon registers as soon as the watcher appears, and
     // the mock host activates it and clicks "Mock Click".
-    VX_CHECK(pump_until([&] { return vx_tray_get_status(tray) == VX_TRAY_STATUS_VISIBLE; }));
-    VX_CHECK(pump_until([&] {
-        return tray_count(*tray_log, VX_TRAY_EVENT_ACTIVATE) >= 1U && tray_count(*tray_log, VX_TRAY_EVENT_MENU_ITEM) >= 2U;
+    MV_CHECK(pump_until([&] { return mv_tray_get_status(tray) == MV_TRAY_STATUS_VISIBLE; }));
+    MV_CHECK(pump_until([&] {
+        return tray_count(*tray_log, MV_TRAY_EVENT_ACTIVATE) >= 1U && tray_count(*tray_log, MV_TRAY_EVENT_MENU_ITEM) >= 2U;
     }));
-    for (const vx_tray_event &e : tray_log->events) {
-        if (e.type == VX_TRAY_EVENT_ACTIVATE) {
-            VX_CHECK(e.x == 11 && e.y == 22);
-            VX_CHECK(e.tray == tray);
+    for (const mv_tray_event &e : tray_log->events) {
+        if (e.type == MV_TRAY_EVENT_ACTIVATE) {
+            MV_CHECK(e.x == 11 && e.y == 22);
+            MV_CHECK(e.tray == tray);
         }
     }
-    VX_CHECK(!tray_log->events.empty() && tray_log->events.back().type == VX_TRAY_EVENT_MENU_ITEM &&
+    MV_CHECK(!tray_log->events.empty() && tray_log->events.back().type == MV_TRAY_EVENT_MENU_ITEM &&
              tray_log->events.back().item_id == 3U);
-    VX_CHECK(mock.printed("host layout item 3"));
-    VX_CHECK(mock.printed("host Activate"));
+    MV_CHECK(mock.printed("host layout item 3"));
+    MV_CHECK(mock.printed("host Activate"));
 
     // A second icon registers by object path.
     TrayLog second_log;
-    vx_tray *second = make_tray(&second_log, "Second tray");
-    VX_CHECK(pump_until([&] { return vx_tray_get_status(second) == VX_TRAY_STATUS_VISIBLE; }));
-    VX_CHECK_EQ(vx_tray_count(), 2U);
-    VX_CHECK_EQ(vx_tray_set_tooltip(second, "Renamed"), VX_OK);
-    const vx_icon_image icon{16, 16, 64, g_icon};
-    VX_CHECK_EQ(vx_tray_set_icon(second, &icon), VX_OK);
-    VX_CHECK_EQ(vx_tray_set_item_flags(second, 6, VX_TRAY_ITEM_CHECKABLE), VX_OK);
-    VX_CHECK_EQ(vx_tray_set_item_flags(second, 42, 0), VX_ERROR_NOT_FOUND);
-    VX_CHECK_EQ(vx_tray_simulate(second, VX_TRAY_EVENT_SECONDARY, 0), VX_OK);
-    VX_CHECK_EQ(vx_tray_simulate(second, VX_TRAY_EVENT_MENU_ITEM, 6), VX_OK);
-    VX_CHECK(pump_until([&] {
-        return tray_count(second_log, VX_TRAY_EVENT_SECONDARY) == 1U && tray_count(second_log, VX_TRAY_EVENT_MENU_ITEM) == 1U;
+    mv_tray *second = make_tray(&second_log, "Second tray");
+    MV_CHECK(pump_until([&] { return mv_tray_get_status(second) == MV_TRAY_STATUS_VISIBLE; }));
+    MV_CHECK_EQ(mv_tray_count(), 2U);
+    MV_CHECK_EQ(mv_tray_set_tooltip(second, "Renamed"), MV_OK);
+    const mv_icon_image icon{16, 16, 64, g_icon};
+    MV_CHECK_EQ(mv_tray_set_icon(second, &icon), MV_OK);
+    MV_CHECK_EQ(mv_tray_set_item_flags(second, 6, MV_TRAY_ITEM_CHECKABLE), MV_OK);
+    MV_CHECK_EQ(mv_tray_set_item_flags(second, 42, 0), MV_ERROR_NOT_FOUND);
+    MV_CHECK_EQ(mv_tray_simulate(second, MV_TRAY_EVENT_SECONDARY, 0), MV_OK);
+    MV_CHECK_EQ(mv_tray_simulate(second, MV_TRAY_EVENT_MENU_ITEM, 6), MV_OK);
+    MV_CHECK(pump_until([&] {
+        return tray_count(second_log, MV_TRAY_EVENT_SECONDARY) == 1U && tray_count(second_log, MV_TRAY_EVENT_MENU_ITEM) == 1U;
     }));
-    VX_CHECK(tray_count(*tray_log, VX_TRAY_EVENT_SECONDARY) == 0U); // went to the right icon
-    vx_tray_destroy(second);
-    VX_CHECK_EQ(vx_tray_count(), 1U);
+    MV_CHECK(tray_count(*tray_log, MV_TRAY_EVENT_SECONDARY) == 0U); // went to the right icon
+    mv_tray_destroy(second);
+    MV_CHECK_EQ(mv_tray_count(), 1U);
 
     // Notifications.
     NotificationLog nlog;
     const uint32_t click = notify(&nlog, "click");
-    VX_CHECK(pump_until([&] { return nlog.events.size() >= 2U; }));
-    VX_CHECK(nlog.events.size() >= 2U && nlog.events[0].type == VX_NOTIFICATION_EVENT_ACTIVATED &&
-             nlog.events[0].id == click && nlog.events[1].type == VX_NOTIFICATION_EVENT_DISMISSED);
-    VX_CHECK(mock.printed("notify 7 D-Bus Test click actions=1 entry=dev.vexelui.DbusTest"));
+    MV_CHECK(pump_until([&] { return nlog.events.size() >= 2U; }));
+    MV_CHECK(nlog.events.size() >= 2U && nlog.events[0].type == MV_NOTIFICATION_EVENT_ACTIVATED &&
+             nlog.events[0].id == click && nlog.events[1].type == MV_NOTIFICATION_EVENT_DISMISSED);
+    MV_CHECK(mock.printed("notify 7 D-Bus Test click actions=1 entry=dev.miyovui.DbusTest"));
 
     nlog.events.clear();
     const char *const buttons[] = {"Reply", "Archive"};
     const uint32_t button = notify(&nlog, "button", buttons, 2);
-    VX_CHECK(pump_until([&] { return nlog.events.size() >= 2U; }));
-    VX_CHECK(nlog.events.size() >= 2U && nlog.events[0].type == VX_NOTIFICATION_EVENT_ACTION &&
+    MV_CHECK(pump_until([&] { return nlog.events.size() >= 2U; }));
+    MV_CHECK(nlog.events.size() >= 2U && nlog.events[0].type == MV_NOTIFICATION_EVENT_ACTION &&
              nlog.events[0].action_index == 1U && nlog.events[0].id == button);
-    VX_CHECK(mock.printed("notify 8 D-Bus Test button actions=3 entry=dev.vexelui.DbusTest"));
+    MV_CHECK(mock.printed("notify 8 D-Bus Test button actions=3 entry=dev.miyovui.DbusTest"));
 
     nlog.events.clear();
     const uint32_t expire = notify(&nlog, "expire");
-    VX_CHECK(pump_until([&] { return !nlog.events.empty(); }));
-    VX_CHECK(nlog.events.size() == 1U && nlog.events[0].type == VX_NOTIFICATION_EVENT_DISMISSED &&
+    MV_CHECK(pump_until([&] { return !nlog.events.empty(); }));
+    MV_CHECK(nlog.events.size() == 1U && nlog.events[0].type == MV_NOTIFICATION_EVENT_DISMISSED &&
              nlog.events[0].id == expire);
 
     nlog.events.clear();
     const uint32_t closed = notify(&nlog, "stays");
-    VX_CHECK(pump_until([&] { return mock.printed("notify 10 D-Bus Test stays actions=1 entry=dev.vexelui.DbusTest"); }));
-    VX_CHECK(nlog.events.empty());
-    VX_CHECK_EQ(vx_notification_close(closed), VX_OK);
-    VX_CHECK(pump_until([&] { return !nlog.events.empty(); }));
-    VX_CHECK(nlog.events.size() == 1U && nlog.events[0].type == VX_NOTIFICATION_EVENT_DISMISSED &&
+    MV_CHECK(pump_until([&] { return mock.printed("notify 10 D-Bus Test stays actions=1 entry=dev.miyovui.DbusTest"); }));
+    MV_CHECK(nlog.events.empty());
+    MV_CHECK_EQ(mv_notification_close(closed), MV_OK);
+    MV_CHECK(pump_until([&] { return !nlog.events.empty(); }));
+    MV_CHECK(nlog.events.size() == 1U && nlog.events[0].type == MV_NOTIFICATION_EVENT_DISMISSED &&
              nlog.events[0].id == closed);
-    VX_CHECK(mock.printed("notify close 10"));
+    MV_CHECK(mock.printed("notify close 10"));
 
     // Portal file dialogs.
-    vx_file_filter filters[] = {{"Text", "*.txt"}, {"Images", "*.png;*.jpg"}};
-    vx_file_dialog_desc d = file_desc(VX_FILE_DIALOG_OPEN, "Pick files");
-    d.flags = VX_FILE_DIALOG_MULTIPLE;
+    mv_file_filter filters[] = {{"Text", "*.txt"}, {"Images", "*.png;*.jpg"}};
+    mv_file_dialog_desc d = file_desc(MV_FILE_DIALOG_OPEN, "Pick files");
+    d.flags = MV_FILE_DIALOG_MULTIPLE;
     d.filters = filters;
     d.filter_count = 2;
     DialogResult r = run_file_dialog(d);
-    VX_CHECK_EQ(r.status, VX_OK);
-    VX_CHECK_EQ(r.backend, std::string("portal"));
-    VX_CHECK(r.paths.size() == 2U);
-    VX_CHECK(r.paths.size() == 2U && r.paths[0] == "/tmp/vexel mock/picked.txt" &&
-             r.paths[1] == "/tmp/vexel mock/second\xC3\xA9.txt");
-    VX_CHECK_EQ(r.filter_index, 1U);
-    VX_CHECK(mock.printed("portal OpenFile Pick files"));
+    MV_CHECK_EQ(r.status, MV_OK);
+    MV_CHECK_EQ(r.backend, std::string("portal"));
+    MV_CHECK(r.paths.size() == 2U);
+    MV_CHECK(r.paths.size() == 2U && r.paths[0] == "/tmp/miyov mock/picked.txt" &&
+             r.paths[1] == "/tmp/miyov mock/second\xC3\xA9.txt");
+    MV_CHECK_EQ(r.filter_index, 1U);
+    MV_CHECK(mock.printed("portal OpenFile Pick files"));
 
-    r = run_file_dialog(file_desc(VX_FILE_DIALOG_OPEN, "cancel"));
-    VX_CHECK_EQ(r.status, VX_ERROR_CANCELLED);
-    VX_CHECK_EQ(r.backend, std::string("portal"));
+    r = run_file_dialog(file_desc(MV_FILE_DIALOG_OPEN, "cancel"));
+    MV_CHECK_EQ(r.status, MV_ERROR_CANCELLED);
+    MV_CHECK_EQ(r.backend, std::string("portal"));
 
-    vx_file_dialog_desc save = file_desc(VX_FILE_DIALOG_SAVE, "Save as");
+    mv_file_dialog_desc save = file_desc(MV_FILE_DIALOG_SAVE, "Save as");
     save.file_name = "out.txt";
     r = run_file_dialog(save);
-    VX_CHECK(r.status == VX_OK && r.paths.size() == 1U && r.paths[0] == "/tmp/out.txt");
-    VX_CHECK(mock.printed("portal SaveFile Save as"));
-    VX_CHECK_EQ(vx_dialog_pending_count(), 0U);
+    MV_CHECK(r.status == MV_OK && r.paths.size() == 1U && r.paths[0] == "/tmp/out.txt");
+    MV_CHECK(mock.printed("portal SaveFile Save as"));
+    MV_CHECK_EQ(mv_dialog_pending_count(), 0U);
 
     // The watcher leaves: the icon waits again.
     mock.stop();
-    if (vx_test::failures() != 0) {
+    if (mv_test::failures() != 0) {
         std::fprintf(stderr, "mock_desktop printed:\n%s", mock.seen.c_str());
     }
-    VX_CHECK(pump_until([&] { return vx_tray_get_status(tray) == VX_TRAY_STATUS_UNAVAILABLE; }));
+    MV_CHECK(pump_until([&] { return mv_tray_get_status(tray) == MV_TRAY_STATUS_UNAVAILABLE; }));
 }
 
 } // namespace
 
 int main() {
-    const std::string bus = vx_test::test_env("DBUS_SESSION_BUS_ADDRESS");
+    const std::string bus = mv_test::test_env("DBUS_SESSION_BUS_ADDRESS");
     if (bus.empty()) {
         std::puts("skipped: no session bus (run under dbus-run-session)");
         return 77;
     }
-    char tmpl[] = "/tmp/vexel-dbus-test-XXXXXX";
+    char tmpl[] = "/tmp/miyov-dbus-test-XXXXXX";
     const char *dir = mkdtemp(tmpl);
-    VX_CHECK(dir != nullptr);
+    MV_CHECK(dir != nullptr);
     if (dir == nullptr) {
-        VX_TEST_MAIN_END();
+        MV_TEST_MAIN_END();
     }
     const std::string empty_dir = dir;
-    VX_CHECK_EQ(vx_desktop_set_app_info("dev.vexelui.DbusTest", "D-Bus Test"), VX_OK);
+    MV_CHECK_EQ(mv_desktop_set_app_info("dev.miyovui.DbusTest", "D-Bus Test"), MV_OK);
 
     // A window keeps the loop running; dialogs are modal to it.
-    vx_window_desc wd{};
+    mv_window_desc wd{};
     wd.struct_size = sizeof(wd);
     wd.title = "D-Bus test";
     wd.width = 200;
     wd.height = 100;
-    vx_window *window = nullptr;
-    VX_CHECK_EQ(vx_window_create(&wd, &window), VX_OK);
+    mv_window *window = nullptr;
+    MV_CHECK_EQ(mv_window_create(&wd, &window), MV_OK);
 
     TrayLog tray_log;
-    vx_tray *tray = nullptr;
+    mv_tray *tray = nullptr;
     test_no_services(&tray, &tray_log, empty_dir);
     test_zenity(empty_dir);
     if (tray != nullptr) {
         test_with_services(tray, &tray_log);
-        vx_tray_destroy(tray);
+        mv_tray_destroy(tray);
     }
-    VX_CHECK_EQ(vx_tray_count(), 0U);
-    vx_window_destroy(window);
+    MV_CHECK_EQ(mv_tray_count(), 0U);
+    mv_window_destroy(window);
     for (int i = 0; i < 4; ++i) {
-        vx_poll_events();
+        mv_poll_events();
     }
     std::remove((empty_dir + "/zenity").c_str());
     std::remove((empty_dir + "/zenity.log").c_str());
     rmdir(empty_dir.c_str());
-    VX_TEST_MAIN_END();
+    MV_TEST_MAIN_END();
 }

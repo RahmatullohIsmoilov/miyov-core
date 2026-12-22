@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-text: system font lookup.
+// miyov-text: system font lookup.
 //
 //   Linux    fontconfig: family match (with generic aliases such as
 //            "sans-serif") and per-character fallback (FcFontSort with the
@@ -23,13 +23,13 @@
 #include <windows.h>
 
 #include <dwrite_2.h>
-#elif defined(VEXEL_HAVE_FONTCONFIG)
+#elif defined(MIYOV_HAVE_FONTCONFIG)
 #include <fontconfig/fontconfig.h>
 #else
 #include <sys/stat.h>
 #endif
 
-namespace vexel::text {
+namespace miyov::text {
 
 #if defined(_WIN32)
 
@@ -334,7 +334,7 @@ bool system_find_fallback(uint32_t codepoint, uint32_t weight, bool italic,
 void system_fonts_retain() {}
 void system_fonts_release() {}
 
-#elif defined(VEXEL_HAVE_FONTCONFIG)
+#elif defined(MIYOV_HAVE_FONTCONFIG)
 
 namespace {
 
@@ -406,9 +406,9 @@ bool is_color_font(FcPattern *font) {
 
 // COLR color fonts are outline fonts and always work; bitmap-only color
 // fonts (CBDT/sbix PNG strikes, which fontconfig marks color but not
-// outline) need the libpng build (VEXEL_WITH_PNG_GLYPHS).
+// outline) need the libpng build (MIYOV_WITH_PNG_GLYPHS).
 bool usable_font(FcPattern *font) {
-#if defined(VEXEL_HAVE_PNG_GLYPHS)
+#if defined(MIYOV_HAVE_PNG_GLYPHS)
     (void)font;
     return true;
 #else
@@ -566,4 +566,4 @@ void system_fonts_release() {}
 
 #endif
 
-} // namespace vexel::text
+} // namespace miyov::text

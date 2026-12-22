@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2), Phase 6: the widget inspector.
+// miyov-ui (Layer 2), Phase 6: the widget inspector.
 //
 // A window of its own (built from ordinary widgets) showing a target
 // window's widget tree and the selected widget's properties, with the
@@ -20,7 +20,7 @@
 #include <cstring>
 #include <new>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 const char *widget_kind_name(uint32_t kind) {
     static const char *const kNames[] = {
@@ -68,7 +68,7 @@ std::string fmt(const char *f, double a, double b, double c, double d) {
     return buf;
 }
 
-std::string color_hex(vx_color c) {
+std::string color_hex(mv_color c) {
     char buf[16];
     auto b = [](float v) { return static_cast<unsigned>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
     std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", b(c.r), b(c.g), b(c.b));
@@ -77,10 +77,10 @@ std::string color_hex(vx_color c) {
 
 bool window_alive(const App &app, const UiWindow *w) {
     return w != nullptr && std::any_of(app.windows.begin(), app.windows.end(),
-                                       [w](const std::unique_ptr<vx_ui_window> &p) { return p.get() == w; });
+                                       [w](const std::unique_ptr<mv_ui_window> &p) { return p.get() == w; });
 }
 
-size_t count_widgets(const vx_widget *w) {
+size_t count_widgets(const mv_widget *w) {
     size_t n = 1;
     for (const auto &c : w->children) {
         n += count_widgets(c.get());
@@ -94,13 +94,13 @@ struct Inspector {
     App *app = nullptr;
     UiWindow *target = nullptr;
     UiWindow *window = nullptr;
-    vx_widget *tree = nullptr;
-    vx_widget *props = nullptr;
-    vx_widget *pick = nullptr;
-    vx_widget *header = nullptr;
-    vx_widget *selected = nullptr;
-    std::unordered_map<uint32_t, vx_widget *> node_widget;
-    std::unordered_map<const vx_widget *, uint32_t> widget_node;
+    mv_widget *tree = nullptr;
+    mv_widget *props = nullptr;
+    mv_widget *pick = nullptr;
+    mv_widget *header = nullptr;
+    mv_widget *selected = nullptr;
+    std::unordered_map<uint32_t, mv_widget *> node_widget;
+    std::unordered_map<const mv_widget *, uint32_t> widget_node;
     size_t widget_count = 0;
     bool picking = false;
     bool refresh_posted = false;
@@ -108,7 +108,7 @@ struct Inspector {
     bool closing = false;
     std::shared_ptr<int> life = std::make_shared<int>(0);
 
-    void add_nodes(vx_widget *w, uint32_t parent) {
+    void add_nodes(mv_widget *w, uint32_t parent) {
         if (w == nullptr) {
             return;
         }
@@ -120,7 +120,7 @@ struct Inspector {
             label += " (hidden)";
         }
         uint32_t id = 0;
-        if (vx_tree_view_add_node(tree, parent, label.c_str(), &id) != VX_OK) {
+        if (mv_tree_view_add_node(tree, parent, label.c_str(), &id) != MV_OK) {
             return;
         }
         node_widget[id] = w;
@@ -132,14 +132,14 @@ struct Inspector {
 
     void rebuild_tree() {
         rebuilding = true;
-        std::unordered_set<const vx_widget *> open;
+        std::unordered_set<const mv_widget *> open;
         for (const auto &[node, w] : node_widget) {
-            if (vx_tree_view_is_expanded(tree, node)) {
+            if (mv_tree_view_is_expanded(tree, node)) {
                 open.insert(w);
             }
         }
         const bool first = node_widget.empty();
-        vx_tree_view_clear(tree);
+        mv_tree_view_clear(tree);
         node_widget.clear();
         widget_node.clear();
         if (target->root) {
@@ -147,12 +147,12 @@ struct Inspector {
         }
         for (const auto &[node, w] : node_widget) {
             if (open.count(w) != 0U || (first && w == target->root.get())) {
-                vx_tree_view_set_expanded(tree, node, true);
+                mv_tree_view_set_expanded(tree, node, true);
             }
         }
         widget_count = target->root ? count_widgets(target->root.get()) : 0;
         if (selected != nullptr && widget_node.count(selected) != 0U) {
-            vx_widget_set_value(tree, static_cast<double>(widget_node[selected]));
+            mv_widget_set_value(tree, static_cast<double>(widget_node[selected]));
         }
         rebuilding = false;
     }
@@ -162,7 +162,7 @@ struct Inspector {
         if (selected == nullptr) {
             s = "Select a widget in the tree, or Pick one in the window.";
         } else {
-            vx_widget *w = selected;
+            mv_widget *w = selected;
             s += std::string(widget_kind_name(w->kind)) + "\n";
             if (!w->text.empty()) {
                 s += "Text: " + short_text(w->text, 80) + "\n";
@@ -185,8 +185,8 @@ struct Inspector {
             }
             if (w->a11y != nullptr) {
                 char label[256];
-                vx_a11y_node_get_label(w->a11y, label, sizeof(label));
-                s += std::string("Accessibility: ") + role_name(vx_a11y_node_get_role(w->a11y));
+                mv_a11y_node_get_label(w->a11y, label, sizeof(label));
+                s += std::string("Accessibility: ") + role_name(mv_a11y_node_get_role(w->a11y));
                 if (label[0] != '\0') {
                     s += " \xE2\x80\x9C" + short_text(label, 60) + "\xE2\x80\x9D";
                 }
@@ -201,10 +201,10 @@ struct Inspector {
             s += "Theme: accent " + color_hex(t.accent) + ", surface " + color_hex(t.surface) + ", text " +
                  color_hex(t.text) + fmt(", font %.0f px", t.font_size, 0, 0, 0);
         }
-        vx_widget_set_text(props, s.c_str());
+        mv_widget_set_text(props, s.c_str());
     }
 
-    void select(vx_widget *w, bool from_tree) {
+    void select(mv_widget *w, bool from_tree) {
         if (selected == w) {
             return;
         }
@@ -217,8 +217,8 @@ struct Inspector {
         }
         if (!from_tree && w != nullptr && widget_node.count(w) != 0U) {
             rebuilding = true;
-            vx_tree_view_scroll_to(tree, widget_node[w]);
-            vx_widget_set_value(tree, static_cast<double>(widget_node[w]));
+            mv_tree_view_scroll_to(tree, widget_node[w]);
+            mv_widget_set_value(tree, static_cast<double>(widget_node[w]));
             rebuilding = false;
         }
         refresh_props();
@@ -287,20 +287,20 @@ void inspector_target_changed(UiWindow *w) {
         in->refresh_posted = false;
         return;
     }
-    if (vx_app_post(static_cast<vx_app *>(&app),
-                    [](vx_app *a, void *u) {
+    if (mv_app_post(static_cast<mv_app *>(&app),
+                    [](mv_app *a, void *u) {
                         std::unique_ptr<std::weak_ptr<int>> t(static_cast<std::weak_ptr<int> *>(u));
                         if (!t->expired() && a->inspector) {
                             a->inspector->refresh();
                         }
                     },
-                    token) != VX_OK) {
+                    token) != MV_OK) {
         delete token;
         in->refresh_posted = false;
     }
 }
 
-void inspector_widget_gone(App &app, vx_widget *w) {
+void inspector_widget_gone(App &app, mv_widget *w) {
     Inspector *in = app.inspector.get();
     if (in == nullptr) {
         return;
@@ -323,147 +323,147 @@ void inspector_paint_target(UiWindow *w, Painter &p) {
     if (in == nullptr || in->target != w || in->selected == nullptr || !in->selected->placed) {
         return;
     }
-    const vx_rect r = in->selected->visible;
+    const mv_rect r = in->selected->visible;
     const Theme &t = w->theme;
     p.outline(inset(r, -1.0f, -1.0f), t.accent, 2.0f);
     p.fill(inset(r, 0.0f, 0.0f), with_alpha(t.accent, 0.12f));
     inspector_target_changed(w);
 }
 
-bool inspector_pick(UiWindow *w, vx_point pos) {
+bool inspector_pick(UiWindow *w, mv_point pos) {
     Inspector *in = w->app.inspector.get();
     if (in == nullptr || in->target != w || !in->picking) {
         return false;
     }
     in->picking = false;
-    vx_widget_set_text(in->pick, "Pick");
-    vx_widget *hit = w->hit(pos);
+    mv_widget_set_text(in->pick, "Pick");
+    mv_widget *hit = w->hit(pos);
     in->select(hit, false);
     return true;
 }
 
-} // namespace vexel::ui
+} // namespace miyov::ui
 
-using vexel::ui::App;
-using vexel::ui::Inspector;
-using vexel::ui::UiWindow;
+using miyov::ui::App;
+using miyov::ui::Inspector;
+using miyov::ui::UiWindow;
 
 namespace {
 
-vx_widget *add(vx_widget *parent, uint32_t kind, const char *text = nullptr) {
-    vx_widget *w = nullptr;
-    if (vx_widget_create(parent, kind, &w) != VX_OK) {
+mv_widget *add(mv_widget *parent, uint32_t kind, const char *text = nullptr) {
+    mv_widget *w = nullptr;
+    if (mv_widget_create(parent, kind, &w) != MV_OK) {
         return nullptr;
     }
     if (text != nullptr) {
-        vx_widget_set_text(w, text);
+        mv_widget_set_text(w, text);
     }
     return w;
 }
 
-void grow(vx_widget *w) {
-    vx_layout_style st{};
+void grow(mv_widget *w) {
+    mv_layout_style st{};
     st.struct_size = sizeof(st);
-    vx_widget_get_style(w, &st);
+    mv_widget_get_style(w, &st);
     st.flex_grow = 1.0f;
     st.flex_shrink = 1.0f;
-    st.flex_basis = vx_dimension{0.0f, VX_UNIT_POINTS};
-    st.align_self = VX_ALIGN_STRETCH;
-    vx_widget_set_style(w, &st);
+    st.flex_basis = mv_dimension{0.0f, MV_UNIT_POINTS};
+    st.align_self = MV_ALIGN_STRETCH;
+    mv_widget_set_style(w, &st);
 }
 
 } // namespace
 
 extern "C" {
 
-vx_result vx_ui_inspector_open(vx_ui_window *target, vx_ui_window **out_inspector) {
+mv_result mv_ui_inspector_open(mv_ui_window *target, mv_ui_window **out_inspector) {
     if (out_inspector != nullptr) {
         *out_inspector = nullptr;
     }
     if (target == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     App &app = target->app;
     if (app.inspector && app.inspector->window == target) {
-        return VX_ERROR_INVALID_ARGUMENT; // it does not inspect itself
+        return MV_ERROR_INVALID_ARGUMENT; // it does not inspect itself
     }
     if (app.inspector && app.inspector->target == target) {
         if (out_inspector != nullptr) {
-            *out_inspector = static_cast<vx_ui_window *>(app.inspector->window);
+            *out_inspector = static_cast<mv_ui_window *>(app.inspector->window);
         }
-        return VX_OK;
+        return MV_OK;
     }
     app.inspector.reset();
-    std::unique_ptr<Inspector, vexel::ui::InspectorDeleter> in(new (std::nothrow) Inspector());
+    std::unique_ptr<Inspector, miyov::ui::InspectorDeleter> in(new (std::nothrow) Inspector());
     if (!in) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     in->app = &app;
     in->target = target;
-    vx_ui_window_desc d{};
+    mv_ui_window_desc d{};
     d.struct_size = sizeof(d);
     d.title = "Inspector";
     d.width = 720;
     d.height = 560;
-    d.flags = VX_WINDOW_RESIZABLE;
+    d.flags = MV_WINDOW_RESIZABLE;
     d.chrome = target->chrome;
-    vx_ui_window *win = nullptr;
-    const vx_result r = vx_ui_window_create(static_cast<vx_app *>(&app), &d, &win);
-    if (r != VX_OK) {
+    mv_ui_window *win = nullptr;
+    const mv_result r = mv_ui_window_create(static_cast<mv_app *>(&app), &d, &win);
+    if (r != MV_OK) {
         in->closing = true;
         return r;
     }
     in->window = win;
-    vx_widget *root = vx_ui_window_root(win);
+    mv_widget *root = mv_ui_window_root(win);
     {
-        vx_layout_style st{};
+        mv_layout_style st{};
         st.struct_size = sizeof(st);
-        vx_widget_get_style(root, &st);
-        st.align_items = VX_ALIGN_STRETCH;
-        vx_widget_set_style(root, &st);
+        mv_widget_get_style(root, &st);
+        st.align_items = MV_ALIGN_STRETCH;
+        mv_widget_set_style(root, &st);
     }
-    vx_widget *bar = add(root, VX_WIDGET_TOOLBAR);
-    in->pick = add(bar, VX_WIDGET_BUTTON, "Pick");
-    vx_widget_set_tooltip(in->pick, "Then click a widget in the inspected window");
-    in->header = add(bar, VX_WIDGET_LABEL, "Widget tree and properties");
-    vx_widget *split = add(root, VX_WIDGET_SPLITTER);
+    mv_widget *bar = add(root, MV_WIDGET_TOOLBAR);
+    in->pick = add(bar, MV_WIDGET_BUTTON, "Pick");
+    mv_widget_set_tooltip(in->pick, "Then click a widget in the inspected window");
+    in->header = add(bar, MV_WIDGET_LABEL, "Widget tree and properties");
+    mv_widget *split = add(root, MV_WIDGET_SPLITTER);
     grow(split);
-    in->tree = add(split, VX_WIDGET_TREE_VIEW);
-    vx_widget_set_accessible_label(in->tree, "Widget tree");
-    vx_widget *scroll = add(split, VX_WIDGET_SCROLL_VIEW);
-    in->props = add(scroll, VX_WIDGET_LABEL);
-    vx_widget_set_accessible_label(in->props, "Properties");
+    in->tree = add(split, MV_WIDGET_TREE_VIEW);
+    mv_widget_set_accessible_label(in->tree, "Widget tree");
+    mv_widget *scroll = add(split, MV_WIDGET_SCROLL_VIEW);
+    in->props = add(scroll, MV_WIDGET_LABEL);
+    mv_widget_set_accessible_label(in->props, "Properties");
     if (bar == nullptr || in->pick == nullptr || in->tree == nullptr || in->props == nullptr) {
-        vx_ui_window_destroy(win);
+        mv_ui_window_destroy(win);
         in->window = nullptr;
         in->closing = true;
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     Inspector *raw = in.get();
-    vx_widget_connect(
-        in->pick, VX_WIDGET_ON_ACTIVATE,
-        [](vx_widget *, uint32_t, void *u) {
+    mv_widget_connect(
+        in->pick, MV_WIDGET_ON_ACTIVATE,
+        [](mv_widget *, uint32_t, void *u) {
             auto *i = static_cast<Inspector *>(u);
             i->picking = !i->picking;
-            vx_widget_set_text(i->pick, i->picking ? "Click a widget\xE2\x80\xA6" : "Pick");
+            mv_widget_set_text(i->pick, i->picking ? "Click a widget\xE2\x80\xA6" : "Pick");
         },
         raw, nullptr);
-    vx_widget_connect(
-        in->tree, VX_WIDGET_ON_CHANGE,
-        [](vx_widget *t, uint32_t, void *u) {
+    mv_widget_connect(
+        in->tree, MV_WIDGET_ON_CHANGE,
+        [](mv_widget *t, uint32_t, void *u) {
             auto *i = static_cast<Inspector *>(u);
             if (i->rebuilding) {
                 return;
             }
-            const auto node = static_cast<uint32_t>(vx_widget_get_value(t));
+            const auto node = static_cast<uint32_t>(mv_widget_get_value(t));
             const auto it = i->node_widget.find(node);
             i->select(it == i->node_widget.end() ? nullptr : it->second, true);
         },
         raw, nullptr);
-    vx_ui_window_add_shortcut(
-        win, VX_KEY_ESCAPE, 0,
-        [](vx_ui_window *w, uint32_t, void *) {
-            vx_ui_inspector_close(vx_ui_window_app(w));
+    mv_ui_window_add_shortcut(
+        win, MV_KEY_ESCAPE, 0,
+        [](mv_ui_window *w, uint32_t, void *) {
+            mv_ui_inspector_close(mv_ui_window_app(w));
             return true;
         },
         nullptr, nullptr);
@@ -472,76 +472,76 @@ vx_result vx_ui_inspector_open(vx_ui_window *target, vx_ui_window **out_inspecto
     app.inspector = std::move(in);
     raw->rebuild_tree();
     raw->refresh_props();
-    vx_ui_window_show(win);
+    mv_ui_window_show(win);
     if (out_inspector != nullptr) {
         *out_inspector = win;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_ui_inspector_close(vx_app *app) {
+mv_result mv_ui_inspector_close(mv_app *app) {
     if (app == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (!app->inspector) {
-        return VX_ERROR_NOT_FOUND;
+        return MV_ERROR_NOT_FOUND;
     }
     app->inspector.reset();
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_ui_inspector_select(vx_app *app, vx_widget *widget) {
+mv_result mv_ui_inspector_select(mv_app *app, mv_widget *widget) {
     if (app == nullptr || !app->inspector) {
-        return VX_ERROR_INVALID_STATE;
+        return MV_ERROR_INVALID_STATE;
     }
     if (widget != nullptr && widget->window != app->inspector->target) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     app->inspector->select(widget, false);
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_widget *vx_ui_inspector_selected(const vx_app *app) {
+mv_widget *mv_ui_inspector_selected(const mv_app *app) {
     return app != nullptr && app->inspector ? app->inspector->selected : nullptr;
 }
 
-vx_result vx_app_set_inspector_shortcut(vx_app *app, bool enabled) {
+mv_result mv_app_set_inspector_shortcut(mv_app *app, bool enabled) {
     if (app == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     app->inspector_shortcut = enabled;
-    return VX_OK;
+    return MV_OK;
 }
 
 } // extern "C"
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
-// VEXEL_INSPECTOR=1 turns the shortcut on in any app.
+// MIYOV_INSPECTOR=1 turns the shortcut on in any app.
 bool inspector_env_on() {
 #if defined(_MSC_VER)
     char *value = nullptr;
     size_t length = 0;
     bool on = false;
-    if (_dupenv_s(&value, &length, "VEXEL_INSPECTOR") == 0 && value != nullptr) {
+    if (_dupenv_s(&value, &length, "MIYOV_INSPECTOR") == 0 && value != nullptr) {
         on = std::strcmp(value, "1") == 0;
     }
     std::free(value);
     return on;
 #else
-    const char *value = std::getenv("VEXEL_INSPECTOR");
+    const char *value = std::getenv("MIYOV_INSPECTOR");
     return value != nullptr && std::strcmp(value, "1") == 0;
 #endif
 }
 
 } // namespace
 
-// Ctrl+Shift+I from any window (vx_app_set_inspector_shortcut, VEXEL_INSPECTOR=1).
-bool inspector_key(UiWindow *w, const vx_event_key &k) {
-    if (!k.pressed || k.repeat || k.keycode != VX_KEY_I ||
-        (k.modifiers & (VX_MOD_CTRL | VX_MOD_SHIFT | VX_MOD_ALT)) != (VX_MOD_CTRL | VX_MOD_SHIFT)) {
+// Ctrl+Shift+I from any window (mv_app_set_inspector_shortcut, MIYOV_INSPECTOR=1).
+bool inspector_key(UiWindow *w, const mv_event_key &k) {
+    if (!k.pressed || k.repeat || k.keycode != MV_KEY_I ||
+        (k.modifiers & (MV_MOD_CTRL | MV_MOD_SHIFT | MV_MOD_ALT)) != (MV_MOD_CTRL | MV_MOD_SHIFT)) {
         return false;
     }
     App &app = w->app;
@@ -552,7 +552,7 @@ bool inspector_key(UiWindow *w, const vx_event_key &k) {
         app.inspector.reset(); // toggles off, from the inspector or from the window it inspects
         return true;
     }
-    return vx_ui_inspector_open(static_cast<vx_ui_window *>(w), nullptr) == VX_OK;
+    return mv_ui_inspector_open(static_cast<mv_ui_window *>(w), nullptr) == MV_OK;
 }
 
-} // namespace vexel::ui
+} // namespace miyov::ui

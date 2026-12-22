@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2), Phase 6: Toast.
+// miyov-ui (Layer 2), Phase 6: Toast.
 //
 // A toast is an overlay child of any widget, shown at the bottom center of
 // its window above everything but dialogs. It never takes the keyboard by
@@ -18,7 +18,7 @@
 #include <cmath>
 #include <new>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
@@ -26,22 +26,22 @@ constexpr float kMaxTextWidth = 360.0f;
 constexpr float kMargin = 16.0f;
 constexpr float kGap = 8.0f;
 
-void toast_due(vx_app *app, void *userdata);
-void toast_faded(vx_app *app, uint32_t id, double value, void *userdata);
+void toast_due(mv_app *app, void *userdata);
+void toast_faded(mv_app *app, uint32_t id, double value, void *userdata);
 
-class Toast final : public vx_widget {
+class Toast final : public mv_widget {
   public:
-    explicit Toast(UiWindow *w) : vx_widget(VX_WIDGET_TOAST, w) { overlay = true; }
+    explicit Toast(UiWindow *w) : mv_widget(MV_WIDGET_TOAST, w) { overlay = true; }
     ~Toast() override {
         cancel_timer();
         if (fade_ != 0) {
             const uint32_t id = fade_;
             fade_ = 0;
-            vx_animation_cancel(static_cast<vx_app *>(&app()), id, false);
+            mv_animation_cancel(static_cast<mv_app *>(&app()), id, false);
         }
         unhook();
     }
-    uint32_t a11y_role() const override { return urgent_ ? VX_A11Y_ROLE_ALERT : VX_A11Y_ROLE_STATUS; }
+    uint32_t a11y_role() const override { return urgent_ ? MV_A11Y_ROLE_ALERT : MV_A11Y_ROLE_STATUS; }
     bool focusable() const override { return open_ && !action_.empty(); }
     bool is_open() const override { return open_; }
     void on_theme_changed() override {
@@ -49,20 +49,20 @@ class Toast final : public vx_widget {
         action_block_.reset();
     }
 
-    vx_result show(const char *t, uint32_t duration_ms, bool urgent) {
+    mv_result show(const char *t, uint32_t duration_ms, bool urgent) {
         try {
             text = t != nullptr ? t : "";
         } catch (const std::bad_alloc &) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         if (urgent != urgent_ && a11y != nullptr) {
             // The role changes: a new node, so the live region is announced.
             urgent_ = urgent;
             window->unregister_node(a11y);
-            vx_a11y_node *p = vx_a11y_node_parent(a11y);
-            vx_a11y_node_remove(a11y);
+            mv_a11y_node *p = mv_a11y_node_parent(a11y);
+            mv_a11y_node_remove(a11y);
             a11y = nullptr;
-            if (p != nullptr && vx_a11y_node_add_child(p, a11y_role(), &a11y) == VX_OK) {
+            if (p != nullptr && mv_a11y_node_add_child(p, a11y_role(), &a11y) == MV_OK) {
                 window->register_node(this, a11y);
             }
         }
@@ -71,7 +71,7 @@ class Toast final : public vx_widget {
         if (fade_ != 0) {
             const uint32_t id = fade_;
             fade_ = 0;
-            vx_animation_cancel(static_cast<vx_app *>(&app()), id, false);
+            mv_animation_cancel(static_cast<mv_app *>(&app()), id, false);
         }
         const bool was_open = open_;
         open_ = true;
@@ -81,20 +81,20 @@ class Toast final : public vx_widget {
                 window->key_hooks.push_back(this);
             } catch (const std::bad_alloc &) {
                 open_ = false;
-                return VX_ERROR_OUT_OF_MEMORY;
+                return MV_ERROR_OUT_OF_MEMORY;
             }
         }
         window->layout_toasts();
         if (!was_open) {
             opacity = 0.0f;
-            translation = vx_point{0.0f, 12.0f};
-            vx_widget_animate(this, VX_ANIMATE_OPACITY, 1.0, 180, VX_EASE_STANDARD, nullptr);
-            vx_widget_animate(this, VX_ANIMATE_TRANSLATE_Y, 0.0, 220, VX_EASE_STANDARD, nullptr);
+            translation = mv_point{0.0f, 12.0f};
+            mv_widget_animate(this, MV_ANIMATE_OPACITY, 1.0, 180, MV_EASE_STANDARD, nullptr);
+            mv_widget_animate(this, MV_ANIMATE_TRANSLATE_Y, 0.0, 220, MV_EASE_STANDARD, nullptr);
         }
         invalidate_all();
         restart_timer(duration_);
         update_a11y();
-        return VX_OK;
+        return MV_OK;
     }
     bool close() override {
         if (!open_ || closing_) {
@@ -105,17 +105,17 @@ class Toast final : public vx_widget {
         if (has_focus()) {
             window->set_focus(focus_before_, window->focus_visible);
         }
-        vx_animation_desc d{};
+        mv_animation_desc d{};
         d.struct_size = sizeof(d);
-        d.property = VX_ANIMATE_OPACITY;
+        d.property = MV_ANIMATE_OPACITY;
         d.widget = this;
         d.from = static_cast<double>(opacity);
         d.to = 0.0;
         d.duration_ms = 150;
-        d.easing = VX_EASE_IN;
+        d.easing = MV_EASE_IN;
         d.on_finish = toast_faded;
         d.userdata = this;
-        if (vx_animation_start(static_cast<vx_app *>(&app()), &d, &fade_) != VX_OK) {
+        if (mv_animation_start(static_cast<mv_app *>(&app()), &d, &fade_) != MV_OK) {
             finish_close();
         }
         return true;
@@ -131,13 +131,13 @@ class Toast final : public vx_widget {
         unhook();
         window->layout_toasts();
         update_a11y();
-        emit(VX_WIDGET_ON_CLOSE);
+        emit(MV_WIDGET_ON_CLOSE);
     }
-    vx_result set_action(const char *label) {
+    mv_result set_action(const char *label) {
         try {
             action_ = label != nullptr ? label : "";
         } catch (const std::bad_alloc &) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         action_block_.reset();
         if (open_) {
@@ -145,7 +145,7 @@ class Toast final : public vx_widget {
             invalidate_all();
         }
         update_a11y();
-        return VX_OK;
+        return MV_OK;
     }
 
     // Placed by the window, newest at the bottom.
@@ -157,12 +157,12 @@ class Toast final : public vx_widget {
         block_.update(text_context(), font(), text, kMaxTextWidth);
         float w = std::ceil(block_.size().width) + 32.0f;
         if (!action_.empty()) {
-            action_block_.update(text_context(), font(1.0f, VX_FONT_WEIGHT_SEMIBOLD), action_, -1.0f);
+            action_block_.update(text_context(), font(1.0f, MV_FONT_WEIGHT_SEMIBOLD), action_, -1.0f);
             w += std::ceil(action_block_.size().width) + 36.0f;
         }
         w = std::min(w, std::max(120.0f, window->width - 2.0f * kMargin));
         const float h = measure_height();
-        const vx_rect f{std::round((window->width - w) * 0.5f), std::round(bottom - h), w, h};
+        const mv_rect f{std::round((window->width - w) * 0.5f), std::round(bottom - h), w, h};
         if (!same_rect(f, frame)) {
             invalidate_all();
             frame = f;
@@ -171,14 +171,14 @@ class Toast final : public vx_widget {
             invalidate_all();
         }
         if (a11y != nullptr) {
-            vx_a11y_node_set_bounds(a11y, &frame);
+            mv_a11y_node_set_bounds(a11y, &frame);
             window->a11y_dirty = true;
         }
     }
 
-    vx_widget *hit_test(vx_point p) override { return open_ && contains(frame, p) ? this : nullptr; }
+    mv_widget *hit_test(mv_point p) override { return open_ && contains(frame, p) ? this : nullptr; }
     void on_hover(bool inside) override {
-        vx_widget::on_hover(inside);
+        mv_widget::on_hover(inside);
         if (inside) {
             pause_timer();
         } else if (!has_focus()) {
@@ -186,7 +186,7 @@ class Toast final : public vx_widget {
         }
     }
     void on_focus(bool focused) override {
-        vx_widget::on_focus(focused);
+        mv_widget::on_focus(focused);
         if (focused) {
             pause_timer();
         } else if (!hovered && open_) {
@@ -194,7 +194,7 @@ class Toast final : public vx_widget {
         }
         invalidate_all();
     }
-    void on_mouse_move(vx_point p) override {
+    void on_mouse_move(mv_point p) override {
         const bool hot = contains(action_rect(), p);
         if (hot != action_hot_) {
             action_hot_ = hot;
@@ -202,7 +202,7 @@ class Toast final : public vx_widget {
         }
     }
     bool on_mouse_down(const MouseEvent &e) override {
-        if (e.button != VX_MOUSE_LEFT) {
+        if (e.button != MV_MOUSE_LEFT) {
             return false;
         }
         if (!action_.empty() && contains(action_rect(), e.pos)) {
@@ -216,21 +216,21 @@ class Toast final : public vx_widget {
         if (!open_ || action_.empty()) {
             return;
         }
-        emit(VX_WIDGET_ON_ACTIVATE);
+        emit(MV_WIDGET_ON_ACTIVATE);
         close();
     }
-    bool on_key(const vx_event_key &k) override {
+    bool on_key(const mv_event_key &k) override {
         const uint32_t mods = k.modifiers & kModMask;
         if (mods != 0U || k.repeat) {
             return false;
         }
         switch (k.keycode) {
-        case VX_KEY_ENTER:
-        case VX_KEY_KP_ENTER:
-        case VX_KEY_SPACE:
+        case MV_KEY_ENTER:
+        case MV_KEY_KP_ENTER:
+        case MV_KEY_SPACE:
             activate();
             return true;
-        case VX_KEY_ESCAPE:
+        case MV_KEY_ESCAPE:
             close();
             return true;
         default:
@@ -238,8 +238,8 @@ class Toast final : public vx_widget {
         }
     }
     // F6 from anywhere in the window: to the newest toast with an action.
-    bool on_window_key(const vx_event_key &k) override {
-        if (k.keycode != VX_KEY_F6 || (k.modifiers & kModMask) != 0U || !open_ || action_.empty() || has_focus()) {
+    bool on_window_key(const mv_event_key &k) override {
+        if (k.keycode != MV_KEY_F6 || (k.modifiers & kModMask) != 0U || !open_ || action_.empty() || has_focus()) {
             return false;
         }
         for (auto it = window->toasts.rbegin(); it != window->toasts.rend(); ++it) {
@@ -255,23 +255,23 @@ class Toast final : public vx_widget {
         return true;
     }
     void update_a11y() override {
-        vx_widget::update_a11y();
+        mv_widget::update_a11y();
         if (a11y == nullptr) {
             return;
         }
-        vx_a11y_node_set_live(a11y, urgent_ ? VX_A11Y_LIVE_ASSERTIVE : VX_A11Y_LIVE_POLITE);
-        vx_a11y_node_set_value(a11y, open_ ? text.c_str() : "");
-        vx_a11y_node_set_description(a11y, action_.empty() ? "" : action_.c_str());
+        mv_a11y_node_set_live(a11y, urgent_ ? MV_A11Y_LIVE_ASSERTIVE : MV_A11Y_LIVE_POLITE);
+        mv_a11y_node_set_value(a11y, open_ ? text.c_str() : "");
+        mv_a11y_node_set_description(a11y, action_.empty() ? "" : action_.c_str());
         if (!action_.empty()) {
-            vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_CLICK);
+            mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_CLICK);
         }
     }
     bool on_a11y_action(const A11yAction &a) override {
-        if (a.action == VX_A11Y_ACTION_CLICK) {
+        if (a.action == MV_A11Y_ACTION_CLICK) {
             activate();
             return true;
         }
-        return vx_widget::on_a11y_action(a);
+        return mv_widget::on_a11y_action(a);
     }
 
     void paint(Painter &p) override { (void)p; }
@@ -279,37 +279,37 @@ class Toast final : public vx_widget {
         if (!open_ || opacity <= 0.0f) {
             return;
         }
-        const vx_rect area = inset(frame, -14.0f, -14.0f);
-        const vx_rect moved{area.x + translation.x, area.y + translation.y, area.width, area.height};
+        const mv_rect area = inset(frame, -14.0f, -14.0f);
+        const mv_rect moved{area.x + translation.x, area.y + translation.y, area.width, area.height};
         if (empty(intersect(unite(area, moved), p.damage))) {
             return;
         }
         const Theme &t = theme();
         const float saved_opacity = p.opacity;
-        const vx_point saved_offset = p.offset;
-        const vx_color saved_bg = p.bg;
+        const mv_point saved_offset = p.offset;
+        const mv_color saved_bg = p.bg;
         p.opacity = opacity;
         p.offset = translation;
         const float r = std::max(6.0f, t.control_radius + 2.0f);
         // Inverted colors, as toasts are on every desktop: dark on light
         // themes, light on dark ones.
-        const vx_color bg = mix(t.text, t.window_bg, 0.08f);
-        const vx_color fg = t.window_bg;
-        p.shadow(frame, r, 10.0f, vx_point{0.0f, 3.0f}, t.shadow);
+        const mv_color bg = mix(t.text, t.window_bg, 0.08f);
+        const mv_color fg = t.window_bg;
+        p.shadow(frame, r, 10.0f, mv_point{0.0f, 3.0f}, t.shadow);
         p.round(frame, r, bg);
         p.bg = bg;
         if (has_focus() && window->focus_visible) {
             p.outline(inset(frame, 2.0f, 2.0f), t.accent, 2.0f);
         }
-        const vx_size s = block_.size();
-        p.text(block_, vx_point{frame.x + 16.0f, frame.y + std::round((frame.height - s.height) * 0.5f)}, fg, &frame);
+        const mv_size s = block_.size();
+        p.text(block_, mv_point{frame.x + 16.0f, frame.y + std::round((frame.height - s.height) * 0.5f)}, fg, &frame);
         if (!action_.empty()) {
-            const vx_rect ar = action_rect();
+            const mv_rect ar = action_rect();
             if (action_hot_ || has_focus()) {
                 p.round(ar, t.control_radius, with_alpha(fg, 0.15f));
             }
-            const vx_size as = action_block_.size();
-            p.text(action_block_, vx_point{ar.x + std::round((ar.width - as.width) * 0.5f), ar.y + std::round((ar.height - as.height) * 0.5f)},
+            const mv_size as = action_block_.size();
+            p.text(action_block_, mv_point{ar.x + std::round((ar.width - as.width) * 0.5f), ar.y + std::round((ar.height - as.height) * 0.5f)},
                    mix(t.accent, fg, 0.35f));
         }
         p.opacity = saved_opacity;
@@ -327,15 +327,15 @@ class Toast final : public vx_widget {
     uint32_t fade_ = 0;
 
   private:
-    vx_rect action_rect() const {
+    mv_rect action_rect() const {
         const float w = std::ceil(action_block_.size().width) + 20.0f;
-        return vx_rect{frame.x + frame.width - w - 8.0f, frame.y + 6.0f, w, frame.height - 12.0f};
+        return mv_rect{frame.x + frame.width - w - 8.0f, frame.y + 6.0f, w, frame.height - 12.0f};
     }
-    vx_rect close_rect() const { return frame; }
+    mv_rect close_rect() const { return frame; }
     void invalidate_all() {
         if (window != nullptr && placed) {
-            const vx_rect area = inset(frame, -14.0f, -14.0f);
-            window->damage(unite(area, vx_rect{area.x + translation.x, area.y + translation.y, area.width, area.height}));
+            const mv_rect area = inset(frame, -14.0f, -14.0f);
+            window->damage(unite(area, mv_rect{area.x + translation.x, area.y + translation.y, area.width, area.height}));
         }
     }
     void unhook() {
@@ -353,7 +353,7 @@ class Toast final : public vx_widget {
         }
         remaining_ = std::max<uint32_t>(ms, 1000U);
         started_ = Clock::now();
-        vx_app_add_timer(static_cast<vx_app *>(&app()), remaining_, 0, toast_due, this, &timer_);
+        mv_app_add_timer(static_cast<mv_app *>(&app()), remaining_, 0, toast_due, this, &timer_);
     }
     void pause_timer() {
         if (timer_ == 0) {
@@ -365,7 +365,7 @@ class Toast final : public vx_widget {
     }
     void cancel_timer() {
         if (timer_ != 0) {
-            vx_app_remove_timer(static_cast<vx_app *>(&app()), timer_);
+            mv_app_remove_timer(static_cast<mv_app *>(&app()), timer_);
             timer_ = 0;
         }
     }
@@ -378,25 +378,25 @@ class Toast final : public vx_widget {
     uint32_t remaining_ = 0;
     uint32_t timer_ = 0;
     Clock::time_point started_{};
-    vx_widget *focus_before_ = nullptr; // non-owning; cleared if it goes
+    mv_widget *focus_before_ = nullptr; // non-owning; cleared if it goes
     std::string action_;
     TextBlock block_;
     TextBlock action_block_;
 
   public:
-    void widget_forgotten_global(vx_widget *w) {
+    void widget_forgotten_global(mv_widget *w) {
         if (focus_before_ == w) {
             focus_before_ = nullptr;
         }
     }
 };
 
-void toast_due(vx_app *app, void *userdata) {
+void toast_due(mv_app *app, void *userdata) {
     (void)app;
     static_cast<Toast *>(userdata)->timer_due();
 }
 
-void toast_faded(vx_app *app, uint32_t id, double value, void *userdata) {
+void toast_faded(mv_app *app, uint32_t id, double value, void *userdata) {
     (void)app;
     (void)value;
     auto *t = static_cast<Toast *>(userdata);
@@ -407,18 +407,18 @@ void toast_faded(vx_app *app, uint32_t id, double value, void *userdata) {
 
 } // namespace
 
-std::unique_ptr<vx_widget> make_toast(UiWindow *window) { return std::make_unique<Toast>(window); }
+std::unique_ptr<mv_widget> make_toast(UiWindow *window) { return std::make_unique<Toast>(window); }
 
-vx_result toast_show(vx_widget *toast, const char *text, uint32_t duration_ms, bool urgent) {
+mv_result toast_show(mv_widget *toast, const char *text, uint32_t duration_ms, bool urgent) {
     return static_cast<Toast *>(toast)->show(text, duration_ms, urgent);
 }
 
-vx_result toast_set_action(vx_widget *toast, const char *label) {
+mv_result toast_set_action(mv_widget *toast, const char *label) {
     return static_cast<Toast *>(toast)->set_action(label);
 }
 
-void toast_forget(UiWindow *w, vx_widget *gone) {
-    for (vx_widget *t : w->toasts) {
+void toast_forget(UiWindow *w, mv_widget *gone) {
+    for (mv_widget *t : w->toasts) {
         static_cast<Toast *>(t)->widget_forgotten_global(gone);
     }
 }
@@ -432,22 +432,22 @@ void UiWindow::layout_toasts() {
     }
 }
 
-} // namespace vexel::ui
+} // namespace miyov::ui
 
 extern "C" {
 
-vx_result vx_toast_show(vx_widget *toast, const char *text_utf8, uint32_t duration_ms, bool urgent) {
-    if (toast == nullptr || toast->kind != VX_WIDGET_TOAST) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_toast_show(mv_widget *toast, const char *text_utf8, uint32_t duration_ms, bool urgent) {
+    if (toast == nullptr || toast->kind != MV_WIDGET_TOAST) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return vexel::ui::toast_show(toast, text_utf8, duration_ms, urgent);
+    return miyov::ui::toast_show(toast, text_utf8, duration_ms, urgent);
 }
 
-vx_result vx_toast_set_action(vx_widget *toast, const char *label_utf8) {
-    if (toast == nullptr || toast->kind != VX_WIDGET_TOAST) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_toast_set_action(mv_widget *toast, const char *label_utf8) {
+    if (toast == nullptr || toast->kind != MV_WIDGET_TOAST) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return vexel::ui::toast_set_action(toast, label_utf8);
+    return miyov::ui::toast_set_action(toast, label_utf8);
 }
 
 } // extern "C"

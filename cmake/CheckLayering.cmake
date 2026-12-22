@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # Script mode: enforces that Layer 2 (src/framework) uses only the public C11
 # ABI. Fails on quoted includes, relative paths, src/ paths or *_impl headers.
@@ -30,7 +30,7 @@ endforeach()
 
 if(violations)
     message(FATAL_ERROR
-        "Layering violation: src/framework may include only <vexel/*.h> public headers "
+        "Layering violation: src/framework may include only <miyov/*.h> public headers "
         "and standard headers:${violations}")
 endif()
 list(LENGTH sources n)

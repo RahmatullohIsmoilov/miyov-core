@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-window X11 backend (Xlib).
+// miyov-window X11 backend (Xlib).
 //
 // Borderless: _MOTIF_WM_HINTS with decorations = 0. Custom chrome works by
 // hit testing button presses: caption and edge presses are handed to the
@@ -14,7 +14,7 @@
 // xfsettingsd, LXQt/MATE/Cinnamon daemons, xsettingsd), otherwise Xft.dpi
 // from the RESOURCE_MANAGER property (KDE, xrdb, bare window managers), each
 // divided by 96 and re-read live when it changes, including a settings
-// manager starting or exiting. VEXEL_SCALE=<float> overrides. Nothing here is
+// manager starting or exiting. MIYOV_SCALE=<float> overrides. Nothing here is
 // specific to one desktop. X11 has one scale for all monitors.
 //
 // Window manager: _NET_SUPPORTING_WM_CHECK is re-read when it changes, so a
@@ -26,15 +26,15 @@
 // with an XSETTINGS manager that publishes Xft/DPI (GNOME, Xfce, MATE,
 // Cinnamon, KDE's xsettingsd) the root is not watched for properties, and the
 // window manager check is re-read when it is needed (a maximize, move or
-// resize) instead. VEXEL_TRACE_EVENTS=1 prints every X event to stderr, to
+// resize) instead. MIYOV_TRACE_EVENTS=1 prints every X event to stderr, to
 // find what wakes an idle window.
 //
 // Idle: wait() blocks in poll() on the X connection and an eventfd that
-// vx_wake_event_loop() / cross-thread invalidation write to.
+// mv_wake_event_loop() / cross-thread invalidation write to.
 
 #include "window_impl.hpp"
 
-#if defined(VEXEL_HAVE_X11)
+#if defined(MIYOV_HAVE_X11)
 
 #include <X11/XKBlib.h>
 #include <X11/Xatom.h>
@@ -60,7 +60,7 @@
 #include <iterator>
 #include <string>
 
-namespace vexel::window {
+namespace miyov::window {
 namespace {
 
 constexpr long kMoveResizeTopLeft = 0;
@@ -126,32 +126,32 @@ std::u32string decode_utf8(const char *text, size_t length) {
 uint32_t x_modifiers(unsigned int state) {
     uint32_t m = 0;
     if ((state & ShiftMask) != 0U) {
-        m |= VX_MOD_SHIFT;
+        m |= MV_MOD_SHIFT;
     }
     if ((state & ControlMask) != 0U) {
-        m |= VX_MOD_CTRL;
+        m |= MV_MOD_CTRL;
     }
     if ((state & Mod1Mask) != 0U) {
-        m |= VX_MOD_ALT;
+        m |= MV_MOD_ALT;
     }
     if ((state & Mod4Mask) != 0U) {
-        m |= VX_MOD_SUPER;
+        m |= MV_MOD_SUPER;
     }
     return m;
 }
 
-bool is_edge(uint32_t region) { return region >= VX_HIT_LEFT && region <= VX_HIT_BOTTOM_RIGHT; }
+bool is_edge(uint32_t region) { return region >= MV_HIT_LEFT && region <= MV_HIT_BOTTOM_RIGHT; }
 
 long moveresize_direction(uint32_t region) {
     switch (region) {
-    case VX_HIT_TOP_LEFT: return kMoveResizeTopLeft;
-    case VX_HIT_TOP: return kMoveResizeTop;
-    case VX_HIT_TOP_RIGHT: return kMoveResizeTopRight;
-    case VX_HIT_RIGHT: return kMoveResizeRight;
-    case VX_HIT_BOTTOM_RIGHT: return kMoveResizeBottomRight;
-    case VX_HIT_BOTTOM: return kMoveResizeBottom;
-    case VX_HIT_BOTTOM_LEFT: return kMoveResizeBottomLeft;
-    case VX_HIT_LEFT: return kMoveResizeLeft;
+    case MV_HIT_TOP_LEFT: return kMoveResizeTopLeft;
+    case MV_HIT_TOP: return kMoveResizeTop;
+    case MV_HIT_TOP_RIGHT: return kMoveResizeTopRight;
+    case MV_HIT_RIGHT: return kMoveResizeRight;
+    case MV_HIT_BOTTOM_RIGHT: return kMoveResizeBottomRight;
+    case MV_HIT_BOTTOM: return kMoveResizeBottom;
+    case MV_HIT_BOTTOM_LEFT: return kMoveResizeBottomLeft;
+    case MV_HIT_LEFT: return kMoveResizeLeft;
     default: return kMoveResizeMove;
     }
 }
@@ -166,10 +166,10 @@ class X11Platform;
 
 class X11Window final : public NativeWindow {
   public:
-    X11Window(vx_window *w, X11Platform &p) : window_(w), platform_(p) {}
+    X11Window(mv_window *w, X11Platform &p) : window_(w), platform_(p) {}
     ~X11Window() override;
 
-    vx_result create(const vx_window_desc &desc);
+    mv_result create(const mv_window_desc &desc);
     void handle(XEvent &ev);
     void rescale(float scale);
 
@@ -179,14 +179,14 @@ class X11Window final : public NativeWindow {
     void minimize() override;
     void maximize() override;
     void restore() override;
-    vx_result activate() override;
-    void describe_surface(vx_surface_desc &surface) const override;
-    void set_text_input(bool enabled, const vx_rect &caret) override;
+    mv_result activate() override;
+    void describe_surface(mv_surface_desc &surface) const override;
+    void set_text_input(bool enabled, const mv_rect &caret) override;
 
     Window xid() const { return xid_; }
     void apply_owner() override;
-    vx_result set_drop_target(uint32_t formats) override;
-    vx_result start_drag(const DragPayload &payload, uint32_t actions) override;
+    mv_result set_drop_target(uint32_t formats) override;
+    mv_result start_drag(const DragPayload &payload, uint32_t actions) override;
     void cancel_drag() override;
     void drop_action_changed() override;
     void events_dispatched() override;
@@ -211,11 +211,11 @@ class X11Window final : public NativeWindow {
         std::vector<Atom> types;
         uint32_t formats = 0;
         uint32_t allowed = 0;
-        bool entered = false; // VX_EVENT_DRAG_ENTER posted
+        bool entered = false; // MV_EVENT_DRAG_ENTER posted
         // An XdndPosition waits for its XdndStatus until the app's callback
         // for the DRAG_ENTER / DRAG_OVER has run (and maybe answered).
         bool status_pending = false;
-        vx_point position{0.0f, 0.0f};
+        mv_point position{0.0f, 0.0f};
         uint32_t modifiers = 0;
         bool dropping = false; // XdndDrop received, reading the data
         Time drop_time = CurrentTime;
@@ -271,19 +271,19 @@ class X11Window final : public NativeWindow {
 
     void set_wm_state(bool add);
     void read_wm_state();
-    // Screen position (vx_window_get_screen_bounds), from events only.
+    // Screen position (mv_window_get_screen_bounds), from events only.
     void query_origin();
     void read_frame_extents();
     void publish_screen_bounds();
     void update_cursor(uint32_t region);
     void begin_wm_drag(uint32_t region, const XButtonEvent &e);
     void apply_size_hints();
-    vx_point logical(int x, int y) const {
+    mv_point logical(int x, int y) const {
         const float s = window_->dpi_scale;
-        return vx_point{static_cast<float>(x) / s, static_cast<float>(y) / s};
+        return mv_point{static_cast<float>(x) / s, static_cast<float>(y) / s};
     }
 
-    vx_window *window_;
+    mv_window *window_;
     X11Platform &platform_;
     Window xid_ = 0;
     Colormap colormap_ = 0;
@@ -296,11 +296,11 @@ class X11Window final : public NativeWindow {
     long frame_[4] = {0, 0, 0, 0};
     XIC ic_ = nullptr;
     bool ime_enabled_ = false;
-    vx_rect caret_{0.0f, 0.0f, 0.0f, 0.0f};
+    mv_rect caret_{0.0f, 0.0f, 0.0f, 0.0f};
     std::u32string preedit_;
     int32_t preedit_caret_ = 0;
-    uint32_t cursor_region_ = VX_HIT_CLIENT;
-    uint32_t pressed_button_region_ = VX_HIT_CLIENT;
+    uint32_t cursor_region_ = MV_HIT_CLIENT;
+    uint32_t pressed_button_region_ = MV_HIT_CLIENT;
     std::bitset<256> keys_down_;
     // Double-click detection.
     int64_t last_press_ms_ = 0;
@@ -313,7 +313,7 @@ class X11Window final : public NativeWindow {
     XButtonEvent pending_press_{};
     // Fallback drag without a window manager.
     bool manual_drag_ = false;
-    uint32_t manual_region_ = VX_HIT_CLIENT;
+    uint32_t manual_region_ = MV_HIT_CLIENT;
     int drag_root_x_ = 0;
     int drag_root_y_ = 0;
     int drag_x_ = 0;
@@ -387,7 +387,7 @@ class X11Platform final : public Platform {
                 "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus", "XdndLeave", "XdndDrop", "XdndFinished",
                 "XdndSelection", "XdndTypeList", "XdndActionCopy", "XdndActionMove", "XdndActionLink",
                 "XdndActionPrivate", "XdndActionAsk", "XdndActionList", "XdndProxy", "text/uri-list",
-                "text/plain;charset=utf-8", "text/plain", "TARGETS", "VEXEL_XDND_DATA"};
+                "text/plain;charset=utf-8", "text/plain", "TARGETS", "MIYOV_XDND_DATA"};
             XInternAtoms(display_, const_cast<char **>(names), kXdndAtomCount, False, xdnd);
         }
 
@@ -395,7 +395,7 @@ class X11Platform final : public Platform {
         XkbSetDetectableAutoRepeat(display_, True, &detectable);
         // StructureNotifyMask: settings managers announce themselves with a
         // MANAGER client message to the root window.
-        trace_ = get_env("VEXEL_TRACE_EVENTS") == "1";
+        trace_ = get_env("MIYOV_TRACE_EVENTS") == "1";
         detect_wm();
         watch_xsettings(); // also selects the root window's events
         scale_ = read_scale();
@@ -456,7 +456,7 @@ class X11Platform final : public Platform {
             std::setlocale(LC_CTYPE, saved.c_str());
         }
         if (trace_) {
-            std::fprintf(stderr, "[vexel x11] input method: %s\n",
+            std::fprintf(stderr, "[miyov x11] input method: %s\n",
                          im_ != nullptr ? XLocaleOfIM(im_) : "none");
         }
     }
@@ -505,12 +505,12 @@ class X11Platform final : public Platform {
 
     const char *name() const override { return "x11"; }
 
-    vx_result create_window(vx_window &window, const vx_window_desc &desc) override {
+    mv_result create_window(mv_window &window, const mv_window_desc &desc) override {
         auto native = std::make_unique<X11Window>(&window, *this);
         X11Window *raw = native.get();
         window.native = std::move(native);
-        const vx_result r = raw->create(desc);
-        if (r != VX_OK) {
+        const mv_result r = raw->create(desc);
+        if (r != MV_OK) {
             window.native.reset();
             return r;
         }
@@ -518,9 +518,9 @@ class X11Platform final : public Platform {
             windows_.push_back(raw);
         } catch (const std::bad_alloc &) {
             window.native.reset();
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
-        return VX_OK;
+        return MV_OK;
     }
 
     void forget(X11Window *w) { windows_.erase(std::remove(windows_.begin(), windows_.end(), w), windows_.end()); }
@@ -577,7 +577,7 @@ class X11Platform final : public Platform {
             return;
         }
         pollfd fds[2] = {{ConnectionNumber(display_), POLLIN, 0}, {wake_fd_, POLLIN, 0}};
-        const int timeout = timeout_ms == VX_WAIT_FOREVER
+        const int timeout = timeout_ms == MV_WAIT_FOREVER
                                 ? -1
                                 : static_cast<int>(std::min<uint32_t>(timeout_ms, 0x7FFFFFFFU));
         int r = 0;
@@ -599,7 +599,7 @@ class X11Platform final : public Platform {
 
     // ---- clipboard: the CLIPBOARD selection, owned by a hidden window ----
 
-    bool set_clipboard(vx_window &window, const std::string &utf8) override {
+    bool set_clipboard(mv_window &window, const std::string &utf8) override {
         (void)window;
         if (!ensure_clip_window()) {
             return false;
@@ -611,7 +611,7 @@ class X11Platform final : public Platform {
         return clip_owned_;
     }
 
-    bool get_clipboard(vx_window &window, std::string &out) override {
+    bool get_clipboard(mv_window &window, std::string &out) override {
         (void)window;
         if (!ensure_clip_window()) {
             return false;
@@ -650,7 +650,7 @@ class X11Platform final : public Platform {
     Window root() const { return root_; }
     float scale() const { return scale_; }
     // Of the latest key or button event in any of the app's windows
-    // (vx_window_activate hands it to the WM's focus-stealing rules).
+    // (mv_window_activate hands it to the WM's focus-stealing rules).
     Time last_input_time() const { return last_input_time_; }
     void note_input_time(Time t) { last_input_time_ = t; }
     // Re-read on use while the root's properties are not watched (it costs
@@ -692,24 +692,24 @@ class X11Platform final : public Platform {
     Atom xdnd[kXdndAtomCount] = {};
     uint32_t action_from_atom(Atom a) const {
         if (a == xdnd[kXdndActionCopy]) {
-            return VX_DRAG_ACTION_COPY;
+            return MV_DRAG_ACTION_COPY;
         }
         if (a == xdnd[kXdndActionMove]) {
-            return VX_DRAG_ACTION_MOVE;
+            return MV_DRAG_ACTION_MOVE;
         }
         if (a == xdnd[kXdndActionLink]) {
-            return VX_DRAG_ACTION_LINK;
+            return MV_DRAG_ACTION_LINK;
         }
         if (a == xdnd[kXdndActionPrivate] || a == xdnd[kXdndActionAsk]) {
-            return VX_DRAG_ACTION_COPY;
+            return MV_DRAG_ACTION_COPY;
         }
-        return VX_DRAG_ACTION_NONE;
+        return MV_DRAG_ACTION_NONE;
     }
     Atom atom_from_action(uint32_t action) const {
         switch (action) {
-        case VX_DRAG_ACTION_COPY: return xdnd[kXdndActionCopy];
-        case VX_DRAG_ACTION_MOVE: return xdnd[kXdndActionMove];
-        case VX_DRAG_ACTION_LINK: return xdnd[kXdndActionLink];
+        case MV_DRAG_ACTION_COPY: return xdnd[kXdndActionCopy];
+        case MV_DRAG_ACTION_MOVE: return xdnd[kXdndActionMove];
+        case MV_DRAG_ACTION_LINK: return xdnd[kXdndActionLink];
         default: return None;
         }
     }
@@ -741,7 +741,7 @@ class X11Platform final : public Platform {
         if (clip_window_ != 0) {
             return true;
         }
-        const char *names[kClipAtomCount] = {"CLIPBOARD", "TARGETS",   "TEXT",    "VEXEL_CLIPBOARD",
+        const char *names[kClipAtomCount] = {"CLIPBOARD", "TARGETS",   "TEXT",    "MIYOV_CLIPBOARD",
                                              "INCR",      "ATOM_PAIR", "MULTIPLE"};
         if (XInternAtoms(display_, const_cast<char **>(names), kClipAtomCount, False, clip_atoms_) == 0) {
             return false;
@@ -904,7 +904,7 @@ class X11Platform final : public Platform {
         } else if (ev.type == ClientMessage) {
             atom = XGetAtomName(display_, ev.xclient.message_type);
         }
-        std::fprintf(stderr, "vexel x11 event: %s on %s 0x%lx%s%s\n", type, where,
+        std::fprintf(stderr, "miyov x11 event: %s on %s 0x%lx%s%s\n", type, where,
                      static_cast<unsigned long>(ev.xany.window), atom != nullptr ? " " : "",
                      atom != nullptr ? atom : "");
         if (atom != nullptr) {
@@ -1009,7 +1009,7 @@ class X11Platform final : public Platform {
     }
 
     float read_scale() const {
-        const std::string forced = get_env("VEXEL_SCALE");
+        const std::string forced = get_env("MIYOV_SCALE");
         if (!forced.empty()) {
             const float s = std::strtof(forced.c_str(), nullptr);
             if (s >= 0.5f && s <= 4.0f) {
@@ -1061,7 +1061,7 @@ class X11Platform final : public Platform {
 
 X11Window::~X11Window() {
     if (src_.active) {
-        source_end(VX_DRAG_ACTION_NONE);
+        source_end(MV_DRAG_ACTION_NONE);
     }
     if (platform_.drag_source == this) {
         platform_.drag_source = nullptr;
@@ -1148,7 +1148,7 @@ void X11Window::update_ic_focus() {
     }
 }
 
-void X11Window::set_text_input(bool enabled, const vx_rect &caret) {
+void X11Window::set_text_input(bool enabled, const mv_rect &caret) {
     caret_ = caret;
     if (enabled != ime_enabled_) {
         ime_enabled_ = enabled;
@@ -1306,7 +1306,7 @@ void X11Window::post_preedit() {
     post_composition(window_, utf8, preedit_.empty() ? -1 : cursor);
 }
 
-vx_result X11Window::create(const vx_window_desc &desc) {
+mv_result X11Window::create(const mv_window_desc &desc) {
     Display *d = platform_.display();
     const float scale = platform_.scale();
     window_->dpi_scale = scale;
@@ -1323,7 +1323,7 @@ vx_result X11Window::create(const vx_window_desc &desc) {
     event_mask_ = attrs.event_mask;
     Visual *visual = DefaultVisual(d, platform_.screen());
     int depth = DefaultDepth(d, platform_.screen());
-    if ((window_->flags & (VX_WINDOW_TRANSPARENT | VX_WINDOW_ROUNDED)) != 0U) {
+    if ((window_->flags & (MV_WINDOW_TRANSPARENT | MV_WINDOW_ROUNDED)) != 0U) {
         XVisualInfo info{};
         if (XMatchVisualInfo(d, platform_.screen(), 32, TrueColor, &info) != 0) {
             visual = info.visual;
@@ -1337,13 +1337,13 @@ vx_result X11Window::create(const vx_window_desc &desc) {
                          static_cast<unsigned>(window_->pixel_height), 0, depth, InputOutput,
                          visual, mask, &attrs);
     if (xid_ == 0) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     Atom protocols[] = {platform_.wm_delete_window};
     XSetWMProtocols(d, xid_, protocols, 1);
     XClassHint class_hint{};
-    char res_name[] = "vexel";
-    char res_class[] = "VexelUI";
+    char res_name[] = "miyov";
+    char res_class[] = "MiyovUI";
     class_hint.res_name = res_name;
     class_hint.res_class = res_class;
     XSetClassHint(d, xid_, &class_hint);
@@ -1355,11 +1355,11 @@ vx_result X11Window::create(const vx_window_desc &desc) {
     }
     create_ic(platform_.im());
     publish_screen_bounds(); // created at (0, 0) on the root window
-    if ((window_->flags & VX_WINDOW_HIDDEN) == 0U) {
+    if ((window_->flags & MV_WINDOW_HIDDEN) == 0U) {
         XMapWindow(d, xid_);
     }
     XFlush(d);
-    return VX_OK;
+    return MV_OK;
 }
 
 void X11Window::apply_size_hints() {
@@ -1371,7 +1371,7 @@ void X11Window::apply_size_hints() {
     hints->flags = PMinSize;
     hints->min_width = to_physical(kMinLogicalWidth, s);
     hints->min_height = to_physical(kMinLogicalHeight, s);
-    if ((window_->flags & VX_WINDOW_RESIZABLE) == 0U) {
+    if ((window_->flags & MV_WINDOW_RESIZABLE) == 0U) {
         hints->flags |= PMaxSize;
         hints->min_width = hints->max_width = window_->pixel_width;
         hints->min_height = hints->max_height = window_->pixel_height;
@@ -1396,7 +1396,7 @@ void X11Window::apply_chrome() {
         long input_mode;
         unsigned long status;
     } hints{};
-    const bool borderless = (window_->flags & VX_WINDOW_BORDERLESS) != 0U;
+    const bool borderless = (window_->flags & MV_WINDOW_BORDERLESS) != 0U;
     hints.flags = 2; // MWM_HINTS_DECORATIONS
     hints.decorations = borderless ? 0 : 1;
     XChangeProperty(platform_.display(), xid_, platform_.motif_wm_hints, platform_.motif_wm_hints,
@@ -1475,7 +1475,7 @@ void X11Window::restore() {
     set_wm_state(false);
 }
 
-vx_result X11Window::activate() {
+mv_result X11Window::activate() {
     Display *d = platform_.display();
     if (platform_.has_wm()) {
         // EWMH activation, source 1 (application) with the latest input
@@ -1493,11 +1493,11 @@ vx_result X11Window::activate() {
         XSetInputFocus(d, xid_, RevertToParent, platform_.last_input_time());
     }
     XFlush(d);
-    return VX_OK;
+    return MV_OK;
 }
 
-void X11Window::describe_surface(vx_surface_desc &surface) const {
-    surface.kind = VX_SURFACE_X11;
+void X11Window::describe_surface(mv_surface_desc &surface) const {
+    surface.kind = MV_SURFACE_X11;
     surface.native_display = platform_.display();
     surface.native_window = reinterpret_cast<void *>(static_cast<uintptr_t>(xid_));
 }
@@ -1576,18 +1576,18 @@ void X11Window::read_frame_extents() {
 }
 
 void X11Window::publish_screen_bounds() {
-    const vx_irect client{origin_x_, origin_y_, window_->pixel_width, window_->pixel_height};
+    const mv_irect client{origin_x_, origin_y_, window_->pixel_width, window_->pixel_height};
     const auto left = static_cast<int32_t>(frame_[0]);
     const auto right = static_cast<int32_t>(frame_[1]);
     const auto top = static_cast<int32_t>(frame_[2]);
     const auto bottom = static_cast<int32_t>(frame_[3]);
-    const vx_irect frame{client.x - left, client.y - top, client.width + left + right,
+    const mv_irect frame{client.x - left, client.y - top, client.width + left + right,
                          client.height + top + bottom};
     post_screen_bounds(window_, client, frame);
 }
 
 void X11Window::update_cursor(uint32_t region) {
-    const uint32_t shape = region <= VX_HIT_BOTTOM_RIGHT ? region : static_cast<uint32_t>(VX_HIT_CLIENT);
+    const uint32_t shape = region <= MV_HIT_BOTTOM_RIGHT ? region : static_cast<uint32_t>(MV_HIT_CLIENT);
     if (shape != cursor_region_) {
         cursor_region_ = shape;
         XDefineCursor(platform_.display(), xid_, platform_.cursor(shape));
@@ -1650,7 +1650,7 @@ void X11Window::handle(XEvent &ev) {
         publish_screen_bounds();
         break;
     case Expose:
-        post_damage(window_, vx_irect{ev.xexpose.x, ev.xexpose.y, ev.xexpose.width,
+        post_damage(window_, mv_irect{ev.xexpose.x, ev.xexpose.y, ev.xexpose.width,
                                       ev.xexpose.height});
         break;
     case MapNotify:
@@ -1684,7 +1684,7 @@ void X11Window::handle(XEvent &ev) {
         break;
     case LeaveNotify:
         if (ev.xcrossing.mode == NotifyNormal) {
-            post_event(window_, make_event(window_, VX_EVENT_MOUSE_LEAVE));
+            post_event(window_, make_event(window_, MV_EVENT_MOUSE_LEAVE));
         }
         break;
     case MotionNotify: {
@@ -1697,7 +1697,7 @@ void X11Window::handle(XEvent &ev) {
                 // A real drag: hand it to the window manager from where it
                 // started, so the window keeps its offset to the pointer.
                 pending_wm_move_ = false;
-                begin_wm_drag(VX_HIT_CAPTION, pending_press_);
+                begin_wm_drag(MV_HIT_CAPTION, pending_press_);
                 break;
             }
         }
@@ -1709,22 +1709,22 @@ void X11Window::handle(XEvent &ev) {
             int w = drag_w_;
             int h = drag_h_;
             const uint32_t r = manual_region_;
-            if (r == VX_HIT_CAPTION) {
+            if (r == MV_HIT_CAPTION) {
                 x += dx;
                 y += dy;
             }
-            if (r == VX_HIT_LEFT || r == VX_HIT_TOP_LEFT || r == VX_HIT_BOTTOM_LEFT) {
+            if (r == MV_HIT_LEFT || r == MV_HIT_TOP_LEFT || r == MV_HIT_BOTTOM_LEFT) {
                 x += dx;
                 w -= dx;
             }
-            if (r == VX_HIT_RIGHT || r == VX_HIT_TOP_RIGHT || r == VX_HIT_BOTTOM_RIGHT) {
+            if (r == MV_HIT_RIGHT || r == MV_HIT_TOP_RIGHT || r == MV_HIT_BOTTOM_RIGHT) {
                 w += dx;
             }
-            if (r == VX_HIT_TOP || r == VX_HIT_TOP_LEFT || r == VX_HIT_TOP_RIGHT) {
+            if (r == MV_HIT_TOP || r == MV_HIT_TOP_LEFT || r == MV_HIT_TOP_RIGHT) {
                 y += dy;
                 h -= dy;
             }
-            if (r == VX_HIT_BOTTOM || r == VX_HIT_BOTTOM_LEFT || r == VX_HIT_BOTTOM_RIGHT) {
+            if (r == MV_HIT_BOTTOM || r == MV_HIT_BOTTOM_LEFT || r == MV_HIT_BOTTOM_RIGHT) {
                 h += dy;
             }
             const float s = window_->dpi_scale;
@@ -1733,11 +1733,11 @@ void X11Window::handle(XEvent &ev) {
             XMoveResizeWindow(d, xid_, x, y, static_cast<unsigned>(w), static_cast<unsigned>(h));
             break;
         }
-        const vx_point p = logical(ev.xmotion.x, ev.xmotion.y);
+        const mv_point p = logical(ev.xmotion.x, ev.xmotion.y);
         if ((ev.xmotion.state & (Button1Mask | Button2Mask | Button3Mask)) == 0U) {
             update_cursor(hit_test(window_, p));
         }
-        vx_event out = make_event(window_, VX_EVENT_MOUSE_MOVE);
+        mv_event out = make_event(window_, MV_EVENT_MOUSE_MOVE);
         out.data.mouse.position = p;
         out.data.mouse.modifiers = x_modifiers(ev.xmotion.state);
         post_event(window_, out);
@@ -1749,7 +1749,7 @@ void X11Window::handle(XEvent &ev) {
         const bool pressed = ev.type == ButtonPress;
         if (e.button >= 4 && e.button <= 7) {
             if (pressed) {
-                vx_event out = make_event(window_, VX_EVENT_MOUSE_WHEEL);
+                mv_event out = make_event(window_, MV_EVENT_MOUSE_WHEEL);
                 out.data.wheel.delta_y = e.button == 4 ? 1.0f : (e.button == 5 ? -1.0f : 0.0f);
                 out.data.wheel.delta_x = e.button == 7 ? 1.0f : (e.button == 6 ? -1.0f : 0.0f);
                 out.data.wheel.modifiers = x_modifiers(e.state);
@@ -1757,26 +1757,26 @@ void X11Window::handle(XEvent &ev) {
             }
             break;
         }
-        const uint32_t button = e.button == Button1   ? VX_MOUSE_LEFT
-                                : e.button == Button3 ? VX_MOUSE_RIGHT
-                                                      : VX_MOUSE_MIDDLE;
-        const vx_point p = logical(e.x, e.y);
+        const uint32_t button = e.button == Button1   ? MV_MOUSE_LEFT
+                                : e.button == Button3 ? MV_MOUSE_RIGHT
+                                                      : MV_MOUSE_MIDDLE;
+        const mv_point p = logical(e.x, e.y);
         if (!pressed) {
-            if (manual_drag_ && button == VX_MOUSE_LEFT) {
+            if (manual_drag_ && button == MV_MOUSE_LEFT) {
                 manual_drag_ = false;
                 break;
             }
-            if (pending_wm_move_ && button == VX_MOUSE_LEFT) {
+            if (pending_wm_move_ && button == MV_MOUSE_LEFT) {
                 pending_wm_move_ = false; // a click on the title bar, not a drag
                 break;                    // its press was not delivered either
             }
             const uint32_t pressed_region = pressed_button_region_;
-            pressed_button_region_ = VX_HIT_CLIENT;
-            if (button == VX_MOUSE_LEFT && pressed_region >= VX_HIT_MINIMIZE &&
+            pressed_button_region_ = MV_HIT_CLIENT;
+            if (button == MV_MOUSE_LEFT && pressed_region >= MV_HIT_MINIMIZE &&
                 pressed_region == hit_test(window_, p)) {
-                if (pressed_region == VX_HIT_MINIMIZE) {
+                if (pressed_region == MV_HIT_MINIMIZE) {
                     minimize();
-                } else if (pressed_region == VX_HIT_MAXIMIZE) {
+                } else if (pressed_region == MV_HIT_MAXIMIZE) {
                     window_->maximized ? restore() : maximize();
                 } else {
                     post_close_request(window_);
@@ -1795,11 +1795,11 @@ void X11Window::handle(XEvent &ev) {
             last_press_button_ = button;
             last_press_x_ = e.x;
             last_press_y_ = e.y;
-            if (button == VX_MOUSE_LEFT) {
+            if (button == MV_MOUSE_LEFT) {
                 const uint32_t region = hit_test(window_, p);
-                if (region == VX_HIT_CAPTION) {
+                if (region == MV_HIT_CAPTION) {
                     pending_wm_move_ = false;
-                    if (clicks == 2U && (window_->flags & VX_WINDOW_RESIZABLE) != 0U) {
+                    if (clicks == 2U && (window_->flags & MV_WINDOW_RESIZABLE) != 0U) {
                         window_->maximized ? restore() : maximize();
                     } else if (platform_.has_wm()) {
                         // Ask the window manager to move the window only
@@ -1820,12 +1820,12 @@ void X11Window::handle(XEvent &ev) {
                     begin_wm_drag(region, e);
                     break;
                 }
-                if (region >= VX_HIT_MINIMIZE) {
+                if (region >= MV_HIT_MINIMIZE) {
                     pressed_button_region_ = region;
                 }
             }
         }
-        vx_event out = make_event(window_, VX_EVENT_MOUSE_BUTTON);
+        mv_event out = make_event(window_, MV_EVENT_MOUSE_BUTTON);
         out.data.mouse.position = p;
         out.data.mouse.button = button;
         out.data.mouse.pressed = pressed;
@@ -1838,7 +1838,7 @@ void X11Window::handle(XEvent &ev) {
     case KeyRelease: {
         const unsigned int code = ev.xkey.keycode;
         const bool pressed = ev.type == KeyPress;
-        vx_event out = make_event(window_, VX_EVENT_KEY);
+        mv_event out = make_event(window_, MV_EVENT_KEY);
         out.data.key.scancode = code;
         out.data.key.keycode = code >= 8 ? key_from_evdev(code - 8U) : 0U;
         out.data.key.pressed = pressed;
@@ -1864,7 +1864,7 @@ void X11Window::handle(XEvent &ev) {
 void X11Window::apply_owner() {
     Display *d = platform_.display();
     if (window_->owner != nullptr && window_->owner->native) {
-        vx_surface_desc s{};
+        mv_surface_desc s{};
         window_->owner->native->describe_surface(s);
         XSetTransientForHint(d, xid_, static_cast<Window>(reinterpret_cast<uintptr_t>(s.native_window)));
     } else {
@@ -1932,7 +1932,7 @@ void X11Window::send_xdnd(Window to, Atom type, long l1, long l2, long l3, long 
     XSendEvent(platform_.display(), to, False, NoEventMask, &ev);
 }
 
-vx_result X11Window::set_drop_target(uint32_t formats) {
+mv_result X11Window::set_drop_target(uint32_t formats) {
     Display *d = platform_.display();
     if (formats != 0U) {
         const Atom version = 5;
@@ -1942,7 +1942,7 @@ vx_result X11Window::set_drop_target(uint32_t formats) {
         XDeleteProperty(d, xid_, platform_.xdnd[X11Platform::kXdndAware]);
     }
     XFlush(d);
-    return VX_OK;
+    return MV_OK;
 }
 
 // ---- XDND target ---------------------------------------------------------------------
@@ -2081,7 +2081,7 @@ bool X11Window::handle_xdnd(XEvent &ev) {
                 XUngrabKeyboard(d, ev.xbutton.time);
                 XFlush(d);
             } else {
-                source_end(VX_DRAG_ACTION_NONE);
+                source_end(MV_DRAG_ACTION_NONE);
             }
             return true;
         }
@@ -2095,7 +2095,7 @@ bool X11Window::handle_xdnd(XEvent &ev) {
         }
         if (ev.type == KeyPress && !src_.dropped) {
             if (XkbKeycodeToKeysym(d, static_cast<KeyCode>(ev.xkey.keycode), 0, 0) == XK_Escape) {
-                source_end(VX_DRAG_ACTION_NONE);
+                source_end(MV_DRAG_ACTION_NONE);
             }
             return true;
         }
@@ -2111,8 +2111,8 @@ bool X11Window::handle_xdnd(XEvent &ev) {
                                          : 0U;
                 if (src_.accepted && src_.target_action == 0U) {
                     // Old targets answer no action: copy.
-                    src_.target_action = (src_.allowed & VX_DRAG_ACTION_COPY) != 0U ? VX_DRAG_ACTION_COPY
-                                                                                     : VX_DRAG_ACTION_MOVE;
+                    src_.target_action = (src_.allowed & MV_DRAG_ACTION_COPY) != 0U ? MV_DRAG_ACTION_COPY
+                                                                                     : MV_DRAG_ACTION_MOVE;
                 }
                 if (src_.position_queued) {
                     source_send_position();
@@ -2126,7 +2126,7 @@ bool X11Window::handle_xdnd(XEvent &ev) {
                 if (src_.target_version >= 5) {
                     action = (ev.xclient.data.l[1] & 1L) != 0
                                  ? p.action_from_atom(static_cast<Atom>(ev.xclient.data.l[2]))
-                                 : static_cast<uint32_t>(VX_DRAG_ACTION_NONE);
+                                 : static_cast<uint32_t>(MV_DRAG_ACTION_NONE);
                 }
                 source_end(action);
             }
@@ -2172,10 +2172,10 @@ bool X11Window::handle_xdnd(XEvent &ev) {
         }
         for (const Atom t : drop_.types) {
             if (t == p.xdnd[X11Platform::kUriList]) {
-                drop_.formats |= VX_DRAG_FORMAT_FILES;
+                drop_.formats |= MV_DRAG_FORMAT_FILES;
             } else if (t == p.utf8_string || t == p.xdnd[X11Platform::kTextPlainUtf8] ||
                        t == p.xdnd[X11Platform::kTextPlain] || t == XA_STRING) {
-                drop_.formats |= VX_DRAG_FORMAT_TEXT;
+                drop_.formats |= MV_DRAG_FORMAT_TEXT;
             }
         }
         for (const Atom a : read_atom_list(d, source, p.xdnd[X11Platform::kXdndActionList])) {
@@ -2196,12 +2196,12 @@ bool X11Window::handle_xdnd(XEvent &ev) {
         drop_.position = logical(x, y);
         const uint32_t requested = p.action_from_atom(static_cast<Atom>(cm.data.l[4]));
         const uint32_t allowed = drop_.allowed | requested;
-        drop_.allowed = allowed != 0U ? allowed : static_cast<uint32_t>(VX_DRAG_ACTION_COPY);
+        drop_.allowed = allowed != 0U ? allowed : static_cast<uint32_t>(MV_DRAG_ACTION_COPY);
         if ((drop_.formats & window_->drop_formats) == 0U) {
             send_status(); // refuses: the window is not drag_inside
             return true;
         }
-        post_drag(window_, drop_.entered ? VX_EVENT_DRAG_OVER : VX_EVENT_DRAG_ENTER, drop_.position, drop_.formats,
+        post_drag(window_, drop_.entered ? MV_EVENT_DRAG_OVER : MV_EVENT_DRAG_ENTER, drop_.position, drop_.formats,
                   drop_.allowed, 0);
         drop_.entered = true;
         drop_.status_pending = true; // sent by events_dispatched() or the app's answer
@@ -2210,7 +2210,7 @@ bool X11Window::handle_xdnd(XEvent &ev) {
     if (cm.message_type == p.xdnd[X11Platform::kXdndLeave]) {
         if (source == drop_.source && !drop_.dropping) {
             if (drop_.entered) {
-                post_drag(window_, VX_EVENT_DRAG_LEAVE, drop_.position, drop_.formats, drop_.allowed, 0);
+                post_drag(window_, MV_EVENT_DRAG_LEAVE, drop_.position, drop_.formats, drop_.allowed, 0);
             }
             drop_ = DropState{};
         }
@@ -2222,7 +2222,7 @@ bool X11Window::handle_xdnd(XEvent &ev) {
         }
         if (!drop_.entered || effective_drop_action(*window_) == 0U) {
             if (drop_.entered) {
-                post_drag(window_, VX_EVENT_DRAG_LEAVE, drop_.position, drop_.formats, drop_.allowed, 0);
+                post_drag(window_, MV_EVENT_DRAG_LEAVE, drop_.position, drop_.formats, drop_.allowed, 0);
             }
             drop_finish(false, 0);
             return true;
@@ -2231,10 +2231,10 @@ bool X11Window::handle_xdnd(XEvent &ev) {
         drop_.drop_time = drop_.version >= 1 ? static_cast<Time>(cm.data.l[2]) : CurrentTime;
         // Read what the window accepts: the file list, then the best text.
         const auto has = [this](Atom a) { return std::find(drop_.types.begin(), drop_.types.end(), a) != drop_.types.end(); };
-        if ((window_->drop_formats & VX_DRAG_FORMAT_FILES) != 0U && has(p.xdnd[X11Platform::kUriList])) {
+        if ((window_->drop_formats & MV_DRAG_FORMAT_FILES) != 0U && has(p.xdnd[X11Platform::kUriList])) {
             drop_.to_read.push_back(p.xdnd[X11Platform::kUriList]);
         }
-        if ((window_->drop_formats & VX_DRAG_FORMAT_TEXT) != 0U) {
+        if ((window_->drop_formats & MV_DRAG_FORMAT_TEXT) != 0U) {
             for (const Atom t : {p.utf8_string, p.xdnd[X11Platform::kTextPlainUtf8], p.xdnd[X11Platform::kTextPlain],
                                  static_cast<Atom>(XA_STRING)}) {
                 if (has(t)) {
@@ -2251,11 +2251,11 @@ bool X11Window::handle_xdnd(XEvent &ev) {
 
 // ---- XDND source ---------------------------------------------------------------------
 
-vx_result X11Window::start_drag(const DragPayload &payload, uint32_t actions) {
+mv_result X11Window::start_drag(const DragPayload &payload, uint32_t actions) {
     Display *d = platform_.display();
     X11Platform &p = platform_;
     if (src_.active || p.drag_source != nullptr) {
-        return VX_ERROR_INVALID_STATE;
+        return MV_ERROR_INVALID_STATE;
     }
     src_ = DragSource{};
     src_.payload = payload;
@@ -2273,8 +2273,8 @@ vx_result X11Window::start_drag(const DragPayload &payload, uint32_t actions) {
     XChangeProperty(d, xid_, p.xdnd[X11Platform::kXdndTypeList], XA_ATOM, 32, PropModeReplace,
                     reinterpret_cast<const unsigned char *>(src_.types.data()), static_cast<int>(src_.types.size()));
     std::vector<Atom> action_atoms;
-    for (const uint32_t a : {static_cast<uint32_t>(VX_DRAG_ACTION_COPY), static_cast<uint32_t>(VX_DRAG_ACTION_MOVE),
-                             static_cast<uint32_t>(VX_DRAG_ACTION_LINK)}) {
+    for (const uint32_t a : {static_cast<uint32_t>(MV_DRAG_ACTION_COPY), static_cast<uint32_t>(MV_DRAG_ACTION_MOVE),
+                             static_cast<uint32_t>(MV_DRAG_ACTION_LINK)}) {
         if ((actions & a) != 0U) {
             action_atoms.push_back(p.atom_from_action(a));
         }
@@ -2286,13 +2286,13 @@ vx_result X11Window::start_drag(const DragPayload &payload, uint32_t actions) {
     XSetSelectionOwner(d, p.xdnd[X11Platform::kXdndSelection], xid_, src_.time);
     if (XGetSelectionOwner(d, p.xdnd[X11Platform::kXdndSelection]) != xid_) {
         src_ = DragSource{};
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     const int grab = XGrabPointer(d, xid_, False, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-                                  GrabModeAsync, GrabModeAsync, None, platform_.cursor(VX_HIT_CLIENT), src_.time);
+                                  GrabModeAsync, GrabModeAsync, None, platform_.cursor(MV_HIT_CLIENT), src_.time);
     if (grab != GrabSuccess) {
         src_ = DragSource{};
-        return VX_ERROR_INVALID_STATE; // no button held (the press ended already)
+        return MV_ERROR_INVALID_STATE; // no button held (the press ended already)
     }
     XGrabKeyboard(d, xid_, False, GrabModeAsync, GrabModeAsync, src_.time);
     src_.active = true;
@@ -2309,7 +2309,7 @@ vx_result X11Window::start_drag(const DragPayload &payload, uint32_t actions) {
         source_motion(rx, ry, src_.time, x_modifiers(mask));
     }
     XFlush(d);
-    return VX_OK;
+    return MV_OK;
 }
 
 Window X11Window::find_xdnd_target(int root_x, int root_y, int &version, Window &proxy) {
@@ -2366,12 +2366,12 @@ void X11Window::source_send_position() {
         return;
     }
     // Shift moves, Ctrl copies, as in GTK and Qt; otherwise copy when allowed.
-    uint32_t action = (src_.allowed & VX_DRAG_ACTION_COPY) != 0U ? VX_DRAG_ACTION_COPY : VX_DRAG_ACTION_MOVE;
-    if ((src_.queued_modifiers & VX_MOD_SHIFT) != 0U && (src_.allowed & VX_DRAG_ACTION_MOVE) != 0U) {
-        action = VX_DRAG_ACTION_MOVE;
+    uint32_t action = (src_.allowed & MV_DRAG_ACTION_COPY) != 0U ? MV_DRAG_ACTION_COPY : MV_DRAG_ACTION_MOVE;
+    if ((src_.queued_modifiers & MV_MOD_SHIFT) != 0U && (src_.allowed & MV_DRAG_ACTION_MOVE) != 0U) {
+        action = MV_DRAG_ACTION_MOVE;
     }
-    if ((src_.allowed & (VX_DRAG_ACTION_COPY | VX_DRAG_ACTION_MOVE)) == 0U) {
-        action = VX_DRAG_ACTION_LINK;
+    if ((src_.allowed & (MV_DRAG_ACTION_COPY | MV_DRAG_ACTION_MOVE)) == 0U) {
+        action = MV_DRAG_ACTION_LINK;
     }
     send_xdnd(src_.target, platform_.xdnd[X11Platform::kXdndPosition], 0,
               (static_cast<long>(src_.queued_x) << 16) | (static_cast<long>(src_.queued_y) & 0xFFFF),
@@ -2427,7 +2427,7 @@ void X11Window::source_end(uint32_t action) {
 
 void X11Window::cancel_drag() {
     if (src_.active) {
-        source_end(VX_DRAG_ACTION_NONE);
+        source_end(MV_DRAG_ACTION_NONE);
     }
 }
 
@@ -2492,12 +2492,12 @@ std::unique_ptr<Platform> create_x11_platform() {
     return platform;
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
-#else // !VEXEL_HAVE_X11
+#else // !MIYOV_HAVE_X11
 
-namespace vexel::window {
+namespace miyov::window {
 std::unique_ptr<Platform> create_x11_platform() { return nullptr; }
-} // namespace vexel::window
+} // namespace miyov::window
 
 #endif

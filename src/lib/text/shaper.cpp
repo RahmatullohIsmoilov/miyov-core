@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-text: paragraph layout.
+// miyov-text: paragraph layout.
 //
 // For each paragraph (text between newlines):
 //   1. Bidi levels (SheenBidi, UAX #9) with the requested base direction.
@@ -35,7 +35,7 @@ extern "C" {
 #include <wordbreak.h>
 }
 
-namespace vexel::text {
+namespace miyov::text {
 
 namespace {
 
@@ -58,7 +58,7 @@ struct Item {
 
 class ParagraphBuilder {
   public:
-    ParagraphBuilder(vx_text_layout &layout, const std::vector<char> &line_breaks)
+    ParagraphBuilder(mv_text_layout &layout, const std::vector<char> &line_breaks)
         : L_(layout), text_(layout.text), font_(*layout.font), lb_(line_breaks) {}
 
     void build(size_t ps, size_t pe, size_t next, uint32_t direction, float &y);
@@ -77,9 +77,9 @@ class ParagraphBuilder {
         return i;
     }
 
-    vx_text_layout &L_;
+    mv_text_layout &L_;
     const std::string &text_;
-    vx_font &font_;
+    mv_font &font_;
     const std::vector<char> &lb_;
     size_t ps_ = 0;
     size_t pe_ = 0;
@@ -324,7 +324,7 @@ void ParagraphBuilder::build(size_t ps, size_t pe, size_t next, uint32_t directi
     pe_ = pe;
     items_.clear();
     shaped_.clear();
-    para_level_ = direction == VX_TEXT_DIRECTION_RTL ? 1U : 0U;
+    para_level_ = direction == MV_TEXT_DIRECTION_RTL ? 1U : 0U;
     if (ps == pe) {
         emit_line(nullptr, ps, pe, next, true, y);
         return;
@@ -333,9 +333,9 @@ void ParagraphBuilder::build(size_t ps, size_t pe, size_t next, uint32_t directi
     SBCodepointSequence seq{SBStringEncodingUTF8, const_cast<char *>(text_.data() + ps), n};
     SBAlgorithmRef algo = SBAlgorithmCreate(&seq);
     SBLevel base = SBLevelDefaultLTR;
-    if (direction == VX_TEXT_DIRECTION_LTR) {
+    if (direction == MV_TEXT_DIRECTION_LTR) {
         base = 0;
-    } else if (direction == VX_TEXT_DIRECTION_RTL) {
+    } else if (direction == MV_TEXT_DIRECTION_RTL) {
         base = 1;
     }
     SBParagraphRef para = algo != nullptr ? SBAlgorithmCreateParagraph(algo, 0, n, base) : nullptr;
@@ -532,7 +532,7 @@ void compute_words(const std::string &text, std::vector<uint8_t> &out) {
     }
 }
 
-vx_result build_layout(vx_text_layout &L, uint32_t direction) {
+mv_result build_layout(mv_text_layout &L, uint32_t direction) {
     init_unibreak();
     const std::string &t = L.text;
     compute_graphemes(t, L.grapheme_start);
@@ -567,15 +567,15 @@ vx_result build_layout(vx_text_layout &L, uint32_t direction) {
     for (auto &line : L.lines) {
         const bool rtl = (line.para_level & 1U) != 0U;
         uint32_t align = L.align;
-        if (align == VX_TEXT_ALIGN_START) {
-            align = rtl ? VX_TEXT_ALIGN_RIGHT : VX_TEXT_ALIGN_LEFT;
-        } else if (align == VX_TEXT_ALIGN_END) {
-            align = rtl ? VX_TEXT_ALIGN_LEFT : VX_TEXT_ALIGN_RIGHT;
+        if (align == MV_TEXT_ALIGN_START) {
+            align = rtl ? MV_TEXT_ALIGN_RIGHT : MV_TEXT_ALIGN_LEFT;
+        } else if (align == MV_TEXT_ALIGN_END) {
+            align = rtl ? MV_TEXT_ALIGN_LEFT : MV_TEXT_ALIGN_RIGHT;
         }
         float shift = 0.0f;
-        if (align == VX_TEXT_ALIGN_RIGHT) {
+        if (align == MV_TEXT_ALIGN_RIGHT) {
             shift = L.box_width - line.width;
-        } else if (align == VX_TEXT_ALIGN_CENTER) {
+        } else if (align == MV_TEXT_ALIGN_CENTER) {
             shift = (L.box_width - line.width) * 0.5f;
         }
         // Trailing whitespace sits at the visual left of RTL lines.
@@ -589,14 +589,14 @@ vx_result build_layout(vx_text_layout &L, uint32_t direction) {
             u.x1 += origin;
         }
     }
-    vx_text_metrics &m = L.metrics;
+    mv_text_metrics &m = L.metrics;
     m.width = widest;
     m.height = L.lines.empty() ? 0.0f : L.lines.back().y + L.lines.back().height;
     m.ascent = L.lines.empty() ? 0.0f : L.lines.front().ascent;
     m.descent = L.lines.empty() ? 0.0f : L.lines.back().descent;
     m.line_gap = L.font->faces.front().line_gap;
     m.line_count = static_cast<uint32_t>(L.lines.size());
-    return VX_OK;
+    return MV_OK;
 }
 
-} // namespace vexel::text
+} // namespace miyov::text

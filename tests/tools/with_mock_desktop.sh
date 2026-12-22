@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # Run a command with fake desktop services (mock_desktop: a tray host, a
 # notification server and the file chooser portal) on the session bus.

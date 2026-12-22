@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # CI gates (Phases 0-4):
 #   1. Public headers compile as strict ISO C11 (-std=c11 -Werror) and C++20.
-#   2. vexel-window builds and tests with the framework (vexel-ui) disabled.
+#   2. miyov-window builds and tests with the framework (miyov-ui) disabled.
 #   3. Windows (MSVC) + Linux (GCC, Clang) build and test, -Werror / /WX.
 #      Linux builds must find X11, Wayland and Vulkan
-#      (VEXEL_REQUIRE_LINUX_BACKENDS) so no backend silently drops out.
+#      (MIYOV_REQUIRE_LINUX_BACKENDS) so no backend silently drops out.
 #   4. Sanitizers: ASan + UBSan on GCC and Clang, ASan on MSVC.
 #      MSVC ships no UndefinedBehaviorSanitizer, so the split is deliberate:
 #      Windows runs ASan only, and UBSan coverage for the shared code comes
@@ -21,12 +21,12 @@
 #      on Xvfb, weston and a Win32 window). Results go to the job summary.
 #   7. Vulkan renderer (forced; AUTO only uses it on a real GPU) runs on lavapipe with the Khronos
 #      validation layer; any validation error fails the job.
-#   8. VEXEL_BUILD_PYTHON builds the nanobind skeleton and imports it on
+#   8. MIYOV_BUILD_PYTHON builds the nanobind skeleton and imports it on
 #      Windows and Linux (full bindings are Phase 4).
 #   9. Native chrome tests (tests/native, label "native"): real windows driven
 #      by SendInput on Windows and XTest + openbox on Xvfb, covering most of
 #      docs/checklists/phase-1.md automatically.
-#  10. Phase 3 (Layer 2, vexel-ui), Section 5.1 budgets: bench_framework
+#  10. Phase 3 (Layer 2, miyov-ui), Section 5.1 budgets: bench_framework
 #      (~550 widgets, 20 KB multi-script text, 10,000-row ListView) keeps every
 #      frame < 16.7 ms and input -> present <= 16.7 ms headless; native
 #      .latency.x11 / .latency.win32 time a real OS key press (XTest /
@@ -70,13 +70,13 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  VEXEL_MAX_BINARY_BYTES: "5000000"
+  MIYOV_MAX_BINARY_BYTES: "5000000"
   # The prebuilt AccessKit archive is a release asset of this repository.
   # While the repository is private its public download URL answers 404, so
   # every job fetches it with the workflow token first and CMake uses that
-  # copy (same SHA-256 pin). Keep the tag in step with cmake/VexelA11y.cmake.
-  VEXEL_ACCESSKIT_TAG: accesskit-c-0.24.0-vexel.2
-  VEXEL_ACCESSKIT_ARCHIVE: .ci-deps/accesskit.zip
+  # copy (same SHA-256 pin). Keep the tag in step with cmake/MiyovA11y.cmake.
+  MIYOV_ACCESSKIT_TAG: accesskit-c-0.24.0-vexel.2
+  MIYOV_ACCESSKIT_ARCHIVE: .ci-deps/accesskit.zip
   # Headers for the X11, Wayland and Vulkan backends, fontconfig for system
   # font lookup, and Noto fonts so the font-fallback tests have CJK/Arabic/
   # Devanagari coverage to find.
@@ -99,15 +99,15 @@ jobs:
       - name: Compile each public header standalone as C11 and C++20
         run: |
           set -euo pipefail
-          for header in include/vexel/*.h; do
-            name="vexel/$(basename "$header")"
+          for header in include/miyov/*.h; do
+            name="miyov/$(basename "$header")"
             echo "::group::$name"
             printf '#include <%s>\n#include <%s>\n' "$name" "$name" | \
               ${{ matrix.cc }} -std=c11 -Wall -Wextra -Wpedantic -pedantic-errors \
                 -Wstrict-prototypes -Wmissing-prototypes -Werror \
                 -Iinclude -x c -fsyntax-only -
             printf '#include <%s>\n' "$name" | \
-              ${{ matrix.cc }} -std=c11 -DVX_STATIC -Wall -Wextra -Wpedantic -pedantic-errors -Werror \
+              ${{ matrix.cc }} -std=c11 -DMV_STATIC -Wall -Wextra -Wpedantic -pedantic-errors -Werror \
                 -Iinclude -x c -fsyntax-only -
             printf '#include <%s>\n' "$name" | \
               ${{ matrix.cxx }} -std=c++20 -Wall -Wextra -Wpedantic -Wold-style-cast -Wshadow -Werror \
@@ -118,13 +118,13 @@ jobs:
       # also catches C++ hidden behind `#ifdef __cplusplus`.
       - name: Public headers expose no C++ standard library
         run: |
-          if grep -nE '#[[:space:]]*include[[:space:]]*<(c[a-z]+|string|vector|memory|map|optional|span|functional)>|std::' include/vexel/*.h; then
+          if grep -nE '#[[:space:]]*include[[:space:]]*<(c[a-z]+|string|vector|memory|map|optional|span|functional)>|std::' include/miyov/*.h; then
             echo "::error::C++ constructs found in the C11 public ABI"
             exit 1
           fi
 
   window-standalone:
-    name: vexel-window without vexel-ui
+    name: miyov-window without miyov-ui
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -132,23 +132,23 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
+        run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
       - name: Install backend headers
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
       - name: Configure with framework disabled
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_BUILD_FRAMEWORK=OFF -DVEXEL_BUILD_EXAMPLES=OFF -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
-      - name: Build only vexel-window and its test
-        run: cmake --build build --target vexel-window test_window_standalone
-      - name: Verify vexel-ui was neither defined nor built
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIYOV_BUILD_FRAMEWORK=OFF -DMIYOV_BUILD_EXAMPLES=OFF -DMIYOV_REQUIRE_LINUX_BACKENDS=ON
+      - name: Build only miyov-window and its test
+        run: cmake --build build --target miyov-window test_window_standalone
+      - name: Verify miyov-ui was neither defined nor built
         run: |
           set -euo pipefail
-          if ninja -C build -t targets all | grep -q 'vexel-ui'; then
-            echo "::error::vexel-ui target exists in a framework-disabled build"; exit 1
+          if ninja -C build -t targets all | grep -q 'miyov-ui'; then
+            echo "::error::miyov-ui target exists in a framework-disabled build"; exit 1
           fi
-          test ! -e build/libvexel-ui.a
+          test ! -e build/libmiyov-ui.a
           ls -l build/*.a
       - name: Run standalone window test
-        run: VEXEL_WINDOW_BACKEND=headless ./build/tests/test_window_standalone
+        run: MIYOV_WINDOW_BACKEND=headless ./build/tests/test_window_standalone
 
   build:
     name: Build ${{ matrix.name }}
@@ -166,7 +166,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
+        run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
       - name: Install backend headers
         if: runner.os == 'Linux'
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
@@ -181,17 +181,17 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
-          -DVEXEL_MAX_BINARY_BYTES=${{ env.VEXEL_MAX_BINARY_BYTES }}
-          -DVEXEL_REQUIRE_LINUX_BACKENDS=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
+          -DMIYOV_MAX_BINARY_BYTES=${{ env.MIYOV_MAX_BINARY_BYTES }}
+          -DMIYOV_REQUIRE_LINUX_BACKENDS=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
       - name: Build (includes strict C11 header-check targets)
         run: cmake --build build --parallel
       - name: Test
         env:
           # Linux has fontconfig + Noto here, Windows always has DirectWrite:
           # system font fallback must work on both.
-          VEXEL_TEST_REQUIRE_SYSTEM_FALLBACK: "1"
+          MIYOV_TEST_REQUIRE_SYSTEM_FALLBACK: "1"
           # bench_long_document (label "bench") gates every frame at 16.7 ms.
-          VEXEL_BENCH_REPORT: ${{ github.workspace }}/bench.md
+          MIYOV_BENCH_REPORT: ${{ github.workspace }}/bench.md
         run: ctest --test-dir build --output-on-failure -LE native
       - name: Frame-time benchmark summary
         if: always()
@@ -213,10 +213,10 @@ jobs:
             bin=build/examples/hello_window; strip_arg="-DSTRIP=$(command -v strip)"
           fi
           cmake -DBINARY="$bin" -DOUT="$bin.gate" $strip_arg \
-                -DMAX_BYTES=${{ env.VEXEL_MAX_BINARY_BYTES }} -P cmake/CheckBinarySize.cmake
+                -DMAX_BYTES=${{ env.MIYOV_MAX_BINARY_BYTES }} -P cmake/CheckBinarySize.cmake
           size=$(wc -c < "$bin.gate" | tr -d ' ')
-          echo "| ${{ matrix.name }} | hello_window | $size bytes | limit ${{ env.VEXEL_MAX_BINARY_BYTES }} |" >> "$GITHUB_STEP_SUMMARY"
-          # Framework mode (vexel-ui + AccessKit): reported against the
+          echo "| ${{ matrix.name }} | hello_window | $size bytes | limit ${{ env.MIYOV_MAX_BINARY_BYTES }} |" >> "$GITHUB_STEP_SUMMARY"
+          # Framework mode (miyov-ui + AccessKit): reported against the
           # budget, not gated (binary_size.hello_app prints the same).
           app=${bin/hello_window/hello_app}
           if [ -f "$app" ]; then
@@ -293,14 +293,14 @@ jobs:
         if: runner.os == 'Windows'
         env:
           # Load the Japanese IME for the text input test's own thread.
-          VEXEL_TEST_LOAD_IME: "1"
+          MIYOV_TEST_LOAD_IME: "1"
         run: ctest --test-dir build -L native --output-on-failure -V
       - name: Win32 idle, other renderer setups (reported only)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           ./build/examples/hello_window.exe --opaque --measure-idle 5 | tee opaque.txt || true
-          VEXEL_RENDER_BACKEND=software ./build/examples/hello_window.exe --opaque --measure-idle 5 | tee sw.txt || true
+          MIYOV_RENDER_BACKEND=software ./build/examples/hello_window.exe --opaque --measure-idle 5 | tee sw.txt || true
           echo "| ${{ matrix.name }} | direct2d opaque | $(grep "^idle" opaque.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
           echo "| ${{ matrix.name }} | software (gdi) | $(grep "^idle" sw.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
 
@@ -308,7 +308,7 @@ jobs:
   # Simplified (Microsoft Pinyin) keyboards on the runner, then types
   # nihongo -> 日本語 and nihao -> 你好 with SendInput into the test's own
   # window, and checks the composition and candidate windows sit at the
-  # caret. VEXEL_TEST_REQUIRE_IME=1 makes any skip a failure here.
+  # caret. MIYOV_TEST_REQUIRE_IME=1 makes any skip a failure here.
   ime-windows:
     name: Windows IME typing (Japanese, Pinyin)
     runs-on: windows-2022
@@ -318,7 +318,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
+        run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
       - name: Set up MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -370,12 +370,12 @@ jobs:
       - name: Type Pinyin with real key presses
         if: always()
         env:
-          VEXEL_TEST_REQUIRE_IME: "1"
+          MIYOV_TEST_REQUIRE_IME: "1"
         run: build/tests/test_ime_keys_win32.exe pinyin
       - name: Type Japanese with real key presses
         if: always()
         env:
-          VEXEL_TEST_REQUIRE_IME: "1"
+          MIYOV_TEST_REQUIRE_IME: "1"
         run: build/tests/test_ime_keys_win32.exe japanese
       - name: Text services running (diagnostics)
         if: always()
@@ -391,7 +391,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
+        run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
       - name: Install backend headers, Xvfb, weston, lavapipe, validation layers
         run: >
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
@@ -399,13 +399,13 @@ jobs:
           ibus ibus-libpinyin fcitx5 fcitx5-chinese-addons at-spi2-core python3-pyatspi libglib2.0-bin
           zenity gedit waybar mako-notifier
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEXEL_REQUIRE_LINUX_BACKENDS=ON
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIYOV_REQUIRE_LINUX_BACKENDS=ON
       # Ubuntu does not install pkg-config by default: every backend must
       # still be found without it.
       - name: Configure without pkg-config
         run: >
           cmake -S . -B build-nopc -G Ninja -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
-          -DVEXEL_REQUIRE_LINUX_BACKENDS=ON -DFETCHCONTENT_BASE_DIR="$PWD/build/_deps" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+          -DMIYOV_REQUIRE_LINUX_BACKENDS=ON -DFETCHCONTENT_BASE_DIR="$PWD/build/_deps" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
       - name: Build
         run: >
           cmake --build build --parallel --target hello_window text_editor test_chrome_x11 test_chrome_wayland
@@ -427,7 +427,7 @@ jobs:
       - name: X11 window (software renderer)
         run: |
           set -euo pipefail
-          export DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11
+          export DISPLAY=:99 MIYOV_WINDOW_BACKEND=x11
           ./build/examples/hello_window --frames 30 --verbose
           ./build/examples/hello_window --animate 2 | tee x11-fps.txt
           ./build/examples/hello_window --measure-idle 5 | tee x11-idle.txt
@@ -439,7 +439,7 @@ jobs:
           set -euo pipefail
           for b in x11 wayland; do
             if [ "$b" = x11 ]; then export DISPLAY=:99; unset WAYLAND_DISPLAY; else export WAYLAND_DISPLAY=wl-ci; unset DISPLAY; fi
-            export VEXEL_WINDOW_BACKEND=$b
+            export MIYOV_WINDOW_BACKEND=$b
             ./build/examples/widget_gallery --frames 30
             ./build/examples/hello_app --frames 10
             ./build/examples/widget_gallery --measure-idle 5 | tee gallery-$b-idle.txt
@@ -473,12 +473,12 @@ jobs:
       # The same X11 tests under mutter, GNOME's window manager.
       - name: X11 chrome and gallery checklist tests under mutter (GNOME's window manager)
         run: >
-          env -u DISPLAY -u WAYLAND_DISPLAY VEXEL_TEST_X11_WM="mutter --x11 --replace"
+          env -u DISPLAY -u WAYLAND_DISPLAY MIYOV_TEST_X11_WM="mutter --x11 --replace"
           ctest --test-dir build -L native -R "native[.](chrome[.]x11|gallery[.]checklist[.]x11)" --output-on-failure -V
       - name: Wayland window (software renderer)
         run: |
           set -euo pipefail
-          export WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland
+          export WAYLAND_DISPLAY=wl-ci MIYOV_WINDOW_BACKEND=wayland
           unset DISPLAY
           ./build/examples/hello_window --frames 30 --verbose
           ./build/examples/hello_window --measure-idle 5 | tee wl-idle.txt
@@ -489,9 +489,9 @@ jobs:
       - name: Vulkan renderer on lavapipe with validation layers
         run: |
           set -euo pipefail
-          export VEXEL_RENDER_BACKEND=vulkan VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
-          DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/examples/hello_window --frames 30 --verbose 2>&1 | tee vk-x11.txt
-          WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/hello_window --frames 30 2>&1 | tee vk-wl.txt
+          export MIYOV_RENDER_BACKEND=vulkan VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+          DISPLAY=:99 MIYOV_WINDOW_BACKEND=x11 ./build/examples/hello_window --frames 30 --verbose 2>&1 | tee vk-x11.txt
+          WAYLAND_DISPLAY=wl-ci MIYOV_WINDOW_BACKEND=wayland ./build/examples/hello_window --frames 30 2>&1 | tee vk-wl.txt
           if grep -iE "validation (error|warning)|VUID-" vk-x11.txt vk-wl.txt; then
             echo "::error::Vulkan validation messages"; exit 1
           fi
@@ -517,7 +517,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
+        run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
       - name: Install backend headers, Xvfb and weston
         if: runner.os == 'Linux'
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES xvfb weston
@@ -535,7 +535,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
-          -DVEXEL_ENABLE_SANITIZERS=ON
+          -DMIYOV_ENABLE_SANITIZERS=ON
       - name: Build
         run: cmake --build build --parallel
       - name: Test under sanitizers
@@ -554,14 +554,14 @@ jobs:
             [ -S "$XDG_RUNTIME_DIR/wl-ci" ] && [ -e /tmp/.X11-unix/X99 ] && break
             sleep 0.2
           done
-          DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/examples/hello_window --frames 30
-          WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/hello_window --frames 30
-          DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/examples/widget_gallery --frames 30
-          WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/widget_gallery --frames 30
-          DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/examples/widget_pack_gallery --frames 30
-          WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/widget_pack_gallery --frames 30
-          DISPLAY=:99 VEXEL_WINDOW_BACKEND=x11 ./build/examples/app_features_gallery --frames 30
-          WAYLAND_DISPLAY=wl-ci VEXEL_WINDOW_BACKEND=wayland ./build/examples/app_features_gallery --frames 30
+          DISPLAY=:99 MIYOV_WINDOW_BACKEND=x11 ./build/examples/hello_window --frames 30
+          WAYLAND_DISPLAY=wl-ci MIYOV_WINDOW_BACKEND=wayland ./build/examples/hello_window --frames 30
+          DISPLAY=:99 MIYOV_WINDOW_BACKEND=x11 ./build/examples/widget_gallery --frames 30
+          WAYLAND_DISPLAY=wl-ci MIYOV_WINDOW_BACKEND=wayland ./build/examples/widget_gallery --frames 30
+          DISPLAY=:99 MIYOV_WINDOW_BACKEND=x11 ./build/examples/widget_pack_gallery --frames 30
+          WAYLAND_DISPLAY=wl-ci MIYOV_WINDOW_BACKEND=wayland ./build/examples/widget_pack_gallery --frames 30
+          DISPLAY=:99 MIYOV_WINDOW_BACKEND=x11 ./build/examples/app_features_gallery --frames 30
+          WAYLAND_DISPLAY=wl-ci MIYOV_WINDOW_BACKEND=wayland ./build/examples/app_features_gallery --frames 30
 
   python:
     name: Python bindings (${{ matrix.os }})
@@ -576,7 +576,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
+        run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -596,13 +596,13 @@ jobs:
         run: >
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DVEXEL_BUILD_PYTHON=ON
+          -DMIYOV_BUILD_PYTHON=ON
           -DPython_EXECUTABLE=${{ runner.os == 'Windows' && 'python' || 'python3' }}
       - name: Build
         run: cmake --build build --parallel
       - name: Test (includes python.bindings, the widget pack from Python)
         run: ctest --test-dir build --output-on-failure -LE native
-      # docs/checklists/phase-6.md step 7: `python -m vexel.reload ui.py` on
+      # docs/checklists/phase-6.md step 7: `python -m miyov.reload ui.py` on
       # a real window (a private Xvfb and AT-SPI bus on Linux, the desktop
       # on Windows), ui.py edited and saved, read like a screen reader does.
       - name: Python hot reload on a real window

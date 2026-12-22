@@ -65,7 +65,7 @@
       "inherits": "linux-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "VEXEL_ENABLE_SANITIZERS": "ON"
+        "MIYOV_ENABLE_SANITIZERS": "ON"
       }
     },
     {
@@ -74,7 +74,7 @@
       "inherits": "linux-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "VEXEL_BUILD_PYTHON": "ON"
+        "MIYOV_BUILD_PYTHON": "ON"
       }
     },
     {
@@ -99,7 +99,7 @@
       "inherits": "windows-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "VEXEL_ENABLE_SANITIZERS": "ON"
+        "MIYOV_ENABLE_SANITIZERS": "ON"
       }
     },
     {
@@ -108,7 +108,7 @@
       "inherits": "windows-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "VEXEL_BUILD_PYTHON": "ON"
+        "MIYOV_BUILD_PYTHON": "ON"
       }
     }
   ],

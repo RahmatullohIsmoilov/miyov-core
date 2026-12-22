@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// Private to vexel-text. Never include from other modules or src/framework.
+// Private to miyov-text. Never include from other modules or src/framework.
 //
 // Structure:
 //   text.cpp          public C API: validation, context, stats
@@ -16,7 +16,7 @@
 
 #pragma once
 
-#include "vexel/text.h"
+#include "miyov/text.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -30,7 +30,7 @@
 #include FT_FREETYPE_H
 #include <hb.h>
 
-namespace vexel::text {
+namespace miyov::text {
 
 // ---- files -----------------------------------------------------------------
 
@@ -62,7 +62,7 @@ class FontData {
 
 // ---- faces -----------------------------------------------------------------
 
-// One font file face, shared by every vx_font that uses it.
+// One font file face, shared by every mv_font that uses it.
 struct Face {
     Face() = default;
     Face(const Face &) = delete;
@@ -85,7 +85,7 @@ struct Face {
     bool has_codepoint(uint32_t cp) const { return FT_Get_Char_Index(ft, cp) != 0; }
 };
 
-// A face used by one vx_font: HarfBuzz font at the font's size plus the
+// A face used by one mv_font: HarfBuzz font at the font's size plus the
 // synthetic style needed to match the requested weight and slant.
 struct FontFace {
     Face *face = nullptr;
@@ -121,14 +121,14 @@ void system_fonts_release();
 // ---- glyph atlas -------------------------------------------------------------
 
 struct AtlasPage {
-    uint32_t format = VX_PIXEL_A8;
+    uint32_t format = MV_PIXEL_A8;
     int32_t size = 0;
     int32_t bpp = 1;
     std::vector<uint8_t> pixels;
     uint64_t id = 0;
     uint64_t version = 1;
     uint64_t dirty_base_version = 0;
-    vx_irect dirty{0, 0, 0, 0};
+    mv_irect dirty{0, 0, 0, 0};
     // shelf packer
     int32_t shelf_y = 0;
     int32_t shelf_h = 0;
@@ -141,7 +141,7 @@ struct GlyphKey {
     int32_t pixel_size_26_6;
     uint8_t subpixel;   // 0..3 (quarter pixels)
     uint8_t synth;      // bit 0 bold, bit 1 italic
-    uint8_t aa;         // enum vx_text_antialias
+    uint8_t aa;         // enum mv_text_antialias
     bool operator==(const GlyphKey &o) const {
         return face_serial == o.face_serial && glyph == o.glyph &&
                pixel_size_26_6 == o.pixel_size_26_6 && subpixel == o.subpixel && synth == o.synth &&
@@ -214,7 +214,7 @@ struct GlyphRun {
     size_t start = 0; // bytes, absolute, logical range
     size_t end = 0;
     uint8_t level = 0; // bidi embedding level (odd = RTL)
-    int32_t face = 0;  // index into vx_font::faces
+    int32_t face = 0;  // index into mv_font::faces
     uint32_t script = 0; // hb_script_t
     float x = 0.0f;    // left edge relative to the line's x
     float width = 0.0f;
@@ -251,76 +251,76 @@ struct Line {
     std::vector<CaretUnit> units; // visual order
 };
 
-} // namespace vexel::text
+} // namespace miyov::text
 
-struct vx_text_context {
+struct mv_text_context {
     FT_Library library = nullptr;
-    uint32_t antialias = VX_TEXT_AA_GRAYSCALE;
-    std::map<std::string, std::shared_ptr<vexel::text::FontData>> memory_fonts; // by folded family
+    uint32_t antialias = MV_TEXT_AA_GRAYSCALE;
+    std::map<std::string, std::shared_ptr<miyov::text::FontData>> memory_fonts; // by folded family
     std::map<std::string, std::string> file_fonts;                            // by folded family
     std::map<std::string, std::string> registered_names; // folded -> as registered
-    std::map<std::string, std::unique_ptr<vexel::text::Face>> faces;          // by key
+    std::map<std::string, std::unique_ptr<miyov::text::Face>> faces;          // by key
     // System lookups: folded family + style -> face key ("" = not found).
     std::map<std::string, std::string> family_cache;
-    vexel::text::GlyphAtlas atlas;
+    miyov::text::GlyphAtlas atlas;
     hb_buffer_t *buffer = nullptr;
     uint64_t next_face_serial = 1;
     uint32_t live_fonts = 0;
 
-    vx_text_context() { vexel::text::system_fonts_retain(); }
-    vx_text_context(const vx_text_context &) = delete;
-    vx_text_context &operator=(const vx_text_context &) = delete;
-    ~vx_text_context();
+    mv_text_context() { miyov::text::system_fonts_retain(); }
+    mv_text_context(const mv_text_context &) = delete;
+    mv_text_context &operator=(const mv_text_context &) = delete;
+    ~mv_text_context();
 };
 
-struct vx_font {
-    vx_text_context *context = nullptr;
+struct mv_font {
+    mv_text_context *context = nullptr;
     float size = 0.0f;
-    uint32_t weight = VX_FONT_WEIGHT_REGULAR;
+    uint32_t weight = MV_FONT_WEIGHT_REGULAR;
     bool italic = false;
     std::string preferred_fallback; // first family of the chain, for fallback hints
     // faces[0..chain_size) come from the family chain; later ones are
     // system fallbacks appended on demand.
-    std::vector<vexel::text::FontFace> faces;
+    std::vector<miyov::text::FontFace> faces;
     size_t chain_size = 0;
     std::unordered_map<uint32_t, int32_t> fallback_by_codepoint; // -1 = none
 
-    vx_font() = default;
-    vx_font(const vx_font &) = delete;
-    vx_font &operator=(const vx_font &) = delete;
-    ~vx_font();
+    mv_font() = default;
+    mv_font(const mv_font &) = delete;
+    mv_font &operator=(const mv_font &) = delete;
+    ~mv_font();
 };
 
-struct vx_text_layout {
-    vx_text_context *context = nullptr;
-    vx_font *font = nullptr;
+struct mv_text_layout {
+    mv_text_context *context = nullptr;
+    mv_font *font = nullptr;
     std::string text;
     float max_width = 0.0f;
-    uint32_t align = VX_TEXT_ALIGN_START;
+    uint32_t align = MV_TEXT_ALIGN_START;
     float line_spacing = 1.0f;
     float box_width = 0.0f; // max_width, or the widest line when not wrapping
-    vx_text_metrics metrics{};
-    std::vector<vexel::text::Line> lines;
+    mv_text_metrics metrics{};
+    std::vector<miyov::text::Line> lines;
     std::vector<uint8_t> grapheme_start; // size text.size() + 1; 1 = boundary
     std::vector<uint8_t> word_break;     // size text.size() + 1; 1 = word boundary
 };
 
-namespace vexel::text {
+namespace miyov::text {
 
 // fonts.cpp
-vx_result create_font(vx_text_context &ctx, const vx_font_desc &desc, vx_font *&out);
+mv_result create_font(mv_text_context &ctx, const mv_font_desc &desc, mv_font *&out);
 // Index of the face to use for the grapheme cluster [begin, end) of `text`;
 // appends a system fallback face when nothing in the font covers it.
-int32_t face_for_cluster(vx_font &font, const std::string &text, size_t begin, size_t end,
+int32_t face_for_cluster(mv_font &font, const std::string &text, size_t begin, size_t end,
                          int32_t preferred);
 std::string fold_family(const std::string &family);
 bool ensure_size(Face &face, int32_t pixel_size_26_6, FT_Size &out);
 
 // shaper.cpp
-vx_result build_layout(vx_text_layout &layout, uint32_t direction);
+mv_result build_layout(mv_text_layout &layout, uint32_t direction);
 
 // utf8 boundaries
 void compute_graphemes(const std::string &text, std::vector<uint8_t> &out);
 void compute_words(const std::string &text, std::vector<uint8_t> &out);
 
-} // namespace vexel::text
+} // namespace miyov::text

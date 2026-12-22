@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
-"""Builds VexelUI's patched AccessKit (accesskit-c) static libraries.
+# Copyright (c) 2026 The MiyovUI Authors
+"""Builds MiyovUI's patched AccessKit (accesskit-c) static libraries.
 
 Downloads the pinned accesskit-c release (source and C header) and the
 pinned AccessKit platform crates from crates.io, checks every download
@@ -17,8 +17,8 @@ static library per Rust target into the accesskit-c archive layout:
 Run it once per machine that can build a group of targets (Linux for the
 Linux and MinGW targets, Windows for the MSVC ones), then merge the
 outputs and zip them (--zip). .github/workflows/accesskit.yml does this
-and publishes the zip as a release asset, which cmake/VexelA11y.cmake
-downloads pinned by SHA-256, so building VexelUI needs no Rust.
+and publishes the zip as a release asset, which cmake/MiyovA11y.cmake
+downloads pinned by SHA-256, so building MiyovUI needs no Rust.
 
 Usage:
     build_accesskit.py --out DIR --target TRIPLE [--target TRIPLE ...]
@@ -77,7 +77,7 @@ def sha256(path):
 
 def download(url, dest, expected):
     print(f"download {url}", flush=True)
-    request = urllib.request.Request(url, headers={"User-Agent": "vexelui-accesskit-build"})
+    request = urllib.request.Request(url, headers={"User-Agent": "miyovui-accesskit-build"})
     with urllib.request.urlopen(request) as response, open(dest, "wb") as f:
         shutil.copyfileobj(response, f)
     actual = sha256(dest)
@@ -128,7 +128,7 @@ def prepare(work):
 
 def build(args):
     out = pathlib.Path(args.out).resolve()
-    with tempfile.TemporaryDirectory(prefix="vexel-accesskit-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="miyov-accesskit-") as tmp:
         work = pathlib.Path(tmp)
         source = prepare(work)
         (out / "include").mkdir(parents=True, exist_ok=True)

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-render SOFTWARE backend: Blend2D CPU rasterizer (premultiplied
+// miyov-render SOFTWARE backend: Blend2D CPU rasterizer (premultiplied
 // BGRA32, analytic anti-aliasing) drawing into a persistent image. Only the
 // damage rect is redrawn and presented:
 //
-//   headless : nothing to present; vx_canvas_read_pixels() reads the image.
+//   headless : nothing to present; mv_canvas_read_pixels() reads the image.
 //   X11      : XPutImage of the damage rect into a server-side pixmap, then
 //              one XCopyArea to the window (no torn frames; 32-bit ARGB
 //              visuals included).
@@ -31,7 +31,7 @@
 
 #if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
 #include <emmintrin.h>
-#define VX_SOFTWARE_SSE2 1
+#define MV_SOFTWARE_SSE2 1
 #endif
 
 #include <algorithm>
@@ -51,31 +51,31 @@
 #include <windows.h>
 #endif
 
-#if defined(VEXEL_HAVE_X11)
+#if defined(MIYOV_HAVE_X11)
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #endif
 
-#if defined(VEXEL_HAVE_WAYLAND)
+#if defined(MIYOV_HAVE_WAYLAND)
 #include <wayland-client.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
 
-namespace vexel::render {
+namespace miyov::render {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-vx_irect intersect(const vx_irect &a, const vx_irect &b) {
+mv_irect intersect(const mv_irect &a, const mv_irect &b) {
     const int32_t x0 = std::max(a.x, b.x);
     const int32_t y0 = std::max(a.y, b.y);
     const int32_t x1 = std::min(a.x + a.width, b.x + b.width);
     const int32_t y1 = std::min(a.y + a.height, b.y + b.height);
-    return vx_irect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
+    return mv_irect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
 }
 
-[[maybe_unused]] vx_irect unite(const vx_irect &a, const vx_irect &b) {
+[[maybe_unused]] mv_irect unite(const mv_irect &a, const mv_irect &b) {
     if (a.width <= 0 || a.height <= 0) {
         return b;
     }
@@ -86,12 +86,12 @@ vx_irect intersect(const vx_irect &a, const vx_irect &b) {
     const int32_t y0 = std::min(a.y, b.y);
     const int32_t x1 = std::max(a.x + a.width, b.x + b.width);
     const int32_t y1 = std::max(a.y + a.height, b.y + b.height);
-    return vx_irect{x0, y0, x1 - x0, y1 - y0};
+    return mv_irect{x0, y0, x1 - x0, y1 - y0};
 }
 
-BLRgba to_bl(const vx_color &c) { return BLRgba(c.r, c.g, c.b, c.a); }
+BLRgba to_bl(const mv_color &c) { return BLRgba(c.r, c.g, c.b, c.a); }
 
-BLRgba64 to_bl64(const vx_color &c) {
+BLRgba64 to_bl64(const mv_color &c) {
     auto q = [](float v) { return static_cast<uint32_t>(std::lround(v * 65535.0f)); };
     return BLRgba64(q(c.r), q(c.g), q(c.b), q(c.a));
 }
@@ -105,12 +105,12 @@ class Presenter {
     Presenter &operator=(const Presenter &) = delete;
     virtual ~Presenter() = default;
     virtual const char *name() const = 0;
-    virtual vx_result present(const BLImageData &image, const vx_irect &damage) = 0;
+    virtual mv_result present(const BLImageData &image, const mv_irect &damage) = 0;
     virtual void resized() {}
     virtual bool transparent() const { return false; }
 };
 
-#if defined(VEXEL_HAVE_X11)
+#if defined(MIYOV_HAVE_X11)
 class X11Presenter final : public Presenter {
   public:
     X11Presenter(Display *d, Window w) : display_(d), window_(w) {}
@@ -122,29 +122,29 @@ class X11Presenter final : public Presenter {
             XFreeGC(display_, gc_);
         }
     }
-    vx_result init() {
+    mv_result init() {
         XWindowAttributes attrs{};
         if (XGetWindowAttributes(display_, window_, &attrs) == 0) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         if (attrs.depth != 24 && attrs.depth != 32) {
-            return VX_ERROR_UNSUPPORTED; // 16-bit or paletted visuals
+            return MV_ERROR_UNSUPPORTED; // 16-bit or paletted visuals
         }
         visual_ = attrs.visual;
         depth_ = attrs.depth;
         gc_ = XCreateGC(display_, window_, 0, nullptr);
-        return gc_ != nullptr ? VX_OK : VX_ERROR_PLATFORM;
+        return gc_ != nullptr ? MV_OK : MV_ERROR_PLATFORM;
     }
     const char *name() const override { return "software (blend2d, x11)"; }
     bool transparent() const override { return depth_ == 32; }
-    vx_result present(const BLImageData &image, const vx_irect &d) override {
+    mv_result present(const BLImageData &image, const mv_irect &d) override {
         XImage *xi = XCreateImage(display_, visual_, static_cast<unsigned>(depth_), ZPixmap, 0,
                                   static_cast<char *>(image.pixel_data),
                                   static_cast<unsigned>(image.size.w),
                                   static_cast<unsigned>(image.size.h), 32,
                                   static_cast<int>(image.stride));
         if (xi == nullptr) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         xi->byte_order = LSBFirst; // BGRA in memory
         // Into a pixmap in the X server first, then one XCopyArea onto the
@@ -172,7 +172,7 @@ class X11Presenter final : public Presenter {
         xi->data = nullptr; // owned by Blend2D
         XDestroyImage(xi);
         XFlush(display_);
-        return VX_OK;
+        return MV_OK;
     }
 
   private:
@@ -187,7 +187,7 @@ class X11Presenter final : public Presenter {
 };
 #endif
 
-#if defined(VEXEL_HAVE_WAYLAND)
+#if defined(MIYOV_HAVE_WAYLAND)
 class WaylandPresenter final : public Presenter {
   public:
     WaylandPresenter(wl_display *d, wl_surface *s, bool transparent)
@@ -206,16 +206,16 @@ class WaylandPresenter final : public Presenter {
         }
     }
 
-    vx_result init() {
+    mv_result init() {
         queue_ = wl_display_create_queue(display_);
         if (queue_ == nullptr) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
-        // Bind wl_shm on a private queue so vexel-window's dispatch never
+        // Bind wl_shm on a private queue so miyov-window's dispatch never
         // sees our buffer events and we never dispatch its events.
         auto *wrapper = static_cast<wl_display *>(wl_proxy_create_wrapper(display_));
         if (wrapper == nullptr) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(wrapper), queue_);
         registry_ = wl_display_get_registry(wrapper);
@@ -232,9 +232,9 @@ class WaylandPresenter final : public Presenter {
         };
         wl_registry_add_listener(registry_, &listener, this);
         if (wl_display_roundtrip_queue(display_, queue_) < 0 || shm_ == nullptr) {
-            return VX_ERROR_UNSUPPORTED;
+            return MV_ERROR_UNSUPPORTED;
         }
-        return VX_OK;
+        return MV_OK;
     }
 
     const char *name() const override { return "software (blend2d, wayland shm)"; }
@@ -242,7 +242,7 @@ class WaylandPresenter final : public Presenter {
 
     void resized() override { buffers_.clear(); }
 
-    vx_result present(const BLImageData &image, const vx_irect &damage) override {
+    mv_result present(const BLImageData &image, const mv_irect &damage) override {
         wl_display_dispatch_queue_pending(display_, queue_);
         const int w = image.size.w;
         const int h = image.size.h;
@@ -250,7 +250,7 @@ class WaylandPresenter final : public Presenter {
         if (target == nullptr) {
             // Every buffer is still held: let the compositor answer once.
             if (wl_display_roundtrip_queue(display_, queue_) < 0) {
-                return VX_ERROR_PLATFORM;
+                return MV_ERROR_PLATFORM;
             }
             target = acquire(w, h);
         }
@@ -258,10 +258,10 @@ class WaylandPresenter final : public Presenter {
             target = create_buffer(w, h);
         }
         if (target == nullptr) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
-        const vx_irect full{0, 0, w, h};
-        const vx_irect copy = intersect(target->stale_all ? full : unite(target->stale, damage), full);
+        const mv_irect full{0, 0, w, h};
+        const mv_irect copy = intersect(target->stale_all ? full : unite(target->stale, damage), full);
         const auto *src = static_cast<const uint8_t *>(image.pixel_data);
         auto *dst = static_cast<uint8_t *>(target->data);
         for (int32_t y = copy.y; y < copy.y + copy.height; ++y) {
@@ -273,7 +273,7 @@ class WaylandPresenter final : public Presenter {
                         static_cast<size_t>(copy.width) * 4U);
         }
         target->stale_all = false;
-        target->stale = vx_irect{0, 0, 0, 0};
+        target->stale = mv_irect{0, 0, 0, 0};
         for (auto &b : buffers_) {
             if (b.get() != target) {
                 b->stale = unite(b->stale, damage);
@@ -284,7 +284,7 @@ class WaylandPresenter final : public Presenter {
         wl_surface_commit(surface_);
         target->busy = true;
         wl_display_flush(display_);
-        return VX_OK;
+        return MV_OK;
     }
 
   private:
@@ -297,7 +297,7 @@ class WaylandPresenter final : public Presenter {
         int stride = 0;
         bool busy = false;
         bool stale_all = true;
-        vx_irect stale{0, 0, 0, 0};
+        mv_irect stale{0, 0, 0, 0};
         Buffer() = default;
         Buffer(const Buffer &) = delete;
         Buffer &operator=(const Buffer &) = delete;
@@ -332,7 +332,7 @@ class WaylandPresenter final : public Presenter {
         b->height = h;
         b->stride = w * 4;
         b->size = static_cast<size_t>(b->stride) * static_cast<size_t>(h);
-        const int fd = memfd_create("vexel-shm", MFD_CLOEXEC);
+        const int fd = memfd_create("miyov-shm", MFD_CLOEXEC);
         if (fd < 0) {
             return nullptr;
         }
@@ -375,10 +375,10 @@ class GdiPresenter final : public Presenter {
   public:
     explicit GdiPresenter(HWND hwnd) : hwnd_(hwnd) {}
     const char *name() const override { return "software (blend2d, gdi)"; }
-    vx_result present(const BLImageData &image, const vx_irect &d) override {
+    mv_result present(const BLImageData &image, const mv_irect &d) override {
         HDC dc = GetDC(hwnd_);
         if (dc == nullptr) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         IntersectClipRect(dc, d.x, d.y, d.x + d.width, d.y + d.height);
         BITMAPINFO info{};
@@ -391,7 +391,7 @@ class GdiPresenter final : public Presenter {
         StretchDIBits(dc, 0, 0, image.size.w, image.size.h, 0, 0, image.size.w, image.size.h,
                       image.pixel_data, &info, DIB_RGB_COLORS, SRCCOPY);
         ReleaseDC(hwnd_, dc);
-        return VX_OK;
+        return MV_OK;
     }
 
   private:
@@ -403,7 +403,7 @@ class GdiPresenter final : public Presenter {
 
 class SoftwareBackend final : public Backend {
   public:
-    explicit SoftwareBackend(const vx_surface_desc &s) : surface_(s) {}
+    explicit SoftwareBackend(const mv_surface_desc &s) : surface_(s) {}
 
     ~SoftwareBackend() override {
         if (active_) {
@@ -411,29 +411,29 @@ class SoftwareBackend final : public Backend {
         }
     }
 
-    vx_result init() {
+    mv_result init() {
         switch (surface_.kind) {
-        case VX_SURFACE_HEADLESS:
+        case MV_SURFACE_HEADLESS:
             break;
-#if defined(VEXEL_HAVE_X11)
-        case VX_SURFACE_X11: {
+#if defined(MIYOV_HAVE_X11)
+        case MV_SURFACE_X11: {
             auto p = std::make_unique<X11Presenter>(
                 static_cast<Display *>(surface_.native_display),
                 static_cast<Window>(reinterpret_cast<uintptr_t>(surface_.native_window)));
-            if (const vx_result r = p->init(); r != VX_OK) {
+            if (const mv_result r = p->init(); r != MV_OK) {
                 return r;
             }
             presenter_ = std::move(p);
             break;
         }
 #endif
-#if defined(VEXEL_HAVE_WAYLAND)
-        case VX_SURFACE_WAYLAND: {
+#if defined(MIYOV_HAVE_WAYLAND)
+        case MV_SURFACE_WAYLAND: {
             auto p = std::make_unique<WaylandPresenter>(
                 static_cast<wl_display *>(surface_.native_display),
                 static_cast<wl_surface *>(surface_.native_window),
-                (surface_.flags & VX_SURFACE_FLAG_TRANSPARENT) != 0U);
-            if (const vx_result r = p->init(); r != VX_OK) {
+                (surface_.flags & MV_SURFACE_FLAG_TRANSPARENT) != 0U);
+            if (const mv_result r = p->init(); r != MV_OK) {
                 return r;
             }
             presenter_ = std::move(p);
@@ -441,26 +441,26 @@ class SoftwareBackend final : public Backend {
         }
 #endif
 #if defined(_WIN32)
-        case VX_SURFACE_WIN32:
+        case MV_SURFACE_WIN32:
             presenter_ = std::make_unique<GdiPresenter>(static_cast<HWND>(surface_.native_window));
             break;
 #endif
         default:
-            return VX_ERROR_UNSUPPORTED;
+            return MV_ERROR_UNSUPPORTED;
         }
         return allocate();
     }
 
-    uint32_t kind() const override { return VX_RENDER_BACKEND_SOFTWARE; }
+    uint32_t kind() const override { return MV_RENDER_BACKEND_SOFTWARE; }
     bool transparent() const override {
         return presenter_ ? presenter_->transparent()
-                          : (surface_.flags & VX_SURFACE_FLAG_TRANSPARENT) != 0U;
+                          : (surface_.flags & MV_SURFACE_FLAG_TRANSPARENT) != 0U;
     }
     const char *description() const override {
         return presenter_ ? presenter_->name() : "software (blend2d, headless)";
     }
 
-    vx_result resize(const vx_surface_desc &s) override {
+    mv_result resize(const mv_surface_desc &s) override {
         surface_.pixel_width = s.pixel_width;
         surface_.pixel_height = s.pixel_height;
         surface_.dpi_scale = s.dpi_scale;
@@ -470,53 +470,53 @@ class SoftwareBackend final : public Backend {
         return allocate();
     }
 
-    vx_result begin_frame(const vx_irect &) override {
+    mv_result begin_frame(const mv_irect &) override {
         BLContextCreateInfo info{};
         info.thread_count = 0; // synchronous: lowest latency, no worker threads
         if (ctx_.begin(image_, info) != BL_SUCCESS) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         active_ = true;
         // A new context starts unclipped.
-        clip_ = vx_irect{0, 0, surface_.pixel_width, surface_.pixel_height};
+        clip_ = mv_irect{0, 0, surface_.pixel_width, surface_.pixel_height};
         ctx_.set_comp_op(BL_COMP_OP_SRC_OVER);
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result end_frame(const vx_irect &damage) override {
+    mv_result end_frame(const mv_irect &damage) override {
         ctx_.end();
         active_ = false;
         if (!presenter_ || damage.width <= 0 || damage.height <= 0) {
-            return VX_OK;
+            return MV_OK;
         }
         BLImageData data{};
         if (image_.get_data(&data) != BL_SUCCESS) {
-            return VX_ERROR_UNKNOWN;
+            return MV_ERROR_UNKNOWN;
         }
         return presenter_->present(data, damage);
     }
 
-    void set_clip(const vx_irect &c) override {
+    void set_clip(const mv_irect &c) override {
         clip_ = c;
         ctx_.restore_clipping();
         ctx_.clip_to_rect(BLRectI(c.x, c.y, c.width, c.height));
     }
 
-    vx_result clear(const vx_color &color) override {
+    mv_result clear(const mv_color &color) override {
         // An opaque clear of the damage is a plain store of whole pixels (the
         // clip snaps to whole pixels), done here instead of Blend2D's generic
         // copy loop.
         if (color.a >= 1.0f && clear_opaque(to_bl(color))) {
-            return VX_OK;
+            return MV_OK;
         }
         ctx_.set_comp_op(BL_COMP_OP_SRC_COPY);
         ctx_.fill_all(to_bl(color));
         ctx_.set_comp_op(BL_COMP_OP_SRC_OVER);
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result fill_rounded_rect(const vx_rect &r, const vx_corner_radii &radii,
-                                const vx_color &color) override {
+    mv_result fill_rounded_rect(const mv_rect &r, const mv_corner_radii &radii,
+                                const mv_color &color) override {
         const double s = surface_.dpi_scale;
         const double x0 = r.x * s;
         const double y0 = r.y * s;
@@ -531,7 +531,7 @@ class SoftwareBackend final : public Backend {
             if (!fill_translucent_rect(x0, y0, x1, y1, c)) {
                 ctx_.fill_rect(BLRect(x0, y0, x1 - x0, y1 - y0), c);
             }
-            return VX_OK;
+            return MV_OK;
         }
         if (tl == tr && tr == br && br == bl) {
             // The rows between the corners (whole device rows) are a plain
@@ -563,10 +563,10 @@ class SoftwareBackend final : public Backend {
                 caps.line_to(x0, ye);
                 caps.close();
                 ctx_.fill_path(caps, c);
-                return VX_OK;
+                return MV_OK;
             }
             ctx_.fill_round_rect(BLRoundRect(x0, y0, x1 - x0, y1 - y0, tl, tl), c);
-            return VX_OK;
+            return MV_OK;
         }
         BLPath path;
         path.move_to(x0 + tl, y0);
@@ -588,25 +588,25 @@ class SoftwareBackend final : public Backend {
         }
         path.close();
         ctx_.fill_path(path, c);
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result fill_linear_gradient(const vx_rect &r, vx_point start, vx_point end,
+    mv_result fill_linear_gradient(const mv_rect &r, mv_point start, mv_point end,
                                    const StopList &stops) override {
         const double s = surface_.dpi_scale;
         BLGradient gradient(BLLinearGradientValues(start.x * s, start.y * s, end.x * s, end.y * s));
-        for (const vx_gradient_stop &stop : stops) {
+        for (const mv_gradient_stop &stop : stops) {
             gradient.add_stop(stop.offset, to_bl64(stop.color));
         }
         ctx_.fill_rect(BLRect(r.x * s, r.y * s, r.width * s, r.height * s), gradient);
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result draw_shadow(const vx_rect &r, const vx_corner_radii &radii, float sigma, vx_point offset,
-                          const vx_color &color) override {
+    mv_result draw_shadow(const mv_rect &r, const mv_corner_radii &radii, float sigma, mv_point offset,
+                          const mv_color &color) override {
         const float s = surface_.dpi_scale;
         const float sig = sigma * s;
-        const vx_rect shape{(r.x + offset.x), (r.y + offset.y), r.width, r.height};
+        const mv_rect shape{(r.x + offset.x), (r.y + offset.y), r.width, r.height};
         if (sig < 0.5f) {
             return fill_rounded_rect(shape, radii, color);
         }
@@ -615,13 +615,13 @@ class SoftwareBackend final : public Backend {
         const float hw = shape.width * s * 0.5f;
         const float hh = shape.height * s * 0.5f;
         const float reach = 3.0f * sig;
-        const vx_irect bounds{static_cast<int32_t>(std::floor(x0 - reach)),
+        const mv_irect bounds{static_cast<int32_t>(std::floor(x0 - reach)),
                               static_cast<int32_t>(std::floor(y0 - reach)),
                               static_cast<int32_t>(std::ceil(2.0f * (hw + reach))) + 1,
                               static_cast<int32_t>(std::ceil(2.0f * (hh + reach))) + 1};
-        const vx_irect area = intersect(bounds, clip_);
+        const mv_irect area = intersect(bounds, clip_);
         if (area.width <= 0 || area.height <= 0) {
-            return VX_OK;
+            return MV_OK;
         }
         ShadowKey key{};
         key.width = bounds.width;
@@ -643,49 +643,49 @@ class SoftwareBackend final : public Backend {
                 if (built.bytes > kShadowCacheBytes / 2) {
                     // Too large to keep (a window-sized shadow): draw it once.
                     draw_shadow_mask(built, bounds, area, c);
-                    return VX_OK;
+                    return MV_OK;
                 }
                 mask = &keep_shadow(std::move(built));
             }
             draw_shadow_mask(*mask, bounds, area, c);
         } catch (const std::bad_alloc &) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result draw_image_quads(const vx_image_view &image, const vx_image_quad *quads, size_t count,
-                               const vx_color &color) override {
-        if (image.format == VX_PIXEL_LCD_RGBA && !transparent()) {
+    mv_result draw_image_quads(const mv_image_view &image, const mv_image_quad *quads, size_t count,
+                               const mv_color &color) override {
+        if (image.format == MV_PIXEL_LCD_RGBA && !transparent()) {
             return draw_lcd(image, quads, count, color);
         }
         BLImage source;
-        if (image.format == VX_PIXEL_A8) {
+        if (image.format == MV_PIXEL_A8) {
             // Wrap the caller's pixels: Blend2D renders synchronously here
             // (thread_count 0), so they are read before this call returns.
             if (source.create_from_data(image.width, image.height, BL_FORMAT_A8,
                                         const_cast<uint8_t *>(image.pixels), image.stride,
                                         BL_DATA_ACCESS_READ, nullptr, nullptr) != BL_SUCCESS) {
-                return VX_ERROR_OUT_OF_MEMORY;
+                return MV_ERROR_OUT_OF_MEMORY;
             }
             const BLRgba c = to_bl(color);
             for (size_t i = 0; i < count; ++i) {
-                const vx_image_quad &q = quads[i];
+                const mv_image_quad &q = quads[i];
                 ctx_.fill_mask(BLPointI(q.dst_x, q.dst_y), source,
                                BLRectI(q.src_x, q.src_y, q.width, q.height), c);
             }
-            return VX_OK;
+            return MV_OK;
         }
         // LCD on a translucent target (drawn as grayscale from the max
         // channel) and premultiplied RGBA: convert each block to PRGB32.
-        const bool lcd = image.format == VX_PIXEL_LCD_RGBA;
+        const bool lcd = image.format == MV_PIXEL_LCD_RGBA;
         const BLRgba32 solid(static_cast<uint32_t>(std::lround(color.r * 255.0f)),
                              static_cast<uint32_t>(std::lround(color.g * 255.0f)),
                              static_cast<uint32_t>(std::lround(color.b * 255.0f)), 255U);
         ctx_.save();
         ctx_.set_global_alpha(color.a);
         for (size_t i = 0; i < count; ++i) {
-            const vx_image_quad &q = quads[i];
+            const mv_image_quad &q = quads[i];
             if (q.width <= 0 || q.height <= 0) {
                 continue;
             }
@@ -695,7 +695,7 @@ class SoftwareBackend final : public Backend {
                 if (mask.create(q.width, q.height, BL_FORMAT_A8) != BL_SUCCESS ||
                     mask.make_mutable(&md) != BL_SUCCESS) {
                     ctx_.restore();
-                    return VX_ERROR_OUT_OF_MEMORY;
+                    return MV_ERROR_OUT_OF_MEMORY;
                 }
                 for (int32_t y = 0; y < q.height; ++y) {
                     const uint8_t *src = image.pixels + static_cast<intptr_t>(q.src_y + y) * image.stride +
@@ -713,7 +713,7 @@ class SoftwareBackend final : public Backend {
             if (block.create(q.width, q.height, BL_FORMAT_PRGB32) != BL_SUCCESS ||
                 block.make_mutable(&bd) != BL_SUCCESS) {
                 ctx_.restore();
-                return VX_ERROR_OUT_OF_MEMORY;
+                return MV_ERROR_OUT_OF_MEMORY;
             }
             for (int32_t y = 0; y < q.height; ++y) {
                 const uint8_t *src = image.pixels + static_cast<intptr_t>(q.src_y + y) * image.stride +
@@ -729,7 +729,7 @@ class SoftwareBackend final : public Backend {
             ctx_.blit_image(BLPointI(q.dst_x, q.dst_y), block);
         }
         ctx_.restore();
-        return VX_OK;
+        return MV_OK;
     }
 
     void trim() override {
@@ -738,20 +738,20 @@ class SoftwareBackend final : public Backend {
         shadow_bytes_ = 0;
     }
 
-    vx_result read_pixels(const uint8_t **out_rgba, int32_t *out_width, int32_t *out_height) override {
+    mv_result read_pixels(const uint8_t **out_rgba, int32_t *out_width, int32_t *out_height) override {
         if (active_) {
             ctx_.flush(BL_CONTEXT_FLUSH_SYNC);
         }
         BLImageData data{};
         if (image_.get_data(&data) != BL_SUCCESS) {
-            return VX_ERROR_UNKNOWN;
+            return MV_ERROR_UNKNOWN;
         }
         const int w = data.size.w;
         const int h = data.size.h;
         try {
             rgba_.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4U);
         } catch (const std::bad_alloc &) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         // Premultiplied BGRA32 -> straight RGBA8.
         for (int y = 0; y < h; ++y) {
@@ -780,7 +780,7 @@ class SoftwareBackend final : public Backend {
         if (out_height != nullptr) {
             *out_height = h;
         }
-        return VX_OK;
+        return MV_OK;
     }
 
   private:
@@ -794,7 +794,7 @@ class SoftwareBackend final : public Backend {
     // when the fill is not one this path handles. Only with SSE2: a plain C++
     // loop is no faster than Blend2D's.
     bool fill_translucent_rect(double x0, double y0, double x1, double y1, const BLRgba &c) {
-#if !defined(VX_SOFTWARE_SSE2)
+#if !defined(MV_SOFTWARE_SSE2)
         (void)x0, (void)y0, (void)x1, (void)y1, (void)c;
         return false;
 #else
@@ -817,9 +817,9 @@ class SoftwareBackend final : public Backend {
         const int iy0 = static_cast<int>(std::ceil(y0));
         const int ix1 = static_cast<int>(std::floor(x1));
         const int iy1 = static_cast<int>(std::floor(y1));
-        const vx_irect bounds{0, 0, surface_.pixel_width, surface_.pixel_height};
-        const vx_irect whole{ix0, iy0, std::max(0, ix1 - ix0), std::max(0, iy1 - iy0)};
-        const vx_irect inner = intersect(intersect(whole, clip_), bounds);
+        const mv_irect bounds{0, 0, surface_.pixel_width, surface_.pixel_height};
+        const mv_irect whole{ix0, iy0, std::max(0, ix1 - ix0), std::max(0, iy1 - iy0)};
+        const mv_irect inner = intersect(intersect(whole, clip_), bounds);
         constexpr int64_t kMinPixels = 1024; // below this Blend2D's setup cost dominates
         if (inner.width <= 0 || inner.height <= 0 ||
             static_cast<int64_t>(inner.width) * inner.height < kMinPixels) {
@@ -870,14 +870,14 @@ class SoftwareBackend final : public Backend {
     }
 
     bool clear_opaque(const BLRgba &c) {
-#if !defined(VX_SOFTWARE_SSE2)
+#if !defined(MV_SOFTWARE_SSE2)
         (void)c;
         return false;
 #else
         if (!active_ || ctx_.global_alpha() != 1.0 || ctx_.final_transform().type() != BL_TRANSFORM_TYPE_IDENTITY) {
             return false;
         }
-        const vx_irect area = intersect(clip_, vx_irect{0, 0, surface_.pixel_width, surface_.pixel_height});
+        const mv_irect area = intersect(clip_, mv_irect{0, 0, surface_.pixel_width, surface_.pixel_height});
         if (area.width <= 0 || area.height <= 0) {
             return true;
         }
@@ -895,7 +895,7 @@ class SoftwareBackend final : public Backend {
 #endif
     }
 
-    static void copy_span_rows(const BLImageData &fb, const vx_irect &area, uint32_t src) {
+    static void copy_span_rows(const BLImageData &fb, const mv_irect &area, uint32_t src) {
         for (int32_t y = area.y; y < area.y + area.height; ++y) {
             auto *row = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(fb.pixel_data) +
                                                      static_cast<intptr_t>(y) * fb.stride) +
@@ -904,13 +904,13 @@ class SoftwareBackend final : public Backend {
         }
     }
 
-    static void blend_span_rows(const BLImageData &fb, const vx_irect &area, uint32_t src, uint32_t inv_a) {
+    static void blend_span_rows(const BLImageData &fb, const mv_irect &area, uint32_t src, uint32_t inv_a) {
         for (int32_t y = area.y; y < area.y + area.height; ++y) {
             auto *row = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(fb.pixel_data) +
                                                      static_cast<intptr_t>(y) * fb.stride) +
                         area.x;
             int32_t x = 0;
-#if defined(VX_SOFTWARE_SSE2)
+#if defined(MV_SOFTWARE_SSE2)
             const __m128i s4 = _mm_set1_epi32(static_cast<int>(src));
             const __m128i inv = _mm_set1_epi16(static_cast<short>(inv_a));
             const __m128i half = _mm_set1_epi16(0x80);
@@ -940,24 +940,24 @@ class SoftwareBackend final : public Backend {
 
     // Subpixel text on an opaque target: per-channel coverage blended
     // straight into the framebuffer (Blend2D has no per-channel masks).
-    vx_result draw_lcd(const vx_image_view &image, const vx_image_quad *quads, size_t count,
-                       const vx_color &color) {
+    mv_result draw_lcd(const mv_image_view &image, const mv_image_quad *quads, size_t count,
+                       const mv_color &color) {
         if (active_) {
             ctx_.flush(BL_CONTEXT_FLUSH_SYNC);
         }
         BLImageData fb{};
         if (image_.get_data(&fb) != BL_SUCCESS) {
-            return VX_ERROR_UNKNOWN;
+            return MV_ERROR_UNKNOWN;
         }
-        const vx_irect bounds{0, 0, fb.size.w, fb.size.h};
-        const vx_irect clip = intersect(clip_, bounds);
+        const mv_irect bounds{0, 0, fb.size.w, fb.size.h};
+        const mv_irect clip = intersect(clip_, bounds);
         // Color channels in framebuffer order (B, G, R) and the coverage
         // channel feeding each.
         const float col[3] = {color.b, color.g, color.r};
         const int cov_index[3] = {2, 1, 0};
         for (size_t i = 0; i < count; ++i) {
-            const vx_image_quad &q = quads[i];
-            const vx_irect area = intersect(vx_irect{q.dst_x, q.dst_y, q.width, q.height}, clip);
+            const mv_image_quad &q = quads[i];
+            const mv_irect area = intersect(mv_irect{q.dst_x, q.dst_y, q.width, q.height}, clip);
             for (int32_t y = area.y; y < area.y + area.height; ++y) {
                 const uint8_t *src = image.pixels +
                                      static_cast<intptr_t>(q.src_y + (y - q.dst_y)) * image.stride +
@@ -979,25 +979,25 @@ class SoftwareBackend final : public Backend {
                 }
             }
         }
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result allocate() {
+    mv_result allocate() {
         BLImage image;
         if (image.create(surface_.pixel_width, surface_.pixel_height, BL_FORMAT_PRGB32) != BL_SUCCESS) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         // Start transparent black so the first partial frame is defined.
         BLImageData data{};
         if (image.make_mutable(&data) != BL_SUCCESS) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         for (int y = 0; y < data.size.h; ++y) {
             std::memset(static_cast<uint8_t *>(data.pixel_data) + static_cast<intptr_t>(y) * data.stride,
                         0, static_cast<size_t>(data.size.w) * 4U);
         }
         image_ = std::move(image);
-        return VX_OK;
+        return MV_OK;
     }
 
     // ---- shadow masks ---------------------------------------------------------------
@@ -1027,13 +1027,13 @@ class SoftwareBackend final : public Backend {
     };
 
     struct ShadowBand {
-        vx_irect rect{0, 0, 0, 0}; // relative to the shadow's bounds
+        mv_irect rect{0, 0, 0, 0}; // relative to the shadow's bounds
         std::vector<uint8_t> pixels;
     };
 
     struct ShadowMask {
         ShadowKey key{};
-        vx_irect solid{0, 0, 0, 0}; // fully covered, relative to the bounds
+        mv_irect solid{0, 0, 0, 0}; // fully covered, relative to the bounds
         ShadowBand bands[4];
         size_t bytes = 0;
         uint64_t used = 0;
@@ -1080,34 +1080,34 @@ class SoftwareBackend final : public Backend {
         // corner zones take the per-pixel integral.
         const float straight_x = inner_x;
         const float straight_y = inner_y;
-        const vx_irect all{0, 0, k.width, k.height};
+        const mv_irect all{0, 0, k.width, k.height};
         if (inner_x > 0.0f && inner_y > 0.0f) {
             // Every pixel whose centre is inside this rect has coverage 1.
             const auto sx0 = static_cast<int32_t>(std::ceil(k.cx - inner_x));
             const auto sy0 = static_cast<int32_t>(std::ceil(k.cy - inner_y));
             const auto sx1 = static_cast<int32_t>(std::floor(k.cx + inner_x));
             const auto sy1 = static_cast<int32_t>(std::floor(k.cy + inner_y));
-            m.solid = intersect(vx_irect{sx0, sy0, sx1 - sx0, sy1 - sy0}, all);
+            m.solid = intersect(mv_irect{sx0, sy0, sx1 - sx0, sy1 - sy0}, all);
         }
-        vx_irect rects[4] = {};
+        mv_irect rects[4] = {};
         if (m.solid.width > 0 && m.solid.height > 0) {
             const int32_t sx1 = m.solid.x + m.solid.width;
             const int32_t sy1 = m.solid.y + m.solid.height;
-            rects[0] = vx_irect{0, 0, k.width, m.solid.y};                          // top
-            rects[1] = vx_irect{0, sy1, k.width, k.height - sy1};                   // bottom
-            rects[2] = vx_irect{0, m.solid.y, m.solid.x, m.solid.height};           // left
-            rects[3] = vx_irect{sx1, m.solid.y, k.width - sx1, m.solid.height};     // right
+            rects[0] = mv_irect{0, 0, k.width, m.solid.y};                          // top
+            rects[1] = mv_irect{0, sy1, k.width, k.height - sy1};                   // bottom
+            rects[2] = mv_irect{0, m.solid.y, m.solid.x, m.solid.height};           // left
+            rects[3] = mv_irect{sx1, m.solid.y, k.width - sx1, m.solid.height};     // right
         } else {
-            m.solid = vx_irect{0, 0, 0, 0};
+            m.solid = mv_irect{0, 0, 0, 0};
             rects[0] = all;
         }
         std::vector<float> col;
         for (int i = 0; i < 4; ++i) {
-            const vx_irect b = rects[i];
+            const mv_irect b = rects[i];
             ShadowBand &band = m.bands[i];
             band.rect = b;
             if (b.width <= 0 || b.height <= 0) {
-                band.rect = vx_irect{0, 0, 0, 0};
+                band.rect = mv_irect{0, 0, 0, 0};
                 continue;
             }
             col.resize(static_cast<size_t>(b.width));
@@ -1143,13 +1143,13 @@ class SoftwareBackend final : public Backend {
         return m;
     }
 
-    void draw_shadow_mask(const ShadowMask &m, const vx_irect &bounds, const vx_irect &area, const BLRgba &c) {
+    void draw_shadow_mask(const ShadowMask &m, const mv_irect &bounds, const mv_irect &area, const BLRgba &c) {
         for (const ShadowBand &band : m.bands) {
             if (band.rect.width <= 0 || band.rect.height <= 0) {
                 continue;
             }
-            const vx_irect at{bounds.x + band.rect.x, bounds.y + band.rect.y, band.rect.width, band.rect.height};
-            const vx_irect part = intersect(at, area);
+            const mv_irect at{bounds.x + band.rect.x, bounds.y + band.rect.y, band.rect.width, band.rect.height};
+            const mv_irect part = intersect(at, area);
             if (part.width <= 0 || part.height <= 0) {
                 continue;
             }
@@ -1164,8 +1164,8 @@ class SoftwareBackend final : public Backend {
                            BLRectI(part.x - at.x, part.y - at.y, part.width, part.height), c);
         }
         if (m.solid.width > 0 && m.solid.height > 0) {
-            const vx_irect solid = intersect(
-                vx_irect{bounds.x + m.solid.x, bounds.y + m.solid.y, m.solid.width, m.solid.height}, area);
+            const mv_irect solid = intersect(
+                mv_irect{bounds.x + m.solid.x, bounds.y + m.solid.y, m.solid.width, m.solid.height}, area);
             if (solid.width > 0 && solid.height > 0 &&
                 !fill_translucent_rect(solid.x, solid.y, solid.x + solid.width, solid.y + solid.height, c)) {
                 ctx_.fill_rect(BLRectI(solid.x, solid.y, solid.width, solid.height), c);
@@ -1173,11 +1173,11 @@ class SoftwareBackend final : public Backend {
         }
     }
 
-    vx_surface_desc surface_;
+    mv_surface_desc surface_;
     BLImage image_;
     BLContext ctx_;
     bool active_ = false;
-    vx_irect clip_{0, 0, 0, 0};
+    mv_irect clip_{0, 0, 0, 0};
     std::vector<ShadowMask> shadows_;
     size_t shadow_bytes_ = 0;
     uint64_t shadow_clock_ = 0;
@@ -1187,13 +1187,13 @@ class SoftwareBackend final : public Backend {
 
 } // namespace
 
-BackendResult create_software_backend(const vx_surface_desc &surface) {
+BackendResult create_software_backend(const mv_surface_desc &surface) {
     auto backend = std::make_unique<SoftwareBackend>(surface);
-    const vx_result r = backend->init();
-    if (r != VX_OK) {
+    const mv_result r = backend->init();
+    if (r != MV_OK) {
         return BackendResult{nullptr, r};
     }
-    return BackendResult{std::move(backend), VX_OK};
+    return BackendResult{std::move(backend), MV_OK};
 }
 
-} // namespace vexel::render
+} // namespace miyov::render

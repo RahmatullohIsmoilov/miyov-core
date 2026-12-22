@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Text input on X11 through XIM, driven with XTest on a private Xvfb (run
 // via x11_session.sh, never on your desktop):
-//   - plain keys and Shift give VX_EVENT_TEXT_INPUT with the right text;
+//   - plain keys and Shift give MV_EVENT_TEXT_INPUT with the right text;
 //   - a non-Latin keysym (Cyrillic) arrives as UTF-8;
 //   - while text input is enabled, a dead key + letter is composed by the
 //     input method (XIM local compose table) into one character, and the
@@ -15,7 +15,7 @@
 // The test remaps a few spare keycodes of the private server, so the
 // keyboard layout of a real session is never touched.
 
-#include <vexel/vexel.h>
+#include <miyov/miyov.h>
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -40,13 +40,13 @@ struct State {
     bool focused = false;
 };
 
-bool on_event(const vx_event *ev, void *userdata) {
+bool on_event(const mv_event *ev, void *userdata) {
     auto &st = *static_cast<State *>(userdata);
-    if (ev->type == VX_EVENT_TEXT_INPUT) {
+    if (ev->type == MV_EVENT_TEXT_INPUT) {
         st.text += ev->data.text.utf8;
-    } else if (ev->type == VX_EVENT_IME_COMPOSITION) {
+    } else if (ev->type == MV_EVENT_IME_COMPOSITION) {
         ++st.compositions;
-    } else if (ev->type == VX_EVENT_FOCUS) {
+    } else if (ev->type == MV_EVENT_FOCUS) {
         st.focused = ev->data.focus.focused;
     }
     return true;
@@ -55,7 +55,7 @@ bool on_event(const vx_event *ev, void *userdata) {
 void pump_for(int ms) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (std::chrono::steady_clock::now() < end) {
-        vx_wait_events(10);
+        mv_wait_events(10);
     }
 }
 
@@ -109,10 +109,10 @@ class Keyboard {
 
 } // namespace
 
-int pinyin_test(vx_window *window, Display *dpy, State &st, const char *im, Window xid);
+int pinyin_test(mv_window *window, Display *dpy, State &st, const char *im, Window xid);
 
 int main(int argc, char **argv) {
-    if (std::getenv("VEXEL_TEST_PRIVATE_DISPLAY") == nullptr) {
+    if (std::getenv("MIYOV_TEST_PRIVATE_DISPLAY") == nullptr) {
         std::puts("SKIP  run through tests/native/x11_session.sh (private Xvfb only)");
         return 77;
     }
@@ -129,7 +129,7 @@ int main(int argc, char **argv) {
         // The local compose table, not a session IBus/Fcitx.
         setenv("XMODIFIERS", "@im=none", 1);
     }
-    setenv("VEXEL_WINDOW_BACKEND", "x11", 1);
+    setenv("MIYOV_WINDOW_BACKEND", "x11", 1);
     Display *dpy = XOpenDisplay(nullptr);
     if (dpy == nullptr) {
         std::puts("SKIP  no X display");
@@ -145,33 +145,33 @@ int main(int argc, char **argv) {
         return 77;
     }
 
-    vx_window_desc desc{};
+    mv_window_desc desc{};
     desc.struct_size = sizeof(desc);
-    desc.flags = VX_WINDOW_RESIZABLE;
-    desc.title = "vexel text input test";
+    desc.flags = MV_WINDOW_RESIZABLE;
+    desc.title = "miyov text input test";
     desc.width = 400;
     desc.height = 200;
-    vx_window *window = nullptr;
-    if (vx_window_create(&desc, &window) != VX_OK) {
-        std::puts("FAIL  vx_window_create");
+    mv_window *window = nullptr;
+    if (mv_window_create(&desc, &window) != MV_OK) {
+        std::puts("FAIL  mv_window_create");
         return 1;
     }
     State st;
-    vx_window_set_event_callback(window, on_event, &st);
-    vx_window_show(window);
+    mv_window_set_event_callback(window, on_event, &st);
+    mv_window_show(window);
     pump_for(300);
-    vx_surface_desc surface{};
+    mv_surface_desc surface{};
     surface.struct_size = sizeof(surface);
-    vx_window_get_surface(window, &surface);
+    mv_window_get_surface(window, &surface);
     const auto xid = static_cast<Window>(reinterpret_cast<uintptr_t>(surface.native_window));
     XSetInputFocus(dpy, xid, RevertToParent, CurrentTime);
     XSync(dpy, False);
     pump_for(200);
-    check(vx_window_is_focused(window), "window has keyboard focus on the private server");
+    check(mv_window_is_focused(window), "window has keyboard focus on the private server");
 
     if (ibus) {
         const int rc = pinyin_test(window, dpy, st, im, xid);
-        vx_window_destroy(window);
+        mv_window_destroy(window);
         XCloseDisplay(dpy);
         return rc;
     }
@@ -205,17 +205,17 @@ int main(int argc, char **argv) {
     check(st.text == "\xD1\x8F\xE3\x82\xA2", "Cyrillic and Katakana keysyms arrive as UTF-8");
 
     // 5. Text input state API.
-    check(!vx_window_is_text_input_enabled(window), "text input starts disabled");
-    check(vx_window_set_text_input_enabled(window, true) == VX_OK && vx_window_is_text_input_enabled(window),
+    check(!mv_window_is_text_input_enabled(window), "text input starts disabled");
+    check(mv_window_set_text_input_enabled(window, true) == MV_OK && mv_window_is_text_input_enabled(window),
           "text input can be enabled");
-    const vx_rect caret{40.0f, 60.0f, 1.0f, 18.0f};
-    check(vx_window_set_text_input_rect(window, &caret) == VX_OK, "caret rect accepted");
+    const mv_rect caret{40.0f, 60.0f, 1.0f, 18.0f};
+    check(mv_window_set_text_input_rect(window, &caret) == MV_OK, "caret rect accepted");
     st.text.clear();
     kb.tap(kb.code(XK_x));
     check(st.text == "x", "typing still works with text input enabled");
     char preedit[16] = "junk";
     int32_t cursor = 7;
-    check(vx_window_get_ime_composition(window, preedit, sizeof(preedit), &cursor) == 0 &&
+    check(mv_window_get_ime_composition(window, preedit, sizeof(preedit), &cursor) == 0 &&
               preedit[0] == '\0' && cursor == -1,
           "no composition without a composing input method");
     // 6. Dead key composed by the input method (needs text input enabled,
@@ -228,9 +228,9 @@ int main(int argc, char **argv) {
     kb.tap(kb.code(XK_e));
     check(st.text == "\xC3\xA9", "dead_acute + e composes to U+00E9 (got \"" + st.text + "\")");
 
-    vx_window_set_text_input_enabled(window, false);
+    mv_window_set_text_input_enabled(window, false);
 
-    vx_window_destroy(window);
+    mv_window_destroy(window);
     XCloseDisplay(dpy);
     std::printf("%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
@@ -268,12 +268,12 @@ std::vector<std::pair<Window, XWindowAttributes>> popups(Display *dpy, Window ow
 //   - Space commits 你好;
 //   - Escape cancels a composition without committing;
 //   - disabling text input drops the composition and keys type directly.
-int pinyin_test(vx_window *window, Display *dpy, State &st, const char *im, Window xid) {
+int pinyin_test(mv_window *window, Display *dpy, State &st, const char *im, Window xid) {
     const std::string name = im;
     Keyboard kb(dpy);
-    vx_window_set_text_input_enabled(window, true);
-    const vx_rect caret{40.0f, 60.0f, 1.0f, 18.0f};
-    vx_window_set_text_input_rect(window, &caret);
+    mv_window_set_text_input_enabled(window, true);
+    const mv_rect caret{40.0f, 60.0f, 1.0f, 18.0f};
+    mv_window_set_text_input_rect(window, &caret);
     pump_for(500);
     st.text.clear();
     st.compositions = 0;
@@ -283,7 +283,7 @@ int pinyin_test(vx_window *window, Display *dpy, State &st, const char *im, Wind
     pump_for(700);
     char preedit[64] = {};
     int32_t cursor = -1;
-    const size_t length = vx_window_get_ime_composition(window, preedit, sizeof(preedit), &cursor);
+    const size_t length = mv_window_get_ime_composition(window, preedit, sizeof(preedit), &cursor);
     check(st.compositions > 0, name + " sends composition updates");
     check(length > 0 && st.text.empty(),
           std::string("\"nihao\" is a composition, not committed text (preedit \"") + preedit + "\")");
@@ -294,7 +294,7 @@ int pinyin_test(vx_window *window, Display *dpy, State &st, const char *im, Wind
     int oy = 0;
     Window child = 0;
     XTranslateCoordinates(dpy, xid, DefaultRootWindow(dpy), 0, 0, &ox, &oy, &child);
-    const float s = vx_window_get_dpi_scale(window);
+    const float s = mv_window_get_dpi_scale(window);
     const long cx = ox + std::lround(caret.x * s);
     const long cy = oy + std::lround((caret.y + caret.height) * s);
     bool found = false;
@@ -316,7 +316,7 @@ int pinyin_test(vx_window *window, Display *dpy, State &st, const char *im, Wind
     kb.tap(kb.code(XK_space));
     pump_for(500);
     check(st.text == "\xE4\xBD\xA0\xE5\xA5\xBD", "Space commits \xE4\xBD\xA0\xE5\xA5\xBD (got \"" + st.text + "\")");
-    check(vx_window_get_ime_composition(window, preedit, sizeof(preedit), nullptr) == 0,
+    check(mv_window_get_ime_composition(window, preedit, sizeof(preedit), nullptr) == 0,
           "composition is empty after the commit");
     // Escape cancels a composition without committing.
     st.text.clear();
@@ -328,13 +328,13 @@ int pinyin_test(vx_window *window, Display *dpy, State &st, const char *im, Wind
     check(st.text.empty(), "Escape commits nothing");
     // ibus-x11 hides the preedit after Escape without telling XIM clients;
     // disabling text input below resets it on our side.
-    if (vx_window_get_ime_composition(window, nullptr, 0, nullptr) != 0) {
+    if (mv_window_get_ime_composition(window, nullptr, 0, nullptr) != 0) {
         std::printf("NOTE  %s did not report the cleared preedit after Escape\n", im);
     }
     // Disabled: the composition is dropped and keys bypass the input method.
-    vx_window_set_text_input_enabled(window, false);
+    mv_window_set_text_input_enabled(window, false);
     pump_for(200);
-    check(vx_window_get_ime_composition(window, nullptr, 0, nullptr) == 0,
+    check(mv_window_get_ime_composition(window, nullptr, 0, nullptr) == 0,
           "disabling text input clears the composition");
     st.text.clear();
     kb.tap(kb.code(XK_n));

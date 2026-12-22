@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // docs/checklists/phase-5.md on Windows, done by a program: the test starts
 // desktop_demo.exe (path in argv[1]) and uses it the way a person would,
@@ -647,7 +647,7 @@ LRESULT CALLBACK source_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DoDragDrop(data, source, DROPEFFECT_COPY, &effect);
         source->Release();
         data->Release();
-        SetWindowTextW(hwnd, effect == DROPEFFECT_COPY ? L"Vexel helper source: copied" : L"Vexel helper source: none");
+        SetWindowTextW(hwnd, effect == DROPEFFECT_COPY ? L"Miyov helper source: copied" : L"Miyov helper source: none");
         return 0;
     }
     if (msg == WM_CLOSE) {
@@ -664,18 +664,18 @@ int run_helper(int x, int y, const std::wstring &file1, const std::wstring &file
     WNDCLASSW wc{};
     wc.lpfnWndProc = source_proc;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"VexelDemoHelper";
+    wc.lpszClassName = L"MiyovDemoHelper";
     wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(GRAY_BRUSH));
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
     RegisterClassW(&wc);
-    HWND target = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Vexel helper target",
+    HWND target = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Miyov helper target",
                                   WS_POPUP | WS_VISIBLE | WS_BORDER, x, y, 320, 160, nullptr, nullptr, wc.hInstance,
                                   nullptr);
     // Windows' own rich text control (WordPad's): it takes text drops by itself.
     HWND edit = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE, 4, 4, 310, 150, target,
                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(1)), wc.hInstance, nullptr);
     SetWindowTextW(edit, L"");
-    HWND source = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Vexel helper source",
+    HWND source = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Miyov helper source",
                                   WS_POPUP | WS_VISIBLE | WS_BORDER, x, y + 180, 320, 120, nullptr, nullptr,
                                   wc.hInstance, nullptr);
     (void)source;
@@ -863,7 +863,7 @@ void step_pointer_drags(Demo &d, HWND helper_target, HWND helper_source, const s
         drag(POINT{(sr.left + sr.right) / 2, (sr.top + sr.bottom) / 2}, center_of(basket), [] {});
         check(d.status_has(L"Dropped into Basket from another app"), "files from another app dropped into the Basket");
         check(d.zone_has(d.win, L"Basket", file1), "the Basket lists the dropped file's path");
-        check(wait_for([&] { return title_of(helper_source) == L"Vexel helper source: copied"; }),
+        check(wait_for([&] { return title_of(helper_source) == L"Miyov helper source: copied"; }),
               "the other app's DoDragDrop reports a copy");
     }
 }
@@ -1071,7 +1071,7 @@ Element find_tray_button(Uia &u) {
     for (const wchar_t *cls : shells) {
         for (HWND h = FindWindowExW(nullptr, nullptr, cls, nullptr); h != nullptr;
              h = FindWindowExW(nullptr, h, cls, nullptr)) {
-            const Element e = u.find(u.of(h), L"VexelUI desktop demo", 0, true);
+            const Element e = u.find(u.of(h), L"MiyovUI desktop demo", 0, true);
             if (e) {
                 return e;
             }
@@ -1170,7 +1170,7 @@ void write_file(const std::wstring &path) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE) {
         DWORD n = 0;
-        WriteFile(h, "vexel\n", 6, &n, nullptr);
+        WriteFile(h, "miyov\n", 6, &n, nullptr);
         CloseHandle(h);
     }
 }
@@ -1196,7 +1196,7 @@ int main(int argc, char **argv) {
     // Files for the dialogs and the file drag.
     wchar_t tmp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmp);
-    const std::wstring dir = std::wstring(tmp) + L"vexel demo " + std::to_wstring(GetCurrentProcessId());
+    const std::wstring dir = std::wstring(tmp) + L"miyov demo " + std::to_wstring(GetCurrentProcessId());
     CreateDirectoryW(dir.c_str(), nullptr);
     CreateDirectoryW((dir + L"\\pick me").c_str(), nullptr);
     for (const wchar_t *f : {L"a.txt", L"b.txt", L"existing.txt", L"dropped.txt"}) {
@@ -1228,7 +1228,7 @@ int main(int argc, char **argv) {
     }
     g_pids.push_back(d.pi.dwProcessId);
     WaitForInputIdle(d.pi.hProcess, 10000);
-    d.main = wait_window(d.pi.dwProcessId, L"VexelUI desktop demo", 15000);
+    d.main = wait_window(d.pi.dwProcessId, L"MiyovUI desktop demo", 15000);
     d.notes = wait_window(d.pi.dwProcessId, L"Notes", 5000);
     check(d.main != nullptr && d.notes != nullptr, "the demo's main window and Notes are up");
 
@@ -1249,8 +1249,8 @@ int main(int argc, char **argv) {
         hsi.cb = sizeof(hsi);
         if (CreateProcessA(nullptr, hcmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &hsi, &hpi) != FALSE) {
             g_pids.push_back(hpi.dwProcessId);
-            helper_target = wait_window(hpi.dwProcessId, L"Vexel helper target");
-            helper_source = wait_window(hpi.dwProcessId, L"Vexel helper source");
+            helper_target = wait_window(hpi.dwProcessId, L"Miyov helper target");
+            helper_source = wait_window(hpi.dwProcessId, L"Miyov helper source");
         }
         check(helper_target != nullptr && helper_source != nullptr, "the other app (RichEdit target, file source) is up");
     }

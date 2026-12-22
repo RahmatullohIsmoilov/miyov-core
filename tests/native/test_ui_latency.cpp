@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Input latency of a Framework-mode window, measured from a real OS input
 // event to the presented frame that shows its effect (Section 5.1 budget:
 // 16.7 ms, one frame at 60 Hz).
 //
-// A vx_app window holds a focused TextInput next to a 10,000-row ListView.
+// A mv_app window holds a focused TextInput next to a 10,000-row ListView.
 // From a UI-thread timer the test reads the clock and injects a key press
 // through the OS: XTest on a private Xvfb (run through native/x11_session.sh)
 // or SendInput on Windows (only while the test window is the foreground
-// window). The OS routes the key back to the window, vx_app_run handles it,
+// window). The OS routes the key back to the window, mv_app_run handles it,
 // lays out, paints the damaged rectangle and presents. The next timer tick
 // (1 ms) reads the frame statistics: the latency is the present time of the
 // frame that changed the text minus the injection time. Typing 'a' then
 // Backspace alternately keeps the text short.
 //
-// Prints the median, p95 and worst sample. Built with VEXEL_BENCH_ENFORCE
+// Prints the median, p95 and worst sample. Built with MIYOV_BENCH_ENFORCE
 // (optimized builds without sanitizers) the worst sample after two warm-up
 // presses must be under 16.7 ms; otherwise the budget is reported only.
 
-#include <vexel/vexel.h>
+#include <miyov/miyov.h>
 
 #include <algorithm>
 #include <chrono>
@@ -62,10 +62,10 @@ size_t list_text(size_t index, char *buffer, size_t size, void *) {
 }
 
 #if defined(_WIN32)
-HWND native_handle(vx_ui_window *w) {
-    vx_surface_desc surface{};
+HWND native_handle(mv_ui_window *w) {
+    mv_surface_desc surface{};
     surface.struct_size = sizeof(surface);
-    vx_window_get_surface(vx_ui_window_native(w), &surface);
+    mv_window_get_surface(mv_ui_window_native(w), &surface);
     return static_cast<HWND>(surface.native_window);
 }
 
@@ -95,9 +95,9 @@ void bring_to_front(HWND hwnd) {
 #endif
 
 struct Probe {
-    vx_app *app = nullptr;
-    vx_ui_window *window = nullptr;
-    vx_widget *input = nullptr;
+    mv_app *app = nullptr;
+    mv_ui_window *window = nullptr;
+    mv_widget *input = nullptr;
     uint32_t timer = 0;
     // What the next timer tick does.
     enum class Step { Settle, Layout, Idle, Waiting, Restore, Done };
@@ -123,18 +123,18 @@ struct Probe {
 
     static uint64_t ms(uint64_t n) { return n * 1000000ULL; }
 
-    size_t text_length() const { return vx_widget_get_text(input, nullptr, 0); }
+    size_t text_length() const { return mv_widget_get_text(input, nullptr, 0); }
 
     uint64_t frames() const {
-        vx_ui_frame_stats st{};
+        mv_ui_frame_stats st{};
         st.struct_size = sizeof(st);
-        vx_ui_window_get_frame_stats(window, &st);
+        mv_ui_window_get_frame_stats(window, &st);
         return st.frames;
     }
 
     void quit(int code) {
         step = Step::Done;
-        vx_app_quit(app, code);
+        mv_app_quit(app, code);
     }
 
     void fail(const char *why) {
@@ -213,9 +213,9 @@ struct Probe {
             PostMessageW(hwnd, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(test_layout));
         }
 #else
-        vx_surface_desc surface{};
+        mv_surface_desc surface{};
         surface.struct_size = sizeof(surface);
-        vx_window_get_surface(vx_ui_window_native(window), &surface);
+        mv_window_get_surface(mv_ui_window_native(window), &surface);
         const auto xid = static_cast<Window>(reinterpret_cast<uintptr_t>(surface.native_window));
         XSetInputFocus(dpy, xid, RevertToParent, CurrentTime);
         XSync(dpy, False);
@@ -253,7 +253,7 @@ struct Probe {
         step_until_ns = now_ns() + ms(2000);
     }
 
-    static void tick(vx_app *, void *userdata) {
+    static void tick(mv_app *, void *userdata) {
         auto &p = *static_cast<Probe *>(userdata);
         p.on_tick();
     }
@@ -291,9 +291,9 @@ struct Probe {
         case Step::Waiting: {
             const bool changed = text_length() != length_before;
             if (changed && frames() > frames_before) {
-                vx_ui_frame_stats st{};
+                mv_ui_frame_stats st{};
                 st.struct_size = sizeof(st);
-                vx_ui_window_get_frame_stats(window, &st);
+                mv_ui_window_get_frame_stats(window, &st);
                 samples.push_back(static_cast<double>(st.last_present_ns - sent_ns) / 1.0e6);
                 step = Step::Idle;
                 step_until_ns = now + ms(20); // leave the loop idle between presses
@@ -347,7 +347,7 @@ struct Probe {
 
 // Not a constant: MSVC /W4 rejects a constant if-condition.
 bool enforce_budget() {
-#if defined(VEXEL_BENCH_ENFORCE)
+#if defined(MIYOV_BENCH_ENFORCE)
     return true;
 #else
     return false;
@@ -364,11 +364,11 @@ double percentile(std::vector<double> v, double q) {
 
 int main() {
 #if !defined(_WIN32)
-    if (std::getenv("VEXEL_TEST_PRIVATE_DISPLAY") == nullptr) {
+    if (std::getenv("MIYOV_TEST_PRIVATE_DISPLAY") == nullptr) {
         std::puts("SKIP  run through tests/native/x11_session.sh (private Xvfb only)");
         return 77;
     }
-    setenv("VEXEL_WINDOW_BACKEND", "x11", 1);
+    setenv("MIYOV_WINDOW_BACKEND", "x11", 1);
     Display *dpy = XOpenDisplay(nullptr);
     if (dpy == nullptr) {
         std::puts("SKIP  no X display");
@@ -385,53 +385,53 @@ int main() {
     }
 #endif
 
-    vx_app_desc adesc{};
+    mv_app_desc adesc{};
     adesc.struct_size = sizeof(adesc);
-    adesc.name = "VexelUI latency test";
+    adesc.name = "MiyovUI latency test";
 #if defined(_WIN32)
-    adesc.chrome = VX_CHROME_WIN11;
+    adesc.chrome = MV_CHROME_WIN11;
 #else
-    adesc.chrome = VX_CHROME_LINUX;
+    adesc.chrome = MV_CHROME_LINUX;
 #endif
     Probe p;
-    if (vx_app_create(&adesc, &p.app) != VX_OK) {
-        std::puts("FAIL  vx_app_create");
+    if (mv_app_create(&adesc, &p.app) != MV_OK) {
+        std::puts("FAIL  mv_app_create");
         return 1;
     }
-    vx_ui_window_desc wdesc{};
+    mv_ui_window_desc wdesc{};
     wdesc.struct_size = sizeof(wdesc);
-    wdesc.title = "VexelUI latency test";
+    wdesc.title = "MiyovUI latency test";
     wdesc.width = 640;
     wdesc.height = 480;
-    wdesc.chrome = VX_CHROME_APP_DEFAULT;
-    if (vx_ui_window_create(p.app, &wdesc, &p.window) != VX_OK) {
-        std::puts("FAIL  vx_ui_window_create");
-        vx_app_destroy(p.app);
+    wdesc.chrome = MV_CHROME_APP_DEFAULT;
+    if (mv_ui_window_create(p.app, &wdesc, &p.window) != MV_OK) {
+        std::puts("FAIL  mv_ui_window_create");
+        mv_app_destroy(p.app);
         return 1;
     }
-    vx_widget *root = vx_ui_window_root(p.window);
-    vx_widget *label = nullptr;
-    vx_widget_create(root, VX_WIDGET_LABEL, &label);
-    vx_widget_set_text(label, "Type here:");
-    vx_widget_create(root, VX_WIDGET_TEXT_INPUT, &p.input);
-    vx_widget_set_accessible_label(p.input, "Latency probe");
-    vx_widget *list = nullptr;
-    vx_widget_create(root, VX_WIDGET_LIST_VIEW, &list);
-    vx_list_view_set_source(list, 10000, list_text, nullptr);
-    vx_widget_set_size(list, -1.0f, 300.0f);
-    vx_widget_focus(p.input);
+    mv_widget *root = mv_ui_window_root(p.window);
+    mv_widget *label = nullptr;
+    mv_widget_create(root, MV_WIDGET_LABEL, &label);
+    mv_widget_set_text(label, "Type here:");
+    mv_widget_create(root, MV_WIDGET_TEXT_INPUT, &p.input);
+    mv_widget_set_accessible_label(p.input, "Latency probe");
+    mv_widget *list = nullptr;
+    mv_widget_create(root, MV_WIDGET_LIST_VIEW, &list);
+    mv_list_view_set_source(list, 10000, list_text, nullptr);
+    mv_widget_set_size(list, -1.0f, 300.0f);
+    mv_widget_focus(p.input);
 #if !defined(_WIN32)
     p.dpy = dpy;
 #endif
 
-    vx_app_add_timer(p.app, 1, 1, Probe::tick, &p, &p.timer);
-    const int32_t rc = vx_app_run(p.app);
-    vx_app_remove_timer(p.app, p.timer);
+    mv_app_add_timer(p.app, 1, 1, Probe::tick, &p, &p.timer);
+    const int32_t rc = mv_app_run(p.app);
+    mv_app_remove_timer(p.app, p.timer);
 
     int failures = 0;
     if (!p.skip_reason.empty()) {
         std::printf("SKIP  %s\n", p.skip_reason.c_str());
-        vx_app_destroy(p.app);
+        mv_app_destroy(p.app);
         return 77;
     }
     if (p.aborted) {
@@ -459,13 +459,13 @@ int main() {
                         ok ? "met" : "NOT met");
         }
         char text[64] = {};
-        vx_widget_get_text(p.input, text, sizeof(text));
+        mv_widget_get_text(p.input, text, sizeof(text));
         std::printf("%s  each typed 'a' was erased by the Backspace after it: the TextInput ends empty (\"%s\")\n", std::strlen(text) == 0 ? "PASS" : "FAIL",
                     text);
         failures += std::strlen(text) == 0 ? 0 : 1;
     }
 
-    vx_app_destroy(p.app);
+    mv_app_destroy(p.app);
 #if !defined(_WIN32)
     XCloseDisplay(dpy);
 #endif

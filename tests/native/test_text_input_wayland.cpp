@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Text input on Wayland, under a private headless sway started by
 // wayland_session.sh (never your desktop). The test owns a second Wayland
@@ -10,15 +10,15 @@
 //     that sees text-input-v3 activate/deactivate and sends preedit and
 //     commit strings.
 // Checks:
-//   - typed keys become VX_EVENT_TEXT_INPUT through xkbcommon (Shift, a
+//   - typed keys become MV_EVENT_TEXT_INPUT through xkbcommon (Shift, a
 //     Cyrillic layout group, a dead key composed with the locale compose
 //     table), and Ctrl+A / Enter / Backspace are not text;
 //   - a held key auto-repeats (client-side timer) and stops on release;
 //   - the input method is activated only while text input is enabled;
-//   - preedit becomes VX_EVENT_IME_COMPOSITION, a commit becomes text and
+//   - preedit becomes MV_EVENT_IME_COMPOSITION, a commit becomes text and
 //     ends the composition, disabling text input ends a composition.
 
-#include <vexel/vexel.h>
+#include <miyov/miyov.h>
 
 #include "input-method-unstable-v2-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
@@ -38,30 +38,30 @@
 namespace {
 
 struct State {
-    vx_window *window = nullptr;
-    vx_canvas *canvas = nullptr; // a surface needs a buffer before sway maps and focuses it
+    mv_window *window = nullptr;
+    mv_canvas *canvas = nullptr; // a surface needs a buffer before sway maps and focuses it
     std::string text;
     int compositions = 0;
     int key_presses = 0;
     int key_repeats = 0;
 };
 
-bool on_event(const vx_event *ev, void *userdata) {
+bool on_event(const mv_event *ev, void *userdata) {
     auto &st = *static_cast<State *>(userdata);
-    if (ev->type == VX_EVENT_TEXT_INPUT) {
+    if (ev->type == MV_EVENT_TEXT_INPUT) {
         st.text += ev->data.text.utf8;
-    } else if (ev->type == VX_EVENT_IME_COMPOSITION) {
+    } else if (ev->type == MV_EVENT_IME_COMPOSITION) {
         ++st.compositions;
-    } else if (ev->type == VX_EVENT_RESIZE && st.canvas != nullptr) {
-        vx_surface_desc surface{};
-        vx_window_get_surface(st.window, &surface);
-        vx_canvas_resize(st.canvas, &surface);
-    } else if (ev->type == VX_EVENT_PAINT && st.canvas != nullptr) {
-        if (vx_canvas_begin_frame(st.canvas, &ev->data.paint.damage) == VX_OK) {
-            vx_canvas_clear(st.canvas, vx_color{1.0f, 1.0f, 1.0f, 1.0f});
-            vx_canvas_end_frame(st.canvas);
+    } else if (ev->type == MV_EVENT_RESIZE && st.canvas != nullptr) {
+        mv_surface_desc surface{};
+        mv_window_get_surface(st.window, &surface);
+        mv_canvas_resize(st.canvas, &surface);
+    } else if (ev->type == MV_EVENT_PAINT && st.canvas != nullptr) {
+        if (mv_canvas_begin_frame(st.canvas, &ev->data.paint.damage) == MV_OK) {
+            mv_canvas_clear(st.canvas, mv_color{1.0f, 1.0f, 1.0f, 1.0f});
+            mv_canvas_end_frame(st.canvas);
         }
-    } else if (ev->type == VX_EVENT_KEY && ev->data.key.pressed) {
+    } else if (ev->type == MV_EVENT_KEY && ev->data.key.pressed) {
         ++st.key_presses;
         st.key_repeats += ev->data.key.repeat ? 1 : 0;
     }
@@ -157,7 +157,7 @@ class Helper {
         }
         char *text = xkb_keymap_get_as_string(keymap_, XKB_KEYMAP_FORMAT_TEXT_V1);
         const size_t size = std::strlen(text) + 1;
-        const int fd = memfd_create("vexel-test-keymap", MFD_CLOEXEC);
+        const int fd = memfd_create("miyov-test-keymap", MFD_CLOEXEC);
         bool ok = fd >= 0 && ftruncate(fd, static_cast<off_t>(size)) == 0 &&
                   write(fd, text, size) == static_cast<ssize_t>(size);
         std::free(text);
@@ -241,7 +241,7 @@ Helper *g_helper = nullptr;
 void pump_for(int ms) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (std::chrono::steady_clock::now() < end) {
-        vx_wait_events(5);
+        mv_wait_events(5);
         g_helper->dispatch();
     }
 }
@@ -252,9 +252,9 @@ void tap(Helper &h, uint32_t code) {
     pump_for(40);
 }
 
-std::string composition(vx_window *w, int32_t *cursor = nullptr) {
+std::string composition(mv_window *w, int32_t *cursor = nullptr) {
     char buf[64] = {};
-    vx_window_get_ime_composition(w, buf, sizeof(buf), cursor);
+    mv_window_get_ime_composition(w, buf, sizeof(buf), cursor);
     return buf;
 }
 
@@ -266,10 +266,10 @@ std::string composition(vx_window *w, int32_t *cursor = nullptr) {
 // lets keys through again. Its candidate popup (an input-popup surface
 // placed by sway) is not visible to other clients, so its position is
 // checked on X11 only.
-int fcitx_test(Helper &helper, vx_window *window, State &st) {
-    vx_window_set_text_input_enabled(window, true);
-    const vx_rect caret{40.0f, 60.0f, 1.0f, 18.0f};
-    vx_window_set_text_input_rect(window, &caret);
+int fcitx_test(Helper &helper, mv_window *window, State &st) {
+    mv_window_set_text_input_enabled(window, true);
+    const mv_rect caret{40.0f, 60.0f, 1.0f, 18.0f};
+    mv_window_set_text_input_rect(window, &caret);
     pump_for(500);
     st.text.clear();
     st.compositions = 0;
@@ -284,7 +284,7 @@ int fcitx_test(Helper &helper, vx_window *window, State &st) {
     pump_for(500);
     check(st.text == "\xE4\xBD\xA0\xE5\xA5\xBD", "Fcitx 5: Space commits \xE4\xBD\xA0\xE5\xA5\xBD (got \"" + st.text + "\")");
     check(composition(window).empty(), "Fcitx 5: composition is empty after the commit");
-    vx_window_set_text_input_enabled(window, false);
+    mv_window_set_text_input_enabled(window, false);
     pump_for(300);
     st.text.clear();
     tap(helper, KEY_N);
@@ -295,7 +295,7 @@ int fcitx_test(Helper &helper, vx_window *window, State &st) {
 
 int main(int argc, char **argv) {
     const bool fcitx = argc > 1 && std::strcmp(argv[1], "--fcitx") == 0;
-    if (std::getenv("VEXEL_TEST_PRIVATE_DISPLAY") == nullptr) {
+    if (std::getenv("MIYOV_TEST_PRIVATE_DISPLAY") == nullptr) {
         std::puts("SKIP  run through tests/native/wayland_session.sh (private compositor only)");
         return 77;
     }
@@ -307,35 +307,35 @@ int main(int argc, char **argv) {
     }
     check(helper.create_keyboard(), "virtual keyboard with us,ru,us(intl) keymap");
 
-    vx_window_desc desc{};
+    mv_window_desc desc{};
     desc.struct_size = sizeof(desc);
-    desc.flags = VX_WINDOW_RESIZABLE;
-    desc.title = "vexel text input test";
+    desc.flags = MV_WINDOW_RESIZABLE;
+    desc.title = "miyov text input test";
     desc.width = 400;
     desc.height = 200;
-    vx_window *window = nullptr;
-    if (vx_window_create(&desc, &window) != VX_OK) {
-        std::puts("FAIL  vx_window_create");
+    mv_window *window = nullptr;
+    if (mv_window_create(&desc, &window) != MV_OK) {
+        std::puts("FAIL  mv_window_create");
         return 1;
     }
     State st;
     st.window = window;
-    vx_canvas_desc cdesc{};
+    mv_canvas_desc cdesc{};
     cdesc.struct_size = sizeof(cdesc);
-    cdesc.backend = VX_RENDER_BACKEND_SOFTWARE;
-    vx_window_get_surface(window, &cdesc.surface);
-    if (vx_canvas_create(&cdesc, &st.canvas) != VX_OK) {
-        std::puts("FAIL  vx_canvas_create");
+    cdesc.backend = MV_RENDER_BACKEND_SOFTWARE;
+    mv_window_get_surface(window, &cdesc.surface);
+    if (mv_canvas_create(&cdesc, &st.canvas) != MV_OK) {
+        std::puts("FAIL  mv_canvas_create");
         return 1;
     }
-    vx_window_set_event_callback(window, on_event, &st);
-    vx_window_show(window);
+    mv_window_set_event_callback(window, on_event, &st);
+    mv_window_show(window);
     pump_for(400);
-    check(vx_window_is_focused(window), "window is focused in the private sway");
+    check(mv_window_is_focused(window), "window is focused in the private sway");
     if (fcitx) {
         fcitx_test(helper, window, st);
-        vx_canvas_destroy(st.canvas);
-        vx_window_destroy(window);
+        mv_canvas_destroy(st.canvas);
+        mv_window_destroy(window);
         std::printf("%d check(s) failed\n", failures);
         return failures == 0 ? 0 : 1;
     }
@@ -402,9 +402,9 @@ int main(int argc, char **argv) {
     pump_for(200);
     check(!helper.unavailable, "input method v2 slot is free");
     check(!helper.active, "input method is not active while text input is disabled");
-    vx_window_set_text_input_enabled(window, true);
-    const vx_rect caret{40.0f, 60.0f, 1.0f, 18.0f};
-    vx_window_set_text_input_rect(window, &caret);
+    mv_window_set_text_input_enabled(window, true);
+    const mv_rect caret{40.0f, 60.0f, 1.0f, 18.0f};
+    mv_window_set_text_input_rect(window, &caret);
     pump_for(200);
     check(helper.active, "enabling text input activates the input method");
 
@@ -429,15 +429,15 @@ int main(int argc, char **argv) {
     pump_for(150);
     check(composition(window) == "abc", "new composition in progress");
     st.text.clear();
-    vx_window_set_text_input_enabled(window, false);
+    mv_window_set_text_input_enabled(window, false);
     pump_for(200);
     check(composition(window).empty() && st.text.empty(), "disabling text input drops the composition");
     check(!helper.active, "disabling text input deactivates the input method");
     tap(helper, KEY_H);
     check(st.text == "h", "keys type directly again while disabled");
 
-    vx_canvas_destroy(st.canvas);
-    vx_window_destroy(window);
+    mv_canvas_destroy(st.canvas);
+    mv_window_destroy(window);
     std::printf("%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

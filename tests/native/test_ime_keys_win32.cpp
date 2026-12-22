@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Real IME typing on Windows: the installed Microsoft Japanese IME and
 // Microsoft Pinyin, driven with real key presses (SendInput), as a person
@@ -18,7 +18,7 @@
 // Time & language > Language & region); otherwise it is skipped with a
 // note, and with neither installed the test is skipped (exit code 77).
 //
-// VEXEL_TEST_REQUIRE_IME=1 (the "Windows IME typing" CI job, which installs
+// MIYOV_TEST_REQUIRE_IME=1 (the "Windows IME typing" CI job, which installs
 // both keyboards) turns every skip into a failure: both IMEs must be there,
 // the window must reach the foreground, and the candidate list must be
 // found.
@@ -30,7 +30,7 @@
 // The keyboard layout is switched for the test's own window only (as the
 // language bar does); it ends with the test's thread.
 
-#include <vexel/vexel.h>
+#include <miyov/miyov.h>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -106,15 +106,15 @@ struct State {
     std::string last_composition;
 };
 
-vx_window *g_window = nullptr;
+mv_window *g_window = nullptr;
 
-bool on_event(const vx_event *ev, void *userdata) {
+bool on_event(const mv_event *ev, void *userdata) {
     auto &st = *static_cast<State *>(userdata);
-    if (ev->type == VX_EVENT_TEXT_INPUT) {
+    if (ev->type == MV_EVENT_TEXT_INPUT) {
         st.committed += ev->data.text.utf8;
-    } else if (ev->type == VX_EVENT_IME_COMPOSITION) {
+    } else if (ev->type == MV_EVENT_IME_COMPOSITION) {
         char buf[256] = {};
-        vx_window_get_ime_composition(g_window, buf, sizeof(buf), nullptr);
+        mv_window_get_ime_composition(g_window, buf, sizeof(buf), nullptr);
         if (buf[0] != '\0') {
             st.last_composition = buf;
         }
@@ -126,7 +126,7 @@ void pump_for(int ms) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (std::chrono::steady_clock::now() < end) {
         if (g_window != nullptr) {
-            vx_wait_events(10);
+            mv_wait_events(10);
         } else { // the plain control window: a bare message loop
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
             MSG msg;
@@ -140,7 +140,7 @@ void pump_for(int ms) {
 
 std::string composition() {
     char buf[256] = {};
-    vx_window_get_ime_composition(g_window, buf, sizeof(buf), nullptr);
+    mv_window_get_ime_composition(g_window, buf, sizeof(buf), nullptr);
     return buf;
 }
 
@@ -196,7 +196,7 @@ void bring_to_front() {
 
 bool ime_required() {
     char v[4] = {};
-    const DWORD n = GetEnvironmentVariableA("VEXEL_TEST_REQUIRE_IME", v, sizeof(v));
+    const DWORD n = GetEnvironmentVariableA("MIYOV_TEST_REQUIRE_IME", v, sizeof(v));
     return n == 1 && v[0] == '1';
 }
 
@@ -258,7 +258,7 @@ void open_ime() {
 }
 
 // Where we asked the IME to put its windows: the caret, in client pixels.
-void check_ime_placement(const vx_rect &caret, float scale, const char *ime) {
+void check_ime_placement(const mv_rect &caret, float scale, const char *ime) {
     HIMC imc = ImmGetContext(g_hwnd);
     if (imc == nullptr) {
         check(false, std::string(ime) + ": input context while composing");
@@ -280,9 +280,9 @@ void check_ime_placement(const vx_rect &caret, float scale, const char *ime) {
 } // namespace
 
 // Control run for the CI job, "japanese-plain": the same Japanese typing
-// in a bare Win32 window (DefWindowProc only, no VexelUI), then
+// in a bare Win32 window (DefWindowProc only, no MiyovUI), then
 // DestroyWindow. If this hangs as well, the hang is the IME or the
-// machine, not VexelUI's window.
+// machine, not MiyovUI's window.
 LRESULT CALLBACK plain_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
@@ -291,7 +291,7 @@ int plain_japanese(HKL japanese) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = plain_proc;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"VexelImePlainWindow";
+    wc.lpszClassName = L"MiyovImePlainWindow";
     RegisterClassW(&wc);
     g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"Plain IME control window", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                              100, 100, 520, 220, nullptr, nullptr, wc.hInstance, nullptr);
@@ -340,7 +340,7 @@ int main(int argc, char **argv) {
     const HKL chinese = installed_layout(0x0804);
     const bool required = ime_required();
     if (required && ((run_japanese && japanese == nullptr) || (run_pinyin && chinese == nullptr))) {
-        std::printf("FAIL  VEXEL_TEST_REQUIRE_IME=1 but Japanese %s and Chinese (Simplified) %s\n",
+        std::printf("FAIL  MIYOV_TEST_REQUIRE_IME=1 but Japanese %s and Chinese (Simplified) %s\n",
                     japanese != nullptr ? "is installed" : "is NOT installed",
                     chinese != nullptr ? "is installed" : "is NOT installed");
         return 1;
@@ -357,30 +357,30 @@ int main(int argc, char **argv) {
         return 77;
     }
 
-    vx_window_desc desc{};
+    mv_window_desc desc{};
     desc.struct_size = sizeof(desc);
-    desc.title = "VexelUI IME typing test";
+    desc.title = "MiyovUI IME typing test";
     desc.width = 520;
     desc.height = 220;
-    if (vx_window_create(&desc, &g_window) != VX_OK) {
-        std::puts("FAIL  vx_window_create");
+    if (mv_window_create(&desc, &g_window) != MV_OK) {
+        std::puts("FAIL  mv_window_create");
         return 1;
     }
     State st;
-    vx_window_set_event_callback(g_window, on_event, &st);
-    vx_surface_desc surface{};
+    mv_window_set_event_callback(g_window, on_event, &st);
+    mv_surface_desc surface{};
     surface.struct_size = sizeof(surface);
-    vx_window_get_surface(g_window, &surface);
+    mv_window_get_surface(g_window, &surface);
     g_hwnd = static_cast<HWND>(surface.native_window);
-    const float scale = vx_window_get_dpi_scale(g_window);
-    vx_window_set_text_input_enabled(g_window, true);
-    const vx_rect caret{60.0f, 80.0f, 1.0f, 20.0f};
-    vx_window_set_text_input_rect(g_window, &caret);
+    const float scale = mv_window_get_dpi_scale(g_window);
+    mv_window_set_text_input_enabled(g_window, true);
+    const mv_rect caret{60.0f, 80.0f, 1.0f, 20.0f};
+    mv_window_set_text_input_rect(g_window, &caret);
     bring_to_front();
     if (GetForegroundWindow() != g_hwnd) {
         std::printf("%s  could not bring the test window to the foreground (is the screen locked?)\n",
                     required ? "FAIL" : "SKIP");
-        vx_window_destroy(g_window);
+        mv_window_destroy(g_window);
         return required ? 1 : 77;
     }
 
@@ -557,12 +557,12 @@ int main(int argc, char **argv) {
         // runner (Windows Server 2022): the Microsoft Japanese IME blocks
         // while it detaches from the window. A bare Win32 window with
         // DefWindowProc only hangs the same way ("japanese-plain" mode), so
-        // it is the IME, not VexelUI. End the process instead; Windows
+        // it is the IME, not MiyovUI. End the process instead; Windows
         // frees the window with it.
         note("window left to process exit (the Japanese IME can block DestroyWindow)");
         ExitProcess(static_cast<UINT>(exit_code));
     }
     step("destroy the window");
-    vx_window_destroy(g_window);
+    mv_window_destroy(g_window);
     return exit_code;
 }

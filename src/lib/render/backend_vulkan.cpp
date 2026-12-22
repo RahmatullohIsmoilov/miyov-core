@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-render VULKAN backend (Linux: X11 and Wayland surfaces).
+// miyov-render VULKAN backend (Linux: X11 and Wayland surfaces).
 //
 // * The Vulkan loader is opened with dlopen at canvas creation, so binaries
 //   start on systems without Vulkan and fall back to Blend2D.
@@ -24,14 +24,14 @@
 
 #include "render_impl.hpp"
 
-#if defined(VEXEL_HAVE_VULKAN)
+#if defined(MIYOV_HAVE_VULKAN)
 
 #define VK_NO_PROTOTYPES
-#if defined(VEXEL_HAVE_X11)
+#if defined(MIYOV_HAVE_X11)
 #include <X11/Xlib.h>
 #define VK_USE_PLATFORM_XLIB_KHR
 #endif
-#if defined(VEXEL_HAVE_WAYLAND)
+#if defined(MIYOV_HAVE_WAYLAND)
 #include <wayland-client.h>
 #define VK_USE_PLATFORM_WAYLAND_KHR
 #endif
@@ -52,7 +52,7 @@
 #include <string>
 #include <unordered_map>
 
-namespace vexel::render {
+namespace miyov::render {
 namespace {
 
 constexpr uint32_t kFramesInFlight = 2;
@@ -76,7 +76,7 @@ static_assert(sizeof(GpuStop) == 32, "std430 layout");
 
 enum ShapeKind : uint32_t { kSolid = 0, kShadow = 1, kGradient = 2, kImage = 3 };
 
-// Glyph atlas pages and other vx_image_view images live in one host-visible
+// Glyph atlas pages and other mv_image_view images live in one host-visible
 // storage buffer ("image arena", binding 2) that the fragment shader reads
 // bytes from. Images only ever grow by appending (atlas pages are
 // append-only), so in-flight frames never see their pixels change.
@@ -104,7 +104,7 @@ struct Batch {
 };
 
 // clang-format off
-#define VX_VK_INSTANCE_FUNCS(X)                       \
+#define MV_VK_INSTANCE_FUNCS(X)                       \
     X(vkDestroyInstance)                              \
     X(vkEnumeratePhysicalDevices)                     \
     X(vkGetPhysicalDeviceProperties)                  \
@@ -118,7 +118,7 @@ struct Batch {
     X(vkCreateDevice)                                 \
     X(vkGetDeviceProcAddr)
 
-#define VX_VK_DEVICE_FUNCS(X)                         \
+#define MV_VK_DEVICE_FUNCS(X)                         \
     X(vkDestroyDevice) X(vkGetDeviceQueue) X(vkDeviceWaitIdle)                         \
     X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR)       \
     X(vkAcquireNextImageKHR) X(vkQueuePresentKHR) X(vkQueueSubmit)                    \
@@ -161,54 +161,54 @@ struct FrameSlot {
 
 class VulkanBackend final : public Backend {
   public:
-    VulkanBackend(const vx_surface_desc &s, bool allow_cpu) : surface_desc_(s), allow_cpu_(allow_cpu) {}
+    VulkanBackend(const mv_surface_desc &s, bool allow_cpu) : surface_desc_(s), allow_cpu_(allow_cpu) {}
     ~VulkanBackend() override { destroy_all(); }
 
-    vx_result init();
+    mv_result init();
 
-    uint32_t kind() const override { return VX_RENDER_BACKEND_VULKAN; }
+    uint32_t kind() const override { return MV_RENDER_BACKEND_VULKAN; }
     const char *description() const override { return description_.c_str(); }
     bool transparent() const override {
         return composite_alpha_ == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
     }
-    vx_result resize(const vx_surface_desc &s) override;
-    vx_result begin_frame(const vx_irect &damage) override;
-    vx_result end_frame(const vx_irect &damage) override;
-    void set_clip(const vx_irect &c) override { clip_ = c; }
-    vx_result clear(const vx_color &color) override;
-    vx_result fill_rounded_rect(const vx_rect &r, const vx_corner_radii &radii,
-                                const vx_color &color) override;
-    vx_result fill_linear_gradient(const vx_rect &r, vx_point start, vx_point end,
+    mv_result resize(const mv_surface_desc &s) override;
+    mv_result begin_frame(const mv_irect &damage) override;
+    mv_result end_frame(const mv_irect &damage) override;
+    void set_clip(const mv_irect &c) override { clip_ = c; }
+    mv_result clear(const mv_color &color) override;
+    mv_result fill_rounded_rect(const mv_rect &r, const mv_corner_radii &radii,
+                                const mv_color &color) override;
+    mv_result fill_linear_gradient(const mv_rect &r, mv_point start, mv_point end,
                                    const StopList &stops) override;
-    vx_result draw_shadow(const vx_rect &r, const vx_corner_radii &radii, float sigma, vx_point offset,
-                          const vx_color &color) override;
-    vx_result draw_image_quads(const vx_image_view &image, const vx_image_quad *quads, size_t count,
-                               const vx_color &color) override;
+    mv_result draw_shadow(const mv_rect &r, const mv_corner_radii &radii, float sigma, mv_point offset,
+                          const mv_color &color) override;
+    mv_result draw_image_quads(const mv_image_view &image, const mv_image_quad *quads, size_t count,
+                               const mv_color &color) override;
     void trim() override;
 
   private:
-    vx_result upload_image(const vx_image_view &image, ImageSlot *&out);
-    vx_result grow_arena(VkDeviceSize bytes);
+    mv_result upload_image(const mv_image_view &image, ImageSlot *&out);
+    mv_result grow_arena(VkDeviceSize bytes);
     void reset_arena();
     bool load_loader();
-    vx_result create_instance();
-    vx_result create_surface();
-    vx_result pick_device();
-    vx_result create_device();
-    vx_result create_pipeline();
-    vx_result create_frames();
-    vx_result create_swapchain();
-    vx_result create_offscreen();
+    mv_result create_instance();
+    mv_result create_surface();
+    mv_result pick_device();
+    mv_result create_device();
+    mv_result create_pipeline();
+    mv_result create_frames();
+    mv_result create_swapchain();
+    mv_result create_offscreen();
     void destroy_swapchain();
     void destroy_offscreen();
     void destroy_all();
-    vx_result ensure_buffer(HostBuffer &buf, VkDeviceSize bytes, bool &grown);
+    mv_result ensure_buffer(HostBuffer &buf, VkDeviceSize bytes, bool &grown);
     void destroy_buffer(HostBuffer &buf);
     int32_t find_memory(uint32_t type_bits, VkMemoryPropertyFlags flags) const;
     void push_shape(const GpuShape &shape);
-    vx_result record_and_submit(uint32_t image_index);
+    mv_result record_and_submit(uint32_t image_index);
 
-    vx_surface_desc surface_desc_;
+    mv_surface_desc surface_desc_;
     bool allow_cpu_;
     std::string description_ = "vulkan";
 
@@ -216,16 +216,16 @@ class VulkanBackend final : public Backend {
     PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
     PFN_vkCreateInstance vkCreateInstance = nullptr;
     PFN_vkEnumerateInstanceExtensionProperties vkEnumerateInstanceExtensionProperties = nullptr;
-#if defined(VEXEL_HAVE_X11)
+#if defined(MIYOV_HAVE_X11)
     PFN_vkCreateXlibSurfaceKHR vkCreateXlibSurfaceKHR = nullptr;
 #endif
-#if defined(VEXEL_HAVE_WAYLAND)
+#if defined(MIYOV_HAVE_WAYLAND)
     PFN_vkCreateWaylandSurfaceKHR vkCreateWaylandSurfaceKHR = nullptr;
 #endif
-#define VX_DECLARE(name) PFN_##name name = nullptr;
-    VX_VK_INSTANCE_FUNCS(VX_DECLARE)
-    VX_VK_DEVICE_FUNCS(VX_DECLARE)
-#undef VX_DECLARE
+#define MV_DECLARE(name) PFN_##name name = nullptr;
+    MV_VK_INSTANCE_FUNCS(MV_DECLARE)
+    MV_VK_DEVICE_FUNCS(MV_DECLARE)
+#undef MV_DECLARE
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
@@ -262,7 +262,7 @@ class VulkanBackend final : public Backend {
     std::vector<GpuShape> shapes_;
     std::vector<GpuStop> stops_;
     std::vector<Batch> batches_;
-    vx_irect clip_{0, 0, 0, 0};
+    mv_irect clip_{0, 0, 0, 0};
 
     HostBuffer arena_;
     VkDeviceSize arena_used_ = 0;
@@ -290,20 +290,20 @@ bool VulkanBackend::load_loader() {
     return vkCreateInstance != nullptr && vkEnumerateInstanceExtensionProperties != nullptr;
 }
 
-vx_result VulkanBackend::create_instance() {
+mv_result VulkanBackend::create_instance() {
     const char *platform_ext = nullptr;
-#if defined(VEXEL_HAVE_X11)
-    if (surface_desc_.kind == VX_SURFACE_X11) {
+#if defined(MIYOV_HAVE_X11)
+    if (surface_desc_.kind == MV_SURFACE_X11) {
         platform_ext = VK_KHR_XLIB_SURFACE_EXTENSION_NAME;
     }
 #endif
-#if defined(VEXEL_HAVE_WAYLAND)
-    if (surface_desc_.kind == VX_SURFACE_WAYLAND) {
+#if defined(MIYOV_HAVE_WAYLAND)
+    if (surface_desc_.kind == MV_SURFACE_WAYLAND) {
         platform_ext = VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME;
     }
 #endif
     if (platform_ext == nullptr) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     uint32_t count = 0;
     vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
@@ -315,13 +315,13 @@ vx_result VulkanBackend::create_instance() {
         });
     };
     if (!has(VK_KHR_SURFACE_EXTENSION_NAME) || !has(platform_ext)) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     const char *extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, platform_ext};
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "VexelUI";
-    app.pEngineName = "vexel-render";
+    app.pApplicationName = "MiyovUI";
+    app.pEngineName = "miyov-render";
     app.apiVersion = VK_API_VERSION_1_0;
     VkInstanceCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -329,26 +329,26 @@ vx_result VulkanBackend::create_instance() {
     info.enabledExtensionCount = 2;
     info.ppEnabledExtensionNames = extensions;
     if (vkCreateInstance(&info, nullptr, &instance_) != VK_SUCCESS) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
-#define VX_LOAD(name) name = reinterpret_cast<PFN_##name>(vkGetInstanceProcAddr(instance_, #name));
-    VX_VK_INSTANCE_FUNCS(VX_LOAD)
-#undef VX_LOAD
-#if defined(VEXEL_HAVE_X11)
+#define MV_LOAD(name) name = reinterpret_cast<PFN_##name>(vkGetInstanceProcAddr(instance_, #name));
+    MV_VK_INSTANCE_FUNCS(MV_LOAD)
+#undef MV_LOAD
+#if defined(MIYOV_HAVE_X11)
     vkCreateXlibSurfaceKHR = reinterpret_cast<PFN_vkCreateXlibSurfaceKHR>(
         vkGetInstanceProcAddr(instance_, "vkCreateXlibSurfaceKHR"));
 #endif
-#if defined(VEXEL_HAVE_WAYLAND)
+#if defined(MIYOV_HAVE_WAYLAND)
     vkCreateWaylandSurfaceKHR = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>(
         vkGetInstanceProcAddr(instance_, "vkCreateWaylandSurfaceKHR"));
 #endif
-    return vkGetDeviceProcAddr != nullptr ? VX_OK : VX_ERROR_UNSUPPORTED;
+    return vkGetDeviceProcAddr != nullptr ? MV_OK : MV_ERROR_UNSUPPORTED;
 }
 
-vx_result VulkanBackend::create_surface() {
+mv_result VulkanBackend::create_surface() {
     VkResult r = VK_ERROR_EXTENSION_NOT_PRESENT;
-#if defined(VEXEL_HAVE_X11)
-    if (surface_desc_.kind == VX_SURFACE_X11 && vkCreateXlibSurfaceKHR != nullptr) {
+#if defined(MIYOV_HAVE_X11)
+    if (surface_desc_.kind == MV_SURFACE_X11 && vkCreateXlibSurfaceKHR != nullptr) {
         VkXlibSurfaceCreateInfoKHR info{};
         info.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
         info.dpy = static_cast<Display *>(surface_desc_.native_display);
@@ -356,8 +356,8 @@ vx_result VulkanBackend::create_surface() {
         r = vkCreateXlibSurfaceKHR(instance_, &info, nullptr, &surface_);
     }
 #endif
-#if defined(VEXEL_HAVE_WAYLAND)
-    if (surface_desc_.kind == VX_SURFACE_WAYLAND && vkCreateWaylandSurfaceKHR != nullptr) {
+#if defined(MIYOV_HAVE_WAYLAND)
+    if (surface_desc_.kind == MV_SURFACE_WAYLAND && vkCreateWaylandSurfaceKHR != nullptr) {
         VkWaylandSurfaceCreateInfoKHR info{};
         info.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
         info.display = static_cast<wl_display *>(surface_desc_.native_display);
@@ -365,10 +365,10 @@ vx_result VulkanBackend::create_surface() {
         r = vkCreateWaylandSurfaceKHR(instance_, &info, nullptr, &surface_);
     }
 #endif
-    return r == VK_SUCCESS ? VX_OK : VX_ERROR_UNSUPPORTED;
+    return r == VK_SUCCESS ? MV_OK : MV_ERROR_UNSUPPORTED;
 }
 
-vx_result VulkanBackend::pick_device() {
+mv_result VulkanBackend::pick_device() {
     uint32_t count = 0;
     vkEnumeratePhysicalDevices(instance_, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
@@ -415,13 +415,13 @@ vx_result VulkanBackend::pick_device() {
         }
     }
     if (physical_ == VK_NULL_HANDLE) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     vkGetPhysicalDeviceMemoryProperties(physical_, &memory_props_);
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result VulkanBackend::create_device() {
+mv_result VulkanBackend::create_device() {
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue{};
     queue.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -436,21 +436,21 @@ vx_result VulkanBackend::create_device() {
     info.enabledExtensionCount = 1;
     info.ppEnabledExtensionNames = extensions;
     if (vkCreateDevice(physical_, &info, nullptr, &device_) != VK_SUCCESS) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     bool missing = false;
-#define VX_LOAD(name)                                                                              \
+#define MV_LOAD(name)                                                                              \
     name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device_, #name));                      \
     missing = missing || name == nullptr;
-    VX_VK_DEVICE_FUNCS(VX_LOAD)
-#undef VX_LOAD
+    MV_VK_DEVICE_FUNCS(MV_LOAD)
+#undef MV_LOAD
     if (missing) {
         auto destroy = reinterpret_cast<PFN_vkDestroyDevice>(vkGetDeviceProcAddr(device_, "vkDestroyDevice"));
         if (destroy != nullptr) {
             destroy(device_, nullptr);
         }
         device_ = VK_NULL_HANDLE;
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
 
@@ -461,7 +461,7 @@ vx_result VulkanBackend::create_device() {
     std::vector<VkSurfaceFormatKHR> formats(count);
     vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &count, formats.data());
     if (formats.empty()) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     format_ = formats[0];
     for (const VkSurfaceFormatKHR &f : formats) {
@@ -470,10 +470,10 @@ vx_result VulkanBackend::create_device() {
             break;
         }
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result VulkanBackend::create_pipeline() {
+mv_result VulkanBackend::create_pipeline() {
     VkAttachmentDescription color{};
     color.format = format_.format;
     color.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -495,7 +495,7 @@ vx_result VulkanBackend::create_pipeline() {
     rp.subpassCount = 1;
     rp.pSubpasses = &subpass;
     if (vkCreateRenderPass(device_, &rp, nullptr, &render_pass_) != VK_SUCCESS) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
 
     VkDescriptorSetLayoutBinding bindings[3]{};
@@ -516,7 +516,7 @@ vx_result VulkanBackend::create_pipeline() {
     dsl.bindingCount = 3;
     dsl.pBindings = bindings;
     if (vkCreateDescriptorSetLayout(device_, &dsl, nullptr, &set_layout_) != VK_SUCCESS) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT, 0, 8};
     VkPipelineLayoutCreateInfo pl{};
@@ -526,7 +526,7 @@ vx_result VulkanBackend::create_pipeline() {
     pl.pushConstantRangeCount = 1;
     pl.pPushConstantRanges = &push;
     if (vkCreatePipelineLayout(device_, &pl, nullptr, &pipeline_layout_) != VK_SUCCESS) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
 
     auto make_module = [this](const uint32_t *code, size_t bytes, VkShaderModule &out) {
@@ -543,7 +543,7 @@ vx_result VulkanBackend::create_pipeline() {
         if (vert != VK_NULL_HANDLE) {
             vkDestroyShaderModule(device_, vert, nullptr);
         }
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -607,16 +607,16 @@ vx_result VulkanBackend::create_pipeline() {
     const VkResult r = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_);
     vkDestroyShaderModule(device_, vert, nullptr);
     vkDestroyShaderModule(device_, frag, nullptr);
-    return r == VK_SUCCESS ? VX_OK : VX_ERROR_PLATFORM;
+    return r == VK_SUCCESS ? MV_OK : MV_ERROR_PLATFORM;
 }
 
-vx_result VulkanBackend::create_frames() {
+mv_result VulkanBackend::create_frames() {
     VkCommandPoolCreateInfo pool{};
     pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     pool.queueFamilyIndex = queue_family_;
     if (vkCreateCommandPool(device_, &pool, nullptr, &command_pool_) != VK_SUCCESS) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * kFramesInFlight};
     VkDescriptorPoolCreateInfo dp{};
@@ -625,7 +625,7 @@ vx_result VulkanBackend::create_frames() {
     dp.poolSizeCount = 1;
     dp.pPoolSizes = &size;
     if (vkCreateDescriptorPool(device_, &dp, nullptr, &descriptor_pool_) != VK_SUCCESS) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     for (FrameSlot &f : frames_) {
         VkCommandBufferAllocateInfo cb{};
@@ -648,13 +648,13 @@ vx_result VulkanBackend::create_frames() {
             vkCreateFence(device_, &fence, nullptr, &f.fence) != VK_SUCCESS ||
             vkCreateSemaphore(device_, &sem, nullptr, &f.image_available) != VK_SUCCESS ||
             vkAllocateDescriptorSets(device_, &ds, &f.set) != VK_SUCCESS ||
-            ensure_buffer(f.shapes, 64 * sizeof(GpuShape), grown) != VX_OK ||
-            ensure_buffer(f.stops, 16 * sizeof(GpuStop), grown) != VX_OK) {
-            return VX_ERROR_PLATFORM;
+            ensure_buffer(f.shapes, 64 * sizeof(GpuShape), grown) != MV_OK ||
+            ensure_buffer(f.stops, 16 * sizeof(GpuStop), grown) != MV_OK) {
+            return MV_ERROR_PLATFORM;
         }
     }
     bool grown = false;
-    return ensure_buffer(arena_, 4096, grown) == VX_OK ? VX_OK : VX_ERROR_PLATFORM;
+    return ensure_buffer(arena_, 4096, grown) == MV_OK ? MV_OK : MV_ERROR_PLATFORM;
 }
 
 int32_t VulkanBackend::find_memory(uint32_t type_bits, VkMemoryPropertyFlags flags) const {
@@ -667,9 +667,9 @@ int32_t VulkanBackend::find_memory(uint32_t type_bits, VkMemoryPropertyFlags fla
     return -1;
 }
 
-vx_result VulkanBackend::ensure_buffer(HostBuffer &buf, VkDeviceSize bytes, bool &grown) {
+mv_result VulkanBackend::ensure_buffer(HostBuffer &buf, VkDeviceSize bytes, bool &grown) {
     if (buf.capacity >= bytes) {
-        return VX_OK;
+        return MV_OK;
     }
     destroy_buffer(buf);
     VkDeviceSize capacity = 4096;
@@ -682,14 +682,14 @@ vx_result VulkanBackend::ensure_buffer(HostBuffer &buf, VkDeviceSize bytes, bool
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     if (vkCreateBuffer(device_, &info, nullptr, &buf.buffer) != VK_SUCCESS) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     VkMemoryRequirements req{};
     vkGetBufferMemoryRequirements(device_, buf.buffer, &req);
     const int32_t type = find_memory(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                                              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     if (type < 0) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     VkMemoryAllocateInfo alloc{};
     alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
@@ -698,11 +698,11 @@ vx_result VulkanBackend::ensure_buffer(HostBuffer &buf, VkDeviceSize bytes, bool
     if (vkAllocateMemory(device_, &alloc, nullptr, &buf.memory) != VK_SUCCESS ||
         vkBindBufferMemory(device_, buf.buffer, buf.memory, 0) != VK_SUCCESS ||
         vkMapMemory(device_, buf.memory, 0, VK_WHOLE_SIZE, 0, &buf.mapped) != VK_SUCCESS) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     buf.capacity = capacity;
     grown = true;
-    return VX_OK;
+    return MV_OK;
 }
 
 void VulkanBackend::destroy_buffer(HostBuffer &buf) {
@@ -718,10 +718,10 @@ void VulkanBackend::destroy_buffer(HostBuffer &buf) {
     buf = HostBuffer{};
 }
 
-vx_result VulkanBackend::create_swapchain() {
+mv_result VulkanBackend::create_swapchain() {
     VkSurfaceCapabilitiesKHR caps{};
     if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) != VK_SUCCESS) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     VkExtent2D extent = caps.currentExtent;
     if (extent.width == std::numeric_limits<uint32_t>::max()) {
@@ -732,12 +732,12 @@ vx_result VulkanBackend::create_swapchain() {
     extent.height = std::clamp(extent.height, caps.minImageExtent.height, caps.maxImageExtent.height);
     swap_extent_ = extent;
     if (extent.width == 0 || extent.height == 0) {
-        return VX_OK; // minimized: no swap chain until it has a size
+        return MV_OK; // minimized: no swap chain until it has a size
     }
     if ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0U) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
-    const bool transparent = (surface_desc_.flags & VX_SURFACE_FLAG_TRANSPARENT) != 0U;
+    const bool transparent = (surface_desc_.flags & MV_SURFACE_FLAG_TRANSPARENT) != 0U;
     const VkCompositeAlphaFlagBitsKHR preferred[] = {
         transparent ? VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
         VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
@@ -770,7 +770,7 @@ vx_result VulkanBackend::create_swapchain() {
     info.oldSwapchain = old;
     if (vkCreateSwapchainKHR(device_, &info, nullptr, &swapchain_) != VK_SUCCESS) {
         swapchain_ = old;
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     if (old != VK_NULL_HANDLE) {
         vkDestroySwapchainKHR(device_, old, nullptr);
@@ -787,11 +787,11 @@ vx_result VulkanBackend::create_swapchain() {
         VkSemaphoreCreateInfo sem{};
         sem.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         if (vkCreateSemaphore(device_, &sem, nullptr, &s) != VK_SUCCESS) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
     }
     swapchain_dirty_ = false;
-    return VX_OK;
+    return MV_OK;
 }
 
 void VulkanBackend::destroy_swapchain() {
@@ -806,7 +806,7 @@ void VulkanBackend::destroy_swapchain() {
     }
 }
 
-vx_result VulkanBackend::create_offscreen() {
+mv_result VulkanBackend::create_offscreen() {
     VkImageCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.imageType = VK_IMAGE_TYPE_2D;
@@ -821,7 +821,7 @@ vx_result VulkanBackend::create_offscreen() {
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     if (vkCreateImage(device_, &info, nullptr, &offscreen_) != VK_SUCCESS) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     VkMemoryRequirements req{};
     vkGetImageMemoryRequirements(device_, offscreen_, &req);
@@ -835,7 +835,7 @@ vx_result VulkanBackend::create_offscreen() {
     alloc.memoryTypeIndex = static_cast<uint32_t>(std::max(type, 0));
     if (type < 0 || vkAllocateMemory(device_, &alloc, nullptr, &offscreen_memory_) != VK_SUCCESS ||
         vkBindImageMemory(device_, offscreen_, offscreen_memory_, 0) != VK_SUCCESS) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     VkImageViewCreateInfo view{};
     view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -844,7 +844,7 @@ vx_result VulkanBackend::create_offscreen() {
     view.format = format_.format;
     view.subresourceRange = VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     if (vkCreateImageView(device_, &view, nullptr, &offscreen_view_) != VK_SUCCESS) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     VkFramebufferCreateInfo fb{};
     fb.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
@@ -855,10 +855,10 @@ vx_result VulkanBackend::create_offscreen() {
     fb.height = info.extent.height;
     fb.layers = 1;
     if (vkCreateFramebuffer(device_, &fb, nullptr, &framebuffer_) != VK_SUCCESS) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     offscreen_fresh_ = true;
-    return VX_OK;
+    return MV_OK;
 }
 
 void VulkanBackend::destroy_offscreen() {
@@ -930,51 +930,51 @@ void VulkanBackend::destroy_all() {
     }
 }
 
-vx_result VulkanBackend::init() {
-    if (surface_desc_.kind != VX_SURFACE_X11 && surface_desc_.kind != VX_SURFACE_WAYLAND) {
-        return VX_ERROR_UNSUPPORTED;
+mv_result VulkanBackend::init() {
+    if (surface_desc_.kind != MV_SURFACE_X11 && surface_desc_.kind != MV_SURFACE_WAYLAND) {
+        return MV_ERROR_UNSUPPORTED;
     }
     if (!load_loader()) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
-    vx_result r = create_instance();
-    if (r == VX_OK) {
+    mv_result r = create_instance();
+    if (r == MV_OK) {
         r = create_surface();
     }
-    if (r == VX_OK) {
+    if (r == MV_OK) {
         r = pick_device();
     }
-    if (r == VX_OK) {
+    if (r == MV_OK) {
         r = create_device();
     }
-    if (r == VX_OK) {
+    if (r == MV_OK) {
         r = create_pipeline();
     }
-    if (r == VX_OK) {
+    if (r == MV_OK) {
         r = create_frames();
     }
-    if (r == VX_OK) {
+    if (r == MV_OK) {
         r = create_swapchain();
     }
-    if (r == VX_OK) {
+    if (r == MV_OK) {
         r = create_offscreen();
     }
     return r;
 }
 
-vx_result VulkanBackend::resize(const vx_surface_desc &s) {
+mv_result VulkanBackend::resize(const mv_surface_desc &s) {
     vkDeviceWaitIdle(device_);
     surface_desc_.pixel_width = s.pixel_width;
     surface_desc_.pixel_height = s.pixel_height;
     surface_desc_.dpi_scale = s.dpi_scale;
     destroy_offscreen();
-    if (const vx_result r = create_offscreen(); r != VX_OK) {
+    if (const mv_result r = create_offscreen(); r != MV_OK) {
         return r;
     }
     return create_swapchain();
 }
 
-vx_result VulkanBackend::begin_frame(const vx_irect &) {
+mv_result VulkanBackend::begin_frame(const mv_irect &) {
     ++frame_counter_;
     if (arena_used_ > kArenaResetBytes) {
         reset_arena(); // nothing of this frame references the arena yet
@@ -982,7 +982,7 @@ vx_result VulkanBackend::begin_frame(const vx_irect &) {
     shapes_.clear();
     stops_.clear();
     batches_.clear();
-    return VX_OK;
+    return MV_OK;
 }
 
 void VulkanBackend::push_shape(const GpuShape &shape) {
@@ -1002,7 +1002,7 @@ void VulkanBackend::push_shape(const GpuShape &shape) {
     batches_.push_back(b);
 }
 
-vx_result VulkanBackend::clear(const vx_color &c) {
+mv_result VulkanBackend::clear(const mv_color &c) {
     Batch b;
     b.clear = true;
     b.scissor = VkRect2D{{clip_.x, clip_.y},
@@ -1014,13 +1014,13 @@ vx_result VulkanBackend::clear(const vx_color &c) {
     try {
         batches_.push_back(b);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result VulkanBackend::fill_rounded_rect(const vx_rect &r, const vx_corner_radii &radii,
-                                           const vx_color &c) {
+mv_result VulkanBackend::fill_rounded_rect(const mv_rect &r, const mv_corner_radii &radii,
+                                           const mv_color &c) {
     const float s = surface_desc_.dpi_scale;
     GpuShape shape{};
     const float x0 = r.x * s;
@@ -1047,12 +1047,12 @@ vx_result VulkanBackend::fill_rounded_rect(const vx_rect &r, const vx_corner_rad
     try {
         push_shape(shape);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result VulkanBackend::fill_linear_gradient(const vx_rect &r, vx_point start, vx_point end,
+mv_result VulkanBackend::fill_linear_gradient(const mv_rect &r, mv_point start, mv_point end,
                                               const StopList &stops) {
     const float s = surface_desc_.dpi_scale;
     GpuShape shape{};
@@ -1076,7 +1076,7 @@ vx_result VulkanBackend::fill_linear_gradient(const vx_rect &r, vx_point start, 
     shape.grad[2] = end.x * s;
     shape.grad[3] = end.y * s;
     try {
-        for (const vx_gradient_stop &stop : stops) {
+        for (const mv_gradient_stop &stop : stops) {
             GpuStop g{};
             g.color[0] = stop.color.r;
             g.color[1] = stop.color.g;
@@ -1087,17 +1087,17 @@ vx_result VulkanBackend::fill_linear_gradient(const vx_rect &r, vx_point start, 
         }
         push_shape(shape);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result VulkanBackend::draw_shadow(const vx_rect &r, const vx_corner_radii &radii, float sigma,
-                                     vx_point offset, const vx_color &c) {
+mv_result VulkanBackend::draw_shadow(const mv_rect &r, const mv_corner_radii &radii, float sigma,
+                                     mv_point offset, const mv_color &c) {
     const float s = surface_desc_.dpi_scale;
     const float sig = sigma * s;
     if (sig < 0.5f) {
-        return fill_rounded_rect(vx_rect{r.x + offset.x, r.y + offset.y, r.width, r.height}, radii, c);
+        return fill_rounded_rect(mv_rect{r.x + offset.x, r.y + offset.y, r.width, r.height}, radii, c);
     }
     GpuShape shape{};
     const float x0 = (r.x + offset.x) * s;
@@ -1126,9 +1126,9 @@ vx_result VulkanBackend::draw_shadow(const vx_rect &r, const vx_corner_radii &ra
     try {
         push_shape(shape);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
 void VulkanBackend::reset_arena() {
@@ -1144,7 +1144,7 @@ void VulkanBackend::trim() {
     if (arena_.capacity > 4096) {
         destroy_buffer(arena_);
         bool grown = false;
-        if (ensure_buffer(arena_, 4096, grown) == VX_OK) {
+        if (ensure_buffer(arena_, 4096, grown) == MV_OK) {
             for (FrameSlot &f : frames_) {
                 f.set_dirty = true;
             }
@@ -1154,13 +1154,13 @@ void VulkanBackend::trim() {
 
 // Grows the arena keeping its contents (offsets of this frame's quads stay
 // valid). Waits for the GPU: the old buffer may be in use.
-vx_result VulkanBackend::grow_arena(VkDeviceSize bytes) {
+mv_result VulkanBackend::grow_arena(VkDeviceSize bytes) {
     if (bytes > kArenaMaxBytes) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     HostBuffer bigger;
     bool grown = false;
-    if (const vx_result r = ensure_buffer(bigger, std::max(bytes, arena_.capacity * 2), grown); r != VX_OK) {
+    if (const mv_result r = ensure_buffer(bigger, std::max(bytes, arena_.capacity * 2), grown); r != MV_OK) {
         destroy_buffer(bigger);
         return r;
     }
@@ -1171,16 +1171,16 @@ vx_result VulkanBackend::grow_arena(VkDeviceSize bytes) {
     for (FrameSlot &f : frames_) {
         f.set_dirty = true;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result VulkanBackend::upload_image(const vx_image_view &image, ImageSlot *&out) {
-    const uint32_t bpp = image.format == VX_PIXEL_A8 ? 1U : 4U;
+mv_result VulkanBackend::upload_image(const mv_image_view &image, ImageSlot *&out) {
+    const uint32_t bpp = image.format == MV_PIXEL_A8 ? 1U : 4U;
     const uint32_t row = static_cast<uint32_t>(image.width) * bpp;
     const uint32_t stride = (row + 3U) & ~3U;
     const uint64_t bytes64 = static_cast<uint64_t>(stride) * static_cast<uint64_t>(image.height);
     if (bytes64 > kArenaMaxBytes) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     const auto bytes = static_cast<uint32_t>(bytes64);
     auto it = slots_.find(image.id);
@@ -1191,7 +1191,7 @@ vx_result VulkanBackend::upload_image(const vx_image_view &image, ImageSlot *&ou
     }
     if (it == slots_.end()) {
         if (arena_used_ + bytes > arena_.capacity) {
-            if (const vx_result r = grow_arena(arena_used_ + bytes); r != VX_OK) {
+            if (const mv_result r = grow_arena(arena_used_ + bytes); r != MV_OK) {
                 return r;
             }
         }
@@ -1207,13 +1207,13 @@ vx_result VulkanBackend::upload_image(const vx_image_view &image, ImageSlot *&ou
     }
     ImageSlot &slot = it->second;
     if (slot.version != image.version || slot.version == 0) {
-        vx_irect area{0, 0, image.width, image.height};
+        mv_irect area{0, 0, image.width, image.height};
         if (slot.version != 0 && slot.version == image.dirty_base_version) {
             const int32_t x0 = std::clamp(image.dirty.x, 0, image.width);
             const int32_t y0 = std::clamp(image.dirty.y, 0, image.height);
             const int32_t x1 = std::clamp(image.dirty.x + image.dirty.width, x0, image.width);
             const int32_t y1 = std::clamp(image.dirty.y + image.dirty.height, y0, image.height);
-            area = vx_irect{x0, y0, x1 - x0, y1 - y0};
+            area = mv_irect{x0, y0, x1 - x0, y1 - y0};
         }
         auto *base = static_cast<uint8_t *>(arena_.mapped) + slot.offset;
         for (int32_t y = area.y; y < area.y + area.height; ++y) {
@@ -1226,20 +1226,20 @@ vx_result VulkanBackend::upload_image(const vx_image_view &image, ImageSlot *&ou
     }
     slot.last_frame = frame_counter_;
     out = &slot;
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result VulkanBackend::draw_image_quads(const vx_image_view &image, const vx_image_quad *quads,
-                                          size_t count, const vx_color &c) {
+mv_result VulkanBackend::draw_image_quads(const mv_image_view &image, const mv_image_quad *quads,
+                                          size_t count, const mv_color &c) {
     try {
         ImageSlot *slot = nullptr;
-        if (const vx_result r = upload_image(image, slot); r != VX_OK) {
+        if (const mv_result r = upload_image(image, slot); r != MV_OK) {
             return r;
         }
         GpuShape shape{};
         // LCD pages are drawn as grayscale here: per-channel coverage needs
         // dual-source blending, which this pipeline does not use.
-        if (image.format == VX_PIXEL_RGBA8_PREMUL) {
+        if (image.format == MV_PIXEL_RGBA8_PREMUL) {
             shape.color[0] = shape.color[1] = shape.color[2] = shape.color[3] = c.a;
         } else {
             shape.color[0] = c.r * c.a;
@@ -1252,7 +1252,7 @@ vx_result VulkanBackend::draw_image_quads(const vx_image_view &image, const vx_i
         shape.params[2] = static_cast<float>(slot->offset / 4U);
         shape.params[3] = static_cast<float>(slot->stride);
         for (size_t i = 0; i < count; ++i) {
-            const vx_image_quad &q = quads[i];
+            const mv_image_quad &q = quads[i];
             if (q.width <= 0 || q.height <= 0) {
                 continue;
             }
@@ -1271,20 +1271,20 @@ vx_result VulkanBackend::draw_image_quads(const vx_image_view &image, const vx_i
             push_shape(shape);
         }
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result VulkanBackend::record_and_submit(uint32_t image_index) {
+mv_result VulkanBackend::record_and_submit(uint32_t image_index) {
     FrameSlot &f = frames_[frame_];
     bool grown_shapes = false;
     bool grown_stops = false;
     const size_t shape_bytes = std::max<size_t>(1, shapes_.size()) * sizeof(GpuShape);
     const size_t stop_bytes = std::max<size_t>(1, stops_.size()) * sizeof(GpuStop);
-    if (ensure_buffer(f.shapes, shape_bytes, grown_shapes) != VX_OK ||
-        ensure_buffer(f.stops, stop_bytes, grown_stops) != VX_OK) {
-        return VX_ERROR_OUT_OF_MEMORY;
+    if (ensure_buffer(f.shapes, shape_bytes, grown_shapes) != MV_OK ||
+        ensure_buffer(f.stops, stop_bytes, grown_stops) != MV_OK) {
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     if (!shapes_.empty()) {
         std::memcpy(f.shapes.mapped, shapes_.data(), shapes_.size() * sizeof(GpuShape));
@@ -1420,19 +1420,19 @@ vx_result VulkanBackend::record_and_submit(uint32_t image_index) {
     vkResetFences(device_, 1, &f.fence);
     const VkResult r = vkQueueSubmit(queue_, 1, &submit, f.fence);
     if (r == VK_ERROR_DEVICE_LOST) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
-    return r == VK_SUCCESS ? VX_OK : VX_ERROR_OUT_OF_MEMORY;
+    return r == VK_SUCCESS ? MV_OK : MV_ERROR_OUT_OF_MEMORY;
 }
 
-vx_result VulkanBackend::end_frame(const vx_irect &) {
+mv_result VulkanBackend::end_frame(const mv_irect &) {
     FrameSlot &f = frames_[frame_];
     if (vkWaitForFences(device_, 1, &f.fence, VK_TRUE, kFenceTimeoutNs) == VK_ERROR_DEVICE_LOST) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     if (swapchain_dirty_ || swapchain_ == VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
-        if (const vx_result r = create_swapchain(); r != VX_OK) {
+        if (const mv_result r = create_swapchain(); r != MV_OK) {
             return r;
         }
     }
@@ -1442,7 +1442,7 @@ vx_result VulkanBackend::end_frame(const vx_irect &) {
                                            VK_NULL_HANDLE, &image_index);
         if (r == VK_ERROR_OUT_OF_DATE_KHR) {
             vkDeviceWaitIdle(device_);
-            if (create_swapchain() == VX_OK && swapchain_ != VK_NULL_HANDLE) {
+            if (create_swapchain() == MV_OK && swapchain_ != VK_NULL_HANDLE) {
                 r = vkAcquireNextImageKHR(device_, swapchain_, kFenceTimeoutNs, f.image_available,
                                           VK_NULL_HANDLE, &image_index);
             }
@@ -1453,8 +1453,8 @@ vx_result VulkanBackend::end_frame(const vx_irect &) {
             image_index = UINT32_MAX; // render into the offscreen image only
         }
     }
-    const vx_result recorded = record_and_submit(image_index);
-    if (recorded != VX_OK) {
+    const mv_result recorded = record_and_submit(image_index);
+    if (recorded != MV_OK) {
         return recorded;
     }
     if (image_index != UINT32_MAX) {
@@ -1469,11 +1469,11 @@ vx_result VulkanBackend::end_frame(const vx_irect &) {
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
             swapchain_dirty_ = true;
         } else if (r == VK_ERROR_DEVICE_LOST) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
     }
     frame_ = (frame_ + 1) % kFramesInFlight;
-    return VX_OK;
+    return MV_OK;
 }
 
 // Kernel DRM drivers of GPUs that have a hardware Vulkan driver (Mesa
@@ -1519,26 +1519,26 @@ bool hardware_gpu_present() {
 
 } // namespace
 
-BackendResult create_vulkan_backend(const vx_surface_desc &surface, bool allow_cpu_device) {
+BackendResult create_vulkan_backend(const mv_surface_desc &surface, bool allow_cpu_device) {
     if (!allow_cpu_device && !hardware_gpu_present()) {
-        return BackendResult{nullptr, VX_ERROR_UNSUPPORTED}; // AUTO: no GPU, no probe
+        return BackendResult{nullptr, MV_ERROR_UNSUPPORTED}; // AUTO: no GPU, no probe
     }
     auto backend = std::make_unique<VulkanBackend>(surface, allow_cpu_device);
-    const vx_result r = backend->init();
-    if (r != VX_OK) {
+    const mv_result r = backend->init();
+    if (r != MV_OK) {
         return BackendResult{nullptr, r};
     }
-    return BackendResult{std::move(backend), VX_OK};
+    return BackendResult{std::move(backend), MV_OK};
 }
 
-} // namespace vexel::render
+} // namespace miyov::render
 
-#else // !VEXEL_HAVE_VULKAN
+#else // !MIYOV_HAVE_VULKAN
 
-namespace vexel::render {
-BackendResult create_vulkan_backend(const vx_surface_desc &, bool) {
-    return BackendResult{nullptr, VX_ERROR_UNSUPPORTED};
+namespace miyov::render {
+BackendResult create_vulkan_backend(const mv_surface_desc &, bool) {
+    return BackendResult{nullptr, MV_ERROR_UNSUPPORTED};
 }
-} // namespace vexel::render
+} // namespace miyov::render
 
 #endif

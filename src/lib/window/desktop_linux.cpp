@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-window desktop integration on Linux (X11 and Wayland alike: none of
+// miyov-window desktop integration on Linux (X11 and Wayland alike: none of
 // it depends on the display server).
 //
 //   File dialogs   org.freedesktop.portal.FileChooser (OpenFile / SaveFile,
@@ -11,7 +11,7 @@
 //                  desktop's dialog helper runs as a separate process:
 //                  kdialog on KDE, else zenity, else kdialog.
 //   Message boxes  kdialog / zenity (the portal has no message box). With
-//                  neither, VX_ERROR_UNSUPPORTED: Framework mode then draws
+//                  neither, MV_ERROR_UNSUPPORTED: Framework mode then draws
 //                  its own.
 //   Tray icon      org.kde.StatusNotifierItem + com.canonical.dbusmenu,
 //                  registered with org.kde.StatusNotifierWatcher (and again
@@ -52,7 +52,7 @@
 
 extern char **environ;
 
-namespace vexel::window::desktop {
+namespace miyov::window::desktop {
 
 using dbus::Bus;
 using dbus::Message;
@@ -241,7 +241,7 @@ bool is_kde() {
 
 // The dialog services to try, in order.
 std::vector<std::string> dialog_services(bool message_box) {
-    const std::string forced = get_env("VEXEL_DIALOG_BACKEND");
+    const std::string forced = get_env("MIYOV_DIALOG_BACKEND");
     std::vector<std::string> order;
     if (!forced.empty()) {
         order.push_back(forced);
@@ -262,7 +262,7 @@ std::vector<std::string> dialog_services(bool message_box) {
 
 DialogOutcome unsupported_outcome() {
     DialogOutcome o;
-    o.status = VX_ERROR_UNSUPPORTED;
+    o.status = MV_ERROR_UNSUPPORTED;
     o.backend = "none";
     return o;
 }
@@ -290,12 +290,12 @@ std::vector<std::string> kdialog_file_args(const FileDialogRequest &r) {
         filter += r.filters[i].first + " (" + patterns_with_spaces(r.filters[i].second) + ")";
     }
     switch (r.kind) {
-    case VX_FILE_DIALOG_SAVE:
+    case MV_FILE_DIALOG_SAVE:
         a.emplace_back("--getsavefilename");
         a.push_back(start_folder(r) + (r.file_name.empty() ? std::string() : "/" + r.file_name));
         a.push_back(filter);
         break;
-    case VX_FILE_DIALOG_FOLDER:
+    case MV_FILE_DIALOG_FOLDER:
         a.emplace_back("--getexistingdirectory");
         a.push_back(start_folder(r));
         break;
@@ -303,7 +303,7 @@ std::vector<std::string> kdialog_file_args(const FileDialogRequest &r) {
         a.emplace_back("--getopenfilename");
         a.push_back(start_folder(r));
         a.push_back(filter);
-        if ((r.flags & VX_FILE_DIALOG_MULTIPLE) != 0U) {
+        if ((r.flags & MV_FILE_DIALOG_MULTIPLE) != 0U) {
             a.emplace_back("--multiple");
             a.emplace_back("--separate-output");
         }
@@ -320,26 +320,26 @@ std::vector<std::string> zenity_file_args(const FileDialogRequest &r) {
         a.push_back("--title=" + r.title);
     }
     switch (r.kind) {
-    case VX_FILE_DIALOG_SAVE:
+    case MV_FILE_DIALOG_SAVE:
         a.emplace_back("--save");
         a.push_back("--filename=" + start_folder(r) + "/" + r.file_name);
         break;
     // zenity 4 (GTK 4) opens a "<folder>/" path in its parent folder, with
     // the folder selected and the file filters dropped; a name inside the
     // folder that does not exist opens the folder itself on zenity 3 and 4.
-    case VX_FILE_DIALOG_FOLDER:
+    case MV_FILE_DIALOG_FOLDER:
         a.emplace_back("--directory");
-        a.push_back("--filename=" + start_folder(r) + "/.vexel-start");
+        a.push_back("--filename=" + start_folder(r) + "/.miyov-start");
         break;
     default:
-        a.push_back("--filename=" + start_folder(r) + "/.vexel-start");
-        if ((r.flags & VX_FILE_DIALOG_MULTIPLE) != 0U) {
+        a.push_back("--filename=" + start_folder(r) + "/.miyov-start");
+        if ((r.flags & MV_FILE_DIALOG_MULTIPLE) != 0U) {
             a.emplace_back("--multiple");
             a.emplace_back("--separator=\n");
         }
         break;
     }
-    if (r.kind != VX_FILE_DIALOG_FOLDER) {
+    if (r.kind != MV_FILE_DIALOG_FOLDER) {
         for (size_t k = 0; k < r.filters.size(); ++k) {
             const size_t i = (k + r.filter_index) % r.filters.size();
             a.push_back("--file-filter=" + r.filters[i].first + " | " + patterns_with_spaces(r.filters[i].second));
@@ -407,7 +407,7 @@ void portal_file_dialog(const FileDialogRequest &r, DialogDone done, std::functi
         return;
     }
     bus->run([bus, r, done = std::move(done), unavailable = std::move(unavailable)]() mutable {
-        const std::string token = "vexel" + std::to_string(++portal_tokens);
+        const std::string token = "miyov" + std::to_string(++portal_tokens);
         const std::string handle =
             "/org/freedesktop/portal/desktop/request/" + portal_sender_path(bus->unique_name()) + "/" + token;
         auto state = std::make_shared<uint32_t>(0); // match id
@@ -422,18 +422,18 @@ void portal_file_dialog(const FileDialogRequest &r, DialogDone done, std::functi
             DialogOutcome o;
             o.backend = "portal";
             if (!sig.args(a) || a.size() < 2) {
-                o.status = VX_ERROR_PLATFORM;
+                o.status = MV_ERROR_PLATFORM;
                 done(std::move(o));
                 return;
             }
             const uint32_t response = a[0].as_u32();
             if (response == 1) {
-                o.status = VX_ERROR_CANCELLED;
+                o.status = MV_ERROR_CANCELLED;
                 done(std::move(o));
                 return;
             }
             if (response != 0) {
-                o.status = VX_ERROR_PLATFORM;
+                o.status = MV_ERROR_PLATFORM;
                 done(std::move(o));
                 return;
             }
@@ -451,20 +451,20 @@ void portal_file_dialog(const FileDialogRequest &r, DialogDone done, std::functi
                     }
                 }
             }
-            o.status = o.paths.empty() ? VX_ERROR_CANCELLED : VX_OK;
+            o.status = o.paths.empty() ? MV_ERROR_CANCELLED : MV_OK;
             done(std::move(o));
         };
         *state = bus->add_match("", handle, "org.freedesktop.portal.Request", "Response", "", on_response);
 
         Message m = Message::call("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
                                   "org.freedesktop.portal.FileChooser",
-                                  r.kind == VX_FILE_DIALOG_SAVE ? "SaveFile" : "OpenFile");
+                                  r.kind == MV_FILE_DIALOG_SAVE ? "SaveFile" : "OpenFile");
         Writer w;
         w.str(r.parent_handle);
         std::string title = r.title;
         if (title.empty()) {
-            title = r.kind == VX_FILE_DIALOG_SAVE     ? "Save File"
-                    : r.kind == VX_FILE_DIALOG_FOLDER ? "Select Folder"
+            title = r.kind == MV_FILE_DIALOG_SAVE     ? "Save File"
+                    : r.kind == MV_FILE_DIALOG_FOLDER ? "Select Folder"
                                                       : "Open File";
         }
         w.str(title);
@@ -477,15 +477,15 @@ void portal_file_dialog(const FileDialogRequest &r, DialogDone done, std::functi
             dict_key(w, "accept_label");
             w.variant_str(strip_access_keys(r.accept_label));
         }
-        if (r.kind == VX_FILE_DIALOG_OPEN) {
+        if (r.kind == MV_FILE_DIALOG_OPEN) {
             dict_key(w, "multiple");
-            w.variant_bool((r.flags & VX_FILE_DIALOG_MULTIPLE) != 0U);
+            w.variant_bool((r.flags & MV_FILE_DIALOG_MULTIPLE) != 0U);
         }
-        if (r.kind == VX_FILE_DIALOG_FOLDER) {
+        if (r.kind == MV_FILE_DIALOG_FOLDER) {
             dict_key(w, "directory");
             w.variant_bool(true);
         }
-        if (!r.filters.empty() && r.kind != VX_FILE_DIALOG_FOLDER) {
+        if (!r.filters.empty() && r.kind != MV_FILE_DIALOG_FOLDER) {
             dict_key(w, "filters");
             w.variant("a(sa(us))");
             const Writer::ArrayMark fl = w.begin_array(8);
@@ -497,7 +497,7 @@ void portal_file_dialog(const FileDialogRequest &r, DialogDone done, std::functi
             w.variant("(sa(us))");
             write_filter(w, r.filters[r.filter_index].first, r.filters[r.filter_index].second);
         }
-        if (r.kind == VX_FILE_DIALOG_SAVE && !r.file_name.empty()) {
+        if (r.kind == MV_FILE_DIALOG_SAVE && !r.file_name.empty()) {
             dict_key(w, "current_name");
             w.variant_str(r.file_name);
         }
@@ -528,7 +528,7 @@ void portal_file_dialog(const FileDialogRequest &r, DialogDone done, std::functi
                           } else {
                               DialogOutcome o;
                               o.backend = "portal";
-                              o.status = VX_ERROR_PLATFORM;
+                              o.status = MV_ERROR_PLATFORM;
                               done(std::move(o));
                           }
                           return;
@@ -573,11 +573,11 @@ void file_dialog_with(std::shared_ptr<std::vector<std::string>> services, size_t
         o.backend = service;
         if (code == 0) {
             o.paths = split_lines(out);
-            o.status = o.paths.empty() ? VX_ERROR_CANCELLED : VX_OK;
+            o.status = o.paths.empty() ? MV_ERROR_CANCELLED : MV_OK;
         } else if (code == 1) {
-            o.status = VX_ERROR_CANCELLED;
+            o.status = MV_ERROR_CANCELLED;
         } else {
-            o.status = VX_ERROR_PLATFORM;
+            o.status = MV_ERROR_PLATFORM;
         }
         done(std::move(o));
     });
@@ -613,15 +613,15 @@ void message_box_with(std::shared_ptr<std::vector<std::string>> services, size_t
             a.emplace_back("--title");
             a.push_back(r->title);
         }
-        const bool warn = r->icon == VX_MESSAGE_WARNING || r->icon == VX_MESSAGE_ERROR;
+        const bool warn = r->icon == MV_MESSAGE_WARNING || r->icon == MV_MESSAGE_ERROR;
         switch (buttons) {
-        case VX_MESSAGE_BUTTONS_OK:
-            a.emplace_back(r->icon == VX_MESSAGE_ERROR     ? "--error"
-                           : r->icon == VX_MESSAGE_WARNING ? "--sorry"
+        case MV_MESSAGE_BUTTONS_OK:
+            a.emplace_back(r->icon == MV_MESSAGE_ERROR     ? "--error"
+                           : r->icon == MV_MESSAGE_WARNING ? "--sorry"
                                                            : "--msgbox");
             a.push_back(text);
             break;
-        case VX_MESSAGE_BUTTONS_OK_CANCEL:
+        case MV_MESSAGE_BUTTONS_OK_CANCEL:
             a.emplace_back(warn ? "--warningyesno" : "--yesno");
             a.push_back(text);
             a.emplace_back("--yes-label");
@@ -629,7 +629,7 @@ void message_box_with(std::shared_ptr<std::vector<std::string>> services, size_t
             a.emplace_back("--no-label");
             a.emplace_back("Cancel");
             break;
-        case VX_MESSAGE_BUTTONS_YES_NO:
+        case MV_MESSAGE_BUTTONS_YES_NO:
             a.emplace_back(warn ? "--warningyesno" : "--yesno");
             a.push_back(text);
             break;
@@ -640,17 +640,17 @@ void message_box_with(std::shared_ptr<std::vector<std::string>> services, size_t
         }
     } else {
         switch (buttons) {
-        case VX_MESSAGE_BUTTONS_OK:
-            a.emplace_back(r->icon == VX_MESSAGE_ERROR     ? "--error"
-                           : r->icon == VX_MESSAGE_WARNING ? "--warning"
+        case MV_MESSAGE_BUTTONS_OK:
+            a.emplace_back(r->icon == MV_MESSAGE_ERROR     ? "--error"
+                           : r->icon == MV_MESSAGE_WARNING ? "--warning"
                                                            : "--info");
             break;
-        case VX_MESSAGE_BUTTONS_OK_CANCEL:
+        case MV_MESSAGE_BUTTONS_OK_CANCEL:
             a.emplace_back("--question");
             a.emplace_back("--ok-label=OK");
             a.emplace_back("--cancel-label=Cancel");
             break;
-        case VX_MESSAGE_BUTTONS_YES_NO:
+        case MV_MESSAGE_BUTTONS_YES_NO:
             a.emplace_back("--question");
             a.emplace_back("--ok-label=Yes");
             a.emplace_back("--cancel-label=No");
@@ -675,40 +675,40 @@ void message_box_with(std::shared_ptr<std::vector<std::string>> services, size_t
         }
         DialogOutcome o;
         o.backend = service;
-        o.status = VX_OK;
+        o.status = MV_OK;
         const std::vector<std::string> lines = split_lines(out);
         const bool extra_cancel = lines.size() == 1 && lines[0] == "Cancel";
         switch (buttons) {
-        case VX_MESSAGE_BUTTONS_OK:
-            o.button = VX_MESSAGE_BUTTON_OK;
+        case MV_MESSAGE_BUTTONS_OK:
+            o.button = MV_MESSAGE_BUTTON_OK;
             break;
-        case VX_MESSAGE_BUTTONS_OK_CANCEL:
-            o.button = code == 0 ? VX_MESSAGE_BUTTON_OK : VX_MESSAGE_BUTTON_CANCEL;
+        case MV_MESSAGE_BUTTONS_OK_CANCEL:
+            o.button = code == 0 ? MV_MESSAGE_BUTTON_OK : MV_MESSAGE_BUTTON_CANCEL;
             break;
-        case VX_MESSAGE_BUTTONS_YES_NO:
-            o.button = code == 0 ? VX_MESSAGE_BUTTON_YES : VX_MESSAGE_BUTTON_NO;
+        case MV_MESSAGE_BUTTONS_YES_NO:
+            o.button = code == 0 ? MV_MESSAGE_BUTTON_YES : MV_MESSAGE_BUTTON_NO;
             break;
         default:
             if (code == 0) {
-                o.button = VX_MESSAGE_BUTTON_YES;
+                o.button = MV_MESSAGE_BUTTON_YES;
             } else if (service == "kdialog") {
-                o.button = code == 1 ? VX_MESSAGE_BUTTON_NO : VX_MESSAGE_BUTTON_CANCEL;
+                o.button = code == 1 ? MV_MESSAGE_BUTTON_NO : MV_MESSAGE_BUTTON_CANCEL;
             } else {
                 // zenity: the extra button prints its label; closing the
                 // window prints nothing (Escape = Cancel).
-                o.button = extra_cancel || out.empty() ? VX_MESSAGE_BUTTON_CANCEL : VX_MESSAGE_BUTTON_NO;
+                o.button = extra_cancel || out.empty() ? MV_MESSAGE_BUTTON_CANCEL : MV_MESSAGE_BUTTON_NO;
                 if (!extra_cancel && out.empty() && code == 1) {
                     // "No" also exits 1 with no output on zenity 3; zenity
                     // 4 prints nothing for Escape too. Prefer No, the
                     // button people press; Escape then also reads No.
-                    o.button = VX_MESSAGE_BUTTON_NO;
+                    o.button = MV_MESSAGE_BUTTON_NO;
                 }
             }
             break;
         }
         if (code > 2 && code != 5) {
-            o.status = VX_ERROR_PLATFORM;
-            o.button = VX_MESSAGE_BUTTON_NONE;
+            o.status = MV_ERROR_PLATFORM;
+            o.button = MV_MESSAGE_BUTTON_NONE;
         }
         done(std::move(o));
     });
@@ -940,11 +940,11 @@ struct SniState : std::enable_shared_from_this<SniState> {
         if (i == nullptr) {
             return {};
         }
-        if ((i->flags & VX_TRAY_ITEM_SEPARATOR) != 0U) {
+        if ((i->flags & MV_TRAY_ITEM_SEPARATOR) != 0U) {
             return {"type", "visible"};
         }
         std::vector<const char *> names = {"label", "enabled", "visible"};
-        if ((i->flags & VX_TRAY_ITEM_CHECKABLE) != 0U) {
+        if ((i->flags & MV_TRAY_ITEM_CHECKABLE) != 0U) {
             names.push_back("toggle-type");
             names.push_back("toggle-state");
         }
@@ -970,11 +970,11 @@ struct SniState : std::enable_shared_from_this<SniState> {
         } else if (prop == "label") {
             w.variant_str(dbusmenu_label(i->label));
         } else if (prop == "enabled") {
-            w.variant_bool((i->flags & VX_TRAY_ITEM_DISABLED) == 0U);
+            w.variant_bool((i->flags & MV_TRAY_ITEM_DISABLED) == 0U);
         } else if (prop == "toggle-type") {
             w.variant_str("checkmark");
         } else if (prop == "toggle-state") {
-            w.variant_i32((i->flags & VX_TRAY_ITEM_CHECKED) != 0U ? 1 : 0);
+            w.variant_i32((i->flags & MV_TRAY_ITEM_CHECKED) != 0U ? 1 : 0);
         } else {
             return false;
         }
@@ -1080,13 +1080,13 @@ struct SniState : std::enable_shared_from_this<SniState> {
         const int32_t x = a.size() >= 2 ? a[0].as_i32() : 0;
         const int32_t y = a.size() >= 2 ? a[1].as_i32() : 0;
         if (call.member == "Activate") {
-            tray_emit(serial, VX_TRAY_EVENT_ACTIVATE, 0, x, y);
+            tray_emit(serial, MV_TRAY_EVENT_ACTIVATE, 0, x, y);
         } else if (call.member == "SecondaryActivate") {
-            tray_emit(serial, VX_TRAY_EVENT_SECONDARY, 0, x, y);
+            tray_emit(serial, MV_TRAY_EVENT_SECONDARY, 0, x, y);
         } else if (call.member == "ContextMenu") {
             // Hosts show the dbusmenu themselves; this is only called when
             // there is none.
-            tray_emit(serial, VX_TRAY_EVENT_SECONDARY, 0, x, y);
+            tray_emit(serial, MV_TRAY_EVENT_SECONDARY, 0, x, y);
         } else if (call.member == "Scroll" || call.member == "ProvideXdgActivationToken") {
             // Nothing to do.
         } else {
@@ -1101,9 +1101,9 @@ struct SniState : std::enable_shared_from_this<SniState> {
             return;
         }
         const TrayItem *i = item(id);
-        if (i != nullptr && (i->flags & (VX_TRAY_ITEM_DISABLED | VX_TRAY_ITEM_SEPARATOR)) == 0U &&
+        if (i != nullptr && (i->flags & (MV_TRAY_ITEM_DISABLED | MV_TRAY_ITEM_SEPARATOR)) == 0U &&
             !has_children(i->id)) {
-            tray_emit(serial, VX_TRAY_EVENT_MENU_ITEM, i->id, 0, 0);
+            tray_emit(serial, MV_TRAY_EVENT_MENU_ITEM, i->id, 0, 0);
         }
     }
 
@@ -1219,7 +1219,7 @@ struct SniState : std::enable_shared_from_this<SniState> {
             if (!self || !self->alive) {
                 return;
             }
-            tray_set_status(self->serial, reply.is_error() ? VX_TRAY_STATUS_UNAVAILABLE : VX_TRAY_STATUS_VISIBLE);
+            tray_set_status(self->serial, reply.is_error() ? MV_TRAY_STATUS_UNAVAILABLE : MV_TRAY_STATUS_VISIBLE);
         });
     }
 
@@ -1246,7 +1246,7 @@ struct SniState : std::enable_shared_from_this<SniState> {
                                                return;
                                            }
                                            if (a[2].s.empty()) {
-                                               tray_set_status(self->serial, VX_TRAY_STATUS_UNAVAILABLE);
+                                               tray_set_status(self->serial, MV_TRAY_STATUS_UNAVAILABLE);
                                            } else {
                                                self->register_with_watcher();
                                            }
@@ -1286,26 +1286,26 @@ class LinuxTray final : public TrayImpl {
         bus_->run([state] { state->stop(); });
     }
 
-    vx_result set_icon(const IconData &icon) override {
+    mv_result set_icon(const IconData &icon) override {
         auto state = state_;
         bus_->run([state, icon] {
             state->icon = icon;
             state->emit(state->item_path, kSniInterface, "NewIcon");
         });
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result set_tooltip(const std::string &tooltip) override {
+    mv_result set_tooltip(const std::string &tooltip) override {
         auto state = state_;
         bus_->run([state, tooltip] {
             state->tooltip = tooltip;
             state->emit(state->item_path, kSniInterface, "NewToolTip");
             state->emit(state->item_path, kSniInterface, "NewTitle");
         });
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result set_menu(const std::vector<TrayItem> &items) override {
+    mv_result set_menu(const std::vector<TrayItem> &items) override {
         auto state = state_;
         bus_->run([state, items] {
             const bool had_menu = !state->menu.empty();
@@ -1329,10 +1329,10 @@ class LinuxTray final : public TrayImpl {
                             std::move(changed.bytes()));
             }
         });
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result set_item_flags(uint32_t id, uint32_t flags) override {
+    mv_result set_item_flags(uint32_t id, uint32_t flags) override {
         auto state = state_;
         bus_->run([state, id, flags] {
             for (TrayItem &i : state->menu) {
@@ -1351,17 +1351,17 @@ class LinuxTray final : public TrayImpl {
             state->emit(state->menu_path, kMenuInterface, "ItemsPropertiesUpdated", "a(ia{sv})a(ias)",
                         std::move(w.bytes()));
         });
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result simulate(uint32_t type, uint32_t item_id) override {
+    mv_result simulate(uint32_t type, uint32_t item_id) override {
         // Call our own objects through the bus, exactly as a host does.
         auto state = state_;
         Bus *bus = bus_;
         bus_->run([bus, state, type, item_id] {
             Message m;
             Writer w;
-            if (type == VX_TRAY_EVENT_MENU_ITEM) {
+            if (type == MV_TRAY_EVENT_MENU_ITEM) {
                 m = Message::call(bus->unique_name(), state->menu_path, kMenuInterface, "Event");
                 w.i32(static_cast<int32_t>(item_id));
                 w.str("clicked");
@@ -1370,7 +1370,7 @@ class LinuxTray final : public TrayImpl {
                 m.signature = "isvu";
             } else {
                 m = Message::call(bus->unique_name(), state->item_path, kSniInterface,
-                                  type == VX_TRAY_EVENT_ACTIVATE ? "Activate" : "SecondaryActivate");
+                                  type == MV_TRAY_EVENT_ACTIVATE ? "Activate" : "SecondaryActivate");
                 w.i32(0);
                 w.i32(0);
                 m.signature = "ii";
@@ -1378,7 +1378,7 @@ class LinuxTray final : public TrayImpl {
             m.body = std::move(w.bytes());
             bus->call(std::move(m), [](const Message &) {});
         });
-        return VX_OK;
+        return MV_OK;
     }
 
   private:
@@ -1430,9 +1430,9 @@ void subscribe_notifications(Bus *bus) {
                        }
                        const std::string &key = a[1].s;
                        if (key == "default") {
-                           notification_emit(it->second, VX_NOTIFICATION_EVENT_ACTIVATED, 0);
+                           notification_emit(it->second, MV_NOTIFICATION_EVENT_ACTIVATED, 0);
                        } else if (key.size() == 2 && key[0] == 'a' && key[1] >= '0' && key[1] <= '2') {
-                           notification_emit(it->second, VX_NOTIFICATION_EVENT_ACTION,
+                           notification_emit(it->second, MV_NOTIFICATION_EVENT_ACTION,
                                              static_cast<uint32_t>(key[1] - '0'));
                        }
                    });
@@ -1450,7 +1450,7 @@ void subscribe_notifications(Bus *bus) {
                        const uint32_t ours = it->second;
                        s.ours_to_server.erase(ours);
                        s.server_to_ours.erase(it);
-                       notification_emit(ours, VX_NOTIFICATION_EVENT_DISMISSED, 0);
+                       notification_emit(ours, MV_NOTIFICATION_EVENT_DISMISSED, 0);
                    });
 }
 
@@ -1462,8 +1462,8 @@ struct AppearanceCache {
     bool started = false;
     int pending = 0; // ReadOne replies still due for the first read
     bool has_accent = false;
-    vx_color accent{};
-    uint32_t scheme = VX_APPEARANCE_SCHEME_NO_PREFERENCE;
+    mv_color accent{};
+    uint32_t scheme = MV_APPEARANCE_SCHEME_NO_PREFERENCE;
     bool reduced_motion = false;
     bool any = false;
 };
@@ -1480,18 +1480,18 @@ bool apply_setting(const std::string &ns, const std::string &key, const Value &r
     std::lock_guard<std::mutex> lock(c.mutex);
     if (ns == "org.freedesktop.appearance" && key == "accent-color") {
         bool has = false;
-        vx_color col{};
+        mv_color col{};
         if (v.type == '(' && v.items.size() == 3) {
             const double r = v.items[0].d;
             const double g = v.items[1].d;
             const double b = v.items[2].d;
             has = r >= 0.0 && r <= 1.0 && g >= 0.0 && g <= 1.0 && b >= 0.0 && b <= 1.0;
-            col = vx_color{static_cast<float>(r), static_cast<float>(g), static_cast<float>(b), 1.0f};
+            col = mv_color{static_cast<float>(r), static_cast<float>(g), static_cast<float>(b), 1.0f};
         }
         const bool changed = has != c.has_accent || (has && (col.r != c.accent.r || col.g != c.accent.g ||
                                                              col.b != c.accent.b));
         c.has_accent = has;
-        c.accent = has ? col : vx_color{};
+        c.accent = has ? col : mv_color{};
         c.any = c.any || has;
         return changed;
     }
@@ -1588,7 +1588,7 @@ void start_appearance(bool wait) {
 
 } // namespace
 
-bool platform_read_appearance(vx_appearance &out) {
+bool platform_read_appearance(mv_appearance &out) {
     start_appearance(true);
     AppearanceCache &c = appearance_cache();
     std::lock_guard<std::mutex> lock(c.mutex);
@@ -1601,14 +1601,14 @@ bool platform_read_appearance(vx_appearance &out) {
 
 void platform_watch_appearance() { start_appearance(false); }
 
-vx_result platform_open_url(const std::string &url) {
+mv_result platform_open_url(const std::string &url) {
     Bus *bus = Bus::session();
     auto fallback = [url] {
         run_helper({"xdg-open", url}, [](int, std::string) {});
     };
     if (bus == nullptr) {
         fallback();
-        return VX_OK;
+        return MV_OK;
     }
     bus->run([bus, url, fallback] {
         Message m = Message::call("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
@@ -1626,34 +1626,34 @@ vx_result platform_open_url(const std::string &url) {
             }
         });
     });
-    return VX_OK;
+    return MV_OK;
 }
 
 // ---- platform entry points ----------------------------------------------------------
 
-vx_result platform_file_dialog(FileDialogRequest request, DialogDone done) {
+mv_result platform_file_dialog(FileDialogRequest request, DialogDone done) {
     auto services = std::make_shared<std::vector<std::string>>(dialog_services(false));
     file_dialog_with(services, 0, std::make_shared<FileDialogRequest>(std::move(request)), std::move(done));
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result platform_message_box(MessageBoxRequest request, DialogDone done) {
+mv_result platform_message_box(MessageBoxRequest request, DialogDone done) {
     auto services = std::make_shared<std::vector<std::string>>(dialog_services(true));
     message_box_with(services, 0, std::make_shared<MessageBoxRequest>(std::move(request)), std::move(done));
-    return VX_OK;
+    return MV_OK;
 }
 
-void platform_dialog_parent(vx_window *parent, bool dialog_open) {
+void platform_dialog_parent(mv_window *parent, bool dialog_open) {
     // Portals and helpers are modal to the parent themselves.
     (void)parent;
     (void)dialog_open;
 }
 
 std::unique_ptr<TrayImpl> platform_tray_create(uint64_t serial, const IconData &icon, const std::string &tooltip,
-                                               vx_result *out_result) {
+                                               mv_result *out_result) {
     Bus *bus = Bus::session();
     if (bus == nullptr) {
-        *out_result = VX_ERROR_UNSUPPORTED; // no session bus: no tray hosts either
+        *out_result = MV_ERROR_UNSUPPORTED; // no session bus: no tray hosts either
         return nullptr;
     }
     auto state = std::make_shared<SniState>();
@@ -1671,15 +1671,15 @@ std::unique_ptr<TrayImpl> platform_tray_create(uint64_t serial, const IconData &
         state->menu_path = "/MenuBar_" + std::to_string(state->index);
     }
     bus->run([state] { state->start(); });
-    *out_result = VX_OK;
+    *out_result = MV_OK;
     return std::make_unique<LinuxTray>(bus, state);
 }
 
-vx_result platform_notification_show(const NotificationRequest &request) {
+mv_result platform_notification_show(const NotificationRequest &request) {
     Bus *bus = Bus::session();
     if (bus == nullptr) {
-        notification_emit(request.id, VX_NOTIFICATION_EVENT_FAILED, 0);
-        return VX_OK;
+        notification_emit(request.id, MV_NOTIFICATION_EVENT_FAILED, 0);
+        return MV_OK;
     }
     const AppInfo info = app_info();
     bus->run([bus, request, info] {
@@ -1723,14 +1723,14 @@ vx_result platform_notification_show(const NotificationRequest &request) {
             w.end_array(bytes);
         }
         w.end_array(hints);
-        w.i32(request.urgency == VX_NOTIFICATION_CRITICAL ? 0 : -1); // 0 = never expires
+        w.i32(request.urgency == MV_NOTIFICATION_CRITICAL ? 0 : -1); // 0 = never expires
         m.signature = "susssasa{sv}i";
         m.body = std::move(w.bytes());
         const uint32_t ours = request.id;
         bus->call(std::move(m), [bus, ours](const Message &reply) {
             std::vector<Value> a;
             if (reply.is_error() || !reply.args(a) || a.empty()) {
-                notification_emit(ours, VX_NOTIFICATION_EVENT_FAILED, 0);
+                notification_emit(ours, MV_NOTIFICATION_EVENT_FAILED, 0);
                 return;
             }
             NotifyState &s = notify_state();
@@ -1742,14 +1742,14 @@ vx_result platform_notification_show(const NotificationRequest &request) {
             }
         });
     });
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result platform_notification_close(uint32_t id) {
+mv_result platform_notification_close(uint32_t id) {
     Bus *bus = Bus::session();
     if (bus == nullptr) {
-        notification_emit(id, VX_NOTIFICATION_EVENT_DISMISSED, 0);
-        return VX_OK;
+        notification_emit(id, MV_NOTIFICATION_EVENT_DISMISSED, 0);
+        return MV_OK;
     }
     bus->run([bus, id] {
         NotifyState &s = notify_state();
@@ -1760,51 +1760,51 @@ vx_result platform_notification_close(uint32_t id) {
         }
         close_on_server(bus, it->second);
     });
-    return VX_OK;
+    return MV_OK;
 }
 
-} // namespace vexel::window::desktop
+} // namespace miyov::window::desktop
 
 #elif !defined(_WIN32)
 
 // Neither Windows nor Linux: no desktop services.
-namespace vexel::window::desktop {
+namespace miyov::window::desktop {
 
-vx_result platform_file_dialog(FileDialogRequest, DialogDone done) {
+mv_result platform_file_dialog(FileDialogRequest, DialogDone done) {
     DialogOutcome o;
-    o.status = VX_ERROR_UNSUPPORTED;
+    o.status = MV_ERROR_UNSUPPORTED;
     done(std::move(o));
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result platform_message_box(MessageBoxRequest, DialogDone done) {
+mv_result platform_message_box(MessageBoxRequest, DialogDone done) {
     DialogOutcome o;
-    o.status = VX_ERROR_UNSUPPORTED;
+    o.status = MV_ERROR_UNSUPPORTED;
     done(std::move(o));
-    return VX_OK;
+    return MV_OK;
 }
 
-void platform_dialog_parent(vx_window *, bool) {}
+void platform_dialog_parent(mv_window *, bool) {}
 
-std::unique_ptr<TrayImpl> platform_tray_create(uint64_t, const IconData &, const std::string &, vx_result *out) {
-    *out = VX_ERROR_UNSUPPORTED;
+std::unique_ptr<TrayImpl> platform_tray_create(uint64_t, const IconData &, const std::string &, mv_result *out) {
+    *out = MV_ERROR_UNSUPPORTED;
     return nullptr;
 }
 
-vx_result platform_notification_show(const NotificationRequest &request) {
-    notification_emit(request.id, VX_NOTIFICATION_EVENT_FAILED, 0);
-    return VX_OK;
+mv_result platform_notification_show(const NotificationRequest &request) {
+    notification_emit(request.id, MV_NOTIFICATION_EVENT_FAILED, 0);
+    return MV_OK;
 }
 
-vx_result platform_notification_close(uint32_t id) {
-    notification_emit(id, VX_NOTIFICATION_EVENT_DISMISSED, 0);
-    return VX_OK;
+mv_result platform_notification_close(uint32_t id) {
+    notification_emit(id, MV_NOTIFICATION_EVENT_DISMISSED, 0);
+    return MV_OK;
 }
 
-bool platform_read_appearance(vx_appearance &) { return false; }
+bool platform_read_appearance(mv_appearance &) { return false; }
 void platform_watch_appearance() {}
-vx_result platform_open_url(const std::string &) { return VX_ERROR_UNSUPPORTED; }
+mv_result platform_open_url(const std::string &) { return MV_ERROR_UNSUPPORTED; }
 
-} // namespace vexel::window::desktop
+} // namespace miyov::window::desktop
 
 #endif

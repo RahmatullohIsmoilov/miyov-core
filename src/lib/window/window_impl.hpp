@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// Private to vexel-window. Never include from other modules or src/framework.
+// Private to miyov-window. Never include from other modules or src/framework.
 //
 // Structure:
 //   window.cpp            public C API, event queue, dispatch, hit testing
@@ -9,10 +9,10 @@
 //   backend_win32.cpp     Win32 + DWM chrome + per-monitor DPI v2
 //   backend_x11.cpp       Xlib, borderless via _MOTIF_WM_HINTS
 //   backend_wayland.cpp   xdg-shell with client-side decorations
-//   keymap.cpp            platform scancodes -> enum vx_key (USB HID usages)
+//   keymap.cpp            platform scancodes -> enum mv_key (USB HID usages)
 //   dnd.cpp               drag-and-drop state shared by every backend
 //   dnd_win32.cpp         OLE IDropTarget / IDropSource / IDataObject
-//   desktop.cpp           vexel/desktop.h: argument checks, dispatch to
+//   desktop.cpp           miyov/desktop.h: argument checks, dispatch to
 //   desktop_win32.cpp       IFileDialog, TaskDialog, Shell_NotifyIcon, toasts
 //   desktop_linux.cpp       XDG portal, kdialog/zenity, StatusNotifierItem,
 //                           dbusmenu, freedesktop notifications
@@ -20,7 +20,7 @@
 
 #pragma once
 
-#include "vexel/window.h"
+#include "miyov/window.h"
 
 #include <condition_variable>
 #include <cstdint>
@@ -31,7 +31,7 @@
 #include <string>
 #include <vector>
 
-namespace vexel::window {
+namespace miyov::window {
 
 // Data carried by a drag (into or out of the app).
 struct DragPayload {
@@ -39,12 +39,12 @@ struct DragPayload {
     std::string text;
     std::vector<std::string> files;
     uint32_t formats() const {
-        return (has_text ? static_cast<uint32_t>(VX_DRAG_FORMAT_TEXT) : 0U) |
-               (!files.empty() ? static_cast<uint32_t>(VX_DRAG_FORMAT_FILES) : 0U);
+        return (has_text ? static_cast<uint32_t>(MV_DRAG_FORMAT_TEXT) : 0U) |
+               (!files.empty() ? static_cast<uint32_t>(MV_DRAG_FORMAT_FILES) : 0U);
     }
 };
 
-// One OS window. Owned by vx_window::native; lives on the UI thread.
+// One OS window. Owned by mv_window::native; lives on the UI thread.
 class NativeWindow {
   public:
     NativeWindow() = default;
@@ -58,50 +58,50 @@ class NativeWindow {
     virtual void minimize() {}
     virtual void maximize() {}
     virtual void restore() {}
-    // vx_window_activate: front and keyboard focus, as far as the system allows.
-    virtual vx_result activate() { return VX_ERROR_UNSUPPORTED; }
+    // mv_window_activate: front and keyboard focus, as far as the system allows.
+    virtual mv_result activate() { return MV_ERROR_UNSUPPORTED; }
     // Fill kind, native_display and native_window.
-    virtual void describe_surface(vx_surface_desc &surface) const {
-        surface.kind = VX_SURFACE_HEADLESS;
+    virtual void describe_surface(mv_surface_desc &surface) const {
+        surface.kind = MV_SURFACE_HEADLESS;
     }
-    // Resize band used when vx_window::resize_border is 0.
+    // Resize band used when mv_window::resize_border is 0.
     virtual float default_resize_border() const { return 6.0f; }
-    // Called on the UI thread right before a VX_EVENT_PAINT is dispatched.
+    // Called on the UI thread right before a MV_EVENT_PAINT is dispatched.
     virtual void before_paint() {}
     // True while the compositor has not yet shown the last frame (Wayland
     // frame callbacks). Paint events are held back meanwhile.
     virtual bool paint_throttled() const { return false; }
-    // The system draws a frame around a borderless window (vx_window_has_system_frame).
+    // The system draws a frame around a borderless window (mv_window_has_system_frame).
     virtual bool has_system_frame() const { return false; }
     // The system asks for access-key underlines at all times (Windows' keyboard cues).
     virtual bool access_keys_always_underlined() const { return false; }
-    // The OS blurs what is behind translucent pixels (vx_window_has_blur_backdrop).
+    // The OS blurs what is behind translucent pixels (mv_window_has_blur_backdrop).
     virtual bool has_blur_backdrop() const { return false; }
     // What the backdrop is and why, for diagnostics (--verbose).
     virtual std::string backdrop_description() const { return "none (no blur on this platform in Phase 1)"; }
     // Text input / IME state changed (UI thread). `caret` is logical
     // client coordinates; width/height may be 0.
-    virtual void set_text_input(bool enabled, const vx_rect &caret) {
+    virtual void set_text_input(bool enabled, const mv_rect &caret) {
         (void)enabled;
         (void)caret;
     }
-    // Owner changed (vx_window::owner already updated). UI thread.
+    // Owner changed (mv_window::owner already updated). UI thread.
     virtual void apply_owner() {}
     // Drop-target formats changed (0 = not a drop target).
-    virtual vx_result set_drop_target(uint32_t formats) {
+    virtual mv_result set_drop_target(uint32_t formats) {
         (void)formats;
-        return VX_OK;
+        return MV_OK;
     }
-    // Start an OS drag of `payload`. VX_ERROR_UNSUPPORTED makes the common
+    // Start an OS drag of `payload`. MV_ERROR_UNSUPPORTED makes the common
     // code run a process-local drag (headless).
-    virtual vx_result start_drag(const DragPayload &payload, uint32_t actions) {
+    virtual mv_result start_drag(const DragPayload &payload, uint32_t actions) {
         (void)payload;
         (void)actions;
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     // Abandon a drag started by start_drag (X11, Wayland).
     virtual void cancel_drag() {}
-    // vx_window_set_drop_action changed the answer during a drag: tell the
+    // mv_window_set_drop_action changed the answer during a drag: tell the
     // source now instead of at the next motion (X11, Wayland).
     virtual void drop_action_changed() {}
     // The app's callbacks for one batch of events have run: answers that
@@ -120,7 +120,7 @@ class Platform {
     virtual const char *name() const = 0;
     // Create the OS window for `window` (whose size/flags are already set)
     // and store it in window.native.
-    virtual vx_result create_window(vx_window &window, const vx_window_desc &desc) = 0;
+    virtual mv_result create_window(mv_window &window, const mv_window_desc &desc) = 0;
     // Read OS events without blocking and translate them (post_* helpers).
     virtual void pump() = 0;
     // Block until OS input, a wake() or the timeout. Never holds the loop
@@ -131,85 +131,85 @@ class Platform {
     virtual void wake() = 0;
     // System clipboard (UI thread). Return false when the backend has none,
     // and the process-local clipboard is used instead.
-    virtual bool set_clipboard(vx_window &window, const std::string &utf8) {
+    virtual bool set_clipboard(mv_window &window, const std::string &utf8) {
         (void)window;
         (void)utf8;
         return false;
     }
-    virtual bool get_clipboard(vx_window &window, std::string &out_utf8) {
+    virtual bool get_clipboard(mv_window &window, std::string &out_utf8) {
         (void)window;
         (void)out_utf8;
         return false;
     }
 };
 
-} // namespace vexel::window
+} // namespace miyov::window
 
-struct vx_window {
+struct mv_window {
     std::string title;
     uint32_t flags = 0;
-    uint32_t chrome = VX_CHROME_NATIVE;
+    uint32_t chrome = MV_CHROME_NATIVE;
     int32_t width = 0;  // logical
     int32_t height = 0; // logical
     int32_t pixel_width = 0;
     int32_t pixel_height = 0;
     float dpi_scale = 1.0f;
     float resize_border = 0.0f; // 0 = platform default
-    std::vector<vx_rect> drag_regions;
+    std::vector<mv_rect> drag_regions;
     bool maximized = false;
     bool minimized = false;
     bool focused = false;
     bool text_input_enabled = false; // UI thread
-    vx_rect text_input_rect{0.0f, 0.0f, 0.0f, 0.0f};
+    mv_rect text_input_rect{0.0f, 0.0f, 0.0f, 0.0f};
 
-    vx_event_fn event_callback = nullptr;
+    mv_event_fn event_callback = nullptr;
     void *event_userdata = nullptr;
-    vx_hit_test_fn hit_test_callback = nullptr;
+    mv_hit_test_fn hit_test_callback = nullptr;
     void *hit_test_userdata = nullptr;
 
     // Guarded by EventLoop::mutex.
-    std::deque<vx_event> queue; // input, focus, DPI and state events
+    std::deque<mv_event> queue; // input, focus, DPI and state events
     bool pending_resize = true;
     bool has_damage = false;
-    vx_irect damage{0, 0, 0, 0};
+    mv_irect damage{0, 0, 0, 0};
     bool close_requested = false;
     bool closed = false;
     std::string composition; // IME preedit, UTF-8
     int32_t composition_cursor = -1;
-    // Screen position (vx_window_get_screen_bounds), tracked on X11.
+    // Screen position (mv_window_get_screen_bounds), tracked on X11.
     bool has_screen_bounds = false;
     bool pending_move = false;
-    vx_irect screen_client{0, 0, 0, 0};
-    vx_irect screen_frame{0, 0, 0, 0};
+    mv_irect screen_client{0, 0, 0, 0};
+    mv_irect screen_frame{0, 0, 0, 0};
 
     // Owned windows (UI thread).
-    vx_window *owner = nullptr;
+    mv_window *owner = nullptr;
 
     // Drag and drop (UI thread).
-    uint32_t drop_formats = 0;     // vx_window_set_drop_target
-    uint32_t drop_action = 0;      // vx_window_set_drop_action (the answer)
+    uint32_t drop_formats = 0;     // mv_window_set_drop_target
+    uint32_t drop_action = 0;      // mv_window_set_drop_action (the answer)
     uint32_t drag_allowed = 0;     // the current drag's source actions
     bool drag_inside = false;      // between DRAG_ENTER and LEAVE / DROP
-    uint32_t simulated_formats = 0; // vx_window_simulate_drop: the ENTER's data
-    vexel::window::DragPayload drop_data; // data of the latest drop
+    uint32_t simulated_formats = 0; // mv_window_simulate_drop: the ENTER's data
+    miyov::window::DragPayload drop_data; // data of the latest drop
 
-    std::unique_ptr<vexel::window::NativeWindow> native;
+    std::unique_ptr<miyov::window::NativeWindow> native;
 };
 
-namespace vexel::window {
+namespace miyov::window {
 
 // Process-wide loop state. Holds non-owning pointers to live windows; each
-// window is owned by the caller between vx_window_create/vx_window_destroy.
+// window is owned by the caller between mv_window_create/mv_window_destroy.
 struct LoopTask {
-    vx_loop_task_fn fn = nullptr;
+    mv_loop_task_fn fn = nullptr;
     void *userdata = nullptr;
 };
 
 struct EventLoop {
     std::mutex mutex;
     std::condition_variable wakeup; // headless backend only
-    std::vector<vx_window *> windows;
-    std::deque<LoopTask> tasks; // vx_loop_post
+    std::vector<mv_window *> windows;
+    std::deque<LoopTask> tasks; // mv_loop_post
     bool wake_requested = false;
     int dispatch_depth = 0; // UI thread only
     // Objects that keep the loop alive without windows (tray icons).
@@ -227,9 +227,9 @@ struct EventLoop {
 Platform *ensure_platform();
 // Wake the loop from any thread.
 void wake_platform();
-// Queue a task from any thread (vx_loop_post without the argument check).
-bool post_task(vx_loop_task_fn fn, void *userdata);
-// Keep vx_wait_events() running without windows (tray icons). UI thread.
+// Queue a task from any thread (mv_loop_post without the argument check).
+bool post_task(mv_loop_task_fn fn, void *userdata);
+// Keep mv_wait_events() running without windows (tray icons). UI thread.
 void add_keep_alive(int delta);
 // Hand a closure to the UI thread from any thread (desktop.cpp). Closures
 // still queued at exit are destroyed, not leaked.
@@ -240,25 +240,25 @@ void post_ui(std::function<void()> fn);
 // A drag that this process started and that has not finished yet.
 struct SelfDrag {
     bool active = false;
-    vx_window *source = nullptr;
+    mv_window *source = nullptr;
     DragPayload payload;
     uint32_t allowed = 0;
 };
 SelfDrag &self_drag();
 // A window is going away: forget it as a drag source.
-void window_destroyed_dnd(vx_window *w);
+void window_destroyed_dnd(mv_window *w);
 // Backend -> common: a drag moved over / left / dropped on a drop target.
 // Updates the window's drag state and queues (or, inside a Win32 modal
 // drag, dispatches) the event. Returns the window's current answer
-// (enum vx_drag_action, already limited to `allowed`).
-uint32_t post_drag(vx_window *w, uint32_t type, vx_point logical, uint32_t formats, uint32_t allowed,
+// (enum mv_drag_action, already limited to `allowed`).
+uint32_t post_drag(mv_window *w, uint32_t type, mv_point logical, uint32_t formats, uint32_t allowed,
                    uint32_t modifiers);
 // DROP with its data (the backend has read it). Returns the action.
-uint32_t post_drop(vx_window *w, vx_point logical, DragPayload &&data, uint32_t allowed, uint32_t modifiers);
-// A drag started by this process ended (queues VX_EVENT_DRAG_FINISHED).
+uint32_t post_drop(mv_window *w, mv_point logical, DragPayload &&data, uint32_t allowed, uint32_t modifiers);
+// A drag started by this process ended (queues MV_EVENT_DRAG_FINISHED).
 void finish_self_drag(uint32_t action);
 // The window's answer limited to what the source allows.
-uint32_t effective_drop_action(const vx_window &w);
+uint32_t effective_drop_action(const mv_window &w);
 // text/uri-list <-> paths (RFC 8089 file:// URIs, percent-encoded).
 std::vector<std::string> paths_from_uri_list(const std::string &uri_list);
 std::string uri_list_from_paths(const std::vector<std::string> &paths);
@@ -266,51 +266,51 @@ std::string file_uri(const std::string &path);
 
 // ---- helpers for backends (UI thread) ------------------------------------
 
-vx_event make_event(vx_window *window, uint32_t type);
-void post_event(vx_window *window, const vx_event &event);
+mv_event make_event(mv_window *window, uint32_t type);
+void post_event(mv_window *window, const mv_event &event);
 // New physical size (and optionally scale). Updates logical size, queues a
-// coalesced VX_EVENT_RESIZE and full damage.
-void post_resize(vx_window *window, int32_t pixel_width, int32_t pixel_height);
-void post_scale(vx_window *window, float scale, int32_t pixel_width, int32_t pixel_height);
-void post_damage(vx_window *window, const vx_irect &physical);
-void post_close_request(vx_window *window);
-void post_window_state(vx_window *window, bool maximized, bool minimized);
+// coalesced MV_EVENT_RESIZE and full damage.
+void post_resize(mv_window *window, int32_t pixel_width, int32_t pixel_height);
+void post_scale(mv_window *window, float scale, int32_t pixel_width, int32_t pixel_height);
+void post_damage(mv_window *window, const mv_irect &physical);
+void post_close_request(mv_window *window);
+void post_window_state(mv_window *window, bool maximized, bool minimized);
 // Where the window now is on screen (physical pixels; frame = client plus
-// system decorations). Queues a coalesced VX_EVENT_MOVE when it changed.
+// system decorations). Queues a coalesced MV_EVENT_MOVE when it changed.
 // X11 only: it tracks the position from events.
-void post_screen_bounds(vx_window *window, const vx_irect &client, const vx_irect &frame);
+void post_screen_bounds(mv_window *window, const mv_irect &client, const mv_irect &frame);
 // screen_bounds_win32.cpp: read-only query of a Win32 window's position,
 // computed on each call (false on other backends and platforms).
-bool query_screen_bounds_win32(const vx_window &window, vx_irect &client, vx_irect &frame);
+bool query_screen_bounds_win32(const mv_window &window, mv_irect &client, mv_irect &frame);
 // clipboard_win32.cpp: CF_UNICODETEXT through OpenClipboard, apart from the
 // window procedure (false on other platforms or when the clipboard is busy).
 bool set_clipboard_win32(const std::string &utf8);
 bool get_clipboard_win32(std::string &out_utf8);
-void post_focus(vx_window *window, bool focused);
+void post_focus(mv_window *window, bool focused);
 // Committed text: control characters are dropped and the rest is queued as
-// VX_EVENT_TEXT_INPUT events of at most 15 bytes, split at code points.
-void post_text(vx_window *window, const char *utf8, size_t length);
+// MV_EVENT_TEXT_INPUT events of at most 15 bytes, split at code points.
+void post_text(mv_window *window, const char *utf8, size_t length);
 // New composition string (empty = ended); cursor is a byte offset or -1.
-// Queues VX_EVENT_IME_COMPOSITION when it changed.
-void post_composition(vx_window *window, const std::string &utf8, int32_t cursor);
+// Queues MV_EVENT_IME_COMPOSITION when it changed.
+void post_composition(mv_window *window, const std::string &utf8, int32_t cursor);
 // UTF-16 (Win32) to UTF-8; unpaired surrogates become U+FFFD.
 std::string utf16_to_utf8(const char16_t *text, size_t length);
 // Hit test in logical client coordinates (callback, else default).
-uint32_t hit_test(vx_window *window, vx_point logical);
-float effective_resize_border(const vx_window &window);
+uint32_t hit_test(mv_window *window, mv_point logical);
+float effective_resize_border(const mv_window &window);
 // Dispatch this window's pending resize/paint right now (Win32 modal
 // size/move loop). No-op when already dispatching.
 void dispatch_now();
-bool is_registered_locked(const vx_window *window);
+bool is_registered_locked(const mv_window *window);
 // Deliver queued events of every window right now, even while already
 // dispatching (Win32 modal drag loops). UI thread.
 void dispatch_nested();
 
 #if defined(_WIN32)
 // dnd_win32.cpp (OLE). hwnd is an HWND.
-vx_result win32_set_drop_target(void *hwnd, vx_window *window, bool enabled);
+mv_result win32_set_drop_target(void *hwnd, mv_window *window, bool enabled);
 // Runs DoDragDrop (modal; dispatches nested). out_action: the drop's effect.
-vx_result win32_do_drag(const DragPayload &payload, uint32_t actions, uint32_t &out_action);
+mv_result win32_do_drag(const DragPayload &payload, uint32_t actions, uint32_t &out_action);
 void win32_cancel_drag();
 void win32_ole_shutdown();
 #endif
@@ -334,4 +334,4 @@ std::unique_ptr<Platform> create_wayland_platform();
 uint32_t key_from_evdev(uint32_t evdev_code);
 uint32_t key_from_win32(uint32_t scancode, bool extended, uint32_t virtual_key);
 
-} // namespace vexel::window
+} // namespace miyov::window

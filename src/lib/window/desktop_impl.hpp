@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// Private to vexel-window: the platform side of vexel/desktop.h.
+// Private to miyov-window: the platform side of miyov/desktop.h.
 //
 // desktop.cpp checks arguments, owns the C handles and brings every result
 // back to the UI thread. desktop_win32.cpp and desktop_linux.cpp implement
@@ -9,7 +9,7 @@
 
 #pragma once
 
-#include "vexel/desktop.h"
+#include "miyov/desktop.h"
 #include "window_impl.hpp"
 
 #include <cstdint>
@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-namespace vexel::window::desktop {
+namespace miyov::window::desktop {
 
 struct AppInfo {
     std::string id;           // reverse-DNS id
@@ -29,9 +29,9 @@ struct AppInfo {
 const AppInfo &app_info();
 
 struct FileDialogRequest {
-    uint32_t kind = VX_FILE_DIALOG_OPEN;
+    uint32_t kind = MV_FILE_DIALOG_OPEN;
     uint32_t flags = 0;
-    vx_window *parent = nullptr;
+    mv_window *parent = nullptr;
     std::string parent_handle; // portal "x11:<hex>" (Linux), filled on the UI thread
     std::string title;
     std::string accept_label;
@@ -42,21 +42,21 @@ struct FileDialogRequest {
 };
 
 struct MessageBoxRequest {
-    vx_window *parent = nullptr;
+    mv_window *parent = nullptr;
     std::string parent_handle;
     std::string title;
     std::string message;
     std::string detail;
-    uint32_t icon = VX_MESSAGE_INFO;
-    uint32_t buttons = VX_MESSAGE_BUTTONS_OK;
-    uint32_t default_button = VX_MESSAGE_BUTTON_NONE;
+    uint32_t icon = MV_MESSAGE_INFO;
+    uint32_t buttons = MV_MESSAGE_BUTTONS_OK;
+    uint32_t default_button = MV_MESSAGE_BUTTON_NONE;
 };
 
 struct DialogOutcome {
-    vx_result status = VX_ERROR_UNKNOWN;
+    mv_result status = MV_ERROR_UNKNOWN;
     std::vector<std::string> paths;
     uint32_t filter_index = UINT32_MAX;
-    uint32_t button = VX_MESSAGE_BUTTON_NONE;
+    uint32_t button = MV_MESSAGE_BUTTON_NONE;
     std::string backend = "none";
 };
 
@@ -65,11 +65,11 @@ using DialogDone = std::function<void(DialogOutcome)>;
 
 // Start a dialog; `done` reports the outcome. An error return means `done`
 // will not be called.
-vx_result platform_file_dialog(FileDialogRequest request, DialogDone done);
-vx_result platform_message_box(MessageBoxRequest request, DialogDone done);
+mv_result platform_file_dialog(FileDialogRequest request, DialogDone done);
+mv_result platform_message_box(MessageBoxRequest request, DialogDone done);
 // Called on the UI thread before a dialog shows / after it is answered (the
 // Windows backend disables and re-enables the parent).
-void platform_dialog_parent(vx_window *parent, bool dialog_open);
+void platform_dialog_parent(mv_window *parent, bool dialog_open);
 
 // ---- tray ------------------------------------------------------------------
 
@@ -97,16 +97,16 @@ class TrayImpl {
     TrayImpl(const TrayImpl &) = delete;
     TrayImpl &operator=(const TrayImpl &) = delete;
     virtual ~TrayImpl() = default;
-    virtual vx_result set_icon(const IconData &icon) = 0;
-    virtual vx_result set_tooltip(const std::string &tooltip) = 0;
-    virtual vx_result set_menu(const std::vector<TrayItem> &items) = 0;
-    virtual vx_result set_item_flags(uint32_t id, uint32_t flags) = 0;
-    virtual vx_result simulate(uint32_t type, uint32_t item_id) = 0;
+    virtual mv_result set_icon(const IconData &icon) = 0;
+    virtual mv_result set_tooltip(const std::string &tooltip) = 0;
+    virtual mv_result set_menu(const std::vector<TrayItem> &items) = 0;
+    virtual mv_result set_item_flags(uint32_t id, uint32_t flags) = 0;
+    virtual mv_result simulate(uint32_t type, uint32_t item_id) = 0;
 };
 
 // nullptr with *out_result set on failure.
 std::unique_ptr<TrayImpl> platform_tray_create(uint64_t serial, const IconData &icon, const std::string &tooltip,
-                                               vx_result *out_result);
+                                               mv_result *out_result);
 
 // ---- notifications -------------------------------------------------------------
 
@@ -116,22 +116,22 @@ struct NotificationRequest {
     std::string body;
     IconData icon; // empty = none
     std::vector<std::string> actions;
-    uint32_t urgency = VX_NOTIFICATION_NORMAL;
+    uint32_t urgency = MV_NOTIFICATION_NORMAL;
 };
 
 // Events, any thread (delivered to the callback on the UI thread; DISMISSED
 // and FAILED end the notification).
 void notification_emit(uint32_t id, uint32_t type, uint32_t action_index);
 
-vx_result platform_notification_show(const NotificationRequest &request);
-vx_result platform_notification_close(uint32_t id);
+mv_result platform_notification_show(const NotificationRequest &request);
+mv_result platform_notification_close(uint32_t id);
 
 // ---- Phase 6: appearance and links -------------------------------------------------
 
 // Read the desktop's appearance (UI thread; quick: the registry on
 // Windows, the cached portal answer on Linux, whose first call waits at
 // most 250 ms). False when the desktop says nothing.
-bool platform_read_appearance(vx_appearance &out);
+bool platform_read_appearance(mv_appearance &out);
 // Start listening for changes (idempotent). Changes call
 // appearance_changed().
 void platform_watch_appearance();
@@ -139,11 +139,11 @@ void platform_watch_appearance();
 // thread and tell the watchers if it did.
 void appearance_changed();
 // Open a checked URL with the desktop's handler. Returns at once.
-vx_result platform_open_url(const std::string &url);
+mv_result platform_open_url(const std::string &url);
 
 // Labels with "&" access keys: "&Open" -> "Open" (Windows keeps them).
 std::string strip_access_keys(const std::string &label);
 // The executable's file name without directory or extension.
 std::string executable_name();
 
-} // namespace vexel::window::desktop
+} // namespace miyov::window::desktop

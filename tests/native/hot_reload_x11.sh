@@ -1,13 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # docs/checklists/phase-6.md step 7, Python hot reload on a real window, on
 # a private X server and AT-SPI bus:
 #   x11_session.sh nowm sh atspi_session.sh sh hot_reload_x11.sh \
-#       <python with vexel> <PYTHONPATH of the build> hot_reload_check.py
+#       <python with miyov> <PYTHONPATH of the build> hot_reload_check.py
 # The check script (it needs pyatspi, which may live in another Python)
-# starts `python -m vexel.reload ui.py`, edits ui.py and reads the window.
+# starts `python -m miyov.reload ui.py`, edits ui.py and reads the window.
 set -u
 python="$1"
 pythonpath="$2"

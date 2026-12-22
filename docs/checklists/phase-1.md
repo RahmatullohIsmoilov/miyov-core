@@ -19,8 +19,8 @@ Until the Phase 1 PR is merged, the code is on the branch
 the Start menu. It puts MSVC, CMake and Ninja on PATH. Then run:
 
 ```bat
-git clone https://github.com/RahmatullohIsmoilov/vexel-core.git
-cd vexel-core
+git clone https://github.com/RahmatullohIsmoilov/miyov-core.git
+cd miyov-core
 git checkout claude/project-thread-8lr44g
 cmake --preset windows-release
 cmake --build --preset windows-release
@@ -36,8 +36,8 @@ sudo apt install build-essential cmake ninja-build git pkg-config libx11-dev lib
     libwayland-dev libwayland-bin wayland-protocols libvulkan-dev mesa-vulkan-drivers
 # For the native interaction tests (each runs in its own private server):
 sudo apt install xvfb openbox sway grim weston
-git clone https://github.com/RahmatullohIsmoilov/vexel-core.git
-cd vexel-core
+git clone https://github.com/RahmatullohIsmoilov/miyov-core.git
+cd miyov-core
 git checkout claude/project-thread-8lr44g
 cmake --preset linux-release && cmake --build --preset linux-release && ctest --preset linux-release
 HW=./build/linux-release/examples/hello_window
@@ -79,8 +79,8 @@ another window manager, install it and name it, for example:
 
 ```bash
 sudo apt install mutter
-VEXEL_TEST_X11_WM="mutter --x11 --replace" ctest --preset linux-native -R x11   # GNOME's WM
-VEXEL_TEST_X11_WM="kwin_x11 --replace" ctest --preset linux-native -R x11       # KDE's WM
+MIYOV_TEST_X11_WM="mutter --x11 --replace" ctest --preset linux-native -R x11   # GNOME's WM
+MIYOV_TEST_X11_WM="kwin_x11 --replace" ctest --preset linux-native -R x11       # KDE's WM
 ```
 
 What they check:
@@ -115,7 +115,7 @@ Not covered by these tests:
   (what GNOME, Xfce, MATE, Cinnamon and LXQt run) or Xft.dpi (KDE, xrdb),
   and Wayland uses only standard protocols, so the tests stand in for them
   with a minimal XSETTINGS manager, sway and weston. A compositor that forces server-side
-  decorations is reported by `vx_window_has_system_frame()`, but none in CI
+  decorations is reported by `mv_window_has_system_frame()`, but none in CI
   does that.
 - Fractional scale on weston (weston 13 has no fractional-scale-v1; sway
   covers it at 1.5).
@@ -145,7 +145,7 @@ These are the items a program can't judge or can't reach. Run `%HW%` or
       wakeup per second over all threads, which `--measure-idle` checks). Hovering a row afterwards must feel instant; `--verbose`
       prints `renderer: ...` lines with the measured release and return times.
       (`%HW% --exercise --measure-idle 10` checks the same thing; ctest
-      `budget.own_memory.*` shows VexelUI's own share on WARP, and
+      `budget.own_memory.*` shows MiyovUI's own share on WARP, and
       `tools\mem_matrix.cmd` compares GPU settings if it is over.)
 - [ ] Only with two monitors at different scales: a window straddling both
       switches scale once more than half crosses over, without flickering
@@ -172,4 +172,4 @@ the machine has a hardware GPU with a Vulkan driver, and Blend2D (CPU)
 otherwise. A VirtualBox VM uses Blend2D, because its virtual GPU (vmwgfx)
 has no Vulkan driver, and software Vulkan (lavapipe) is never picked: an
 empty lavapipe device alone holds 17-21 MB of private memory.
-`VEXEL_RENDER_BACKEND=vulkan` or `=software` forces either one.
+`MIYOV_RENDER_BACKEND=vulkan` or `=software` forces either one.

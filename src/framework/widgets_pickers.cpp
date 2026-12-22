@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2), Phase 4 widget pack: DatePicker and ColorPicker.
+// miyov-ui (Layer 2), Phase 4 widget pack: DatePicker and ColorPicker.
 //
 // Both are a field (a COMBO_BOX) with a grid popup, like a dropdown:
 //   DatePicker   a month calendar, Monday first. Value: days since
@@ -26,17 +26,17 @@
 #include <ctime>
 #include <new>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
-vx_size ceil_size(vx_size s) { return vx_size{std::ceil(s.width), std::ceil(s.height)}; }
+mv_size ceil_size(mv_size s) { return mv_size{std::ceil(s.width), std::ceil(s.height)}; }
 
 // ---- the shared field + grid popup -----------------------------------------------------
 
-class GridPicker : public vx_widget {
+class GridPicker : public mv_widget {
   public:
-    GridPicker(uint32_t widget_kind, UiWindow *w) : vx_widget(widget_kind, w) {}
+    GridPicker(uint32_t widget_kind, UiWindow *w) : mv_widget(widget_kind, w) {}
     ~GridPicker() override {
         if (open_) {
             window->close_overlay(this);
@@ -44,15 +44,15 @@ class GridPicker : public vx_widget {
         drop_cells();
     }
 
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_COMBO_BOX; }
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_COMBO_BOX; }
     bool focusable() const override { return true; }
     bool popup_in_self() const override { return true; }
     bool measures() const override { return true; }
-    vx_size measure(vx_size available) override {
+    mv_size measure(mv_size available) override {
         (void)available;
         TextBlock b;
         b.update(text_context(), font(), widest_field_text(), -1.0f);
-        return ceil_size(vx_size{std::max(b.size().width + 40.0f + field_icon_width(), 140.0f),
+        return ceil_size(mv_size{std::max(b.size().width + 40.0f + field_icon_width(), 140.0f),
                                  std::max(b.size().height + 10.0f, control_height())});
     }
     void on_theme_changed() override {
@@ -65,7 +65,7 @@ class GridPicker : public vx_widget {
         update_a11y(); // the accessible name
     }
 
-    bool open(const vx_point *at) override {
+    bool open(const mv_point *at) override {
         (void)at;
         if (open_ || !is_enabled_in_tree() || !is_shown_in_tree()) {
             return open_;
@@ -103,7 +103,7 @@ class GridPicker : public vx_widget {
         }
     }
 
-    vx_widget *hit_test(vx_point p) override {
+    mv_widget *hit_test(mv_point p) override {
         if (open_ && contains(popup_rect(), p)) {
             return this;
         }
@@ -113,39 +113,39 @@ class GridPicker : public vx_widget {
         return this;
     }
 
-    bool on_key(const vx_event_key &k) override {
+    bool on_key(const mv_event_key &k) override {
         const uint32_t mods = k.modifiers & kModMask;
         if (!open_) {
-            if ((mods == 0U && (k.keycode == VX_KEY_SPACE || k.keycode == VX_KEY_ENTER ||
-                                k.keycode == VX_KEY_KP_ENTER || k.keycode == VX_KEY_F4)) ||
-                (mods == VX_MOD_ALT && k.keycode == VX_KEY_DOWN)) {
+            if ((mods == 0U && (k.keycode == MV_KEY_SPACE || k.keycode == MV_KEY_ENTER ||
+                                k.keycode == MV_KEY_KP_ENTER || k.keycode == MV_KEY_F4)) ||
+                (mods == MV_MOD_ALT && k.keycode == MV_KEY_DOWN)) {
                 open(nullptr);
                 return true;
             }
-            if (mods == 0U && (k.keycode == VX_KEY_UP || k.keycode == VX_KEY_DOWN)) {
-                step_value(k.keycode == VX_KEY_DOWN ? 1 : -1);
+            if (mods == 0U && (k.keycode == MV_KEY_UP || k.keycode == MV_KEY_DOWN)) {
+                step_value(k.keycode == MV_KEY_DOWN ? 1 : -1);
                 return true;
             }
             return false;
         }
-        if (mods == VX_MOD_ALT && k.keycode == VX_KEY_UP) {
+        if (mods == MV_MOD_ALT && k.keycode == MV_KEY_UP) {
             choose_cursor();
             return true;
         }
         switch (k.keycode) {
-        case VX_KEY_ENTER:
-        case VX_KEY_KP_ENTER:
-        case VX_KEY_SPACE:
+        case MV_KEY_ENTER:
+        case MV_KEY_KP_ENTER:
+        case MV_KEY_SPACE:
             if (mods == 0U) {
                 choose_cursor();
                 return true;
             }
             return false;
-        case VX_KEY_ESCAPE:
-        case VX_KEY_F4:
+        case MV_KEY_ESCAPE:
+        case MV_KEY_F4:
             close();
             return true;
-        case VX_KEY_TAB:
+        case MV_KEY_TAB:
             return false; // closes the popup and moves focus
         default:
             break;
@@ -158,7 +158,7 @@ class GridPicker : public vx_widget {
     }
 
     bool on_mouse_down(const MouseEvent &e) override {
-        if (e.button != VX_MOUSE_LEFT) {
+        if (e.button != MV_MOUSE_LEFT) {
             return false;
         }
         if (open_ && contains(popup_rect(), e.pos)) {
@@ -184,7 +184,7 @@ class GridPicker : public vx_widget {
         activate();
         return false;
     }
-    void on_mouse_move(vx_point p) override {
+    void on_mouse_move(mv_point p) override {
         const long c = open_ ? cell_at(p) : -1;
         if (c != hot_) {
             hot_ = c;
@@ -201,25 +201,25 @@ class GridPicker : public vx_widget {
         if (has_focus() && window->focus_visible) {
             p.focus_ring(frame, r);
         }
-        vx_color fill = t.control_bg;
+        mv_color fill = t.control_bg;
         if (on && (hovered || open_)) {
             fill = t.control_hover;
         }
         p.bordered(frame, r, fill, open_ ? t.accent : t.control_border);
-        const vx_color saved = p.bg;
+        const mv_color saved = p.bg;
         p.bg = fill;
         float x = frame.x + 10.0f;
         const float iw = field_icon_width();
         if (iw > 0.0f) {
-            paint_field_icon(p, vx_rect{x, frame.y + 6.0f, iw - 6.0f, frame.height - 12.0f});
+            paint_field_icon(p, mv_rect{x, frame.y + 6.0f, iw - 6.0f, frame.height - 12.0f});
             x += iw;
         }
         field_.update(text_context(), font(), field_text(), -1.0f);
-        const vx_size s = field_.size();
-        const vx_rect clip = intersect(inset(frame, 8.0f, 0.0f), visible);
-        p.text(field_, vx_point{x, frame.y + std::round((frame.height - s.height) * 0.5f)},
+        const mv_size s = field_.size();
+        const mv_rect clip = intersect(inset(frame, 8.0f, 0.0f), visible);
+        p.text(field_, mv_point{x, frame.y + std::round((frame.height - s.height) * 0.5f)},
                on ? t.text : t.text_disabled, &clip);
-        p.icon(Icon::ChevronDown, vx_point{frame.x + frame.width - 16.0f, frame.y + frame.height * 0.5f},
+        p.icon(Icon::ChevronDown, mv_point{frame.x + frame.width - 16.0f, frame.y + frame.height * 0.5f},
                on ? t.text_secondary : t.text_disabled);
         p.bg = saved;
     }
@@ -229,19 +229,19 @@ class GridPicker : public vx_widget {
             return;
         }
         const Theme &t = theme();
-        const vx_rect pr = popup_rect();
+        const mv_rect pr = popup_rect();
         if (empty(intersect(inset(pr, -16.0f, -16.0f), p.damage))) {
             return;
         }
         const float r = std::max(t.control_radius, 6.0f);
-        p.shadow(pr, r, 6.0f, vx_point{0.0f, 3.0f}, t.shadow);
+        p.shadow(pr, r, 6.0f, mv_point{0.0f, 3.0f}, t.shadow);
         p.bordered(pr, r, t.surface, t.surface_border);
-        const vx_color saved = p.bg;
+        const mv_color saved = p.bg;
         p.bg = t.surface;
         if (has_pager()) {
-            header_.update(text_context(), font(1.0f, VX_FONT_WEIGHT_SEMIBOLD), header_text(), -1.0f);
-            const vx_size hs = header_.size();
-            p.text(header_, vx_point{pr.x + std::round((pr.width - hs.width) * 0.5f), pr.y + std::round((kHeader - hs.height) * 0.5f) + 4.0f},
+            header_.update(text_context(), font(1.0f, MV_FONT_WEIGHT_SEMIBOLD), header_text(), -1.0f);
+            const mv_size hs = header_.size();
+            p.text(header_, mv_point{pr.x + std::round((pr.width - hs.width) * 0.5f), pr.y + std::round((kHeader - hs.height) * 0.5f) + 4.0f},
                    t.text);
             p.icon(Icon::ChevronLeft, center(prev_rect()), t.text_secondary);
             p.icon(Icon::ChevronRight, center(next_rect()), t.text_secondary);
@@ -253,7 +253,7 @@ class GridPicker : public vx_widget {
             cell_blocks_.resize(static_cast<size_t>(n));
         }
         for (long i = 0; i < n; ++i) {
-            const vx_rect cr = cell_rect(i);
+            const mv_rect cr = cell_rect(i);
             if (empty(intersect(cr, p.damage))) {
                 continue;
             }
@@ -263,42 +263,42 @@ class GridPicker : public vx_widget {
     }
 
     void update_a11y() override {
-        vx_widget::update_a11y();
+        mv_widget::update_a11y();
         if (a11y == nullptr) {
             return;
         }
-        vx_a11y_node_set_value(a11y, value_text().c_str());
-        uint32_t st = vx_a11y_node_get_state(a11y);
+        mv_a11y_node_set_value(a11y, value_text().c_str());
+        uint32_t st = mv_a11y_node_get_state(a11y);
         if (open_) {
-            st |= VX_A11Y_STATE_EXPANDED;
+            st |= MV_A11Y_STATE_EXPANDED;
         }
-        vx_a11y_node_set_state(a11y, st);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_CLICK);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_EXPAND);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_COLLAPSE);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_SET_VALUE);
+        mv_a11y_node_set_state(a11y, st);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_CLICK);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_EXPAND);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_COLLAPSE);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_SET_VALUE);
         sync_cells();
     }
-    vx_a11y_node *a11y_focus_node() override {
+    mv_a11y_node *a11y_focus_node() override {
         if (open_ && cursor_ >= 0 && static_cast<size_t>(cursor_) < cells_.size()) {
             return cells_[static_cast<size_t>(cursor_)];
         }
         return a11y;
     }
-    bool owns_a11y_node(vx_a11y_node_id id) const override {
-        if (vx_widget::owns_a11y_node(id) || (grid_ != nullptr && vx_a11y_node_get_id(grid_) == id)) {
+    bool owns_a11y_node(mv_a11y_node_id id) const override {
+        if (mv_widget::owns_a11y_node(id) || (grid_ != nullptr && mv_a11y_node_get_id(grid_) == id)) {
             return true;
         }
         return cell_of(id) >= 0;
     }
     bool on_a11y_action(const A11yAction &a) override {
         if (const long c = cell_of(a.target); c >= 0) {
-            if (a.action == VX_A11Y_ACTION_CLICK && cell_enabled(c)) {
+            if (a.action == MV_A11Y_ACTION_CLICK && cell_enabled(c)) {
                 cursor_ = c;
                 choose_cursor();
                 return true;
             }
-            if (a.action == VX_A11Y_ACTION_FOCUS) {
+            if (a.action == MV_A11Y_ACTION_FOCUS) {
                 cursor_ = c;
                 cursor_moved();
                 return true;
@@ -306,14 +306,14 @@ class GridPicker : public vx_widget {
             return false;
         }
         switch (a.action) {
-        case VX_A11Y_ACTION_EXPAND:
+        case MV_A11Y_ACTION_EXPAND:
             return open(nullptr);
-        case VX_A11Y_ACTION_COLLAPSE:
+        case MV_A11Y_ACTION_COLLAPSE:
             return close();
-        case VX_A11Y_ACTION_SET_VALUE:
+        case MV_A11Y_ACTION_SET_VALUE:
             return is_enabled_in_tree() && parse_value(a.value);
         default:
-            return vx_widget::on_a11y_action(a);
+            return mv_widget::on_a11y_action(a);
         }
     }
 
@@ -326,22 +326,22 @@ class GridPicker : public vx_widget {
     virtual std::string widest_field_text() const { return field_text(); }
     virtual std::string value_text() const = 0;
     virtual float field_icon_width() const { return 0.0f; }
-    virtual void paint_field_icon(Painter &p, const vx_rect &r) { (void)p, (void)r; }
+    virtual void paint_field_icon(Painter &p, const mv_rect &r) { (void)p, (void)r; }
     virtual long columns() const = 0;
     virtual long cell_count() const = 0;
-    virtual vx_size cell_size() const = 0;
+    virtual mv_size cell_size() const = 0;
     virtual bool has_pager() const { return false; }
     virtual std::string header_text() const { return std::string(); }
     virtual void page(int dir) { (void)dir; }
     virtual float column_titles_height() const { return 0.0f; }
-    virtual void paint_column_titles(Painter &p, const vx_rect &pr) { (void)p, (void)pr; }
+    virtual void paint_column_titles(Painter &p, const mv_rect &pr) { (void)p, (void)pr; }
     virtual std::string grid_label() const = 0;
     virtual std::string cell_label(long i) const = 0;
     virtual bool cell_enabled(long i) const {
         (void)i;
         return true;
     }
-    virtual void paint_cell(Painter &p, long i, const vx_rect &r, bool cursor, bool hot) = 0;
+    virtual void paint_cell(Painter &p, long i, const mv_rect &r, bool cursor, bool hot) = 0;
     // Arrow keys and friends while open; moves cursor_ (true if handled).
     virtual bool grid_key(uint32_t key, uint32_t mods) = 0;
     virtual void cursor_to_value() = 0;
@@ -350,8 +350,8 @@ class GridPicker : public vx_widget {
     virtual bool parse_value(const std::string &s) = 0;
 
     // ---- helpers for pickers ----
-    vx_rect popup_rect() const {
-        const vx_size cs = cell_size();
+    mv_rect popup_rect() const {
+        const mv_size cs = cell_size();
         const long cols = columns();
         const long rows = (cell_count() + cols - 1) / cols;
         const float w = static_cast<float>(cols) * cs.width + 2.0f * kPad;
@@ -364,26 +364,26 @@ class GridPicker : public vx_widget {
         }
         float x = frame.x;
         x = std::clamp(x, 4.0f, std::max(4.0f, window->width - w - 4.0f));
-        return vx_rect{std::round(x), std::round(y), w, h};
+        return mv_rect{std::round(x), std::round(y), w, h};
     }
-    vx_rect cell_rect(long i) const {
-        const vx_rect pr = popup_rect();
-        const vx_size cs = cell_size();
+    mv_rect cell_rect(long i) const {
+        const mv_rect pr = popup_rect();
+        const mv_size cs = cell_size();
         const long cols = columns();
         const float top = pr.y + kPad + (has_pager() ? kHeader : 0.0f) + column_titles_height();
-        return vx_rect{pr.x + kPad + static_cast<float>(i % cols) * cs.width,
+        return mv_rect{pr.x + kPad + static_cast<float>(i % cols) * cs.width,
                        top + static_cast<float>(i / cols) * cs.height, cs.width, cs.height};
     }
-    vx_rect prev_rect() const {
-        const vx_rect pr = popup_rect();
-        return vx_rect{pr.x + kPad, pr.y + kPad, 28.0f, kHeader - 8.0f};
+    mv_rect prev_rect() const {
+        const mv_rect pr = popup_rect();
+        return mv_rect{pr.x + kPad, pr.y + kPad, 28.0f, kHeader - 8.0f};
     }
-    vx_rect next_rect() const {
-        const vx_rect pr = popup_rect();
-        return vx_rect{pr.x + pr.width - kPad - 28.0f, pr.y + kPad, 28.0f, kHeader - 8.0f};
+    mv_rect next_rect() const {
+        const mv_rect pr = popup_rect();
+        return mv_rect{pr.x + pr.width - kPad - 28.0f, pr.y + kPad, 28.0f, kHeader - 8.0f};
     }
-    static vx_point center(const vx_rect &r) { return vx_point{r.x + r.width * 0.5f, r.y + r.height * 0.5f}; }
-    long cell_at(vx_point p) const {
+    static mv_point center(const mv_rect &r) { return mv_point{r.x + r.width * 0.5f, r.y + r.height * 0.5f}; }
+    long cell_at(mv_point p) const {
         for (long i = 0; i < cell_count(); ++i) {
             if (contains(cell_rect(i), p)) {
                 return i;
@@ -411,7 +411,7 @@ class GridPicker : public vx_widget {
         invalidate();
         update_a11y();
         notify_value_binding();
-        emit(VX_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_ON_CHANGE);
     }
     // Rebuild cell labels (a calendar's month changed).
     void relabel() {
@@ -430,18 +430,18 @@ class GridPicker : public vx_widget {
         if (a11y == nullptr) {
             return;
         }
-        if (vx_a11y_node_add_child(a11y, VX_A11Y_ROLE_GRID, &grid_) != VX_OK) {
+        if (mv_a11y_node_add_child(a11y, MV_A11Y_ROLE_GRID, &grid_) != MV_OK) {
             grid_ = nullptr;
             return;
         }
         window->register_node(this, grid_);
         const long n = cell_count();
         for (long i = 0; i < n; ++i) {
-            vx_a11y_node *c = nullptr;
-            if (vx_a11y_node_add_child(grid_, VX_A11Y_ROLE_GRID_CELL, &c) != VX_OK) {
+            mv_a11y_node *c = nullptr;
+            if (mv_a11y_node_add_child(grid_, MV_A11Y_ROLE_GRID_CELL, &c) != MV_OK) {
                 break;
             }
-            vx_a11y_node_add_action(c, VX_A11Y_ACTION_CLICK);
+            mv_a11y_node_add_action(c, MV_A11Y_ACTION_CLICK);
             window->register_node(this, c);
             cells_.push_back(c);
         }
@@ -453,43 +453,43 @@ class GridPicker : public vx_widget {
         }
         const long cols = columns();
         const long n = cell_count();
-        vx_a11y_node_set_label(grid_, grid_label().c_str());
-        vx_a11y_node_set_table_size(grid_, static_cast<uint32_t>((n + cols - 1) / cols), static_cast<uint32_t>(cols));
-        const vx_rect pr = popup_rect();
-        vx_a11y_node_set_bounds(grid_, &pr);
+        mv_a11y_node_set_label(grid_, grid_label().c_str());
+        mv_a11y_node_set_table_size(grid_, static_cast<uint32_t>((n + cols - 1) / cols), static_cast<uint32_t>(cols));
+        const mv_rect pr = popup_rect();
+        mv_a11y_node_set_bounds(grid_, &pr);
         for (size_t j = 0; j < cells_.size(); ++j) {
             const auto i = static_cast<long>(j);
-            vx_a11y_node *c = cells_[j];
-            vx_a11y_node_set_label(c, cell_label(i).c_str());
-            vx_a11y_node_set_table_index(c, static_cast<uint32_t>(i / cols), static_cast<uint32_t>(i % cols));
-            uint32_t st = VX_A11Y_STATE_FOCUSABLE;
+            mv_a11y_node *c = cells_[j];
+            mv_a11y_node_set_label(c, cell_label(i).c_str());
+            mv_a11y_node_set_table_index(c, static_cast<uint32_t>(i / cols), static_cast<uint32_t>(i % cols));
+            uint32_t st = MV_A11Y_STATE_FOCUSABLE;
             if (i == cursor_) {
-                st |= VX_A11Y_STATE_SELECTED;
+                st |= MV_A11Y_STATE_SELECTED;
             }
             if (!cell_enabled(i)) {
-                st |= VX_A11Y_STATE_DISABLED;
+                st |= MV_A11Y_STATE_DISABLED;
             }
-            vx_a11y_node_set_state(c, st);
-            const vx_rect cr = cell_rect(i);
-            vx_a11y_node_set_bounds(c, &cr);
+            mv_a11y_node_set_state(c, st);
+            const mv_rect cr = cell_rect(i);
+            mv_a11y_node_set_bounds(c, &cr);
         }
         window->a11y_dirty = true;
     }
     void drop_cells() {
-        for (vx_a11y_node *c : cells_) {
+        for (mv_a11y_node *c : cells_) {
             window->unregister_node(c);
         }
         cells_.clear();
         if (grid_ != nullptr) {
             window->unregister_node(grid_);
-            vx_a11y_node_remove(grid_);
+            mv_a11y_node_remove(grid_);
             grid_ = nullptr;
             window->a11y_dirty = true;
         }
     }
-    long cell_of(vx_a11y_node_id id) const {
+    long cell_of(mv_a11y_node_id id) const {
         for (size_t j = 0; j < cells_.size(); ++j) {
-            if (vx_a11y_node_get_id(cells_[j]) == id) {
+            if (mv_a11y_node_get_id(cells_[j]) == id) {
                 return static_cast<long>(j);
             }
         }
@@ -498,8 +498,8 @@ class GridPicker : public vx_widget {
 
     TextBlock field_;
     TextBlock header_;
-    vx_a11y_node *grid_ = nullptr;
-    std::vector<vx_a11y_node *> cells_;
+    mv_a11y_node *grid_ = nullptr;
+    std::vector<mv_a11y_node *> cells_;
 };
 
 // ---- DatePicker ---------------------------------------------------------------------
@@ -555,7 +555,7 @@ std::string long_date(int64_t days) {
 
 class DatePicker final : public GridPicker {
   public:
-    explicit DatePicker(UiWindow *w) : GridPicker(VX_WIDGET_DATE_PICKER, w), value_(today()) {}
+    explicit DatePicker(UiWindow *w) : GridPicker(MV_WIDGET_DATE_PICKER, w), value_(today()) {}
 
     bool has_value() const override { return true; }
     double get_value() const override { return static_cast<double>(value_); }
@@ -584,7 +584,7 @@ class DatePicker final : public GridPicker {
     std::string value_text() const override { return iso(value_); }
     long columns() const override { return 7; }
     long cell_count() const override { return 42; }
-    vx_size cell_size() const override { return vx_size{36.0f, 30.0f}; }
+    mv_size cell_size() const override { return mv_size{36.0f, 30.0f}; }
     bool has_pager() const override { return true; }
     std::string header_text() const override {
         int32_t y = 0;
@@ -598,9 +598,9 @@ class DatePicker final : public GridPicker {
     std::string grid_label() const override { return header_text(); }
     void page(int dir) override { move_months(dir); }
     float column_titles_height() const override { return 24.0f; }
-    void paint_column_titles(Painter &p, const vx_rect &pr) override {
+    void paint_column_titles(Painter &p, const mv_rect &pr) override {
         const Theme &t = theme();
-        const vx_size cs = cell_size();
+        const mv_size cs = cell_size();
         if (titles_.size() != 7) {
             titles_.clear();
             titles_.resize(7);
@@ -608,9 +608,9 @@ class DatePicker final : public GridPicker {
         const float y = pr.y + kPad + kHeader;
         for (size_t i = 0; i < 7; ++i) {
             titles_[i].update(text_context(), font(0.85f), kWeekdayShort[i], -1.0f);
-            const vx_size s = titles_[i].size();
+            const mv_size s = titles_[i].size();
             const float x = pr.x + kPad + static_cast<float>(i) * cs.width;
-            p.text(titles_[i], vx_point{x + std::round((cs.width - s.width) * 0.5f), y + std::round((24.0f - s.height) * 0.5f)},
+            p.text(titles_[i], mv_point{x + std::round((cs.width - s.width) * 0.5f), y + std::round((24.0f - s.height) * 0.5f)},
                    t.text_secondary);
         }
     }
@@ -619,7 +619,7 @@ class DatePicker final : public GridPicker {
         const int64_t d = day_of(i);
         return d >= kMinDay && d <= kMaxDay;
     }
-    void paint_cell(Painter &p, long i, const vx_rect &r, bool cursor, bool hot) override {
+    void paint_cell(Painter &p, long i, const mv_rect &r, bool cursor, bool hot) override {
         const Theme &t = theme();
         const int64_t d = day_of(i);
         int32_t y = 0;
@@ -631,8 +631,8 @@ class DatePicker final : public GridPicker {
         uint32_t cd = 0;
         civil_from_days(cursor_day_, cy, cm, cd);
         const bool in_month = m == cm && y == cy;
-        const vx_rect box = inset(r, 2.0f, 1.0f);
-        vx_color fg = in_month ? t.text : t.text_disabled;
+        const mv_rect box = inset(r, 2.0f, 1.0f);
+        mv_color fg = in_month ? t.text : t.text_disabled;
         p.bg = t.surface;
         if (d == value_) {
             p.round(box, t.control_radius, t.accent);
@@ -646,45 +646,45 @@ class DatePicker final : public GridPicker {
             p.outline(box, d == value_ ? t.accent_text : t.accent, window->focus_visible ? 2.0f : 1.0f);
         }
         if (d == today_) {
-            p.fill(vx_rect{box.x + box.width * 0.5f - 6.0f, box.y + box.height - 4.0f, 12.0f, 2.0f},
+            p.fill(mv_rect{box.x + box.width * 0.5f - 6.0f, box.y + box.height - 4.0f, 12.0f, 2.0f},
                    d == value_ ? t.accent_text : t.accent);
         }
         char buf[4];
         std::snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(day));
         TextBlock &b = cell_blocks_[static_cast<size_t>(i)];
         b.update(text_context(), font(0.93f), buf, -1.0f);
-        const vx_size s = b.size();
-        p.text(b, vx_point{r.x + std::round((r.width - s.width) * 0.5f), r.y + std::round((r.height - s.height) * 0.5f)}, fg);
+        const mv_size s = b.size();
+        p.text(b, mv_point{r.x + std::round((r.width - s.width) * 0.5f), r.y + std::round((r.height - s.height) * 0.5f)}, fg);
     }
     bool grid_key(uint32_t key, uint32_t mods) override {
-        const bool shift = mods == VX_MOD_SHIFT;
+        const bool shift = mods == MV_MOD_SHIFT;
         if (mods != 0U && !shift) {
             return false;
         }
         int64_t d = cursor_day_;
         switch (key) {
-        case VX_KEY_LEFT:
+        case MV_KEY_LEFT:
             d -= 1;
             break;
-        case VX_KEY_RIGHT:
+        case MV_KEY_RIGHT:
             d += 1;
             break;
-        case VX_KEY_UP:
+        case MV_KEY_UP:
             d -= 7;
             break;
-        case VX_KEY_DOWN:
+        case MV_KEY_DOWN:
             d += 7;
             break;
-        case VX_KEY_HOME:
+        case MV_KEY_HOME:
             d -= weekday(d);
             break;
-        case VX_KEY_END:
+        case MV_KEY_END:
             d += 6 - weekday(d);
             break;
-        case VX_KEY_PAGE_UP:
+        case MV_KEY_PAGE_UP:
             move_months(shift ? -12 : -1);
             return true;
-        case VX_KEY_PAGE_DOWN:
+        case MV_KEY_PAGE_DOWN:
             move_months(shift ? 12 : 1);
             return true;
         default:
@@ -791,12 +791,12 @@ std::string hex(uint32_t rgb) {
     return buf;
 }
 
-vx_color to_color(uint32_t rgb) {
-    return vx_color{static_cast<float>((rgb >> 16U) & 0xFFU) / 255.0f, static_cast<float>((rgb >> 8U) & 0xFFU) / 255.0f,
+mv_color to_color(uint32_t rgb) {
+    return mv_color{static_cast<float>((rgb >> 16U) & 0xFFU) / 255.0f, static_cast<float>((rgb >> 8U) & 0xFFU) / 255.0f,
                     static_cast<float>(rgb & 0xFFU) / 255.0f, 1.0f};
 }
 
-uint32_t from_color(vx_color c) {
+uint32_t from_color(mv_color c) {
     const auto ch = [](float v) {
         return static_cast<uint32_t>(std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f) * 255.0f));
     };
@@ -814,7 +814,7 @@ long palette_index(uint32_t rgb) {
 
 class ColorPicker final : public GridPicker {
   public:
-    explicit ColorPicker(UiWindow *w) : GridPicker(VX_WIDGET_COLOR_PICKER, w) {}
+    explicit ColorPicker(UiWindow *w) : GridPicker(MV_WIDGET_COLOR_PICKER, w) {}
 
     bool has_value() const override { return true; }
     double get_value() const override { return static_cast<double>(value_); }
@@ -839,26 +839,26 @@ class ColorPicker final : public GridPicker {
         return i >= 0 ? std::string(kPalette[i].name) + " " + hex(value_) : hex(value_);
     }
     float field_icon_width() const override { return 28.0f; }
-    void paint_field_icon(Painter &p, const vx_rect &r) override {
-        const vx_rect sw{r.x, r.y, r.width, r.height};
+    void paint_field_icon(Painter &p, const mv_rect &r) override {
+        const mv_rect sw{r.x, r.y, r.width, r.height};
         p.bordered(sw, 3.0f, to_color(value_), theme().control_border);
     }
     long columns() const override { return 8; }
     long cell_count() const override { return kPaletteSize; }
-    vx_size cell_size() const override { return vx_size{30.0f, 30.0f}; }
+    mv_size cell_size() const override { return mv_size{30.0f, 30.0f}; }
     std::string grid_label() const override { return "Colors"; }
     std::string cell_label(long i) const override { return kPalette[i].name; }
-    void paint_cell(Painter &p, long i, const vx_rect &r, bool cursor, bool hot) override {
+    void paint_cell(Painter &p, long i, const mv_rect &r, bool cursor, bool hot) override {
         const Theme &t = theme();
-        const vx_rect sw = inset(r, 4.0f, 4.0f);
+        const mv_rect sw = inset(r, 4.0f, 4.0f);
         if (cursor || hot) {
             p.round(inset(r, 1.0f, 1.0f), t.control_radius, t.control_hover);
         }
         p.bordered(sw, 3.0f, to_color(kPalette[i].rgb), mix(t.control_border, t.text, 0.2f));
         if (kPalette[i].rgb == value_) {
-            const vx_color c = to_color(kPalette[i].rgb);
+            const mv_color c = to_color(kPalette[i].rgb);
             const float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
-            p.icon(Icon::Check, center(sw), lum > 0.55f ? vx_color{0.0f, 0.0f, 0.0f, 1.0f} : vx_color{1.0f, 1.0f, 1.0f, 1.0f});
+            p.icon(Icon::Check, center(sw), lum > 0.55f ? mv_color{0.0f, 0.0f, 0.0f, 1.0f} : mv_color{1.0f, 1.0f, 1.0f, 1.0f});
         }
         if (cursor) {
             p.outline(inset(r, 1.0f, 1.0f), t.accent, window->focus_visible ? 2.0f : 1.0f);
@@ -871,22 +871,22 @@ class ColorPicker final : public GridPicker {
         const long cols = columns();
         long c = cursor_;
         switch (key) {
-        case VX_KEY_LEFT:
+        case MV_KEY_LEFT:
             c = c > 0 ? c - 1 : c;
             break;
-        case VX_KEY_RIGHT:
+        case MV_KEY_RIGHT:
             c = c + 1 < kPaletteSize ? c + 1 : c;
             break;
-        case VX_KEY_UP:
+        case MV_KEY_UP:
             c = c - cols >= 0 ? c - cols : c;
             break;
-        case VX_KEY_DOWN:
+        case MV_KEY_DOWN:
             c = c + cols < kPaletteSize ? c + cols : c;
             break;
-        case VX_KEY_HOME:
+        case MV_KEY_HOME:
             c -= c % cols;
             break;
-        case VX_KEY_END:
+        case MV_KEY_END:
             c = std::min(kPaletteSize - 1, c - c % cols + cols - 1);
             break;
         default:
@@ -936,17 +936,17 @@ class ColorPicker final : public GridPicker {
 
 } // namespace
 
-std::unique_ptr<vx_widget> make_date_picker(UiWindow *window) { return std::make_unique<DatePicker>(window); }
-std::unique_ptr<vx_widget> make_color_picker(UiWindow *window) { return std::make_unique<ColorPicker>(window); }
+std::unique_ptr<mv_widget> make_date_picker(UiWindow *window) { return std::make_unique<DatePicker>(window); }
+std::unique_ptr<mv_widget> make_color_picker(UiWindow *window) { return std::make_unique<ColorPicker>(window); }
 
-vx_result color_picker_set(vx_widget *picker, vx_color color) {
+mv_result color_picker_set(mv_widget *picker, mv_color color) {
     picker->set_value(static_cast<double>(from_color(color)), false);
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result color_picker_get(const vx_widget *picker, vx_color *out) {
+mv_result color_picker_get(const mv_widget *picker, mv_color *out) {
     *out = to_color(static_cast<uint32_t>(picker->get_value()));
-    return VX_OK;
+    return MV_OK;
 }
 
 // ---- calendar helpers (Howard Hinnant's algorithms) ------------------------------------
@@ -986,4 +986,4 @@ bool valid_date(int32_t year, uint32_t month, uint32_t day) {
     return month >= 1 && month <= 12 && day >= 1 && day <= days_in_month(year, month);
 }
 
-} // namespace vexel::ui
+} // namespace miyov::ui

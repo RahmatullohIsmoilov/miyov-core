@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # The desktop_demo's tray icon and notifications against real hosts, on a
 # private headless sway with waybar (StatusNotifierItem tray) and mako
@@ -9,8 +9,8 @@
 set -u
 demo="$1"
 check="$2"
-export VEXEL_VPOINTER="$3"
-[ -x "$VEXEL_VPOINTER" ] || { echo "FAIL  $VEXEL_VPOINTER is not built"; exit 1; }
+export MIYOV_VPOINTER="$3"
+[ -x "$MIYOV_VPOINTER" ] || { echo "FAIL  $MIYOV_VPOINTER is not built"; exit 1; }
 [ -x "$demo" ] || { echo "FAIL  $demo is not built (cmake --build ... --target desktop_demo)"; exit 1; }
 for tool in sway swaymsg grim waybar mako makoctl; do
     command -v "$tool" >/dev/null 2>&1 || {
@@ -60,7 +60,7 @@ while [ ! -S "$runtime/wayland-1" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)
 export WAYLAND_DISPLAY=wayland-1
 SWAYSOCK="$(ls "$runtime"/sway-ipc.*.sock 2>/dev/null | head -n 1)"
 export SWAYSOCK
-export VEXEL_WINDOW_BACKEND=wayland
+export MIYOV_WINDOW_BACKEND=wayland
 
 waybar -c "$runtime/waybar.json" >"$runtime/waybar.log" 2>&1 &
 mako >"$runtime/mako.log" 2>&1 &

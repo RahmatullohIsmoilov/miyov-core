@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # The widget_gallery example (Framework mode, all 12 widgets) read and
 # operated like Orca does, on a private X server and AT-SPI bus:

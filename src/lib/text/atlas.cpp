@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-text: glyph rasterization (FreeType) and the glyph atlas.
+// miyov-text: glyph rasterization (FreeType) and the glyph atlas.
 //
 // Glyphs are rasterized at the physical pixel size with light (vertical
 // only) hinting and, below 48 px, at one of four horizontal subpixel
@@ -23,7 +23,7 @@
 #include FT_OUTLINE_H
 #include FT_SIZES_H
 
-namespace vexel::text {
+namespace miyov::text {
 
 namespace {
 
@@ -31,7 +31,7 @@ constexpr int32_t kPageSize = 512;
 constexpr int32_t kPadding = 1;
 constexpr size_t kSoftLimitBytes = 8U * 1024U * 1024U;
 
-int32_t bytes_per_pixel(uint32_t format) { return format == VX_PIXEL_A8 ? 1 : 4; }
+int32_t bytes_per_pixel(uint32_t format) { return format == MV_PIXEL_A8 ? 1 : 4; }
 
 // Resamples a premultiplied BGRA bitmap to dw x dh RGBA by area averaging
 // (each destination pixel is the coverage-weighted mean of the source
@@ -164,7 +164,7 @@ int32_t GlyphAtlas::allocate(uint32_t format, int32_t w, int32_t h, int32_t &x, 
     page.id = next_image_id();
     page.version = 1;
     page.dirty_base_version = 0;
-    page.dirty = vx_irect{0, 0, kPageSize, kPageSize};
+    page.dirty = mv_irect{0, 0, kPageSize, kPageSize};
     page.cursor_x = pw;
     page.shelf_h = ph;
     pages_.push_back(std::move(page));
@@ -177,13 +177,13 @@ namespace {
 
 void mark_dirty(AtlasPage &p, int32_t x, int32_t y, int32_t w, int32_t h) {
     if (p.dirty.width <= 0 || p.dirty.height <= 0) {
-        p.dirty = vx_irect{x, y, w, h};
+        p.dirty = mv_irect{x, y, w, h};
     } else {
         const int32_t x0 = std::min(p.dirty.x, x);
         const int32_t y0 = std::min(p.dirty.y, y);
         const int32_t x1 = std::max(p.dirty.x + p.dirty.width, x + w);
         const int32_t y1 = std::max(p.dirty.y + p.dirty.height, y + h);
-        p.dirty = vx_irect{x0, y0, x1 - x0, y1 - y0};
+        p.dirty = mv_irect{x0, y0, x1 - x0, y1 - y0};
     }
     ++p.version;
 }
@@ -216,7 +216,7 @@ const GlyphEntry &GlyphAtlas::get(const FontFace &ff, uint32_t glyph, float pixe
         if (face.color) {
             flags = FT_LOAD_COLOR;
         }
-        if (aa == VX_TEXT_AA_NONE) {
+        if (aa == MV_TEXT_AA_NONE) {
             flags |= FT_LOAD_TARGET_MONO;
         } else {
             flags |= FT_LOAD_TARGET_LIGHT;
@@ -228,15 +228,15 @@ const GlyphEntry &GlyphAtlas::get(const FontFace &ff, uint32_t glyph, float pixe
                 FT_Outline_EmboldenXY(&slot->outline, strength, 0);
             }
             FT_Render_Mode mode = FT_RENDER_MODE_NORMAL;
-            if (aa == VX_TEXT_AA_NONE) {
+            if (aa == MV_TEXT_AA_NONE) {
                 mode = FT_RENDER_MODE_MONO;
-            } else if (aa == VX_TEXT_AA_SUBPIXEL) {
+            } else if (aa == MV_TEXT_AA_SUBPIXEL) {
                 mode = FT_RENDER_MODE_LCD;
             }
             const bool rendered = slot->format == FT_GLYPH_FORMAT_BITMAP ||
                                   FT_Render_Glyph(slot, mode) == 0;
             const FT_Bitmap &bm = slot->bitmap;
-            uint32_t format = VX_PIXEL_A8;
+            uint32_t format = MV_PIXEL_A8;
             int32_t w = static_cast<int32_t>(bm.width);
             int32_t h = static_cast<int32_t>(bm.rows);
             int32_t left = slot->bitmap_left;
@@ -260,10 +260,10 @@ const GlyphEntry &GlyphAtlas::get(const FontFace &ff, uint32_t glyph, float pixe
                 }
             }
             if (bm.pixel_mode == FT_PIXEL_MODE_LCD) {
-                format = VX_PIXEL_LCD_RGBA;
+                format = MV_PIXEL_LCD_RGBA;
                 w /= 3;
             } else if (bm.pixel_mode == FT_PIXEL_MODE_BGRA) {
-                format = VX_PIXEL_RGBA8_PREMUL;
+                format = MV_PIXEL_RGBA8_PREMUL;
             }
             const bool supported = bm.pixel_mode == FT_PIXEL_MODE_GRAY ||
                                    bm.pixel_mode == FT_PIXEL_MODE_MONO ||
@@ -335,4 +335,4 @@ const GlyphEntry &GlyphAtlas::get(const FontFace &ff, uint32_t glyph, float pixe
     return entries_.emplace(key, entry).first->second;
 }
 
-} // namespace vexel::text
+} // namespace miyov::text

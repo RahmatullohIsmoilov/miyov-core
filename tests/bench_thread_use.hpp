@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Benchmarks: telling the frames the OS took the thread away from (VM or
 // desktop preemption, writeback after a rebuild, another program) from the
@@ -32,7 +32,7 @@
 #include <unistd.h>
 #endif
 
-namespace vx_bench {
+namespace mv_bench {
 
 // What the calling thread used so far: CPU time and how often it left the CPU.
 struct ThreadUse {
@@ -140,4 +140,4 @@ inline bool os_stall(bool over, double budget_ms, double wall_ms, const ThreadUs
     return cpu_ms < budget_ms * 0.75 && wall_ms - cpu_ms > 2.0 && switched;
 }
 
-} // namespace vx_bench
+} // namespace mv_bench

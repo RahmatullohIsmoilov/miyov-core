@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // AccessKit -> Windows UI Automation end to end, the way Narrator and
 // Accessibility Insights read a window. The test's own window gets an
@@ -14,8 +14,8 @@
 //     button on its UI thread and publishes, and the client sees the name.
 // Nothing is sent to the desktop or to other windows.
 
-#include <vexel/a11y.h>
-#include <vexel/vexel.h>
+#include <miyov/a11y.h>
+#include <miyov/miyov.h>
 
 #include <windows.h>
 #include <ole2.h>
@@ -44,7 +44,7 @@ void check(bool ok, const std::string &what) {
 
 struct Shared {
     HWND hwnd = nullptr;
-    vx_rect button_rect{};
+    mv_rect button_rect{};
     float scale = 1.0f;
     POINT client_origin{};
     std::atomic<int> clicks{0};
@@ -52,7 +52,7 @@ struct Shared {
     // Display scale change, done on the window thread on request.
     std::atomic<UINT> dpi_request{0};
     std::atomic<bool> dpi_done{false};
-    // The window's scale as VexelUI sees it. A synthesized WM_DPICHANGED
+    // The window's scale as MiyovUI sees it. A synthesized WM_DPICHANGED
     // does not change what GetDpiForWindow reports (the monitor's DPI).
     std::atomic<float> live_scale{1.0f};
 };
@@ -62,7 +62,7 @@ struct Shared {
 bool change_dpi(Shared *s, UINT dpi) {
     s->dpi_done.store(false);
     s->dpi_request.store(dpi);
-    vx_wake_event_loop();
+    mv_wake_event_loop();
     for (int i = 0; i < 100 && !s->dpi_done.load(); ++i) {
         Sleep(50);
     }
@@ -96,11 +96,11 @@ void check_bounds_at_current_dpi(IUIAutomationElement *button, Shared *s, const 
     check(ok, msg);
 }
 
-void on_action(const vx_a11y_action_request *request, void *userdata) {
+void on_action(const mv_a11y_action_request *request, void *userdata) {
     auto &s = *static_cast<Shared *>(userdata);
-    if (request->action == VX_A11Y_ACTION_CLICK) {
+    if (request->action == MV_A11Y_ACTION_CLICK) {
         s.clicks.fetch_add(1);
-        vx_wake_event_loop();
+        mv_wake_event_loop();
     }
 }
 
@@ -252,68 +252,68 @@ void client(Shared *s) {
     }
     CoUninitialize();
     s->client_done.store(true);
-    vx_wake_event_loop();
+    mv_wake_event_loop();
 }
 
 } // namespace
 
 int main() {
-    vx_window_desc desc{};
+    mv_window_desc desc{};
     desc.struct_size = sizeof(desc);
-    desc.title = "VexelUI a11y test";
+    desc.title = "MiyovUI a11y test";
     desc.width = 400;
     desc.height = 240;
-    desc.flags = VX_WINDOW_HIDDEN; // AccessKit must attach before the first show
-    vx_window *window = nullptr;
-    if (vx_window_create(&desc, &window) != VX_OK) {
-        std::puts("FAIL  vx_window_create");
+    desc.flags = MV_WINDOW_HIDDEN; // AccessKit must attach before the first show
+    mv_window *window = nullptr;
+    if (mv_window_create(&desc, &window) != MV_OK) {
+        std::puts("FAIL  mv_window_create");
         return 1;
     }
-    vx_surface_desc surface{};
+    mv_surface_desc surface{};
     surface.struct_size = sizeof(surface);
-    vx_window_get_surface(window, &surface);
+    mv_window_get_surface(window, &surface);
 
     Shared shared;
     shared.hwnd = static_cast<HWND>(surface.native_window);
     shared.scale = surface.dpi_scale > 0.0f ? surface.dpi_scale : 1.0f;
     shared.live_scale.store(shared.scale);
-    shared.button_rect = vx_rect{10.0f, 20.0f, 120.0f, 30.0f};
+    shared.button_rect = mv_rect{10.0f, 20.0f, 120.0f, 30.0f};
 
-    vx_a11y_tree *tree = nullptr;
-    vx_a11y_tree_create(&tree);
-    vx_a11y_node *root = vx_a11y_tree_root(tree);
-    vx_a11y_node_set_label(root, "VexelUI a11y test");
-    vx_a11y_node *button = nullptr;
-    vx_a11y_node_add_child(root, VX_A11Y_ROLE_BUTTON, &button);
-    vx_a11y_node_set_label(button, "Save changes");
-    vx_a11y_node_set_bounds(button, &shared.button_rect);
-    vx_a11y_node_set_state(button, VX_A11Y_STATE_FOCUSABLE);
-    vx_a11y_node_add_action(button, VX_A11Y_ACTION_CLICK);
-    vx_a11y_node *box = nullptr;
-    vx_a11y_node_add_child(root, VX_A11Y_ROLE_CHECKBOX, &box);
-    vx_a11y_node_set_label(box, "Wrap lines");
-    vx_a11y_node_set_state(box, VX_A11Y_STATE_FOCUSABLE | VX_A11Y_STATE_CHECKED);
-    vx_a11y_node *entry = nullptr;
-    vx_a11y_node_add_child(root, VX_A11Y_ROLE_TEXT_INPUT, &entry);
-    vx_a11y_node_set_label(entry, "Search");
-    vx_a11y_node_set_description(entry, "Find in document");
-    vx_a11y_node_set_value(entry, "\xE4\xBD\xA0\xE5\xA5\xBD world");
-    vx_a11y_node *disabled = nullptr;
-    vx_a11y_node_add_child(root, VX_A11Y_ROLE_BUTTON, &disabled);
-    vx_a11y_node_set_label(disabled, "Disabled");
-    vx_a11y_node_set_state(disabled, VX_A11Y_STATE_DISABLED);
-    vx_a11y_tree_set_focus(tree, vx_a11y_node_get_id(button));
-    vx_a11y_tree_set_action_handler(tree, on_action, &shared);
+    mv_a11y_tree *tree = nullptr;
+    mv_a11y_tree_create(&tree);
+    mv_a11y_node *root = mv_a11y_tree_root(tree);
+    mv_a11y_node_set_label(root, "MiyovUI a11y test");
+    mv_a11y_node *button = nullptr;
+    mv_a11y_node_add_child(root, MV_A11Y_ROLE_BUTTON, &button);
+    mv_a11y_node_set_label(button, "Save changes");
+    mv_a11y_node_set_bounds(button, &shared.button_rect);
+    mv_a11y_node_set_state(button, MV_A11Y_STATE_FOCUSABLE);
+    mv_a11y_node_add_action(button, MV_A11Y_ACTION_CLICK);
+    mv_a11y_node *box = nullptr;
+    mv_a11y_node_add_child(root, MV_A11Y_ROLE_CHECKBOX, &box);
+    mv_a11y_node_set_label(box, "Wrap lines");
+    mv_a11y_node_set_state(box, MV_A11Y_STATE_FOCUSABLE | MV_A11Y_STATE_CHECKED);
+    mv_a11y_node *entry = nullptr;
+    mv_a11y_node_add_child(root, MV_A11Y_ROLE_TEXT_INPUT, &entry);
+    mv_a11y_node_set_label(entry, "Search");
+    mv_a11y_node_set_description(entry, "Find in document");
+    mv_a11y_node_set_value(entry, "\xE4\xBD\xA0\xE5\xA5\xBD world");
+    mv_a11y_node *disabled = nullptr;
+    mv_a11y_node_add_child(root, MV_A11Y_ROLE_BUTTON, &disabled);
+    mv_a11y_node_set_label(disabled, "Disabled");
+    mv_a11y_node_set_state(disabled, MV_A11Y_STATE_DISABLED);
+    mv_a11y_tree_set_focus(tree, mv_a11y_node_get_id(button));
+    mv_a11y_tree_set_action_handler(tree, on_action, &shared);
 
     int failures = 0;
     auto local = [&](bool ok, const char *what) {
         std::printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
         failures += ok ? 0 : 1;
     };
-    const vx_result attached = vx_a11y_tree_attach(tree, &surface);
-    std::printf("INFO  attach: %s\n", vx_result_string(attached));
-    local(attached == VX_OK, "attach before the first show (UIA provider)");
-    local(vx_a11y_tree_attach(tree, &surface) == VX_ERROR_ALREADY_EXISTS, "second attach is refused");
+    const mv_result attached = mv_a11y_tree_attach(tree, &surface);
+    std::printf("INFO  attach: %s\n", mv_result_string(attached));
+    local(attached == MV_OK, "attach before the first show (UIA provider)");
+    local(mv_a11y_tree_attach(tree, &surface) == MV_ERROR_ALREADY_EXISTS, "second attach is refused");
     {
         // UI Automation runs the provider on its own threads; they must
         // report physical pixels like the window, at any display scale.
@@ -325,23 +325,23 @@ int main() {
         local(awareness == DPI_AWARENESS_PER_MONITOR_AWARE,
               "process is per-monitor DPI aware after attach (UIA threads report physical pixels)");
     }
-    vx_window_show(window);
+    mv_window_show(window);
     for (int i = 0; i < 20; ++i) {
-        vx_wait_events(10);
+        mv_wait_events(10);
     }
     ClientToScreen(shared.hwnd, &shared.client_origin);
 
     // A second tree cannot attach to a window that is already visible.
-    vx_a11y_tree *late = nullptr;
-    vx_a11y_tree_create(&late);
-    local(vx_a11y_tree_attach(late, &surface) == VX_ERROR_INVALID_STATE, "attach after show is refused");
-    vx_a11y_tree_destroy(late);
+    mv_a11y_tree *late = nullptr;
+    mv_a11y_tree_create(&late);
+    local(mv_a11y_tree_attach(late, &surface) == MV_ERROR_INVALID_STATE, "attach after show is refused");
+    mv_a11y_tree_destroy(late);
 
     std::thread t(client, &shared);
     bool renamed = false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (!shared.client_done.load() && std::chrono::steady_clock::now() < deadline) {
-        vx_wait_events(20); // UIA calls arrive as window messages on this thread
+        mv_wait_events(20); // UIA calls arrive as window messages on this thread
         if (const UINT dpi = shared.dpi_request.exchange(0); dpi != 0) {
             const UINT old_dpi = static_cast<UINT>(std::lround(shared.live_scale.load() * 96.0f));
             RECT g{};
@@ -350,19 +350,19 @@ int main() {
                            g.top + MulDiv(g.bottom - g.top, static_cast<int>(dpi), static_cast<int>(old_dpi))};
             SendMessageW(shared.hwnd, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&suggested));
             for (int i = 0; i < 10; ++i) {
-                vx_wait_events(10);
+                mv_wait_events(10);
             }
-            // What an app does on VX_EVENT_DPI_CHANGED (see text_editor).
-            shared.live_scale.store(vx_window_get_dpi_scale(window));
-            vx_a11y_tree_set_scale(tree, shared.live_scale.load());
-            vx_a11y_tree_publish(tree);
+            // What an app does on MV_EVENT_DPI_CHANGED (see text_editor).
+            shared.live_scale.store(mv_window_get_dpi_scale(window));
+            mv_a11y_tree_set_scale(tree, shared.live_scale.load());
+            mv_a11y_tree_publish(tree);
             shared.dpi_done.store(true);
         }
         if (!renamed && shared.clicks.load() > 0) {
             renamed = true;
-            vx_a11y_node_set_label(button, "Saved");
+            mv_a11y_node_set_label(button, "Saved");
         }
-        vx_a11y_tree_publish(tree);
+        mv_a11y_tree_publish(tree);
     }
     if (!shared.client_done.load()) {
         local(false, "UI Automation client timed out");
@@ -376,10 +376,10 @@ int main() {
     }
     failures += g_failures.load();
     local(shared.clicks.load() == 1, "click action reached the handler");
-    local(vx_a11y_tree_is_active(tree), "adapter is active while a UIA client reads it");
-    local(vx_a11y_tree_detach(tree) == VX_OK, "detach");
-    vx_a11y_tree_destroy(tree);
-    vx_window_destroy(window);
+    local(mv_a11y_tree_is_active(tree), "adapter is active while a UIA client reads it");
+    local(mv_a11y_tree_detach(tree) == MV_OK, "detach");
+    mv_a11y_tree_destroy(tree);
+    mv_window_destroy(window);
     std::printf("%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

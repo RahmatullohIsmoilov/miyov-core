@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Runs Axe.Windows (the rules engine of Accessibility Insights for
      Windows FastPass) against the text_editor example. Test-only tool; it
-     is not part of any VexelUI build output. -->
+     is not part of any MiyovUI build output. -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>

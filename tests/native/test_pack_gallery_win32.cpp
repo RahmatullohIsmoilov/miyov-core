@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // docs/checklists/phase-4.md on Windows: the test starts
 // widget_pack_gallery.exe (path in argv[1]), presses keys and clicks with
@@ -613,7 +613,7 @@ void step_menu(Pack &p) {
     std::puts("---- MenuBar and Menu");
     const Element file = p.find(L"File", UIA_MenuItemControlTypeId);
     check(expand_state(file) == 0, fmt("File reads collapsed (%d)", expand_state(file)));
-    // AccessKey and AcceleratorKey come from VexelUI's AccessKit patch
+    // AccessKey and AcceleratorKey come from MiyovUI's AccessKit patch
     // (third_party/accesskit).
     check(string_property(file, UIA_AccessKeyPropertyId) == L"Alt+F",
           fmt("File's access key is Alt+F (\"%s\")", narrow(string_property(file, UIA_AccessKeyPropertyId)).c_str()));
@@ -846,7 +846,7 @@ void step_table(Pack &p) {
         grid->get_CurrentRowCount(&rows);
         grid->get_CurrentColumnCount(&cols);
     }
-    // Grid, Table, GridItem and TableItem come from VexelUI's AccessKit patch:
+    // Grid, Table, GridItem and TableItem come from MiyovUI's AccessKit patch:
     // Narrator reads "row 2 of 100001, column 1 of 4, Name".
     check(rows == 100001 && cols == 4, fmt("Grid: %d rows x %d columns (want 100,001 with the header, 4)", rows, cols));
     Element first;
@@ -1052,7 +1052,7 @@ double private_mb(HANDLE process) {
 void step_idle(Pack &p) {
     double release = 10.0;
     char value[32] = {};
-    if (GetEnvironmentVariableA("VEXEL_GPU_IDLE_RELEASE_SECONDS", value, sizeof(value)) > 0) {
+    if (GetEnvironmentVariableA("MIYOV_GPU_IDLE_RELEASE_SECONDS", value, sizeof(value)) > 0) {
         release = std::strtod(value, nullptr);
     }
     const double settle = std::max(2.0, release + 1.5);

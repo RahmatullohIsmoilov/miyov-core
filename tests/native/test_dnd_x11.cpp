@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Phase 5 native drag and drop on X11 (XDND v5), on a private Xvfb started
 // by x11_session.sh (no window manager), with real pointer input (XTest):
 //
-//   1. Between two windows of this process: press in A, vx_window_start_drag,
+//   1. Between two windows of this process: press in A, mv_window_start_drag,
 //      move over B, release. B answers COPY, then MOVE, then refuses; Escape
 //      cancels a drag in flight.
 //   2. Into the app from another X client: this test plays a file manager
@@ -15,7 +15,7 @@
 //
 // Exits 77 when no X display can be opened.
 
-#include <vexel/window.h>
+#include <miyov/window.h>
 
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -47,29 +47,29 @@ void check(bool ok, const std::string &what) {
 // ---- the app's windows ----------------------------------------------------------
 
 struct Recorder {
-    std::vector<vx_event> events;
-    uint32_t answer = VX_DRAG_ACTION_COPY;
+    std::vector<mv_event> events;
+    uint32_t answer = MV_DRAG_ACTION_COPY;
     std::string text;
     std::vector<std::string> files;
     bool pressed = false;
 };
 
-bool on_event(const vx_event *ev, void *userdata) {
+bool on_event(const mv_event *ev, void *userdata) {
     auto *r = static_cast<Recorder *>(userdata);
     r->events.push_back(*ev);
-    if (ev->type == VX_EVENT_DRAG_ENTER || ev->type == VX_EVENT_DRAG_OVER) {
-        vx_window_set_drop_action(ev->window, r->answer);
+    if (ev->type == MV_EVENT_DRAG_ENTER || ev->type == MV_EVENT_DRAG_OVER) {
+        mv_window_set_drop_action(ev->window, r->answer);
     }
-    if (ev->type == VX_EVENT_MOUSE_BUTTON && ev->data.mouse.pressed) {
+    if (ev->type == MV_EVENT_MOUSE_BUTTON && ev->data.mouse.pressed) {
         r->pressed = true;
     }
-    if (ev->type == VX_EVENT_DROP) {
+    if (ev->type == MV_EVENT_DROP) {
         char buf[512];
-        vx_drag_get_text(ev->window, buf, sizeof(buf));
+        mv_drag_get_text(ev->window, buf, sizeof(buf));
         r->text = buf;
         r->files.clear();
-        for (uint32_t i = 0; i < vx_drag_get_file_count(ev->window); ++i) {
-            vx_drag_get_file(ev->window, i, buf, sizeof(buf));
+        for (uint32_t i = 0; i < mv_drag_get_file_count(ev->window); ++i) {
+            mv_drag_get_file(ev->window, i, buf, sizeof(buf));
             r->files.emplace_back(buf);
         }
     }
@@ -78,13 +78,13 @@ bool on_event(const vx_event *ev, void *userdata) {
 
 size_t count(const Recorder &r, uint32_t type) {
     size_t n = 0;
-    for (const vx_event &e : r.events) {
+    for (const mv_event &e : r.events) {
         n += e.type == type ? 1U : 0U;
     }
     return n;
 }
 
-const vx_event *last(const Recorder &r, uint32_t type) {
+const mv_event *last(const Recorder &r, uint32_t type) {
     for (auto it = r.events.rbegin(); it != r.events.rend(); ++it) {
         if (it->type == type) {
             return &*it;
@@ -94,26 +94,26 @@ const vx_event *last(const Recorder &r, uint32_t type) {
 }
 
 struct AppWindow {
-    vx_window *window = nullptr;
+    mv_window *window = nullptr;
     Window xid = 0;
     Recorder rec;
 };
 
 bool open_window(AppWindow &w, const char *title) {
-    vx_window_desc d{};
+    mv_window_desc d{};
     d.struct_size = sizeof(d);
     d.title = title;
     d.width = 400;
     d.height = 300;
-    if (vx_window_create(&d, &w.window) != VX_OK) {
+    if (mv_window_create(&d, &w.window) != MV_OK) {
         return false;
     }
-    vx_window_set_event_callback(w.window, on_event, &w.rec);
-    vx_surface_desc s{};
+    mv_window_set_event_callback(w.window, on_event, &w.rec);
+    mv_surface_desc s{};
     s.struct_size = sizeof(s);
-    vx_window_get_surface(w.window, &s);
+    mv_window_get_surface(w.window, &s);
     w.xid = static_cast<Window>(reinterpret_cast<uintptr_t>(s.native_window));
-    return s.kind == VX_SURFACE_X11 && w.xid != 0;
+    return s.kind == MV_SURFACE_X11 && w.xid != 0;
 }
 
 // ---- the other X client: driver, foreign source and foreign target ------------------
@@ -163,7 +163,7 @@ struct Foreign {
         utf8 = XInternAtom(d, "UTF8_STRING", False);
         text_utf8 = XInternAtom(d, "text/plain;charset=utf-8", False);
         targets = XInternAtom(d, "TARGETS", False);
-        prop = XInternAtom(d, "VEXEL_TEST_DND", False);
+        prop = XInternAtom(d, "MIYOV_TEST_DND", False);
         source = XCreateSimpleWindow(d, DefaultRootWindow(d), 0, 0, 1, 1, 0, 0, 0);
         // The foreign drop target: an override-redirect window at (1200, 0).
         XSetWindowAttributes a{};
@@ -338,7 +338,7 @@ Foreign g_x;
 bool pump_until(const std::function<bool()> &done, int ms = 3000) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (std::chrono::steady_clock::now() < end) {
-        vx_poll_events();
+        mv_poll_events();
         g_x.pump_once();
         if (done()) {
             return true;
@@ -365,7 +365,7 @@ constexpr int kBx = 800, kBy = 150;  // B's center (B at 600,0)
 constexpr int kEx = 1350, kEy = 150; // the foreign target's center
 
 // Press in A and start a drag there.
-bool begin_drag(AppWindow &a, const vx_drag_data &data, uint32_t actions) {
+bool begin_drag(AppWindow &a, const mv_drag_data &data, uint32_t actions) {
     a.rec.pressed = false;
     g_x.move_to(kAx, kAy);
     pump_for(30);
@@ -374,14 +374,14 @@ bool begin_drag(AppWindow &a, const vx_drag_data &data, uint32_t actions) {
         g_x.button(false);
         return false;
     }
-    return vx_window_start_drag(a.window, &data, actions) == VX_OK;
+    return mv_window_start_drag(a.window, &data, actions) == MV_OK;
 }
 
 // ---- 1. between two windows of the app ----------------------------------------------
 
 void test_between_windows(AppWindow &a, AppWindow &b) {
     const char *files[] = {"/tmp/a b.txt", "/tmp/\xC3\xA9t\xC3\xA9.png"};
-    vx_drag_data data{};
+    mv_drag_data data{};
     data.struct_size = sizeof(data);
     data.text = "hello x11";
     data.text_length = SIZE_MAX;
@@ -393,28 +393,28 @@ void test_between_windows(AppWindow &a, AppWindow &b) {
         uint32_t answer;
         uint32_t expect;
     };
-    const Case cases[] = {{"copy", VX_DRAG_ACTION_COPY, VX_DRAG_ACTION_COPY},
-                          {"move", VX_DRAG_ACTION_MOVE, VX_DRAG_ACTION_MOVE},
-                          {"refused", VX_DRAG_ACTION_NONE, VX_DRAG_ACTION_NONE}};
+    const Case cases[] = {{"copy", MV_DRAG_ACTION_COPY, MV_DRAG_ACTION_COPY},
+                          {"move", MV_DRAG_ACTION_MOVE, MV_DRAG_ACTION_MOVE},
+                          {"refused", MV_DRAG_ACTION_NONE, MV_DRAG_ACTION_NONE}};
     for (const Case &c : cases) {
         a.rec.events.clear();
         b.rec.events.clear();
         b.rec.answer = c.answer;
         b.rec.text.clear();
         b.rec.files.clear();
-        const bool started = begin_drag(a, data, VX_DRAG_ACTION_COPY | VX_DRAG_ACTION_MOVE);
+        const bool started = begin_drag(a, data, MV_DRAG_ACTION_COPY | MV_DRAG_ACTION_MOVE);
         check(started, std::string("A -> B (") + c.name + "): drag starts from a held button");
         if (!started) {
             continue;
         }
-        check(vx_window_start_drag(a.window, &data, VX_DRAG_ACTION_COPY) == VX_ERROR_INVALID_STATE,
+        check(mv_window_start_drag(a.window, &data, MV_DRAG_ACTION_COPY) == MV_ERROR_INVALID_STATE,
               "a second drag while one runs is refused");
         glide(kAx, kAy, kBx, kBy);
-        check(pump_until([&] { return count(b.rec, VX_EVENT_DRAG_OVER) > 0; }), "B sees DRAG_ENTER and DRAG_OVER");
-        const vx_event *en = last(b.rec, VX_EVENT_DRAG_ENTER);
+        check(pump_until([&] { return count(b.rec, MV_EVENT_DRAG_OVER) > 0; }), "B sees DRAG_ENTER and DRAG_OVER");
+        const mv_event *en = last(b.rec, MV_EVENT_DRAG_ENTER);
         check(en != nullptr && en->data.drag.from_self &&
-                  en->data.drag.formats == (VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES) &&
-                  en->data.drag.actions == (VX_DRAG_ACTION_COPY | VX_DRAG_ACTION_MOVE),
+                  en->data.drag.formats == (MV_DRAG_FORMAT_TEXT | MV_DRAG_FORMAT_FILES) &&
+                  en->data.drag.actions == (MV_DRAG_ACTION_COPY | MV_DRAG_ACTION_MOVE),
               "DRAG_ENTER: from this process, text and files, copy and move allowed");
         // The source sends one XdndPosition at a time and the next only after
         // B's XdndStatus, so the moves made while one was answered arrive as
@@ -422,34 +422,34 @@ void test_between_windows(AppWindow &a, AppWindow &b) {
         // pointer's last position, B's center) before reading it. On a slow
         // machine the first DRAG_OVER can still be at B's left edge.
         const bool arrived = pump_until([&] {
-            const vx_event *o = last(b.rec, VX_EVENT_DRAG_OVER);
+            const mv_event *o = last(b.rec, MV_EVENT_DRAG_OVER);
             return o != nullptr && o->data.drag.position.x > 150.0f && o->data.drag.position.x < 250.0f;
         });
-        bool inside = count(b.rec, VX_EVENT_DRAG_OVER) > 0;
-        for (const vx_event &e : b.rec.events) {
-            if (e.type == VX_EVENT_DRAG_OVER) {
+        bool inside = count(b.rec, MV_EVENT_DRAG_OVER) > 0;
+        for (const mv_event &e : b.rec.events) {
+            if (e.type == MV_EVENT_DRAG_OVER) {
                 // Every position is in B's coordinates: inside its 400 px.
                 inside = inside && e.data.drag.position.x >= 0.0f && e.data.drag.position.x < 400.0f;
             }
         }
-        const vx_event *ov = last(b.rec, VX_EVENT_DRAG_OVER);
+        const mv_event *ov = last(b.rec, MV_EVENT_DRAG_OVER);
         char what[96];
         std::snprintf(what, sizeof(what), "DRAG_OVER position is B-relative (last x %.0f, want about 200)",
                       ov != nullptr ? static_cast<double>(ov->data.drag.position.x) : -1.0);
         check(arrived && inside, what);
         g_x.button(false);
-        check(pump_until([&] { return count(a.rec, VX_EVENT_DRAG_FINISHED) == 1; }), "A gets DRAG_FINISHED");
-        const vx_event *fin = last(a.rec, VX_EVENT_DRAG_FINISHED);
+        check(pump_until([&] { return count(a.rec, MV_EVENT_DRAG_FINISHED) == 1; }), "A gets DRAG_FINISHED");
+        const mv_event *fin = last(a.rec, MV_EVENT_DRAG_FINISHED);
         check(fin != nullptr && fin->data.drag.action == c.expect, std::string("finished with the answer: ") + c.name);
-        if (c.expect != VX_DRAG_ACTION_NONE) {
-            const vx_event *dr = last(b.rec, VX_EVENT_DROP);
+        if (c.expect != MV_DRAG_ACTION_NONE) {
+            const mv_event *dr = last(b.rec, MV_EVENT_DROP);
             check(dr != nullptr && dr->data.drag.action == c.expect, "B gets DROP with that action");
             check(b.rec.text == "hello x11", "dropped text read through XdndSelection");
             check(b.rec.files.size() == 2 && b.rec.files[0] == "/tmp/a b.txt" &&
                       b.rec.files[1] == "/tmp/\xC3\xA9t\xC3\xA9.png",
                   "dropped files round-trip text/uri-list (spaces, UTF-8)");
         } else {
-            check(pump_until([&] { return count(b.rec, VX_EVENT_DRAG_LEAVE) >= 1; }) && count(b.rec, VX_EVENT_DROP) == 0,
+            check(pump_until([&] { return count(b.rec, MV_EVENT_DRAG_LEAVE) >= 1; }) && count(b.rec, MV_EVENT_DROP) == 0,
                   "refused: no DROP, B gets DRAG_LEAVE");
         }
         pump_for(50);
@@ -458,19 +458,19 @@ void test_between_windows(AppWindow &a, AppWindow &b) {
     // Escape cancels a drag in flight.
     a.rec.events.clear();
     b.rec.events.clear();
-    b.rec.answer = VX_DRAG_ACTION_COPY;
-    if (begin_drag(a, data, VX_DRAG_ACTION_COPY)) {
+    b.rec.answer = MV_DRAG_ACTION_COPY;
+    if (begin_drag(a, data, MV_DRAG_ACTION_COPY)) {
         glide(kAx, kAy, kBx, kBy);
-        pump_until([&] { return count(b.rec, VX_EVENT_DRAG_OVER) > 0; });
+        pump_until([&] { return count(b.rec, MV_EVENT_DRAG_OVER) > 0; });
         g_x.key(XK_Escape);
-        check(pump_until([&] { return count(a.rec, VX_EVENT_DRAG_FINISHED) == 1; }), "Escape ends the drag");
-        const vx_event *fin = last(a.rec, VX_EVENT_DRAG_FINISHED);
-        check(fin != nullptr && fin->data.drag.action == VX_DRAG_ACTION_NONE, "Escape: finished with NONE");
-        check(pump_until([&] { return count(b.rec, VX_EVENT_DRAG_LEAVE) >= 1; }) && count(b.rec, VX_EVENT_DROP) == 0,
+        check(pump_until([&] { return count(a.rec, MV_EVENT_DRAG_FINISHED) == 1; }), "Escape ends the drag");
+        const mv_event *fin = last(a.rec, MV_EVENT_DRAG_FINISHED);
+        check(fin != nullptr && fin->data.drag.action == MV_DRAG_ACTION_NONE, "Escape: finished with NONE");
+        check(pump_until([&] { return count(b.rec, MV_EVENT_DRAG_LEAVE) >= 1; }) && count(b.rec, MV_EVENT_DROP) == 0,
               "Escape: B gets DRAG_LEAVE and no DROP");
         g_x.button(false);
         pump_for(50);
-        check(count(b.rec, VX_EVENT_DROP) == 0, "releasing after Escape drops nothing");
+        check(count(b.rec, MV_EVENT_DROP) == 0, "releasing after Escape drops nothing");
     } else {
         check(false, "Escape: drag starts");
     }
@@ -480,7 +480,7 @@ void test_between_windows(AppWindow &a, AppWindow &b) {
 
 void test_from_outside(AppWindow &b) {
     b.rec.events.clear();
-    b.rec.answer = VX_DRAG_ACTION_COPY;
+    b.rec.answer = MV_DRAG_ACTION_COPY;
     g_x.move_to(kBx, kBy);
     pump_for(30);
     XSetSelectionOwner(g_x.d, g_x.selection, g_x.source, CurrentTime);
@@ -498,16 +498,16 @@ void test_from_outside(AppWindow &b) {
     // a refusal followed by the answer (which a source may read first).
     pump_for(50);
     check(g_x.statuses == 1, "one XdndStatus for the XdndPosition, sent after the app answered");
-    const vx_event *en = last(b.rec, VX_EVENT_DRAG_ENTER);
+    const mv_event *en = last(b.rec, MV_EVENT_DRAG_ENTER);
     check(en != nullptr && !en->data.drag.from_self &&
-              en->data.drag.formats == (VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES),
+              en->data.drag.formats == (MV_DRAG_FORMAT_TEXT | MV_DRAG_FORMAT_FILES),
           "DRAG_ENTER: not from this process, text and files");
     g_x.send(b.xid, g_x.drop, static_cast<long>(g_x.source), 0, CurrentTime, 0, 0);
     check(pump_until([] { return g_x.got_finished; }), "B answers XdndFinished");
     check(g_x.finished_ok && g_x.finished_action == g_x.copy, "XdndFinished: success, copy");
     check(g_x.requests_served >= 1, "B read the data through XdndSelection");
-    const vx_event *dr = last(b.rec, VX_EVENT_DROP);
-    check(dr != nullptr && !dr->data.drag.from_self && dr->data.drag.action == VX_DRAG_ACTION_COPY,
+    const mv_event *dr = last(b.rec, MV_EVENT_DROP);
+    check(dr != nullptr && !dr->data.drag.from_self && dr->data.drag.action == MV_DRAG_ACTION_COPY,
           "B gets DROP (copy)");
     check(b.rec.files.size() == 2 && b.rec.files[0] == "/tmp/ext file.txt" && b.rec.files[1] == "/tmp/second.txt",
           "files decoded from the foreign text/uri-list");
@@ -521,11 +521,11 @@ void test_from_outside(AppWindow &b) {
              static_cast<long>(g_x.copy));
     pump_until([] { return g_x.got_status; });
     g_x.send(b.xid, g_x.leave, static_cast<long>(g_x.source), 0, 0, 0, 0);
-    check(pump_until([&] { return count(b.rec, VX_EVENT_DRAG_LEAVE) == 1; }), "XdndLeave: B gets DRAG_LEAVE");
-    check(count(b.rec, VX_EVENT_DROP) == 0, "XdndLeave: no DROP");
+    check(pump_until([&] { return count(b.rec, MV_EVENT_DRAG_LEAVE) == 1; }), "XdndLeave: B gets DRAG_LEAVE");
+    check(count(b.rec, MV_EVENT_DROP) == 0, "XdndLeave: no DROP");
 
     // B accepts only files: a text-only drag is not offered to it.
-    vx_window_set_drop_target(b.window, VX_DRAG_FORMAT_FILES);
+    mv_window_set_drop_target(b.window, MV_DRAG_FORMAT_FILES);
     b.rec.events.clear();
     g_x.got_status = false;
     g_x.send(b.xid, g_x.enter, static_cast<long>(g_x.source), flags, static_cast<long>(g_x.utf8), 0, 0);
@@ -533,17 +533,17 @@ void test_from_outside(AppWindow &b) {
              static_cast<long>(g_x.copy));
     pump_until([] { return g_x.got_status; });
     check(g_x.got_status && !g_x.accepted, "a files-only target refuses text in XdndStatus");
-    check(count(b.rec, VX_EVENT_DRAG_ENTER) == 0, "and the app sees no DRAG_ENTER for it");
+    check(count(b.rec, MV_EVENT_DRAG_ENTER) == 0, "and the app sees no DRAG_ENTER for it");
     g_x.send(b.xid, g_x.leave, static_cast<long>(g_x.source), 0, 0, 0, 0);
     pump_for(30);
-    vx_window_set_drop_target(b.window, VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES);
+    mv_window_set_drop_target(b.window, MV_DRAG_FORMAT_TEXT | MV_DRAG_FORMAT_FILES);
 }
 
 // ---- 3. out of the app to another client -----------------------------------------------
 
 void test_to_outside(AppWindow &a) {
     const char *files[] = {"/tmp/out file.txt"};
-    vx_drag_data data{};
+    mv_drag_data data{};
     data.struct_size = sizeof(data);
     data.text = "to outside";
     data.text_length = SIZE_MAX;
@@ -553,7 +553,7 @@ void test_to_outside(AppWindow &a) {
     g_x.target_entered = false;
     g_x.target_dropped = false;
     g_x.positions = 0;
-    const bool started = begin_drag(a, data, VX_DRAG_ACTION_COPY);
+    const bool started = begin_drag(a, data, MV_DRAG_ACTION_COPY);
     check(started, "A -> foreign window: drag starts");
     if (!started) {
         return;
@@ -570,10 +570,10 @@ void test_to_outside(AppWindow &a) {
     check(offers_uri && offers_text, "XdndEnter offers text/uri-list and UTF8_STRING");
     g_x.button(false);
     check(pump_until([] { return g_x.target_dropped; }), "release sends XdndDrop");
-    check(pump_until([&] { return count(a.rec, VX_EVENT_DRAG_FINISHED) == 1; }),
+    check(pump_until([&] { return count(a.rec, MV_EVENT_DRAG_FINISHED) == 1; }),
           "A gets DRAG_FINISHED after XdndFinished");
-    const vx_event *fin = last(a.rec, VX_EVENT_DRAG_FINISHED);
-    check(fin != nullptr && fin->data.drag.action == VX_DRAG_ACTION_COPY, "finished with copy");
+    const mv_event *fin = last(a.rec, MV_EVENT_DRAG_FINISHED);
+    check(fin != nullptr && fin->data.drag.action == MV_DRAG_ACTION_COPY, "finished with copy");
     check(g_x.got_uris == "file:///tmp/out%20file.txt\r\n", "the foreign target read text/uri-list: " + g_x.got_uris);
     check(g_x.got_text == "to outside", "and UTF8_STRING: " + g_x.got_text);
 }
@@ -588,26 +588,26 @@ Window transient_for(Window w) {
 
 void test_owner(AppWindow &a) {
     AppWindow tool;
-    vx_window_desc d{};
+    mv_window_desc d{};
     d.struct_size = sizeof(d);
     d.title = "Tool";
     d.width = 200;
     d.height = 100;
     d.owner = a.window;
-    check(vx_window_create(&d, &tool.window) == VX_OK, "owned window created");
-    vx_surface_desc s{};
+    check(mv_window_create(&d, &tool.window) == MV_OK, "owned window created");
+    mv_surface_desc s{};
     s.struct_size = sizeof(s);
-    vx_window_get_surface(tool.window, &s);
+    mv_window_get_surface(tool.window, &s);
     tool.xid = static_cast<Window>(reinterpret_cast<uintptr_t>(s.native_window));
     pump_for(50);
     check(transient_for(tool.xid) == a.xid, "owner sets WM_TRANSIENT_FOR");
-    vx_window_set_owner(tool.window, nullptr);
+    mv_window_set_owner(tool.window, nullptr);
     pump_for(20);
     check(transient_for(tool.xid) == 0, "clearing the owner removes WM_TRANSIENT_FOR");
-    vx_window_set_owner(tool.window, a.window);
+    mv_window_set_owner(tool.window, a.window);
     pump_for(20);
     check(transient_for(tool.xid) == a.xid, "set again");
-    vx_window_destroy(tool.window);
+    mv_window_destroy(tool.window);
     pump_for(20);
 }
 
@@ -630,7 +630,7 @@ int main() {
     XMoveWindow(g_x.d, a.xid, 0, 0);
     XMoveWindow(g_x.d, b.xid, 600, 0);
     XSync(g_x.d, False);
-    check(vx_window_set_drop_target(b.window, VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES) == VX_OK,
+    check(mv_window_set_drop_target(b.window, MV_DRAG_FORMAT_TEXT | MV_DRAG_FORMAT_FILES) == MV_OK,
           "B is a drop target for text and files");
     pump_for(300);
 
@@ -639,10 +639,10 @@ int main() {
     test_to_outside(a);
     test_owner(a);
 
-    vx_window_destroy(a.window);
-    vx_window_destroy(b.window);
+    mv_window_destroy(a.window);
+    mv_window_destroy(b.window);
     for (int i = 0; i < 4; ++i) {
-        vx_poll_events();
+        mv_poll_events();
     }
     XCloseDisplay(g_x.d);
     std::printf("%d check(s) failed\n", g_failures);

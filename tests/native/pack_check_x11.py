@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # docs/checklists/phase-4.md, done by a program on the real
 # widget_pack_gallery: real key presses and clicks through XTest on a
@@ -23,7 +23,7 @@ import pyatspi  # noqa: E402
 
 import gallery_checklist_x11 as base  # noqa: E402
 
-TITLE = "VexelUI Widget Pack"
+TITLE = "MiyovUI Widget Pack"
 base.TITLE = TITLE
 failures = 0
 
@@ -206,7 +206,7 @@ def step_tree(p):
     src = find(p.node["tree"], "tree item", "src")
     check(src is not None and set_of(src) == "1 of 40", "src reads 1 of 40 (%s)" % (set_of(src) if src else None))
     check(set_of(first) == "1 of 50", "file_01.cpp reads 1 of 50 (%s)" % set_of(first))
-    # "src, expanded" / "collapsed": the states from VexelUI's AccessKit patch.
+    # "src, expanded" / "collapsed": the states from MiyovUI's AccessKit patch.
     check(src is not None and has_state(src, pyatspi.STATE_EXPANDABLE) and has_state(src, pyatspi.STATE_EXPANDED),
           "src reads expandable, expanded")
     check(not has_state(first, pyatspi.STATE_EXPANDABLE), "file_01.cpp is not expandable")
@@ -305,7 +305,7 @@ def step_controls(p):
     p.key("Tab")
     check(wait_for(lambda: focused_name(p.win) == "Due date"), "Tab reaches Due date")
     # Orca reads a closed combo box's value from its Text interface
-    # (VexelUI's AccessKit patch publishes the value there).
+    # (MiyovUI's AccessKit patch publishes the value there).
     date = p.node["date"]
     check(wait_for(lambda: "2026-12-15" in combo_value(date)), "Due date reads 2026-12-15 (%s)" % combo_value(date))
     check(has_state(date, pyatspi.STATE_EXPANDABLE) and has_state(date, pyatspi.STATE_COLLAPSED),

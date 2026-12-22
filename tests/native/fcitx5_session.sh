@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # Runs a test under a private Fcitx 5 with the Pinyin engine, inside the
 # private display of x11_session.sh or wayland_session.sh, with its own

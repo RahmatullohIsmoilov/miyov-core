@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # The desktop_demo example (Phase 5) used like a person would, on a private
 # X server and AT-SPI bus:
@@ -21,10 +21,10 @@ done
 
 home="$(mktemp -d)"
 mkdir -p "$home/pick me"
-for f in a.txt b.txt existing.txt picture.png; do echo vexel > "$home/$f"; done
+for f in a.txt b.txt existing.txt picture.png; do echo miyov > "$home/$f"; done
 export HOME="$home"
-export VEXEL_WINDOW_BACKEND=x11
-export VEXEL_DIALOG_BACKEND=zenity
+export MIYOV_WINDOW_BACKEND=x11
+export MIYOV_DIALOG_BACKEND=zenity
 export GTK_A11Y=atspi
 export NO_AT_BRIDGE=0
 

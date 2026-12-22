@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // axe_scan <text_editor.exe> [output directory]
 //
@@ -40,7 +40,7 @@ internal static class Program
             Console.WriteLine("usage: axe_scan <text_editor.exe> [output directory]");
             return 2;
         }
-        string outDir = args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "vexel-axe-scan");
+        string outDir = args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "miyov-axe-scan");
         Directory.CreateDirectory(outDir);
 
         using Process? editor = Process.Start(new ProcessStartInfo(args[0], "--chrome win11") { UseShellExecute = false });

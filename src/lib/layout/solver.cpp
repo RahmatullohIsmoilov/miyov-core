@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-layout: Flexbox (CSS Flexible Box Layout §9) and Grid (CSS Grid
+// miyov-layout: Flexbox (CSS Flexible Box Layout §9) and Grid (CSS Grid
 // Layout §8, §11) algorithms.
 //
 // compute() returns a node's border-box size for a pair of inputs:
@@ -22,7 +22,7 @@
 #include <cmath>
 #include <limits>
 
-namespace vexel::layout {
+namespace miyov::layout {
 
 namespace {
 
@@ -60,11 +60,11 @@ struct Ctx {
     int depth = 0;
 };
 
-float resolve(const vx_dimension &d, float basis) {
+float resolve(const mv_dimension &d, float basis) {
     switch (d.unit) {
-    case VX_UNIT_POINTS:
+    case MV_UNIT_POINTS:
         return d.value;
-    case VX_UNIT_PERCENT:
+    case MV_UNIT_PERCENT:
         return def(basis) && std::isfinite(basis) ? basis * d.value / 100.0f : kNaN;
     default:
         return kNaN;
@@ -82,30 +82,30 @@ float clamp_minmax(float v, float mn, float mx) {
     return v;
 }
 
-Edges padding_border(const vx_layout_style &s) {
+Edges padding_border(const mv_layout_style &s) {
     return Edges{s.padding.left + s.border.left, s.padding.top + s.border.top,
                  s.padding.right + s.border.right, s.padding.bottom + s.border.bottom};
 }
 
-Edges margins(const vx_layout_style &s) {
+Edges margins(const mv_layout_style &s) {
     Edges e{s.margin.left, s.margin.top, s.margin.right, s.margin.bottom};
-    if ((s.margin_auto & VX_MARGIN_AUTO_LEFT) != 0U) {
+    if ((s.margin_auto & MV_MARGIN_AUTO_LEFT) != 0U) {
         e.l = 0.0f;
     }
-    if ((s.margin_auto & VX_MARGIN_AUTO_TOP) != 0U) {
+    if ((s.margin_auto & MV_MARGIN_AUTO_TOP) != 0U) {
         e.t = 0.0f;
     }
-    if ((s.margin_auto & VX_MARGIN_AUTO_RIGHT) != 0U) {
+    if ((s.margin_auto & MV_MARGIN_AUTO_RIGHT) != 0U) {
         e.r = 0.0f;
     }
-    if ((s.margin_auto & VX_MARGIN_AUTO_BOTTOM) != 0U) {
+    if ((s.margin_auto & MV_MARGIN_AUTO_BOTTOM) != 0U) {
         e.b = 0.0f;
     }
     return e;
 }
 
-bool in_flow(const vx_layout_node &n) {
-    return n.style.display != VX_DISPLAY_NONE && n.style.position != VX_POSITION_ABSOLUTE;
+bool in_flow(const mv_layout_node &n) {
+    return n.style.display != MV_DISPLAY_NONE && n.style.position != MV_POSITION_ABSOLUTE;
 }
 
 bool same(float a, float b) { return (std::isnan(a) && std::isnan(b)) || a == b; }
@@ -114,11 +114,11 @@ bool same(float a, float b) { return (std::isnan(a) && std::isnan(b)) || a == b;
 // style: used for content size suggestions (automatic minimum sizes).
 constexpr uint32_t kIgnoreWidth = 1U;
 constexpr uint32_t kIgnoreHeight = 2U;
-Size compute(Ctx &c, vx_layout_node &n, Size known, Size avail, Size basis, bool do_layout,
+Size compute(Ctx &c, mv_layout_node &n, Size known, Size avail, Size basis, bool do_layout,
              uint32_t ignore = 0U);
 
-void hide_subtree(vx_layout_node &n) {
-    n.frame = vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
+void hide_subtree(mv_layout_node &n) {
+    n.frame = mv_rect{0.0f, 0.0f, 0.0f, 0.0f};
     n.dirty = false;
     n.has_layout = false;
     for (auto &ch : n.children) {
@@ -127,21 +127,21 @@ void hide_subtree(vx_layout_node &n) {
 }
 
 // Absolute children: placed in the padding box of `n` (border-box size w x h).
-void layout_absolute(Ctx &c, vx_layout_node &n, float w, float h) {
-    const vx_layout_style &s = n.style;
+void layout_absolute(Ctx &c, mv_layout_node &n, float w, float h) {
+    const mv_layout_style &s = n.style;
     const float cb_w = max0(w - s.border.left - s.border.right);
     const float cb_h = max0(h - s.border.top - s.border.bottom);
     const Edges p = padding_border(s);
     for (auto &chp : n.children) {
-        vx_layout_node &ch = *chp;
-        if (ch.style.display == VX_DISPLAY_NONE) {
+        mv_layout_node &ch = *chp;
+        if (ch.style.display == MV_DISPLAY_NONE) {
             hide_subtree(ch);
             continue;
         }
-        if (ch.style.position != VX_POSITION_ABSOLUTE) {
+        if (ch.style.position != MV_POSITION_ABSOLUTE) {
             continue;
         }
-        const vx_layout_style &cs = ch.style;
+        const mv_layout_style &cs = ch.style;
         const Edges m = margins(cs);
         const float left = resolve(cs.inset_left, cb_w);
         const float right = resolve(cs.inset_right, cb_w);
@@ -174,13 +174,13 @@ void layout_absolute(Ctx &c, vx_layout_node &n, float w, float h) {
         } else {
             y = p.t + m.t;
         }
-        ch.frame = vx_rect{sane(x), sane(y), sane(out.w), sane(out.h)};
+        ch.frame = mv_rect{sane(x), sane(y), sane(out.w), sane(out.h)};
     }
 }
 
 // ---- leaf ---------------------------------------------------------------------
 
-Size leaf(Ctx &c, vx_layout_node &n, Size known, Size avail, const Edges &p, bool do_layout) {
+Size leaf(Ctx &c, mv_layout_node &n, Size known, Size avail, const Edges &p, bool do_layout) {
     float w = known.w;
     float h = known.h;
     if ((!def(w) || !def(h)) && n.measure != nullptr) {
@@ -189,7 +189,7 @@ Size leaf(Ctx &c, vx_layout_node &n, Size known, Size avail, const Edges &p, boo
         aw = std::isinf(aw) ? aw : max0(aw);
         ah = std::isinf(ah) ? ah : max0(ah);
         ++c.measure_calls;
-        const vx_size m = n.measure(&n, vx_size{aw, ah}, n.measure_userdata);
+        const mv_size m = n.measure(&n, mv_size{aw, ah}, n.measure_userdata);
         const float mw = std::isfinite(m.width) ? std::clamp(m.width, 0.0f, kMaxCoordinate) : 0.0f;
         const float mh =
             std::isfinite(m.height) ? std::clamp(m.height, 0.0f, kMaxCoordinate) : 0.0f;
@@ -215,7 +215,7 @@ Size leaf(Ctx &c, vx_layout_node &n, Size known, Size avail, const Edges &p, boo
 // ---- flexbox --------------------------------------------------------------------
 
 struct FlexItem {
-    vx_layout_node *node = nullptr;
+    mv_layout_node *node = nullptr;
     float ms = 0.0f, me = 0.0f, cs = 0.0f, ce = 0.0f; // margins main start/end, cross start/end
     bool auto_ms = false, auto_me = false, auto_cs = false, auto_ce = false;
     float main_size_style = kNaN;
@@ -234,7 +234,7 @@ struct FlexItem {
     float target_cross = 0.0f;
     float main_pos = 0.0f;
     float cross_pos = 0.0f;
-    uint32_t align = VX_ALIGN_STRETCH;
+    uint32_t align = MV_ALIGN_STRETCH;
     float grow = 0.0f;
     float shrink = 1.0f;
     float outer_main() const { return target + ms + me; }
@@ -250,10 +250,10 @@ struct FlexLine {
 
 class Flex {
   public:
-    Flex(Ctx &c, vx_layout_node &n, Size known, Size avail, const Edges &p)
+    Flex(Ctx &c, mv_layout_node &n, Size known, Size avail, const Edges &p)
         : c_(c), n_(n), s_(n.style), known_(known), avail_(avail), p_(p) {
-        row_ = s_.direction == VX_FLEX_ROW || s_.direction == VX_FLEX_ROW_REVERSE;
-        reverse_ = s_.direction == VX_FLEX_ROW_REVERSE || s_.direction == VX_FLEX_COLUMN_REVERSE;
+        row_ = s_.direction == MV_FLEX_ROW || s_.direction == MV_FLEX_ROW_REVERSE;
+        reverse_ = s_.direction == MV_FLEX_ROW_REVERSE || s_.direction == MV_FLEX_COLUMN_REVERSE;
     }
     Size run(bool do_layout);
 
@@ -265,8 +265,8 @@ class Flex {
     void resolve_flexible(FlexLine &line);
 
     Ctx &c_;
-    vx_layout_node &n_;
-    const vx_layout_style &s_;
+    mv_layout_node &n_;
+    const mv_layout_style &s_;
     Size known_;
     Size avail_;
     Edges p_;
@@ -419,17 +419,17 @@ Size Flex::run(bool do_layout) {
     min_content_ = !def(inner_main) && avail_main == 0.0f;
     gap_main_ = row_ ? s_.column_gap : s_.row_gap;
     const float gap_cross = row_ ? s_.row_gap : s_.column_gap;
-    const bool wrap = s_.wrap != VX_FLEX_NOWRAP;
+    const bool wrap = s_.wrap != MV_FLEX_NOWRAP;
     child_basis_ = make(inner_main, inner_cross);
-    const uint32_t container_align = s_.align_items == VX_ALIGN_AUTO ? uint32_t{VX_ALIGN_STRETCH} : s_.align_items;
+    const uint32_t container_align = s_.align_items == MV_ALIGN_AUTO ? uint32_t{MV_ALIGN_STRETCH} : s_.align_items;
 
     items_.clear();
     for (auto &chp : n_.children) {
         if (!in_flow(*chp)) {
             continue;
         }
-        vx_layout_node &ch = *chp;
-        const vx_layout_style &cs = ch.style;
+        mv_layout_node &ch = *chp;
+        const mv_layout_style &cs = ch.style;
         FlexItem it;
         it.node = &ch;
         const Edges m = margins(cs);
@@ -438,28 +438,28 @@ Size Flex::run(bool do_layout) {
         if (row_) {
             it.ms = reverse_ ? m.r : m.l;
             it.me = reverse_ ? m.l : m.r;
-            it.auto_ms = (ma & (reverse_ ? VX_MARGIN_AUTO_RIGHT : VX_MARGIN_AUTO_LEFT)) != 0U;
-            it.auto_me = (ma & (reverse_ ? VX_MARGIN_AUTO_LEFT : VX_MARGIN_AUTO_RIGHT)) != 0U;
+            it.auto_ms = (ma & (reverse_ ? MV_MARGIN_AUTO_RIGHT : MV_MARGIN_AUTO_LEFT)) != 0U;
+            it.auto_me = (ma & (reverse_ ? MV_MARGIN_AUTO_LEFT : MV_MARGIN_AUTO_RIGHT)) != 0U;
             it.cs = m.t;
             it.ce = m.b;
-            it.auto_cs = (ma & VX_MARGIN_AUTO_TOP) != 0U;
-            it.auto_ce = (ma & VX_MARGIN_AUTO_BOTTOM) != 0U;
+            it.auto_cs = (ma & MV_MARGIN_AUTO_TOP) != 0U;
+            it.auto_ce = (ma & MV_MARGIN_AUTO_BOTTOM) != 0U;
             it.pb_main = cp.h();
             it.pb_cross = cp.v();
         } else {
             it.ms = reverse_ ? m.b : m.t;
             it.me = reverse_ ? m.t : m.b;
-            it.auto_ms = (ma & (reverse_ ? VX_MARGIN_AUTO_BOTTOM : VX_MARGIN_AUTO_TOP)) != 0U;
-            it.auto_me = (ma & (reverse_ ? VX_MARGIN_AUTO_TOP : VX_MARGIN_AUTO_BOTTOM)) != 0U;
+            it.auto_ms = (ma & (reverse_ ? MV_MARGIN_AUTO_BOTTOM : MV_MARGIN_AUTO_TOP)) != 0U;
+            it.auto_me = (ma & (reverse_ ? MV_MARGIN_AUTO_TOP : MV_MARGIN_AUTO_BOTTOM)) != 0U;
             it.cs = m.l;
             it.ce = m.r;
-            it.auto_cs = (ma & VX_MARGIN_AUTO_LEFT) != 0U;
-            it.auto_ce = (ma & VX_MARGIN_AUTO_RIGHT) != 0U;
+            it.auto_cs = (ma & MV_MARGIN_AUTO_LEFT) != 0U;
+            it.auto_ce = (ma & MV_MARGIN_AUTO_RIGHT) != 0U;
             it.pb_main = cp.v();
             it.pb_cross = cp.h();
         }
-        const vx_dimension &main_dim = row_ ? cs.width : cs.height;
-        const vx_dimension &cross_dim = row_ ? cs.height : cs.width;
+        const mv_dimension &main_dim = row_ ? cs.width : cs.height;
+        const mv_dimension &cross_dim = row_ ? cs.height : cs.width;
         it.main_size_style = resolve(main_dim, M(child_basis_));
         it.cross_size_style = resolve(cross_dim, C(child_basis_));
         if (cs.aspect_ratio > 0.0f) {
@@ -474,16 +474,16 @@ Size Flex::run(bool do_layout) {
         it.max_main = resolve(row_ ? cs.max_width : cs.max_height, M(child_basis_));
         it.min_cross = resolve(row_ ? cs.min_height : cs.min_width, C(child_basis_));
         it.max_cross = resolve(row_ ? cs.max_height : cs.max_width, C(child_basis_));
-        it.min_auto = (row_ ? cs.min_width.unit : cs.min_height.unit) == VX_UNIT_AUTO;
-        it.align = cs.align_self == VX_ALIGN_AUTO ? container_align : cs.align_self;
-        if (it.align > VX_ALIGN_STRETCH) {
-            it.align = VX_ALIGN_START;
+        it.min_auto = (row_ ? cs.min_width.unit : cs.min_height.unit) == MV_UNIT_AUTO;
+        it.align = cs.align_self == MV_ALIGN_AUTO ? container_align : cs.align_self;
+        if (it.align > MV_ALIGN_STRETCH) {
+            it.align = MV_ALIGN_START;
         }
         it.grow = cs.flex_grow;
         it.shrink = cs.flex_shrink;
 
         it.cross_for_measure = it.cross_size_style;
-        if (!def(it.cross_for_measure) && it.align == VX_ALIGN_STRETCH && !it.auto_cs &&
+        if (!def(it.cross_for_measure) && it.align == MV_ALIGN_STRETCH && !it.auto_cs &&
             !it.auto_ce && def(inner_cross) && !wrap) {
             it.cross_for_measure = std::max(
                 clamp_minmax(inner_cross - it.cs - it.ce, it.min_cross, it.max_cross), it.pb_cross);
@@ -564,7 +564,7 @@ Size Flex::run(bool do_layout) {
 
     // Hypothetical cross sizes.
     for (auto &it : items_) {
-        const bool stretched_single_line = !def(it.cross_size_style) && it.align == VX_ALIGN_STRETCH &&
+        const bool stretched_single_line = !def(it.cross_size_style) && it.align == MV_ALIGN_STRETCH &&
                                            !it.auto_cs && !it.auto_ce && def(inner_cross) && !wrap;
         if (def(it.cross_size_style)) {
             it.hypo_cross = it.cross_size_style;
@@ -604,35 +604,35 @@ Size Flex::run(bool do_layout) {
     float line_between = 0.0f;
     if (wrap) {
         const float free = inner_cross - lines_cross;
-        uint32_t ac = s_.align_content == VX_ALIGN_AUTO ? uint32_t{VX_ALIGN_STRETCH} : s_.align_content;
+        uint32_t ac = s_.align_content == MV_ALIGN_AUTO ? uint32_t{MV_ALIGN_STRETCH} : s_.align_content;
         const float n = static_cast<float>(lines.size());
         if (free < 0.0f) {
-            if (ac == VX_ALIGN_SPACE_BETWEEN || ac == VX_ALIGN_STRETCH) {
-                ac = VX_ALIGN_START;
-            } else if (ac == VX_ALIGN_SPACE_AROUND || ac == VX_ALIGN_SPACE_EVENLY) {
-                ac = VX_ALIGN_CENTER;
+            if (ac == MV_ALIGN_SPACE_BETWEEN || ac == MV_ALIGN_STRETCH) {
+                ac = MV_ALIGN_START;
+            } else if (ac == MV_ALIGN_SPACE_AROUND || ac == MV_ALIGN_SPACE_EVENLY) {
+                ac = MV_ALIGN_CENTER;
             }
         }
         switch (ac) {
-        case VX_ALIGN_STRETCH:
+        case MV_ALIGN_STRETCH:
             for (auto &line : lines) {
                 line.cross += free / n;
             }
             break;
-        case VX_ALIGN_END:
+        case MV_ALIGN_END:
             line_lead = free;
             break;
-        case VX_ALIGN_CENTER:
+        case MV_ALIGN_CENTER:
             line_lead = free * 0.5f;
             break;
-        case VX_ALIGN_SPACE_BETWEEN:
+        case MV_ALIGN_SPACE_BETWEEN:
             line_between = lines.size() > 1 ? free / (n - 1.0f) : 0.0f;
             break;
-        case VX_ALIGN_SPACE_AROUND:
+        case MV_ALIGN_SPACE_AROUND:
             line_between = free / n;
             line_lead = line_between * 0.5f;
             break;
-        case VX_ALIGN_SPACE_EVENLY:
+        case MV_ALIGN_SPACE_EVENLY:
             line_between = free / (n + 1.0f);
             line_lead = line_between;
             break;
@@ -646,7 +646,7 @@ Size Flex::run(bool do_layout) {
             line.cross_pos = pos;
             pos += line.cross + gap_cross + line_between;
         }
-        if (s_.wrap == VX_FLEX_WRAP_REVERSE) {
+        if (s_.wrap == MV_FLEX_WRAP_REVERSE) {
             for (auto &line : lines) {
                 line.cross_pos = inner_cross - line.cross_pos - line.cross;
             }
@@ -655,8 +655,8 @@ Size Flex::run(bool do_layout) {
 
     // Main-axis placement and cross alignment.
     uint32_t jc = s_.justify_content;
-    if (jc == VX_ALIGN_AUTO || jc == VX_ALIGN_STRETCH) {
-        jc = VX_ALIGN_START;
+    if (jc == MV_ALIGN_AUTO || jc == MV_ALIGN_STRETCH) {
+        jc = MV_ALIGN_START;
     }
     for (auto &line : lines) {
         const size_t count = line.end - line.begin;
@@ -679,27 +679,27 @@ Size Flex::run(bool do_layout) {
             uint32_t j = jc;
             const float n = static_cast<float>(count);
             if (free < 0.0f) {
-                if (j == VX_ALIGN_SPACE_BETWEEN) {
-                    j = VX_ALIGN_START;
-                } else if (j == VX_ALIGN_SPACE_AROUND || j == VX_ALIGN_SPACE_EVENLY) {
-                    j = VX_ALIGN_CENTER;
+                if (j == MV_ALIGN_SPACE_BETWEEN) {
+                    j = MV_ALIGN_START;
+                } else if (j == MV_ALIGN_SPACE_AROUND || j == MV_ALIGN_SPACE_EVENLY) {
+                    j = MV_ALIGN_CENTER;
                 }
             }
             switch (j) {
-            case VX_ALIGN_END:
+            case MV_ALIGN_END:
                 lead = free;
                 break;
-            case VX_ALIGN_CENTER:
+            case MV_ALIGN_CENTER:
                 lead = free * 0.5f;
                 break;
-            case VX_ALIGN_SPACE_BETWEEN:
+            case MV_ALIGN_SPACE_BETWEEN:
                 between = count > 1 ? free / (n - 1.0f) : 0.0f;
                 break;
-            case VX_ALIGN_SPACE_AROUND:
+            case MV_ALIGN_SPACE_AROUND:
                 between = free / n;
                 lead = between * 0.5f;
                 break;
-            case VX_ALIGN_SPACE_EVENLY:
+            case MV_ALIGN_SPACE_EVENLY:
                 between = free / (n + 1.0f);
                 lead = between;
                 break;
@@ -708,7 +708,7 @@ Size Flex::run(bool do_layout) {
             }
         }
         float pos = lead;
-        const bool wrap_reverse = s_.wrap == VX_FLEX_WRAP_REVERSE;
+        const bool wrap_reverse = s_.wrap == MV_FLEX_WRAP_REVERSE;
         for (size_t i = line.begin; i < line.end; ++i) {
             FlexItem &it = items_[i];
             pos += it.ms + (it.auto_ms ? auto_share : 0.0f);
@@ -718,7 +718,7 @@ Size Flex::run(bool do_layout) {
                 it.main_pos = container_main_inner - it.main_pos - it.target;
             }
             // Cross size and alignment within the line.
-            const bool stretch = it.align == VX_ALIGN_STRETCH && !def(it.cross_size_style) &&
+            const bool stretch = it.align == MV_ALIGN_STRETCH && !def(it.cross_size_style) &&
                                  !it.auto_cs && !it.auto_ce;
             it.target_cross = stretch ? std::max(clamp_minmax(line.cross - it.cs - it.ce,
                                                               it.min_cross, it.max_cross),
@@ -737,15 +737,15 @@ Size Flex::run(bool do_layout) {
             } else {
                 uint32_t a = it.align;
                 if (wrap_reverse) {
-                    if (a == VX_ALIGN_START) {
-                        a = VX_ALIGN_END;
-                    } else if (a == VX_ALIGN_END) {
-                        a = VX_ALIGN_START;
+                    if (a == MV_ALIGN_START) {
+                        a = MV_ALIGN_END;
+                    } else if (a == MV_ALIGN_END) {
+                        a = MV_ALIGN_START;
                     }
                 }
-                if (a == VX_ALIGN_END) {
+                if (a == MV_ALIGN_END) {
                     off = cfree;
-                } else if (a == VX_ALIGN_CENTER) {
+                } else if (a == MV_ALIGN_CENTER) {
                     off = cfree * 0.5f;
                 }
             }
@@ -766,10 +766,10 @@ Size Flex::run(bool do_layout) {
             const Size got = compute(c_, *it.node, k, k, final_basis, true);
             const float x = row_ ? it.main_pos : it.cross_pos;
             const float y = row_ ? it.cross_pos : it.main_pos;
-            it.node->frame = vx_rect{sane(p_.l + x), sane(p_.t + y), sane(got.w), sane(got.h)};
+            it.node->frame = mv_rect{sane(p_.l + x), sane(p_.t + y), sane(got.w), sane(got.h)};
         }
         for (auto &chp : n_.children) {
-            if (chp->style.display == VX_DISPLAY_NONE) {
+            if (chp->style.display == MV_DISPLAY_NONE) {
                 hide_subtree(*chp);
             }
         }
@@ -781,7 +781,7 @@ Size Flex::run(bool do_layout) {
 // ---- grid --------------------------------------------------------------------------
 
 struct Track {
-    vx_grid_track def{};
+    mv_grid_track def{};
     float base = 0.0f;
     float limit = 0.0f;
     bool intrinsic_min = false;
@@ -793,7 +793,7 @@ struct Track {
 };
 
 struct GridItem {
-    vx_layout_node *node = nullptr;
+    mv_layout_node *node = nullptr;
     int32_t col = 0;
     int32_t row = 0;
     int32_t col_span = 1;
@@ -852,7 +852,7 @@ class Occupancy {
 
 class Grid {
   public:
-    Grid(Ctx &c, vx_layout_node &n, Size known, Size avail, const Edges &p)
+    Grid(Ctx &c, mv_layout_node &n, Size known, Size avail, const Edges &p)
         : c_(c), n_(n), s_(n.style), known_(known), avail_(avail), p_(p) {}
     Size run(bool do_layout);
 
@@ -863,8 +863,8 @@ class Grid {
     void contribution(const GridItem &it, bool columns, float &min_c, float &max_c);
 
     Ctx &c_;
-    vx_layout_node &n_;
-    const vx_layout_style &s_;
+    mv_layout_node &n_;
+    const mv_layout_style &s_;
     Size known_;
     Size avail_;
     Edges p_;
@@ -875,7 +875,7 @@ class Grid {
 };
 
 void Grid::place() {
-    const bool row_flow = s_.grid_auto_flow == VX_GRID_FLOW_ROW;
+    const bool row_flow = s_.grid_auto_flow == MV_GRID_FLOW_ROW;
     const size_t ex_cols = n_.grid_columns.size();
     const size_t ex_rows = n_.grid_rows.size();
     const int32_t max_tracks = static_cast<int32_t>(kMaxTracks);
@@ -884,7 +884,7 @@ void Grid::place() {
         if (!in_flow(*chp)) {
             continue;
         }
-        const vx_layout_style &cs = chp->style;
+        const mv_layout_style &cs = chp->style;
         GridItem it;
         it.node = chp.get();
         it.m = margins(cs);
@@ -979,8 +979,8 @@ void Grid::place() {
         nrows = std::max(nrows, it.row + it.row_span);
     }
     auto make_tracks = [&](std::vector<Track> &out, int32_t count,
-                           const std::vector<vx_grid_track> &explicit_tracks,
-                           const vx_grid_track &implicit) {
+                           const std::vector<mv_grid_track> &explicit_tracks,
+                           const mv_grid_track &implicit) {
         out.assign(static_cast<size_t>(std::max(count, 0)), Track{});
         for (size_t i = 0; i < out.size(); ++i) {
             out[i].def = i < explicit_tracks.size() ? explicit_tracks[i] : implicit;
@@ -1000,17 +1000,17 @@ float Grid::span_size(const std::vector<Track> &tracks, int32_t start, int32_t s
 }
 
 void Grid::contribution(const GridItem &it, bool columns, float &min_c, float &max_c) {
-    vx_layout_node &ch = *it.node;
+    mv_layout_node &ch = *it.node;
     if (columns) {
         min_c = compute(c_, ch, Size{kNaN, kNaN}, Size{0.0f, kInf}, child_basis_, false).w + it.m.h();
         max_c = compute(c_, ch, Size{kNaN, kNaN}, Size{kInf, kInf}, child_basis_, false).w + it.m.h();
     } else {
         const float area_w = span_size(cols_, it.col, it.col_span, s_.column_gap);
-        uint32_t js = ch.style.justify_self == VX_ALIGN_AUTO ? s_.justify_items : ch.style.justify_self;
-        if (js == VX_ALIGN_AUTO) {
-            js = VX_ALIGN_STRETCH;
+        uint32_t js = ch.style.justify_self == MV_ALIGN_AUTO ? s_.justify_items : ch.style.justify_self;
+        if (js == MV_ALIGN_AUTO) {
+            js = MV_ALIGN_STRETCH;
         }
-        const bool stretch = js == VX_ALIGN_STRETCH && ch.style.width.unit == VX_UNIT_AUTO;
+        const bool stretch = js == MV_ALIGN_STRETCH && ch.style.width.unit == MV_UNIT_AUTO;
         const float kw = stretch ? max0(area_w - it.m.h()) : kNaN;
         const float h = compute(c_, ch, Size{kw, kNaN}, Size{max0(area_w - it.m.h()), kInf},
                                 child_basis_, false)
@@ -1028,15 +1028,15 @@ void Grid::size_axis(bool columns, float inner, float avail) {
     const float gap = columns ? s_.column_gap : s_.row_gap;
     const float gaps = gap * static_cast<float>(tracks.empty() ? 0 : tracks.size() - 1);
     for (auto &t : tracks) {
-        const vx_track_size &mn = t.def.min;
-        const vx_track_size &mx = t.def.max;
+        const mv_track_size &mn = t.def.min;
+        const mv_track_size &mx = t.def.max;
         t.base = 0.0f;
         t.intrinsic_min = false;
         switch (mn.unit) {
-        case VX_TRACK_POINTS:
+        case MV_TRACK_POINTS:
             t.base = mn.value;
             break;
-        case VX_TRACK_PERCENT:
+        case MV_TRACK_PERCENT:
             if (def(inner)) {
                 t.base = inner * mn.value / 100.0f;
             } else {
@@ -1047,15 +1047,15 @@ void Grid::size_axis(bool columns, float inner, float avail) {
             t.intrinsic_min = true;
             break;
         }
-        t.fr = mx.unit == VX_TRACK_FR;
+        t.fr = mx.unit == MV_TRACK_FR;
         t.frv = t.fr ? mx.value : 0.0f;
         t.intrinsic_max = false;
         t.limit_seen = false;
         switch (mx.unit) {
-        case VX_TRACK_POINTS:
+        case MV_TRACK_POINTS:
             t.limit = mx.value;
             break;
-        case VX_TRACK_PERCENT:
+        case MV_TRACK_PERCENT:
             if (def(inner)) {
                 t.limit = inner * mx.value / 100.0f;
             } else {
@@ -1063,7 +1063,7 @@ void Grid::size_axis(bool columns, float inner, float avail) {
                 t.intrinsic_max = true;
             }
             break;
-        case VX_TRACK_FR:
+        case MV_TRACK_FR:
             t.limit = kInf;
             break;
         default:
@@ -1090,10 +1090,10 @@ void Grid::size_axis(bool columns, float inner, float avail) {
         float max_c = 0.0f;
         contribution(it, columns, min_c, max_c);
         if (t.intrinsic_min) {
-            t.base = std::max(t.base, t.def.min.unit == VX_TRACK_MAX_CONTENT ? max_c : min_c);
+            t.base = std::max(t.base, t.def.min.unit == MV_TRACK_MAX_CONTENT ? max_c : min_c);
         }
         if (t.intrinsic_max) {
-            const float v = t.def.max.unit == VX_TRACK_MIN_CONTENT ? min_c : max_c;
+            const float v = t.def.max.unit == MV_TRACK_MIN_CONTENT ? min_c : max_c;
             t.limit = t.limit_seen ? std::max(t.limit, v) : v;
             t.limit_seen = true;
         }
@@ -1252,17 +1252,17 @@ void Grid::size_axis(bool columns, float inner, float avail) {
     }
     // Stretch auto tracks into the remaining space ("normal" content alignment).
     const uint32_t content_align = columns ? s_.justify_content : s_.align_content;
-    if (def(inner) && (content_align == VX_ALIGN_AUTO || content_align == VX_ALIGN_STRETCH)) {
+    if (def(inner) && (content_align == MV_ALIGN_AUTO || content_align == MV_ALIGN_STRETCH)) {
         float used = gaps;
         size_t autos = 0;
         for (const auto &t : tracks) {
             used += t.base;
-            autos += t.def.max.unit == VX_TRACK_AUTO ? 1U : 0U;
+            autos += t.def.max.unit == MV_TRACK_AUTO ? 1U : 0U;
         }
         const float free = inner - used;
         if (free > 0.0f && autos > 0 && !any_fr) {
             for (auto &t : tracks) {
-                if (t.def.max.unit == VX_TRACK_AUTO) {
+                if (t.def.max.unit == MV_TRACK_AUTO) {
                     t.base += free / static_cast<float>(autos);
                 }
             }
@@ -1316,27 +1316,27 @@ Size Grid::run(bool do_layout) {
         const float nf = static_cast<float>(n);
         if (free > 0.0f && n > 0) {
             switch (align) {
-            case VX_ALIGN_END:
+            case MV_ALIGN_END:
                 lead = free;
                 break;
-            case VX_ALIGN_CENTER:
+            case MV_ALIGN_CENTER:
                 lead = free * 0.5f;
                 break;
-            case VX_ALIGN_SPACE_BETWEEN:
+            case MV_ALIGN_SPACE_BETWEEN:
                 between = n > 1 ? free / (nf - 1.0f) : 0.0f;
                 break;
-            case VX_ALIGN_SPACE_AROUND:
+            case MV_ALIGN_SPACE_AROUND:
                 between = free / nf;
                 lead = between * 0.5f;
                 break;
-            case VX_ALIGN_SPACE_EVENLY:
+            case MV_ALIGN_SPACE_EVENLY:
                 between = free / (nf + 1.0f);
                 lead = between;
                 break;
             default:
                 break;
             }
-        } else if (free < 0.0f && align == VX_ALIGN_CENTER) {
+        } else if (free < 0.0f && align == MV_ALIGN_CENTER) {
             lead = free * 0.5f;
         }
         float pos = lead;
@@ -1351,32 +1351,32 @@ Size Grid::run(bool do_layout) {
     place_tracks(rows_, inner_final_h, s_.row_gap, s_.align_content);
     const Size final_basis{inner_final_w, inner_final_h};
     for (auto &it : items_) {
-        vx_layout_node &ch = *it.node;
-        const vx_layout_style &cs = ch.style;
+        mv_layout_node &ch = *it.node;
+        const mv_layout_style &cs = ch.style;
         const Track &c0 = cols_[static_cast<size_t>(it.col)];
         const Track &r0 = rows_[static_cast<size_t>(it.row)];
         const float area_w = span_size(cols_, it.col, it.col_span, s_.column_gap);
         const float area_h = span_size(rows_, it.row, it.row_span, s_.row_gap);
-        uint32_t js = cs.justify_self == VX_ALIGN_AUTO ? s_.justify_items : cs.justify_self;
-        uint32_t as = cs.align_self == VX_ALIGN_AUTO ? s_.align_items : cs.align_self;
-        if (js == VX_ALIGN_AUTO || js > VX_ALIGN_STRETCH) {
-            js = js == VX_ALIGN_AUTO ? VX_ALIGN_STRETCH : VX_ALIGN_START;
+        uint32_t js = cs.justify_self == MV_ALIGN_AUTO ? s_.justify_items : cs.justify_self;
+        uint32_t as = cs.align_self == MV_ALIGN_AUTO ? s_.align_items : cs.align_self;
+        if (js == MV_ALIGN_AUTO || js > MV_ALIGN_STRETCH) {
+            js = js == MV_ALIGN_AUTO ? MV_ALIGN_STRETCH : MV_ALIGN_START;
         }
-        if (as == VX_ALIGN_AUTO || as > VX_ALIGN_STRETCH) {
-            as = as == VX_ALIGN_AUTO ? VX_ALIGN_STRETCH : VX_ALIGN_START;
+        if (as == MV_ALIGN_AUTO || as > MV_ALIGN_STRETCH) {
+            as = as == MV_ALIGN_AUTO ? MV_ALIGN_STRETCH : MV_ALIGN_START;
         }
-        const bool auto_l = (cs.margin_auto & VX_MARGIN_AUTO_LEFT) != 0U;
-        const bool auto_r = (cs.margin_auto & VX_MARGIN_AUTO_RIGHT) != 0U;
-        const bool auto_t = (cs.margin_auto & VX_MARGIN_AUTO_TOP) != 0U;
-        const bool auto_b = (cs.margin_auto & VX_MARGIN_AUTO_BOTTOM) != 0U;
+        const bool auto_l = (cs.margin_auto & MV_MARGIN_AUTO_LEFT) != 0U;
+        const bool auto_r = (cs.margin_auto & MV_MARGIN_AUTO_RIGHT) != 0U;
+        const bool auto_t = (cs.margin_auto & MV_MARGIN_AUTO_TOP) != 0U;
+        const bool auto_b = (cs.margin_auto & MV_MARGIN_AUTO_BOTTOM) != 0U;
         float kw = resolve(cs.width, final_basis.w);
         float kh = resolve(cs.height, final_basis.h);
-        if (!def(kw) && js == VX_ALIGN_STRETCH && !auto_l && !auto_r &&
+        if (!def(kw) && js == MV_ALIGN_STRETCH && !auto_l && !auto_r &&
             !(cs.aspect_ratio > 0.0f && def(kh))) {
             kw = max0(area_w - it.m.h());
         }
-        if (!def(kh) && as == VX_ALIGN_STRETCH && !auto_t && !auto_b &&
-            !(cs.aspect_ratio > 0.0f && def(kw) && cs.width.unit != VX_UNIT_AUTO)) {
+        if (!def(kh) && as == MV_ALIGN_STRETCH && !auto_t && !auto_b &&
+            !(cs.aspect_ratio > 0.0f && def(kw) && cs.width.unit != MV_UNIT_AUTO)) {
             kh = max0(area_h - it.m.v());
         }
         if (def(kw)) {
@@ -1398,20 +1398,20 @@ Size Grid::run(bool do_layout) {
             if (auto_end) {
                 return 0.0f;
             }
-            if (a == VX_ALIGN_END) {
+            if (a == MV_ALIGN_END) {
                 return free;
             }
-            if (a == VX_ALIGN_CENTER) {
+            if (a == MV_ALIGN_CENTER) {
                 return free * 0.5f;
             }
             return 0.0f;
         };
         const float x = c0.pos + it.m.l + align_in(js, auto_l, auto_r, area_w - it.m.h() - got.w);
         const float y = r0.pos + it.m.t + align_in(as, auto_t, auto_b, area_h - it.m.v() - got.h);
-        ch.frame = vx_rect{sane(p_.l + x), sane(p_.t + y), sane(got.w), sane(got.h)};
+        ch.frame = mv_rect{sane(p_.l + x), sane(p_.t + y), sane(got.w), sane(got.h)};
     }
     for (auto &chp : n_.children) {
-        if (chp->style.display == VX_DISPLAY_NONE) {
+        if (chp->style.display == MV_DISPLAY_NONE) {
             hide_subtree(*chp);
         }
     }
@@ -1421,10 +1421,10 @@ Size Grid::run(bool do_layout) {
 
 // ---- dispatch ---------------------------------------------------------------------------
 
-Size compute(Ctx &c, vx_layout_node &n, Size known, Size avail, Size basis, bool do_layout,
+Size compute(Ctx &c, mv_layout_node &n, Size known, Size avail, Size basis, bool do_layout,
              uint32_t ignore) {
-    const vx_layout_style &s = n.style;
-    if (s.display == VX_DISPLAY_NONE) {
+    const mv_layout_style &s = n.style;
+    if (s.display == MV_DISPLAY_NONE) {
         if (do_layout) {
             hide_subtree(n);
         }
@@ -1463,7 +1463,7 @@ Size compute(Ctx &c, vx_layout_node &n, Size known, Size avail, Size basis, bool
     // (resolved above); children resolve percentages against this node.
     // Without percentages in an axis it is not part of the key, so a
     // growing container does not invalidate its fixed-size children.
-    auto pct = [](const vx_dimension &d) { return d.unit == VX_UNIT_PERCENT; };
+    auto pct = [](const mv_dimension &d) { return d.unit == MV_UNIT_PERCENT; };
     const Size key_basis{pct(s.width) || pct(s.min_width) || pct(s.max_width) ? basis.w : kNaN,
                          pct(s.height) || pct(s.min_height) || pct(s.max_height) ? basis.h : kNaN};
     auto matches = [&](const CacheEntry &e) {
@@ -1492,7 +1492,7 @@ Size compute(Ctx &c, vx_layout_node &n, Size known, Size avail, Size basis, bool
         }
         if (!has_flow) {
             out = leaf(c, n, known, avail, p, do_layout);
-        } else if (s.display == VX_DISPLAY_GRID) {
+        } else if (s.display == MV_DISPLAY_GRID) {
             out = Grid(c, n, known, avail, p).run(do_layout);
         } else {
             out = Flex(c, n, known, avail, p).run(do_layout);
@@ -1529,24 +1529,24 @@ Size compute(Ctx &c, vx_layout_node &n, Size known, Size avail, Size basis, bool
 
 } // namespace
 
-void solve_root(vx_layout_node &root, vx_size available) {
+void solve_root(mv_layout_node &root, mv_size available) {
     Ctx c;
     const float aw = std::isinf(available.width) ? kInf : std::min(available.width, kMaxCoordinate);
     const float ah = std::isinf(available.height) ? kInf : std::min(available.height, kMaxCoordinate);
     // An auto-sized root fills finite available space.
     Size known{kNaN, kNaN};
-    if (root.style.width.unit == VX_UNIT_AUTO && std::isfinite(aw)) {
+    if (root.style.width.unit == MV_UNIT_AUTO && std::isfinite(aw)) {
         known.w = aw;
     }
-    if (root.style.height.unit == VX_UNIT_AUTO && std::isfinite(ah)) {
+    if (root.style.height.unit == MV_UNIT_AUTO && std::isfinite(ah)) {
         known.h = ah;
     }
     const Size basis{std::isfinite(aw) ? aw : kNaN, std::isfinite(ah) ? ah : kNaN};
     const Size out = compute(c, root, known, Size{aw, ah}, basis, true);
     const Edges m = margins(root.style);
-    root.frame = vx_rect{sane(m.l), sane(m.t), out.w, out.h};
+    root.frame = mv_rect{sane(m.l), sane(m.t), out.w, out.h};
     root.stats_measure_calls = c.measure_calls;
     root.stats_solves = c.solves;
 }
 
-} // namespace vexel::layout
+} // namespace miyov::layout

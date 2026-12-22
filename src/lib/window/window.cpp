@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-window: public C API, backend selection, the coalescing event queue
+// miyov-window: public C API, backend selection, the coalescing event queue
 // and the caller-owned event loop. OS specifics live in backend_*.cpp.
 //
-// Idle CPU is 0%: vx_wait_events() blocks in the OS (GetMessage-style wait,
+// Idle CPU is 0%: mv_wait_events() blocks in the OS (GetMessage-style wait,
 // poll() on the display fd, or a condition variable) until input arrives, a
-// rect is invalidated or vx_wake_event_loop() is called. Damage is coalesced
-// into one VX_EVENT_PAINT per window per dispatch.
+// rect is invalidated or mv_wake_event_loop() is called. Damage is coalesced
+// into one MV_EVENT_PAINT per window per dispatch.
 
 #include "window_impl.hpp"
 
@@ -34,7 +34,7 @@
 #include <unistd.h>
 #endif
 
-namespace vexel::window {
+namespace miyov::window {
 
 EventLoop &EventLoop::instance() {
     static EventLoop loop;
@@ -65,7 +65,7 @@ int32_t to_physical(int32_t logical, float scale) {
     return std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<float>(logical) * scale)));
 }
 
-bool is_registered_locked(const vx_window *window) {
+bool is_registered_locked(const mv_window *window) {
     const EventLoop &loop = EventLoop::instance();
     return std::find(loop.windows.begin(), loop.windows.end(), window) != loop.windows.end();
 }
@@ -84,7 +84,7 @@ void wake_platform() {
     }
 }
 
-bool post_task(vx_loop_task_fn fn, void *userdata) {
+bool post_task(mv_loop_task_fn fn, void *userdata) {
     EventLoop &loop = EventLoop::instance();
     {
         std::lock_guard<std::mutex> lock(loop.mutex);
@@ -110,9 +110,9 @@ void add_keep_alive(int delta) {
 
 namespace {
 
-vx_irect full_damage(const vx_window &w) { return vx_irect{0, 0, w.pixel_width, w.pixel_height}; }
+mv_irect full_damage(const mv_window &w) { return mv_irect{0, 0, w.pixel_width, w.pixel_height}; }
 
-vx_irect logical_to_damage(const vx_window &w, const vx_rect *rect) {
+mv_irect logical_to_damage(const mv_window &w, const mv_rect *rect) {
     if (rect == nullptr) {
         return full_damage(w);
     }
@@ -125,26 +125,26 @@ vx_irect logical_to_damage(const vx_window &w, const vx_rect *rect) {
     y0 = std::clamp(y0, 0, w.pixel_height);
     x1 = std::clamp(x1, 0, w.pixel_width);
     y1 = std::clamp(y1, 0, w.pixel_height);
-    return vx_irect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
+    return mv_irect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
 }
 
-vx_irect clip_damage(const vx_window &w, const vx_irect &r) {
+mv_irect clip_damage(const mv_window &w, const mv_irect &r) {
     const int32_t x0 = std::clamp(r.x, 0, w.pixel_width);
     const int32_t y0 = std::clamp(r.y, 0, w.pixel_height);
     const int32_t x1 = std::clamp(r.x + r.width, 0, w.pixel_width);
     const int32_t y1 = std::clamp(r.y + r.height, 0, w.pixel_height);
-    return vx_irect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
+    return mv_irect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
 }
 
-vx_irect union_rect(const vx_irect &a, const vx_irect &b) {
+mv_irect union_rect(const mv_irect &a, const mv_irect &b) {
     const int32_t x0 = std::min(a.x, b.x);
     const int32_t y0 = std::min(a.y, b.y);
     const int32_t x1 = std::max(a.x + a.width, b.x + b.width);
     const int32_t y1 = std::max(a.y + a.height, b.y + b.height);
-    return vx_irect{x0, y0, x1 - x0, y1 - y0};
+    return mv_irect{x0, y0, x1 - x0, y1 - y0};
 }
 
-void add_damage_locked(vx_window &w, const vx_irect &r) {
+void add_damage_locked(mv_window &w, const mv_irect &r) {
     if (r.width <= 0 || r.height <= 0) {
         return;
     }
@@ -152,13 +152,13 @@ void add_damage_locked(vx_window &w, const vx_irect &r) {
     w.has_damage = true;
 }
 
-bool paint_ready(const vx_window &w) {
+bool paint_ready(const mv_window &w) {
     return w.has_damage && (w.native == nullptr || !w.native->paint_throttled());
 }
 
 uint32_t open_count_locked(const EventLoop &loop) {
     return static_cast<uint32_t>(std::count_if(loop.windows.begin(), loop.windows.end(),
-                                               [](const vx_window *w) { return !w->closed; }));
+                                               [](const mv_window *w) { return !w->closed; }));
 }
 
 struct DispatchScope {
@@ -177,24 +177,24 @@ bool dispatch_pending(bool pump) {
     if (pump && loop.platform) {
         loop.platform->pump();
     }
-    std::vector<vx_event> events;
+    std::vector<mv_event> events;
     std::vector<LoopTask> tasks;
     {
         std::lock_guard<std::mutex> lock(loop.mutex);
         loop.wake_requested = false;
         tasks.assign(loop.tasks.begin(), loop.tasks.end());
         loop.tasks.clear();
-        for (vx_window *w : loop.windows) {
+        for (mv_window *w : loop.windows) {
             if (w->closed) {
                 w->queue.clear();
                 continue;
             }
-            for (const vx_event &ev : w->queue) {
+            for (const mv_event &ev : w->queue) {
                 events.push_back(ev);
             }
             w->queue.clear();
             if (w->pending_resize) {
-                vx_event ev = make_event(w, VX_EVENT_RESIZE);
+                mv_event ev = make_event(w, MV_EVENT_RESIZE);
                 ev.data.resize.width = w->width;
                 ev.data.resize.height = w->height;
                 ev.data.resize.pixel_width = w->pixel_width;
@@ -203,24 +203,24 @@ bool dispatch_pending(bool pump) {
                 w->pending_resize = false;
             }
             if (w->pending_move) {
-                vx_event ev = make_event(w, VX_EVENT_MOVE);
+                mv_event ev = make_event(w, MV_EVENT_MOVE);
                 ev.data.move.x = w->screen_client.x;
                 ev.data.move.y = w->screen_client.y;
                 events.push_back(ev);
                 w->pending_move = false;
             }
             if (paint_ready(*w)) {
-                const vx_irect d = clip_damage(*w, w->damage);
+                const mv_irect d = clip_damage(*w, w->damage);
                 w->has_damage = false;
-                w->damage = vx_irect{0, 0, 0, 0};
+                w->damage = mv_irect{0, 0, 0, 0};
                 if (d.width > 0 && d.height > 0) {
-                    vx_event ev = make_event(w, VX_EVENT_PAINT);
+                    mv_event ev = make_event(w, MV_EVENT_PAINT);
                     ev.data.paint.damage = d;
                     events.push_back(ev);
                 }
             }
             if (w->close_requested) {
-                events.push_back(make_event(w, VX_EVENT_CLOSE_REQUESTED));
+                events.push_back(make_event(w, MV_EVENT_CLOSE_REQUESTED));
                 w->close_requested = false;
                 w->closed = true;
             }
@@ -231,9 +231,9 @@ bool dispatch_pending(bool pump) {
     // and DRAG_FINISHED on the source together: the target hears of the drop
     // before the source hears that its drag ended, whatever the window order.
     std::stable_partition(events.begin(), events.end(),
-                          [](const vx_event &ev) { return ev.type != VX_EVENT_DRAG_FINISHED; });
-    for (const vx_event &ev : events) {
-        vx_event_fn callback = nullptr;
+                          [](const mv_event &ev) { return ev.type != MV_EVENT_DRAG_FINISHED; });
+    for (const mv_event &ev : events) {
+        mv_event_fn callback = nullptr;
         void *userdata = nullptr;
         {
             std::lock_guard<std::mutex> lock(loop.mutex);
@@ -243,7 +243,7 @@ bool dispatch_pending(bool pump) {
             callback = ev.window->event_callback;
             userdata = ev.window->event_userdata;
         }
-        if (ev.type == VX_EVENT_PAINT && ev.window->native) {
+        if (ev.type == MV_EVENT_PAINT && ev.window->native) {
             ev.window->native->before_paint();
         }
         if (callback != nullptr) {
@@ -256,7 +256,7 @@ bool dispatch_pending(bool pump) {
         std::vector<NativeWindow *> natives;
         {
             std::lock_guard<std::mutex> lock(loop.mutex);
-            for (vx_window *w : loop.windows) {
+            for (mv_window *w : loop.windows) {
                 if (!w->closed && w->native) {
                     natives.push_back(w->native.get());
                 }
@@ -274,13 +274,13 @@ bool dispatch_pending(bool pump) {
     return open_count_locked(loop) > 0 || loop.keep_alive > 0;
 }
 
-bool valid_rect(const vx_rect &r) {
+bool valid_rect(const mv_rect &r) {
     return std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) &&
            std::isfinite(r.height) && r.width >= 0.0f && r.height >= 0.0f;
 }
 
 std::unique_ptr<Platform> select_platform() {
-    const std::string forced = get_env("VEXEL_WINDOW_BACKEND");
+    const std::string forced = get_env("MIYOV_WINDOW_BACKEND");
     if (forced == "headless") {
         return create_headless_platform();
     }
@@ -294,7 +294,7 @@ std::unique_ptr<Platform> select_platform() {
         return create_x11_platform();
     }
     if (!forced.empty()) {
-        std::fprintf(stderr, "vexel: unknown VEXEL_WINDOW_BACKEND '%s', using auto\n",
+        std::fprintf(stderr, "miyov: unknown MIYOV_WINDOW_BACKEND '%s', using auto\n",
                      forced.c_str());
     }
     if (auto p = create_win32_platform()) {
@@ -313,7 +313,7 @@ std::unique_ptr<Platform> select_platform() {
         }
     }
     if (has_wayland || has_x11) {
-        std::fprintf(stderr, "vexel: could not connect to the display (WAYLAND_DISPLAY='%s', "
+        std::fprintf(stderr, "miyov: could not connect to the display (WAYLAND_DISPLAY='%s', "
                              "DISPLAY='%s'); using the headless backend\n",
                      get_env("WAYLAND_DISPLAY").c_str(), get_env("DISPLAY").c_str());
     }
@@ -339,15 +339,15 @@ Platform *ensure_platform() {
     return loop.platform.get();
 }
 
-vx_event make_event(vx_window *w, uint32_t type) {
-    vx_event ev{};
-    ev.struct_size = sizeof(vx_event);
+mv_event make_event(mv_window *w, uint32_t type) {
+    mv_event ev{};
+    ev.struct_size = sizeof(mv_event);
     ev.type = type;
     ev.window = w;
     return ev;
 }
 
-void post_event(vx_window *w, const vx_event &ev) {
+void post_event(mv_window *w, const mv_event &ev) {
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     try {
         w->queue.push_back(ev);
@@ -357,7 +357,7 @@ void post_event(vx_window *w, const vx_event &ev) {
     }
 }
 
-void post_resize(vx_window *w, int32_t pixel_width, int32_t pixel_height) {
+void post_resize(mv_window *w, int32_t pixel_width, int32_t pixel_height) {
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     pixel_width = std::max(1, pixel_width);
     pixel_height = std::max(1, pixel_height);
@@ -372,7 +372,7 @@ void post_resize(vx_window *w, int32_t pixel_width, int32_t pixel_height) {
     add_damage_locked(*w, full_damage(*w));
 }
 
-void post_scale(vx_window *w, float scale, int32_t pixel_width, int32_t pixel_height) {
+void post_scale(mv_window *w, float scale, int32_t pixel_width, int32_t pixel_height) {
     if (!(scale > 0.0f) || !std::isfinite(scale)) {
         return;
     }
@@ -384,7 +384,7 @@ void post_scale(vx_window *w, float scale, int32_t pixel_width, int32_t pixel_he
     w->width = to_logical(w->pixel_width, scale);
     w->height = to_logical(w->pixel_height, scale);
     if (scale_changed) {
-        vx_event ev = make_event(w, VX_EVENT_DPI_CHANGED);
+        mv_event ev = make_event(w, MV_EVENT_DPI_CHANGED);
         ev.data.dpi.scale = scale;
         try {
             w->queue.push_back(ev);
@@ -395,9 +395,9 @@ void post_scale(vx_window *w, float scale, int32_t pixel_width, int32_t pixel_he
     add_damage_locked(*w, full_damage(*w));
 }
 
-void post_screen_bounds(vx_window *w, const vx_irect &client, const vx_irect &frame) {
+void post_screen_bounds(mv_window *w, const mv_irect &client, const mv_irect &frame) {
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
-    const auto same = [](const vx_irect &a, const vx_irect &b) {
+    const auto same = [](const mv_irect &a, const mv_irect &b) {
         return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
     };
     if (w->has_screen_bounds && same(client, w->screen_client) && same(frame, w->screen_frame)) {
@@ -409,26 +409,26 @@ void post_screen_bounds(vx_window *w, const vx_irect &client, const vx_irect &fr
     w->pending_move = true;
 }
 
-void post_damage(vx_window *w, const vx_irect &physical) {
+void post_damage(mv_window *w, const mv_irect &physical) {
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     add_damage_locked(*w, clip_damage(*w, physical));
 }
 
-void post_close_request(vx_window *w) {
+void post_close_request(mv_window *w) {
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     if (!w->closed) {
         w->close_requested = true;
     }
 }
 
-void post_window_state(vx_window *w, bool maximized, bool minimized) {
+void post_window_state(mv_window *w, bool maximized, bool minimized) {
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     if (w->maximized == maximized && w->minimized == minimized) {
         return;
     }
     w->maximized = maximized;
     w->minimized = minimized;
-    vx_event ev = make_event(w, VX_EVENT_WINDOW_STATE);
+    mv_event ev = make_event(w, MV_EVENT_WINDOW_STATE);
     ev.data.state.maximized = maximized;
     ev.data.state.minimized = minimized;
     try {
@@ -437,13 +437,13 @@ void post_window_state(vx_window *w, bool maximized, bool minimized) {
     }
 }
 
-void post_focus(vx_window *w, bool focused) {
+void post_focus(mv_window *w, bool focused) {
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     if (w->focused == focused) {
         return;
     }
     w->focused = focused;
-    vx_event ev = make_event(w, VX_EVENT_FOCUS);
+    mv_event ev = make_event(w, MV_EVENT_FOCUS);
     ev.data.focus.focused = focused;
     try {
         w->queue.push_back(ev);
@@ -506,9 +506,9 @@ std::string utf16_to_utf8(const char16_t *text, size_t length) {
     return out;
 }
 
-void post_text(vx_window *w, const char *utf8, size_t length) {
+void post_text(mv_window *w, const char *utf8, size_t length) {
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
-    vx_event ev = make_event(w, VX_EVENT_TEXT_INPUT);
+    mv_event ev = make_event(w, MV_EVENT_TEXT_INPUT);
     size_t used = 0;
     auto flush = [&]() {
         if (used == 0) {
@@ -550,7 +550,7 @@ void post_text(vx_window *w, const char *utf8, size_t length) {
     flush();
 }
 
-void post_composition(vx_window *w, const std::string &utf8, int32_t cursor) {
+void post_composition(mv_window *w, const std::string &utf8, int32_t cursor) {
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     if (cursor > static_cast<int32_t>(utf8.size())) {
         cursor = static_cast<int32_t>(utf8.size());
@@ -561,7 +561,7 @@ void post_composition(vx_window *w, const std::string &utf8, int32_t cursor) {
     try {
         w->composition = utf8;
         w->composition_cursor = cursor;
-        vx_event ev = make_event(w, VX_EVENT_IME_COMPOSITION);
+        mv_event ev = make_event(w, MV_EVENT_IME_COMPOSITION);
         ev.data.ime.length = static_cast<uint32_t>(utf8.size());
         ev.data.ime.cursor = cursor;
         w->queue.push_back(ev);
@@ -569,15 +569,15 @@ void post_composition(vx_window *w, const std::string &utf8, int32_t cursor) {
     }
 }
 
-float effective_resize_border(const vx_window &w) {
+float effective_resize_border(const mv_window &w) {
     if (w.resize_border > 0.0f) {
         return w.resize_border;
     }
     return w.native ? w.native->default_resize_border() : 6.0f;
 }
 
-uint32_t hit_test(vx_window *w, vx_point logical) {
-    vx_hit_test_fn callback = nullptr;
+uint32_t hit_test(mv_window *w, mv_point logical) {
+    mv_hit_test_fn callback = nullptr;
     void *userdata = nullptr;
     {
         std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
@@ -585,8 +585,8 @@ uint32_t hit_test(vx_window *w, vx_point logical) {
         userdata = w->hit_test_userdata;
     }
     const uint32_t region =
-        callback != nullptr ? callback(w, logical, userdata) : vx_window_default_hit_test(w, logical);
-    return region <= VX_HIT_CLOSE ? region : static_cast<uint32_t>(VX_HIT_CLIENT);
+        callback != nullptr ? callback(w, logical, userdata) : mv_window_default_hit_test(w, logical);
+    return region <= MV_HIT_CLOSE ? region : static_cast<uint32_t>(MV_HIT_CLIENT);
 }
 
 void dispatch_now() {
@@ -604,19 +604,19 @@ bool has_pending_locked() {
     if (loop.wake_requested || !loop.tasks.empty()) {
         return true;
     }
-    return std::any_of(loop.windows.begin(), loop.windows.end(), [](const vx_window *w) {
+    return std::any_of(loop.windows.begin(), loop.windows.end(), [](const mv_window *w) {
         return !w->closed &&
                (!w->queue.empty() || w->pending_resize || w->pending_move || paint_ready(*w) ||
                 w->close_requested);
     });
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
-using vexel::window::EventLoop;
-using vexel::window::Platform;
+using miyov::window::EventLoop;
+using miyov::window::Platform;
 
-namespace vexel::window {
+namespace miyov::window {
 
 // Process-local clipboard: headless windows, and backends without one.
 std::string &local_clipboard() {
@@ -630,28 +630,28 @@ bool is_win32_backend() {
     return loop.platform && std::strcmp(loop.platform->name(), "win32") == 0;
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
 
 extern "C" {
 
-vx_result vx_window_create(const vx_window_desc *desc, vx_window **out_window) {
+mv_result mv_window_create(const mv_window_desc *desc, mv_window **out_window) {
     if (out_window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     *out_window = nullptr;
     // Phase 4 callers pass the struct without `owner`.
-    constexpr size_t kPhase4DescSize = offsetof(vx_window_desc, owner);
+    constexpr size_t kPhase4DescSize = offsetof(mv_window_desc, owner);
     if (desc == nullptr || desc->struct_size < kPhase4DescSize || desc->width <= 0 ||
         desc->height <= 0 || desc->width > 16384 || desc->height > 16384 ||
-        desc->chrome > VX_CHROME_LINUX) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        desc->chrome > MV_CHROME_LINUX) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
 
-    const bool owner_given = desc->struct_size >= offsetof(vx_window_desc, owner) + sizeof(vx_window *);
-    std::unique_ptr<vx_window> window(new (std::nothrow) vx_window());
+    const bool owner_given = desc->struct_size >= offsetof(mv_window_desc, owner) + sizeof(mv_window *);
+    std::unique_ptr<mv_window> window(new (std::nothrow) mv_window());
     if (!window) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     EventLoop &loop = EventLoop::instance();
     try {
@@ -662,53 +662,53 @@ vx_result vx_window_create(const vx_window_desc *desc, vx_window **out_window) {
         window->pixel_height = desc->height;
         window->flags = desc->flags;
         window->chrome = desc->chrome;
-        if (desc->chrome != VX_CHROME_NATIVE) {
-            window->flags |= VX_WINDOW_BORDERLESS;
+        if (desc->chrome != MV_CHROME_NATIVE) {
+            window->flags |= MV_WINDOW_BORDERLESS;
         }
 
-        if (vexel::window::ensure_platform() == nullptr) {
-            return VX_ERROR_UNSUPPORTED; // forced backend not available
+        if (miyov::window::ensure_platform() == nullptr) {
+            return MV_ERROR_UNSUPPORTED; // forced backend not available
         }
         if (owner_given && desc->owner != nullptr) {
             std::lock_guard<std::mutex> lock(loop.mutex);
-            if (!vexel::window::is_registered_locked(desc->owner)) {
-                return VX_ERROR_INVALID_ARGUMENT;
+            if (!miyov::window::is_registered_locked(desc->owner)) {
+                return MV_ERROR_INVALID_ARGUMENT;
             }
             window->owner = desc->owner;
         }
-        const vx_result r = loop.platform->create_window(*window, *desc);
-        if (r != VX_OK) {
+        const mv_result r = loop.platform->create_window(*window, *desc);
+        if (r != MV_OK) {
             return r;
         }
 
         std::lock_guard<std::mutex> lock(loop.mutex);
         window->pending_resize = true;
         window->has_damage = true;
-        window->damage = vx_irect{0, 0, window->pixel_width, window->pixel_height};
+        window->damage = mv_irect{0, 0, window->pixel_width, window->pixel_height};
         loop.windows.push_back(window.get());
         loop.wake_requested = true;
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     loop.wakeup.notify_all();
     *out_window = window.release(); // ownership passes to the caller
-    return VX_OK;
+    return MV_OK;
 }
 
-void vx_window_destroy(vx_window *window) {
+void mv_window_destroy(mv_window *window) {
     if (window == nullptr) {
         return;
     }
-    std::unique_ptr<vx_window> owner(window); // reclaim ownership
+    std::unique_ptr<mv_window> owner(window); // reclaim ownership
     EventLoop &loop = EventLoop::instance();
-    std::vector<vx_window *> owned;
+    std::vector<mv_window *> owned;
     {
         std::lock_guard<std::mutex> lock(loop.mutex);
         auto it = std::find(loop.windows.begin(), loop.windows.end(), window);
         if (it != loop.windows.end()) {
             loop.windows.erase(it);
         }
-        for (vx_window *w : loop.windows) {
+        for (mv_window *w : loop.windows) {
             if (w->owner == window) {
                 owned.push_back(w);
             }
@@ -716,113 +716,113 @@ void vx_window_destroy(vx_window *window) {
         loop.wake_requested = true;
     }
     // Windows it owned become top-level windows.
-    for (vx_window *w : owned) {
+    for (mv_window *w : owned) {
         w->owner = nullptr;
         if (w->native) {
             w->native->apply_owner();
         }
     }
-    vexel::window::window_destroyed_dnd(window);
+    miyov::window::window_destroyed_dnd(window);
     owner->native.reset(); // OS teardown may call back into post_* helpers
     loop.wakeup.notify_all();
 }
 
-const char *vx_window_backend_name(void) {
+const char *mv_window_backend_name(void) {
     EventLoop &loop = EventLoop::instance();
     std::lock_guard<std::mutex> lock(loop.mutex);
     return loop.platform ? loop.platform->name() : "none";
 }
 
-vx_result vx_window_set_event_callback(vx_window *window, vx_event_fn callback, void *userdata) {
+mv_result mv_window_set_event_callback(mv_window *window, mv_event_fn callback, void *userdata) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     window->event_callback = callback;
     window->event_userdata = userdata;
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_set_hit_test_callback(vx_window *window, vx_hit_test_fn callback,
+mv_result mv_window_set_hit_test_callback(mv_window *window, mv_hit_test_fn callback,
                                           void *userdata) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     window->hit_test_callback = callback;
     window->hit_test_userdata = userdata;
-    return VX_OK;
+    return MV_OK;
 }
 
-uint32_t vx_window_default_hit_test(const vx_window *window, vx_point p) {
+uint32_t mv_window_default_hit_test(const mv_window *window, mv_point p) {
     if (window == nullptr) {
-        return VX_HIT_CLIENT;
+        return MV_HIT_CLIENT;
     }
     const auto w = static_cast<float>(window->width);
     const auto h = static_cast<float>(window->height);
-    if ((window->flags & VX_WINDOW_RESIZABLE) != 0U && !window->maximized) {
-        const float b = vexel::window::effective_resize_border(*window);
+    if ((window->flags & MV_WINDOW_RESIZABLE) != 0U && !window->maximized) {
+        const float b = miyov::window::effective_resize_border(*window);
         const float c = 2.0f * b; // corners grab a little further along each edge
         const bool left = p.x < b;
         const bool right = p.x >= w - b;
         const bool top = p.y < b;
         const bool bottom = p.y >= h - b;
         if (top) {
-            return p.x < c ? VX_HIT_TOP_LEFT : (p.x >= w - c ? VX_HIT_TOP_RIGHT : VX_HIT_TOP);
+            return p.x < c ? MV_HIT_TOP_LEFT : (p.x >= w - c ? MV_HIT_TOP_RIGHT : MV_HIT_TOP);
         }
         if (bottom) {
-            return p.x < c ? VX_HIT_BOTTOM_LEFT
-                           : (p.x >= w - c ? VX_HIT_BOTTOM_RIGHT : VX_HIT_BOTTOM);
+            return p.x < c ? MV_HIT_BOTTOM_LEFT
+                           : (p.x >= w - c ? MV_HIT_BOTTOM_RIGHT : MV_HIT_BOTTOM);
         }
         if (left) {
-            return p.y < c ? VX_HIT_TOP_LEFT : (p.y >= h - c ? VX_HIT_BOTTOM_LEFT : VX_HIT_LEFT);
+            return p.y < c ? MV_HIT_TOP_LEFT : (p.y >= h - c ? MV_HIT_BOTTOM_LEFT : MV_HIT_LEFT);
         }
         if (right) {
-            return p.y < c ? VX_HIT_TOP_RIGHT : (p.y >= h - c ? VX_HIT_BOTTOM_RIGHT : VX_HIT_RIGHT);
+            return p.y < c ? MV_HIT_TOP_RIGHT : (p.y >= h - c ? MV_HIT_BOTTOM_RIGHT : MV_HIT_RIGHT);
         }
     }
-    for (const vx_rect &r : window->drag_regions) {
+    for (const mv_rect &r : window->drag_regions) {
         if (p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height) {
-            return VX_HIT_CAPTION;
+            return MV_HIT_CAPTION;
         }
     }
-    return VX_HIT_CLIENT;
+    return MV_HIT_CLIENT;
 }
 
-vx_result vx_window_set_drag_regions(vx_window *window, const vx_rect *regions, uint32_t count) {
+mv_result mv_window_set_drag_regions(mv_window *window, const mv_rect *regions, uint32_t count) {
     if (window == nullptr || (count > 0 && regions == nullptr)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (count > 64) {
-        return VX_ERROR_LIMIT_REACHED;
+        return MV_ERROR_LIMIT_REACHED;
     }
     for (uint32_t i = 0; i < count; ++i) {
-        if (!vexel::window::valid_rect(regions[i])) {
-            return VX_ERROR_INVALID_ARGUMENT;
+        if (!miyov::window::valid_rect(regions[i])) {
+            return MV_ERROR_INVALID_ARGUMENT;
         }
     }
     try {
-        std::vector<vx_rect> copy(regions, regions + count);
+        std::vector<mv_rect> copy(regions, regions + count);
         std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
         window->drag_regions.swap(copy);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_set_resize_border(vx_window *window, float logical_px) {
+mv_result mv_window_set_resize_border(mv_window *window, float logical_px) {
     if (window == nullptr || !std::isfinite(logical_px) || logical_px < 0.0f ||
         logical_px > 64.0f) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     window->resize_border = logical_px;
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_set_title(vx_window *window, const char *title_utf8) {
+mv_result mv_window_set_title(mv_window *window, const char *title_utf8) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     try {
         window->title = title_utf8 != nullptr ? title_utf8 : "";
@@ -830,25 +830,25 @@ vx_result vx_window_set_title(vx_window *window, const char *title_utf8) {
             window->native->set_title(window->title);
         }
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_set_chrome(vx_window *window, uint32_t chrome) {
-    if (window == nullptr || chrome > VX_CHROME_LINUX) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_window_set_chrome(mv_window *window, uint32_t chrome) {
+    if (window == nullptr || chrome > MV_CHROME_LINUX) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     window->chrome = chrome;
     if (window->native) {
         window->native->apply_chrome();
     }
-    return vx_window_invalidate_rect(window, nullptr);
+    return mv_window_invalidate_rect(window, nullptr);
 }
 
-vx_result vx_window_get_size(const vx_window *window, int32_t *out_width, int32_t *out_height) {
+mv_result mv_window_get_size(const mv_window *window, int32_t *out_width, int32_t *out_height) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     if (out_width != nullptr) {
@@ -857,13 +857,13 @@ vx_result vx_window_get_size(const vx_window *window, int32_t *out_width, int32_
     if (out_height != nullptr) {
         *out_height = window->height;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_get_pixel_size(const vx_window *window, int32_t *out_width,
+mv_result mv_window_get_pixel_size(const mv_window *window, int32_t *out_width,
                                    int32_t *out_height) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
     if (out_width != nullptr) {
@@ -872,16 +872,16 @@ vx_result vx_window_get_pixel_size(const vx_window *window, int32_t *out_width,
     if (out_height != nullptr) {
         *out_height = window->pixel_height;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_get_screen_bounds(const vx_window *window, vx_irect *out_client, vx_irect *out_frame) {
+mv_result mv_window_get_screen_bounds(const mv_window *window, mv_irect *out_client, mv_irect *out_frame) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    const vx_irect none{0, 0, 0, 0};
-    vx_irect client = none;
-    vx_irect frame = none;
+    const mv_irect none{0, 0, 0, 0};
+    mv_irect client = none;
+    mv_irect frame = none;
     bool known = false;
     {
         // X11: kept up to date from events.
@@ -894,7 +894,7 @@ vx_result vx_window_get_screen_bounds(const vx_window *window, vx_irect *out_cli
     }
     if (!known) {
         // Win32: asked of the window now (no lock: plain OS queries).
-        known = vexel::window::query_screen_bounds_win32(*window, client, frame);
+        known = miyov::window::query_screen_bounds_win32(*window, client, frame);
         if (!known) {
             client = frame = none;
         }
@@ -905,10 +905,10 @@ vx_result vx_window_get_screen_bounds(const vx_window *window, vx_irect *out_cli
     if (out_frame != nullptr) {
         *out_frame = frame;
     }
-    return known ? VX_OK : VX_ERROR_UNSUPPORTED;
+    return known ? MV_OK : MV_ERROR_UNSUPPORTED;
 }
 
-float vx_window_get_dpi_scale(const vx_window *window) {
+float mv_window_get_dpi_scale(const mv_window *window) {
     if (window == nullptr) {
         return 1.0f;
     }
@@ -916,13 +916,13 @@ float vx_window_get_dpi_scale(const vx_window *window) {
     return window->dpi_scale;
 }
 
-vx_result vx_window_get_surface(const vx_window *window, vx_surface_desc *out_surface) {
+mv_result mv_window_get_surface(const mv_window *window, mv_surface_desc *out_surface) {
     if (window == nullptr || out_surface == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    *out_surface = vx_surface_desc{};
-    out_surface->struct_size = sizeof(vx_surface_desc);
-    out_surface->kind = VX_SURFACE_HEADLESS;
+    *out_surface = mv_surface_desc{};
+    out_surface->struct_size = sizeof(mv_surface_desc);
+    out_surface->kind = MV_SURFACE_HEADLESS;
     if (window->native) {
         window->native->describe_surface(*out_surface);
     }
@@ -930,63 +930,63 @@ vx_result vx_window_get_surface(const vx_window *window, vx_surface_desc *out_su
     out_surface->pixel_width = window->pixel_width;
     out_surface->pixel_height = window->pixel_height;
     out_surface->dpi_scale = window->dpi_scale;
-    if ((window->flags & VX_WINDOW_TRANSPARENT) != 0U) {
-        out_surface->flags |= VX_SURFACE_FLAG_TRANSPARENT;
+    if ((window->flags & MV_WINDOW_TRANSPARENT) != 0U) {
+        out_surface->flags |= MV_SURFACE_FLAG_TRANSPARENT;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_show(vx_window *window) {
+mv_result mv_window_show(mv_window *window) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (window->native) {
         window->native->show();
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_activate(vx_window *window) {
+mv_result mv_window_activate(mv_window *window) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (!window->native) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     return window->native->activate();
 }
 
-vx_result vx_window_minimize(vx_window *window) {
+mv_result mv_window_minimize(mv_window *window) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (window->native) {
         window->native->minimize();
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_maximize(vx_window *window) {
+mv_result mv_window_maximize(mv_window *window) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (window->native) {
         window->native->maximize();
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_restore(vx_window *window) {
+mv_result mv_window_restore(mv_window *window) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (window->native) {
         window->native->restore();
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-bool vx_window_is_maximized(const vx_window *window) {
+bool mv_window_is_maximized(const mv_window *window) {
     if (window == nullptr) {
         return false;
     }
@@ -994,15 +994,15 @@ bool vx_window_is_maximized(const vx_window *window) {
     return window->maximized;
 }
 
-bool vx_window_has_system_frame(const vx_window *window) {
+bool mv_window_has_system_frame(const mv_window *window) {
     return window != nullptr && window->native != nullptr && window->native->has_system_frame();
 }
 
-bool vx_window_access_keys_always_underlined(const vx_window *window) {
+bool mv_window_access_keys_always_underlined(const mv_window *window) {
     return window != nullptr && window->native != nullptr && window->native->access_keys_always_underlined();
 }
 
-double vx_process_uptime_ms(void) {
+double mv_process_uptime_ms(void) {
 #if defined(_WIN32)
     FILETIME created{};
     FILETIME exited{};
@@ -1055,14 +1055,14 @@ double vx_process_uptime_ms(void) {
 #endif
 }
 
-bool vx_window_has_blur_backdrop(const vx_window *window) {
+bool mv_window_has_blur_backdrop(const mv_window *window) {
     return window != nullptr && window->native != nullptr && window->native->has_blur_backdrop();
 }
 
-size_t vx_window_backdrop_description(const vx_window *window, char *buffer, size_t size) {
+size_t mv_window_backdrop_description(const mv_window *window, char *buffer, size_t size) {
     std::string text = "none (no window)";
     if (window != nullptr && window->native != nullptr) {
-        text = (window->flags & VX_WINDOW_TRANSPARENT) != 0U ? window->native->backdrop_description()
+        text = (window->flags & MV_WINDOW_TRANSPARENT) != 0U ? window->native->backdrop_description()
                                                               : std::string("none (opaque window)");
     }
     if (buffer != nullptr && size > 0) {
@@ -1073,7 +1073,7 @@ size_t vx_window_backdrop_description(const vx_window *window, char *buffer, siz
     return text.size();
 }
 
-bool vx_window_is_focused(const vx_window *window) {
+bool mv_window_is_focused(const mv_window *window) {
     if (window == nullptr) {
         return false;
     }
@@ -1081,61 +1081,61 @@ bool vx_window_is_focused(const vx_window *window) {
     return window->focused;
 }
 
-vx_result vx_window_invalidate_rect(vx_window *window, const vx_rect *rect) {
+mv_result mv_window_invalidate_rect(mv_window *window, const mv_rect *rect) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    if (rect != nullptr && !vexel::window::valid_rect(*rect)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+    if (rect != nullptr && !miyov::window::valid_rect(*rect)) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     {
         std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
         if (window->closed) {
-            return VX_ERROR_INVALID_STATE;
+            return MV_ERROR_INVALID_STATE;
         }
-        const vx_irect r = vexel::window::logical_to_damage(*window, rect);
+        const mv_irect r = miyov::window::logical_to_damage(*window, rect);
         if (r.width == 0 || r.height == 0) {
-            return VX_OK; // nothing visible to repaint
+            return MV_OK; // nothing visible to repaint
         }
-        vexel::window::add_damage_locked(*window, r);
+        miyov::window::add_damage_locked(*window, r);
     }
-    vexel::window::wake_platform();
-    return VX_OK;
+    miyov::window::wake_platform();
+    return MV_OK;
 }
 
-vx_result vx_window_set_text_input_enabled(vx_window *window, bool enabled) {
+mv_result mv_window_set_text_input_enabled(mv_window *window, bool enabled) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (window->text_input_enabled == enabled) {
-        return VX_OK;
+        return MV_OK;
     }
     window->text_input_enabled = enabled;
     if (window->native) {
         window->native->set_text_input(enabled, window->text_input_rect);
     }
     if (!enabled) {
-        vexel::window::post_composition(window, std::string(), -1);
+        miyov::window::post_composition(window, std::string(), -1);
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-bool vx_window_is_text_input_enabled(const vx_window *window) {
+bool mv_window_is_text_input_enabled(const mv_window *window) {
     return window != nullptr && window->text_input_enabled;
 }
 
-vx_result vx_window_set_text_input_rect(vx_window *window, const vx_rect *caret) {
-    if (window == nullptr || caret == nullptr || !vexel::window::valid_rect(*caret)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_window_set_text_input_rect(mv_window *window, const mv_rect *caret) {
+    if (window == nullptr || caret == nullptr || !miyov::window::valid_rect(*caret)) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     window->text_input_rect = *caret;
     if (window->native && window->text_input_enabled) {
         window->native->set_text_input(true, *caret);
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-size_t vx_window_get_ime_composition(const vx_window *window, char *buffer, size_t buffer_size,
+size_t mv_window_get_ime_composition(const mv_window *window, char *buffer, size_t buffer_size,
                                      int32_t *out_cursor) {
     if (out_cursor != nullptr) {
         *out_cursor = -1;
@@ -1162,18 +1162,18 @@ size_t vx_window_get_ime_composition(const vx_window *window, char *buffer, size
     return text.size();
 }
 
-vx_result vx_clipboard_set_text(vx_window *window, const char *utf8, size_t length) {
+mv_result mv_clipboard_set_text(mv_window *window, const char *utf8, size_t length) {
     if (window == nullptr || (utf8 == nullptr && length > 0)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     std::string text;
     try {
         text.assign(utf8 != nullptr ? utf8 : "", length);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    if (vexel::window::is_win32_backend()) {
-        return vexel::window::set_clipboard_win32(text) ? VX_OK : VX_ERROR_PLATFORM;
+    if (miyov::window::is_win32_backend()) {
+        return miyov::window::set_clipboard_win32(text) ? MV_OK : MV_ERROR_PLATFORM;
     }
     EventLoop &loop = EventLoop::instance();
     Platform *platform = nullptr;
@@ -1182,17 +1182,17 @@ vx_result vx_clipboard_set_text(vx_window *window, const char *utf8, size_t leng
         platform = loop.platform.get();
     }
     if (platform != nullptr && platform->set_clipboard(*window, text)) {
-        return VX_OK;
+        return MV_OK;
     }
     try {
-        vexel::window::local_clipboard() = std::move(text);
+        miyov::window::local_clipboard() = std::move(text);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-size_t vx_clipboard_get_text(vx_window *window, char *buffer, size_t buffer_size) {
+size_t mv_clipboard_get_text(mv_window *window, char *buffer, size_t buffer_size) {
     if (buffer != nullptr && buffer_size > 0) {
         buffer[0] = '\0';
     }
@@ -1202,8 +1202,8 @@ size_t vx_clipboard_get_text(vx_window *window, char *buffer, size_t buffer_size
     std::string text;
     bool have = false;
     try {
-        if (vexel::window::is_win32_backend()) {
-            have = vexel::window::get_clipboard_win32(text);
+        if (miyov::window::is_win32_backend()) {
+            have = miyov::window::get_clipboard_win32(text);
         } else {
             EventLoop &loop = EventLoop::instance();
             Platform *platform = nullptr;
@@ -1213,7 +1213,7 @@ size_t vx_clipboard_get_text(vx_window *window, char *buffer, size_t buffer_size
             }
             have = platform != nullptr && platform->get_clipboard(*window, text);
             if (!have && (platform == nullptr || std::strcmp(platform->name(), "headless") == 0)) {
-                text = vexel::window::local_clipboard();
+                text = miyov::window::local_clipboard();
                 have = true;
             }
         }
@@ -1234,22 +1234,22 @@ size_t vx_clipboard_get_text(vx_window *window, char *buffer, size_t buffer_size
     return text.size();
 }
 
-vx_result vx_window_request_close(vx_window *window) {
+mv_result mv_window_request_close(mv_window *window) {
     if (window == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     {
         std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
         if (window->closed) {
-            return VX_OK;
+            return MV_OK;
         }
         window->close_requested = true;
     }
-    vexel::window::wake_platform();
-    return VX_OK;
+    miyov::window::wake_platform();
+    return MV_OK;
 }
 
-bool vx_window_is_closed(const vx_window *window) {
+bool mv_window_is_closed(const mv_window *window) {
     if (window == nullptr) {
         return true;
     }
@@ -1257,17 +1257,17 @@ bool vx_window_is_closed(const vx_window *window) {
     return window->closed;
 }
 
-bool vx_poll_events(void) { return vexel::window::dispatch_pending(true); }
+bool mv_poll_events(void) { return miyov::window::dispatch_pending(true); }
 
-bool vx_wait_events(uint32_t timeout_ms) {
+bool mv_wait_events(uint32_t timeout_ms) {
     EventLoop &loop = EventLoop::instance();
     bool pending = false;
     {
         std::lock_guard<std::mutex> lock(loop.mutex);
-        if (vexel::window::open_count_locked(loop) == 0 && loop.keep_alive == 0) {
+        if (miyov::window::open_count_locked(loop) == 0 && loop.keep_alive == 0) {
             return false;
         }
-        pending = vexel::window::has_pending_locked();
+        pending = miyov::window::has_pending_locked();
     }
     if (!pending && timeout_ms > 0) {
         if (loop.platform) {
@@ -1276,66 +1276,66 @@ bool vx_wait_events(uint32_t timeout_ms) {
             // No backend yet (a tray icon before any window on Linux): the
             // condition variable that every wake also signals.
             std::unique_lock<std::mutex> lock(loop.mutex);
-            auto ready = [] { return vexel::window::has_pending_locked(); };
-            if (timeout_ms == VX_WAIT_FOREVER) {
+            auto ready = [] { return miyov::window::has_pending_locked(); };
+            if (timeout_ms == MV_WAIT_FOREVER) {
                 loop.wakeup.wait(lock, ready);
             } else {
                 loop.wakeup.wait_for(lock, std::chrono::milliseconds(timeout_ms), ready);
             }
         }
     }
-    return vexel::window::dispatch_pending(true);
+    return miyov::window::dispatch_pending(true);
 }
 
-void vx_wake_event_loop(void) { vexel::window::wake_platform(); }
+void mv_wake_event_loop(void) { miyov::window::wake_platform(); }
 
-uint32_t vx_window_open_count(void) {
+uint32_t mv_window_open_count(void) {
     EventLoop &loop = EventLoop::instance();
     std::lock_guard<std::mutex> lock(loop.mutex);
-    return vexel::window::open_count_locked(loop);
+    return miyov::window::open_count_locked(loop);
 }
 
-vx_result vx_window_set_owner(vx_window *window, vx_window *owner) {
+mv_result mv_window_set_owner(mv_window *window, mv_window *owner) {
     if (window == nullptr || owner == window) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     EventLoop &loop = EventLoop::instance();
     {
         std::lock_guard<std::mutex> lock(loop.mutex);
-        if (owner != nullptr && !vexel::window::is_registered_locked(owner)) {
-            return VX_ERROR_INVALID_ARGUMENT;
+        if (owner != nullptr && !miyov::window::is_registered_locked(owner)) {
+            return MV_ERROR_INVALID_ARGUMENT;
         }
     }
     // No cycles: `window` must not be among the owners of `owner`.
-    for (const vx_window *o = owner; o != nullptr; o = o->owner) {
+    for (const mv_window *o = owner; o != nullptr; o = o->owner) {
         if (o == window) {
-            return VX_ERROR_INVALID_ARGUMENT;
+            return MV_ERROR_INVALID_ARGUMENT;
         }
     }
     if (window->owner == owner) {
-        return VX_OK;
+        return MV_OK;
     }
     window->owner = owner;
     if (window->native) {
         window->native->apply_owner();
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_window *vx_window_get_owner(const vx_window *window) { return window != nullptr ? window->owner : nullptr; }
+mv_window *mv_window_get_owner(const mv_window *window) { return window != nullptr ? window->owner : nullptr; }
 
-vx_result vx_loop_post(vx_loop_task_fn task, void *userdata) {
+mv_result mv_loop_post(mv_loop_task_fn task, void *userdata) {
     if (task == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return vexel::window::post_task(task, userdata) ? VX_OK : VX_ERROR_OUT_OF_MEMORY;
+    return miyov::window::post_task(task, userdata) ? MV_OK : MV_ERROR_OUT_OF_MEMORY;
 }
 
-void vx_loop_retain(void) { vexel::window::add_keep_alive(1); }
+void mv_loop_retain(void) { miyov::window::add_keep_alive(1); }
 
-void vx_loop_release(void) {
-    vexel::window::add_keep_alive(-1);
-    vexel::window::wake_platform(); // a waiting loop may have to return false now
+void mv_loop_release(void) {
+    miyov::window::add_keep_alive(-1);
+    miyov::window::wake_platform(); // a waiting loop may have to return false now
 }
 
 } // extern "C"

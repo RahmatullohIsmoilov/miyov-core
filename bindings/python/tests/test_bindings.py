@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 """Framework mode from Python: the Phase 4 widget pack driven by the
 keyboard, with the screen-reader view checked, as test_widget_pack.cpp does
 in C++. Runs on the headless window backend.
@@ -12,15 +12,15 @@ import sys
 import threading
 
 sys.path.insert(0, sys.argv[1])
-os.environ.setdefault("VEXEL_WINDOW_BACKEND", "headless")
-os.environ.setdefault("VEXEL_RENDER_BACKEND", "software")
+os.environ.setdefault("MIYOV_WINDOW_BACKEND", "headless")
+os.environ.setdefault("MIYOV_RENDER_BACKEND", "software")
 
-import vexel  # noqa: E402
-import vexel.core as vxc  # noqa: E402
-from vexel import Key, Kind, Mod, Role, State  # noqa: E402
+import miyov  # noqa: E402
+import miyov.core as mvc  # noqa: E402
+from miyov import Key, Kind, Mod, Role, State  # noqa: E402
 
-assert vexel.api_version() == vxc.api_version()
-assert vexel.__version__ == vexel.api_version_string()
+assert miyov.api_version() == mvc.api_version()
+assert miyov.__version__ == miyov.api_version_string()
 
 
 def nodes(win, role):
@@ -32,8 +32,8 @@ def focus_label(win):
     return f["label"] if f else None
 
 
-app = vexel.App("test_bindings", chrome=vexel.Chrome.WIN11)
-win = vexel.Window(app, "Bindings", 900, 900)
+app = miyov.App("test_bindings", chrome=miyov.Chrome.WIN11)
+win = miyov.Window(app, "Bindings", 900, 900)
 root = win.root
 events = []
 
@@ -155,7 +155,7 @@ win.key(Key.ENTER)
 assert date.date == (2026, 12, 16)
 color.color = (1.0, 0.0, 0.0)
 assert color.a11y()["value"] == "#FF0000"
-win.a11y_action(color.a11y()["id"], vexel.Action.SET_VALUE, "Blue")
+win.a11y_action(color.a11y()["id"], miyov.Action.SET_VALUE, "Blue")
 assert color.a11y()["value"] == "Blue #3366FF"
 
 # Splitter and image.
@@ -221,4 +221,4 @@ except RuntimeError:
 else:
     raise AssertionError("expected RuntimeError after App.destroy()")
 
-print("python framework mode: 12 pack widgets OK, ABI", vexel.__version__)
+print("python framework mode: 12 pack widgets OK, ABI", miyov.__version__)
