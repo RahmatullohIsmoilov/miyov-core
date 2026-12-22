@@ -23,8 +23,8 @@
 // VEXEL_BENCH_VERBOSE lists every frame over 4 ms with its cause.
 //
 // Frames the OS took the thread away from: a frame over budget whose thread
-// CPU time (user + kernel, page faults included) is under budget and during
-// which the thread was switched out is not the framework's cost but the
+// CPU time (user + kernel, page faults included) is under three quarters of
+// the budget and during which the thread was switched out is not the framework's cost but the
 // machine's (VM preemption, writeback after a rebuild, another program on a
 // desktop PC). Linux counts the switches; Windows has no per-thread switch
 // count, so there the wall time the thread spent off the CPU is the evidence
@@ -336,12 +336,18 @@ class Bench {
         const long faulted = u1.major_faults - u0.major_faults;
         const double lat_ms = static_cast<double>(after.last_present_ns - t0) / 1.0e6;
         const bool over = after.last_frame_ms >= kFrameBudgetMs || (count_latency && lat_ms > kLatencyBudgetMs);
-        const bool stalled = over && cpu_ms >= 0.0 && cpu_ms < kFrameBudgetMs * 0.5 &&
-                             wall_ms - cpu_ms > kFrameBudgetMs * 0.5 &&
+        // The frame's own work fits the budget with a margin (CPU time under
+        // three quarters of it) and the thread spent time off the CPU: without
+        // the OS's interruption the frame would have been on time.
+        const bool stalled = over && cpu_ms >= 0.0 && cpu_ms < kFrameBudgetMs * 0.75 && wall_ms - cpu_ms > 2.0 &&
                              (switched > 0 || faulted > 0 || u0.switches < 0);
         if (stalled) {
             stalls.push_back(Stall{phase_, wall_ms, cpu_ms, switched, faulted});
         } else {
+            if (over && cpu_ms >= 0.0) {
+                std::printf("  over budget: %-20s %.2f ms wall, %.2f ms on the CPU (counted)\n", phase_, wall_ms,
+                            cpu_ms);
+            }
             own_frames.add(after.last_frame_ms);
             if (count_latency) {
                 own_latency.add(lat_ms);

@@ -334,8 +334,9 @@ if(TARGET widget_pack_gallery)
                  COMMAND widget_pack_gallery --measure-idle ${VEXEL_IDLE_SECONDS})
         add_test(NAME budget.load.widget_pack_gallery
                  COMMAND widget_pack_gallery --measure-load ${VEXEL_IDLE_SECONDS})
+        # 150 s: a measurement that saw mouse or keyboard input is taken again.
         set_tests_properties(budget.idle.widget_pack_gallery budget.load.widget_pack_gallery PROPERTIES
-            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+            TIMEOUT 150 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
     endif()
 endif()
 
