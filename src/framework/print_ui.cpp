@@ -580,6 +580,17 @@ vx_result vx_ui_print_preview(vx_ui_window *owner, const vx_ui_print_desc *desc,
         vx_widget_set_style(root, &st);
     }
     vx_widget *bar = add(root, VX_WIDGET_TOOLBAR);
+    {
+        // One row when it fits; otherwise the controls wrap onto more rows
+        // (long printer names, large text, a narrow window) rather than run
+        // past the window's right edge, out of reach of the mouse.
+        vx_layout_style st{};
+        st.struct_size = sizeof(st);
+        vx_widget_get_style(bar, &st);
+        st.wrap = VX_FLEX_WRAP;
+        st.row_gap = 4.0f;
+        vx_widget_set_style(bar, &st);
+    }
     add(bar, VX_WIDGET_LABEL, "Printer");
     p->printer = add(bar, VX_WIDGET_DROPDOWN);
     vx_widget_set_accessible_label(p->printer, "Printer");

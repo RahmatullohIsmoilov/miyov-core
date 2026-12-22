@@ -245,17 +245,93 @@ void on_notify(vx_widget *, uint32_t, void *) {
     vx_widget_set_text(g.status, vx_tr(g.app, "Saved"));
 }
 
+struct PageInk {
+    vx_canvas *canvas;
+    vx_color color;
+};
+
+void draw_glyphs(const vx_image_view *atlas, const vx_image_quad *quads, size_t count, void *userdata) {
+    const auto *ink = static_cast<const PageInk *>(userdata);
+    vx_canvas_draw_image_quads(ink->canvas, atlas, quads, count, ink->color);
+}
+
+// One line of text on a page: left-aligned at x, or right-aligned to x when
+// `right` (the Size column). The text's box is centered on `mid_y`.
+void page_text(vx_canvas *canvas, const vx_print_page_info *info, vx_font *font, const char *utf8, float x,
+               float mid_y, bool right, vx_color color) {
+    vx_text_layout_desc d{};
+    d.struct_size = sizeof(d);
+    d.utf8 = utf8;
+    d.utf8_length = std::strlen(utf8);
+    d.font = font;
+    vx_text_layout *layout = nullptr;
+    if (vx_text_layout_create(info->text, &d, &layout) != VX_OK) {
+        return;
+    }
+    vx_text_metrics m{};
+    vx_text_layout_get_metrics(layout, &m);
+    const vx_point at{right ? x - m.width : x, mid_y - m.height / 2.0f};
+    PageInk ink{canvas, color};
+    vx_text_layout_draw(layout, at, info->scale, nullptr, draw_glyphs, &ink);
+    vx_text_layout_destroy(layout);
+}
+
 bool draw_page(vx_canvas *canvas, const vx_print_page_info *info, void *) {
     Gallery &g = *g_gallery;
-    // A banner and one band per row of the visible table, 40 rows a page.
-    const vx_rect band{info->content.x, info->content.y, info->content.width, 24.0f};
-    vx_canvas_fill_rect(canvas, &band, vx_color{0.15f, 0.35f, 0.75f, 1.0f});
+    // A banner with the title and page number, then the table's visible rows,
+    // 40 a page: name, folder and size on a light band each. The bands start
+    // at the content's left edge and the text 6 pt in, so a column of pixels
+    // just inside that edge crosses one banner and one band per row (the
+    // native checks count them, on screen and in the PDF).
+    const vx_rect &c = info->content;
+    const vx_rect banner{c.x, c.y, c.width, 24.0f};
+    vx_canvas_fill_rect(canvas, &banner, vx_color{0.15f, 0.35f, 0.75f, 1.0f});
+    vx_font_desc fd{};
+    fd.struct_size = sizeof(fd);
+    fd.size = 9.0f;
+    vx_font *font = nullptr;
+    vx_font_desc bold = fd;
+    bold.size = 11.0f;
+    bold.weight = VX_FONT_WEIGHT_SEMIBOLD;
+    vx_font *title = nullptr;
+    if (info->text != nullptr) {
+        vx_font_create(info->text, &fd, &font);
+        vx_font_create(info->text, &bold, &title);
+    }
+    const vx_color white{1.0f, 1.0f, 1.0f, 1.0f};
+    const vx_color ink{0.10f, 0.14f, 0.25f, 1.0f};
+    if (title != nullptr) {
+        char head[160];
+        std::snprintf(head, sizeof(head), "%s \xE2\x80\x94 %s", vx_tr(g.app, "Files"), kTitle);
+        page_text(canvas, info, title, head, c.x + 6.0f, c.y + 12.0f, false, white);
+        char number[64];
+        std::snprintf(number, sizeof(number), "%u / %u", info->page + 1U, info->page_count);
+        page_text(canvas, info, title, number, c.x + c.width - 6.0f, c.y + 12.0f, true, white);
+    }
     const size_t first = static_cast<size_t>(info->page) * 40U;
     const size_t n = vx_model_visible_count(g.model);
     for (size_t i = first; i < std::min(n, first + 40U); ++i) {
-        const vx_rect r{info->content.x, info->content.y + 32.0f + static_cast<float>(i - first) * 16.0f,
-                        info->content.width * static_cast<float>((i * 37U) % 100U + 1U) / 100.0f, 10.0f};
-        vx_canvas_fill_rect(canvas, &r, vx_color{0.85f, 0.88f, 0.95f, 1.0f});
+        const float y = c.y + 32.0f + static_cast<float>(i - first) * 16.0f;
+        const vx_rect band{c.x, y, c.width, 12.0f};
+        vx_canvas_fill_rect(canvas, &band, vx_color{0.90f, 0.92f, 0.97f, 1.0f});
+        if (font == nullptr) {
+            continue;
+        }
+        const uint32_t row = vx_model_visible_at(g.model, i);
+        char cells[3][96] = {};
+        for (uint32_t col = 0; col < 3; ++col) {
+            vx_model_get_cell(g.model, row, col, cells[col], sizeof(cells[col]));
+        }
+        const float mid = y + 6.0f;
+        page_text(canvas, info, font, cells[0], c.x + 6.0f, mid, false, ink);
+        page_text(canvas, info, font, cells[1], c.x + c.width * 0.45f, mid, false, ink);
+        page_text(canvas, info, font, cells[2], c.x + c.width - 6.0f, mid, true, ink);
+    }
+    if (title != nullptr) {
+        vx_font_destroy(title);
+    }
+    if (font != nullptr) {
+        vx_font_destroy(font);
     }
     return true;
 }

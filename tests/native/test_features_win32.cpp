@@ -1518,6 +1518,29 @@ void step_print(Gallery &g) {
     key(preview_hwnd, VK_PRIOR);
     key(preview_hwnd, VK_PRIOR);
     check(wait_for([&] { return page_label(g.u, preview) == "Page 1 of 20"; }, 2000), "Page Up twice: page 1");
+    // At the size it opens, every toolbar control is inside the window, where
+    // the mouse can reach it (long printer names wrap the row).
+    {
+        RECT client{};
+        GetClientRect(preview_hwnd, &client);
+        POINT origin{0, 0};
+        ClientToScreen(preview_hwnd, &origin);
+        const RECT inside{origin.x, origin.y, origin.x + client.right, origin.y + client.bottom};
+        std::string out;
+        for (const wchar_t *name : {L"Printer", L"Copies", L"Orientation", L"First page", L"Last page", L"Zoom out",
+                                    L"Zoom in", L"System dialog\u2026", L"Print", L"Close"}) {
+            const Element e = g.u.find(preview, name);
+            const RECT r = e ? rect_of(e) : RECT{};
+            if (!e || r.left < inside.left || r.right > inside.right || r.top < inside.top || r.bottom > inside.bottom ||
+                r.right <= r.left) {
+                char one[160];
+                std::snprintf(one, sizeof(one), "%s%ls", out.empty() ? "" : ", ", name);
+                out += one;
+            }
+        }
+        check(Verdict{out.empty(), fmt("every preview toolbar control is inside the window%s%s",
+                                         out.empty() ? "" : "; outside: ", out.c_str())});
+    }
     // As tall as the screen allows (it opens 960x760), so the whole page is
     // on screen to compare with the PDF; zoomed out only if it still does
     // not fit.

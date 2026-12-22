@@ -1099,6 +1099,36 @@ void test_print_preview() {
     vx_widget *root = vx_ui_window_root(pw);
     VX_CHECK(find_kind(root, VX_WIDGET_TOOLBAR) != nullptr);
     VX_CHECK(find_kind(root, VX_WIDGET_IMAGE) != nullptr);
+    // The toolbar's controls stay inside the window when it is narrow (long
+    // printer names, large text): the row wraps instead of running past the
+    // right edge, where Zoom in, Print and Close could not be clicked.
+    for (const int width : {960, 600, 420}) {
+        vx_event r{};
+        r.struct_size = sizeof(r);
+        r.type = VX_EVENT_RESIZE;
+        r.data.resize.width = width;
+        r.data.resize.height = 600;
+        r.data.resize.pixel_width = width;
+        r.data.resize.pixel_height = 600;
+        vx_ui_window_dispatch_event(pw, &r);
+        vx_ui_window_update(pw);
+        vx_widget *bar = find_kind(root, VX_WIDGET_TOOLBAR);
+        size_t inside = 0;
+        size_t total = 0;
+        for (size_t i = 0; bar != nullptr && i < vx_widget_child_count(bar); ++i) {
+            vx_rect fr{};
+            vx_widget_get_frame(vx_widget_child_at(bar, i), &fr);
+            ++total;
+            if (fr.x >= 0.0f && fr.x + fr.width <= static_cast<float>(width) + 0.5f && fr.width > 0.0f) {
+                ++inside;
+            } else {
+                std::fprintf(stderr, "preview toolbar at %d px: control %zu at x %.0f, width %.0f\n", width, i, fr.x,
+                             fr.width);
+            }
+        }
+        VX_CHECK(total >= 10);
+        VX_CHECK_EQ(inside, total);
+    }
     vx_widget *footer = find_kind(root, VX_WIDGET_STATUS_BAR);
     VX_CHECK(footer != nullptr);
     vx_widget *page_label = nullptr;
