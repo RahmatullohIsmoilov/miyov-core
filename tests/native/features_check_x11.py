@@ -375,12 +375,73 @@ def film(g, rect, seconds):
     return frames
 
 
+# The window goes from one whole frame to the next (the software backend
+# copies each frame onto it with one request), so a grab never shows half
+# of one and half of the next: a jump to the end shows no picture in between.
 def between(frames, first, last):
     """Frames that look like neither the first nor the last picture. When the two differ only
     a little (a white card on a light window is mostly text), a frame counts as in between once
     it is a quarter of that away from both."""
     tol = min(0.03, Screen.differ(first, last) / 4.0)
     return [f for f in frames if Screen.differ(f, first) > tol and Screen.differ(f, last) > tol]
+
+
+def row_matches(a, b, yy, tol=24):
+    """True when row yy of two grabs of one rect is the same picture (98% of it)."""
+    w, h, stride, da = a
+    db = b[3]
+    row = yy * stride
+    n = d = 0
+    for xx in range(0, w, 2):
+        i = row + xx * 4
+        n += 1
+        if abs(da[i] - db[i]) > tol or abs(da[i + 1] - db[i + 1]) > tol or abs(da[i + 2] - db[i + 2]) > tol:
+            d += 1
+    return d <= n * 0.02
+
+
+def explain_between(mid, first, last, what):
+    """What a grab in between was: a torn grab (each row from the frame before or
+    the frame after, split at some line) or a picture of its own (a frame the
+    app really showed). The first one is saved as a PPM next to the test, to
+    look at."""
+    if not mid:
+        return ""
+    notes = []
+    for f in mid[:3]:
+        h = f[1]
+        labels = []
+        for yy in range(h):
+            new, old = row_matches(f, last, yy), row_matches(f, first, yy)
+            labels.append("same" if new and old else "new" if new else "old" if old else "?")
+        if "?" not in labels:
+            # Rows alike in both frames say nothing; the others show where the
+            # grab switched from one frame to the other.
+            runs = []
+            for yy, l in enumerate(labels):
+                if l == "same":
+                    continue
+                if not runs or runs[-1][0] != l:
+                    runs.append([l, yy, yy])
+                runs[-1][2] = yy
+            notes.append("torn grab (rows from the frame after, then from the frame before): " +
+                         ", ".join("rows %d-%d %s" % (a, b, l) for l, a, b in runs))
+        else:
+            odd = labels.count("?")
+            notes.append("a picture of its own (%d of %d rows match neither the frame before nor after)" % (odd, h))
+    w, h, stride, data = mid[0]
+    path = os.path.join(os.getcwd(), "features-%s.ppm" % what.replace(" ", "-"))
+    try:
+        with open(path, "wb") as out:
+            out.write(b"P6 %d %d 255\n" % (w, h))
+            for yy in range(h):
+                row = yy * stride
+                out.write(bytes(v for xx in range(w) for v in (data[row + xx * 4 + 2], data[row + xx * 4 + 1],
+                                                              data[row + xx * 4])))
+        notes.append("saved %s" % path)
+    except OSError:
+        pass
+    return "; " + "; ".join(notes)
 
 
 def step_animations(g, reduced):
@@ -403,7 +464,8 @@ def step_animations(g, reduced):
     check(wait_for(lambda: g.card() is None, 2.0), "Animate: the card is gone for the screen reader too")
     check(Screen.differ(shown, gone) > 0.03, "and from the screen (%.0f%% of it changed)" % (100 * Screen.differ(shown, gone)))
     if reduced:
-        check(len(mid) <= 1, "no frames in between: %d of %d grabs" % (len(mid), len(frames)))
+        check(len(mid) == 0, "no frames in between: %d of %d grabs%s"
+              % (len(mid), len(frames), explain_between(mid, shown, gone, "hide")))
     else:
         check(len(mid) >= 2, "it slides and fades: %d of %d grabs in between" % (len(mid), len(frames)))
     g.x11.button(1, True)
@@ -414,7 +476,8 @@ def step_animations(g, reduced):
     check(wait_for(lambda: g.card() is not None, 2.0), "Animate again: the card is back")
     check(Screen.differ(back, shown) < 0.03, "and looks as before (%.1f%% differs)" % (100 * Screen.differ(back, shown)))
     if reduced:
-        check(len(mid) <= 1, "no frames in between: %d of %d grabs" % (len(mid), len(frames)))
+        check(len(mid) == 0, "no frames in between: %d of %d grabs%s"
+              % (len(mid), len(frames), explain_between(mid, gone, back, "show")))
     else:
         check(len(mid) >= 2, "it slides back in: %d of %d grabs in between" % (len(mid), len(frames)))
     # Details: the expander opens smoothly, or at once with reduced motion.
@@ -436,7 +499,8 @@ def step_animations(g, reduced):
           "Details reads expanded")
     check(wait_for(lambda: find(g.win, "check box", "Gift wrap") is not None, 2.0), "its Gift wrap box is shown")
     if reduced:
-        check(len(mid) <= 1, "Details opens at once: %d of %d grabs in between" % (len(mid), len(frames)))
+        check(len(mid) == 0, "Details opens at once: %d of %d grabs in between%s"
+              % (len(mid), len(frames), explain_between(mid, closed, opened, "details")))
     else:
         check(len(mid) >= 2, "Details opens smoothly: %d of %d grabs in between" % (len(mid), len(frames)))
     g.x11.button(1, True)
@@ -1028,7 +1092,7 @@ def main():
         steps = [("accent", step_accent),
                  ("animations", lambda g: step_animations(g, False)),
                  ("reduce animation on", lambda g: reduce_animation(True)),
-                 ("animations, reduced", lambda g: step_animations(g, True)),
+                 ("animations reduced", lambda g: step_animations(g, True)),
                  ("reduce animation off", lambda g: reduce_animation(False)),
                  ("languages", step_languages),
                  ("printing", step_print),

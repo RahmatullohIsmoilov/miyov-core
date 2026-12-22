@@ -6,7 +6,9 @@
 // damage rect is redrawn and presented:
 //
 //   headless : nothing to present; vx_canvas_read_pixels() reads the image.
-//   X11      : XPutImage of the damage rect (32-bit ARGB visuals included).
+//   X11      : XPutImage of the damage rect into a server-side pixmap, then
+//              one XCopyArea to the window (no torn frames; 32-bit ARGB
+//              visuals included).
 //   Wayland  : wl_shm buffers; each buffer tracks the region that went stale
 //              while the compositor held it, so a present copies only
 //              (damage | stale) instead of the whole frame.
@@ -113,6 +115,9 @@ class X11Presenter final : public Presenter {
   public:
     X11Presenter(Display *d, Window w) : display_(d), window_(w) {}
     ~X11Presenter() override {
+        if (back_ != 0) {
+            XFreePixmap(display_, back_);
+        }
         if (gc_ != nullptr) {
             XFreeGC(display_, gc_);
         }
@@ -142,8 +147,28 @@ class X11Presenter final : public Presenter {
             return VX_ERROR_OUT_OF_MEMORY;
         }
         xi->byte_order = LSBFirst; // BGRA in memory
-        XPutImage(display_, window_, gc_, xi, d.x, d.y, d.x, d.y, static_cast<unsigned>(d.width),
+        // Into a pixmap in the X server first, then one XCopyArea onto the
+        // window. Xlib splits a large XPutImage into several requests (the
+        // server's maximum request size), and the window would show the
+        // frame half updated between them: a torn frame, for a person and
+        // for anything reading the screen. The copy is a single request,
+        // so the window goes from one whole frame to the next.
+        if (back_ == 0 || back_w_ != image.size.w || back_h_ != image.size.h) {
+            if (back_ != 0) {
+                XFreePixmap(display_, back_);
+            }
+            back_ = XCreatePixmap(display_, window_, static_cast<unsigned>(image.size.w),
+                                  static_cast<unsigned>(image.size.h), static_cast<unsigned>(depth_));
+            back_w_ = image.size.w;
+            back_h_ = image.size.h;
+        }
+        const Drawable target = back_ != 0 ? back_ : window_;
+        XPutImage(display_, target, gc_, xi, d.x, d.y, d.x, d.y, static_cast<unsigned>(d.width),
                   static_cast<unsigned>(d.height));
+        if (back_ != 0) {
+            XCopyArea(display_, back_, window_, gc_, d.x, d.y, static_cast<unsigned>(d.width),
+                      static_cast<unsigned>(d.height), d.x, d.y);
+        }
         xi->data = nullptr; // owned by Blend2D
         XDestroyImage(xi);
         XFlush(display_);
@@ -156,6 +181,9 @@ class X11Presenter final : public Presenter {
     Visual *visual_ = nullptr;
     int depth_ = 24;
     GC gc_ = nullptr;
+    Pixmap back_ = 0; // the frame in the X server, copied to the window at once
+    int back_w_ = 0;
+    int back_h_ = 0;
 };
 #endif
 

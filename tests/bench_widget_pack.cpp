@@ -425,6 +425,18 @@ class Bench {
         if (over && u0.cpu_ms >= 0.0) {
             std::printf("  over budget: %-14s frame #%zu %.2f ms wall, %.2f ms on the CPU (counted)\n", p.widget,
                         p.frames.ms.size(), wall_ms, u1.cpu_ms - u0.cpu_ms);
+            // Where the CPU time may have gone besides the frame's own work:
+            // pages first touched (each a page fault, slow in some VMs) and
+            // the hypervisor's steal while the frame ran.
+            // (Linux only: Windows counts neither per thread.)
+            if (u0.switches >= 0) {
+                std::printf("    %ld minor page fault(s), %ld context switch(es)", u1.minor_faults - u0.minor_faults,
+                            u1.switches - u0.switches);
+                if (u0.steal_ms >= 0.0 && u1.steal_ms >= 0.0) {
+                    std::printf(", host steal %.0f ms (all CPUs, 10 ms ticks)", u1.steal_ms - u0.steal_ms);
+                }
+                std::printf("\n");
+            }
         }
         // Over-budget frames are always described (frame number in the phase, layout share,
         // damage, widgets painted), so a rare spike on CI shows where it went.
