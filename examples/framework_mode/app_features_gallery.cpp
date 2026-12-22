@@ -19,9 +19,11 @@
 //   * print preview (Ctrl+P) of the table, and the widget inspector
 //     (Ctrl+Shift+I).
 //
-// Usage: app_features_gallery [--frames N] [--measure-idle S]
+// Usage: app_features_gallery [--frames N] [--startup] [--measure-idle S]
 //                             [--measure-load S] [--chrome NAME]
 //   --frames N         quit after N presented frames (CI smoke test)
+//   --startup          exit as soon as the first frame is presented
+//                      (bench_framework --startup times it)
 //   --measure-idle S   after the first frame and a settle, idle S seconds,
 //                      then print CPU, wakeups of all threads, private
 //                      memory and pending timers; exit 3 if over budget
@@ -59,6 +61,7 @@ constexpr uint32_t kRows = 5000;
 
 struct Options {
     long frames = -1;
+    bool startup = false;
     double measure_idle = 0.0;
     double measure_load = 0.0;
     uint32_t chrome = VX_CHROME_APP_DEFAULT;
@@ -90,6 +93,9 @@ struct Gallery {
     double cpu0 = 0.0;
     vx_probe::WakeupSnapshot wake0;
     Clock::time_point t0{};
+    uint64_t frames0 = 0;
+    uint64_t input0 = 0; // last_input_ns when the measurement began
+    int attempts = 0;
     int phase = 0;
 };
 
@@ -586,9 +592,24 @@ double wakeups_between(const vx_probe::WakeupSnapshot &a, const vx_probe::Wakeup
 }
 
 void begin_measure(Gallery &g) {
+    vx_ui_frame_stats st{};
+    st.struct_size = sizeof(st);
+    vx_ui_window_get_frame_stats(g.win, &st);
+    g.frames0 = st.frames;
+    g.input0 = st.last_input_ns;
     g.cpu0 = vx_probe::process_cpu_seconds();
     g.wake0 = vx_probe::wakeup_snapshot(false);
     g.t0 = Clock::now();
+}
+
+// Input reached the window during the measurement (the real window on
+// Windows sits under the person's cursor): it was not idle, so the numbers
+// say nothing about the budget. Returns true when that happened.
+bool input_during_measure(Gallery &g) {
+    vx_ui_frame_stats st{};
+    st.struct_size = sizeof(st);
+    vx_ui_window_get_frame_stats(g.win, &st);
+    return st.last_input_ns != g.input0;
 }
 
 bool end_measure(Gallery &g, double memory_budget_mb, const char *what) {
@@ -622,8 +643,36 @@ bool end_measure(Gallery &g, double memory_budget_mb, const char *what) {
                         static_cast<unsigned long long>(t.switches >= before ? t.switches - before : 0U));
         }
     }
+    if (!ok) {
+        vx_ui_frame_stats st{};
+        st.struct_size = sizeof(st);
+        vx_ui_window_get_frame_stats(g.win, &st);
+        std::printf("  during the measurement: %llu frame(s) presented, %s\n",
+                    static_cast<unsigned long long>(st.frames - g.frames0),
+                    st.last_input_ns != g.input0 ? "mouse or keyboard input on the window (it was not idle)"
+                                                 : "no mouse or keyboard input");
+    }
     std::printf("%s\n", ok ? "PASS" : "FAIL: over budget");
     return ok;
+}
+
+// VEXEL_STARTUP_TRACE=1: the framework lists its start-up steps on stderr
+// at the first frame; --startup adds the moment the process exits.
+bool startup_trace_on() {
+    std::string env;
+#if defined(_MSC_VER)
+    char *value = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&value, &length, "VEXEL_STARTUP_TRACE") == 0 && value != nullptr) {
+        env = value;
+    }
+    std::free(value);
+#else
+    if (const char *value = std::getenv("VEXEL_STARTUP_TRACE")) {
+        env = value;
+    }
+#endif
+    return !env.empty() && env != "0";
 }
 
 void poll(vx_app *app, void *) {
@@ -632,10 +681,20 @@ void poll(vx_app *app, void *) {
     if (frames == 0) {
         return;
     }
-    if (frames >= static_cast<uint64_t>(g.opt.frames)) {
-        vx_app_quit(app, 0);
-    } else {
-        key(g.win, VX_KEY_TAB); // nothing animates: move focus to present the next frame
+    if (g.opt.startup) {
+        if (startup_trace_on()) {
+            std::fprintf(stderr, "  %8.1f           exit (--startup)\n", vx_process_uptime_ms());
+            std::fflush(stderr);
+        }
+        std::fflush(stdout);
+        std::_Exit(0); // the benchmark times process start to here
+    }
+    if (g.opt.frames >= 0) {
+        if (frames >= static_cast<uint64_t>(g.opt.frames)) {
+            vx_app_quit(app, 0);
+        } else {
+            key(g.win, VX_KEY_TAB); // nothing animates: move focus to present the next frame
+        }
     }
 }
 
@@ -657,6 +716,15 @@ void measure_step(vx_app *app, void *) {
         vx_app_add_timer(app, static_cast<uint32_t>(secs * 1000.0), 0, measure_step, nullptr, nullptr);
         return;
     }
+    if (input_during_measure(g) && ++g.attempts < 3) {
+        // Not idle: someone used the mouse or keyboard on the window. Settle
+        // and measure again (at most 3 times).
+        std::printf("%s: mouse or keyboard input reached the window during the measurement; measuring again\n",
+                    load ? "load" : "idle");
+        g.phase = 1;
+        vx_app_add_timer(app, static_cast<uint32_t>(settle_seconds() * 1000.0), 0, measure_step, nullptr, nullptr);
+        return;
+    }
     const bool ok = load ? end_measure(g, kLoadMemoryBudgetMb, "load") : end_measure(g, kIdleMemoryBudgetMb, "idle");
     vx_app_quit(app, ok ? 0 : 3);
 }
@@ -667,6 +735,8 @@ bool parse(int argc, char **argv, Options &o) {
         const bool has_next = i + 1 < argc;
         if (a == "--frames" && has_next) {
             o.frames = std::strtol(argv[++i], nullptr, 10);
+        } else if (a == "--startup") {
+            o.startup = true;
         } else if (a == "--measure-idle" && has_next) {
             o.measure_idle = std::strtod(argv[++i], nullptr);
         } else if (a == "--measure-load" && has_next) {
@@ -678,7 +748,7 @@ bool parse(int argc, char **argv, Options &o) {
                        : c == "linux" ? VX_CHROME_LINUX
                                       : VX_CHROME_NATIVE;
         } else {
-            std::fprintf(stderr, "usage: app_features_gallery [--frames N] [--measure-idle S] [--measure-load S] "
+            std::fprintf(stderr, "usage: app_features_gallery [--frames N] [--startup] [--measure-idle S] [--measure-load S] "
                                  "[--chrome macos|win11|linux|native]\n");
             return false;
         }
@@ -723,7 +793,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     build(g);
-    if (g.opt.frames >= 0) {
+    if (g.opt.frames >= 0 || g.opt.startup) {
         vx_app_add_timer(g.app, 1, 1, poll, nullptr, nullptr);
     }
     if (g.opt.measure_idle > 0.0 || g.opt.measure_load > 0.0) {

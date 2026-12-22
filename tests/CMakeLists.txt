@@ -192,7 +192,20 @@ if(VEXEL_BUILD_FRAMEWORK)
     add_test(NAME bench_widget_pack.scale1_5 COMMAND bench_widget_pack)
     set_tests_properties(bench_widget_pack.scale1_5 PROPERTIES LABELS bench TIMEOUT 300
         ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
-    # Linux: the same run with every font file dropped from the page cache
+    # Phase 6: the same budgets for widget pack 2 and the app features (see
+    # bench_widget_pack2.cpp): each of the 10 widgets, animations and
+    # transitions frame by frame, the 5,000-row model, language, accent and
+    # theme switches, at scale 1 and 1.5.
+    vexel_add_test(bench_widget_pack2 SOURCES bench_widget_pack2.cpp LIBS vexel-ui)
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        target_compile_definitions(bench_widget_pack2 PRIVATE
+            $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)
+    endif()
+    set_tests_properties(bench_widget_pack2 PROPERTIES LABELS bench TIMEOUT 300)
+    add_test(NAME bench_widget_pack2.scale1_5 COMMAND bench_widget_pack2)
+    set_tests_properties(bench_widget_pack2.scale1_5 PROPERTIES LABELS bench TIMEOUT 300
+        ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
+
     # first, as on a freshly booted machine. No measured frame may then read a
     # font from disk (resident font pages, mincore), which the first frame and
     # vx_font_prefetch after it have to cover. Runs alone, since page cache
@@ -204,6 +217,11 @@ if(VEXEL_BUILD_FRAMEWORK)
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/cold_fonts.sh $<TARGET_FILE:bench_widget_pack>)
             set_tests_properties(bench_widget_pack.cold_fonts PROPERTIES LABELS bench TIMEOUT 300
                 RUN_SERIAL TRUE # residency is system-wide: no other process may read fonts meanwhile
+                ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_BENCH_REPORT_ONLY=1;VEXEL_BENCH_COLD_FONTS=1")
+            add_test(NAME bench_widget_pack2.cold_fonts
+                COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/cold_fonts.sh $<TARGET_FILE:bench_widget_pack2>)
+            set_tests_properties(bench_widget_pack2.cold_fonts PROPERTIES LABELS bench TIMEOUT 300
+                RUN_SERIAL TRUE
                 ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_BENCH_REPORT_ONLY=1;VEXEL_BENCH_COLD_FONTS=1")
         endif()
     endif()
@@ -355,12 +373,19 @@ if(TARGET app_features_gallery)
     add_test(NAME run.app_features_gallery COMMAND app_features_gallery --frames 5)
     set_tests_properties(run.app_features_gallery PROPERTIES TIMEOUT 30 ENVIRONMENT "${VEXEL_TEST_ENV}")
     if(NOT VEXEL_ENABLE_SANITIZERS)
+        if(TARGET bench_framework)
+            add_test(NAME bench.startup.app_features
+                     COMMAND bench_framework --startup $<TARGET_FILE:app_features_gallery> --startup)
+            set_tests_properties(bench.startup.app_features PROPERTIES
+                LABELS bench TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        endif()
         add_test(NAME budget.idle.app_features_gallery
                  COMMAND app_features_gallery --measure-idle ${VEXEL_IDLE_SECONDS})
         add_test(NAME budget.load.app_features_gallery
                  COMMAND app_features_gallery --measure-load ${VEXEL_IDLE_SECONDS})
+        # 150 s: a measurement that saw mouse or keyboard input is taken again.
         set_tests_properties(budget.idle.app_features_gallery budget.load.app_features_gallery PROPERTIES
-            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+            TIMEOUT 150 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
     endif()
 endif()
 

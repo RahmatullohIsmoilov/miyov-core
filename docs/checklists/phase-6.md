@@ -48,6 +48,8 @@ Reference machines:
 | `test_widget_pack2` | ctest, every OS, ASan/UBSan | each of the 10 widgets: its accessibility role, name, states and actions, the keyboard (Tab, arrows, Home/End, Page Up/Down, Enter, Space, Escape, Alt+Down), autocomplete in the combo box, calendar month changes and locales, toasts that time out and stop their timer, hyperlinks that open only http(s)/mailto/file URLs |
 | `test_app_features` | ctest, every OS, ASan/UBSan | easing curves; animations ending with no timer left; reduced motion; enter/exit transitions (focus and visibility while exiting); styles, fonts and accents; models with list, tree, table and combo views; plural rules, number/date formats and translations in several locales; the PDF writer; `vx_ui_print` and the print preview; the inspector; file watching |
 | `python.phase6` | ctest with `VEXEL_BUILD_PYTHON`, CI Python job | the same from Python, plus hot reload of a module that is edited on disk |
+| `bench_widget_pack2` (+ `.scale1_5`, `.cold_fonts` on Linux) | ctest label `bench` | each of the 10 widgets, animations and transitions frame by frame, the 5,000-row model (filtering, paging, sorting, cell edits), language, accent and theme switches in their own phase: every frame < 16.7 ms and input to present <= 16.7 ms, and no frame opens or reads a font file |
+| `bench.startup.app_features` | ctest label `bench` | process start to the gallery's first presented frame < 100 ms warm (with its 5,000-row model filled) |
 | `run.app_features_gallery` | ctest | the gallery starts and presents frames |
 | `budget.idle.app_features_gallery` | ctest, CI on headless, Xvfb, weston and Win32 | idle under 20 MB private, ~0% CPU, at most 1 wakeup per second across all threads, no timer and no animation left |
 | `budget.load.app_features_gallery` | ctest, CI on the same | after using every widget, animations, accent and font changes, all five languages, filtering 5,000 rows, the print preview and the inspector: under 30 MB private and idle again |
@@ -70,6 +72,7 @@ git pull
 cmake --preset windows-release
 cmake --build --preset windows-release
 ctest --preset windows-release --output-on-failure
+ctest --preset windows-release -L bench -R "widget_pack2|app_features" --output-on-failure -V
 build\windows-release\examples\app_features_gallery.exe --measure-load 10
 build\windows-release\examples\app_features_gallery.exe
 ```
@@ -89,6 +92,7 @@ cd ~/vexel-core
 git fetch origin && git checkout claude/project-thread-c8p806 && git pull
 cmake --preset linux-release && cmake --build --preset linux-release
 ctest --preset linux-release --output-on-failure
+ctest --preset linux-release -L bench -R "widget_pack2|app_features" --output-on-failure -V
 ./build/linux-release/examples/app_features_gallery --measure-load 10
 ./build/linux-release/examples/app_features_gallery
 ```

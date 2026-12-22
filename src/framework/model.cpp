@@ -568,6 +568,28 @@ vx_result vx_model_insert_row(vx_model *model, uint32_t parent_id, size_t index,
     if (out_row_id != nullptr) {
         *out_row_id = id;
     }
+    std::vector<uint32_t> &top = model->top;
+    if (parent_id == 0 && model->sort_column < 0 && !top.empty() && top.back() == id) {
+        // Appending a top-level row to an unsorted model (filling a model
+        // row by row): only this row's place is new, so update the visible
+        // rows instead of recomputing them all (O(n) per row, O(n^2) for
+        // the whole fill: 0.5 s for 5,000 rows).
+        const bool matches = vexel::ui::row_matches(*model, model->rows.at(id));
+        try {
+            model->shown[id] = matches;
+            if (matches) {
+                model->visible.push_back(id);
+            }
+        } catch (const std::bad_alloc &) {
+            vexel::ui::changed(*model, VX_MODEL_ROWS_INSERTED, id);
+            return VX_OK;
+        }
+        if (model->count_signal != nullptr) {
+            vx_signal_set_number(model->count_signal, static_cast<double>(model->visible.size()));
+        }
+        vexel::ui::notify(*model, VX_MODEL_ROWS_INSERTED, id);
+        return VX_OK;
+    }
     vexel::ui::changed(*model, VX_MODEL_ROWS_INSERTED, id);
     return VX_OK;
 }

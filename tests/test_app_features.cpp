@@ -549,7 +549,19 @@ void test_model_core() {
     vx_signal_set_text(q, "fig");
     VX_CHECK_EQ(vx_model_visible_count(m), 1U);
     VX_CHECK(vx_model_visible_at(m, 0) == fig);
+    // Rows appended while filtered take the fast path: only matching ones show.
+    vx_signal_set_text(q, "an");
+    VX_CHECK_EQ(vx_model_visible_count(m), 0U);
+    const uint32_t banana = add_row(m, 0, "Banana", "7");
+    const uint32_t kiwi = add_row(m, 0, "Kiwi", "4");
+    VX_CHECK_EQ(vx_model_visible_count(m), 1U);
+    VX_CHECK(vx_model_visible_at(m, 0) == banana);
+    VX_CHECK(near(vx_signal_get_number(count), 1.0));
     vx_signal_set_text(q, "");
+    VX_CHECK_EQ(vx_model_visible_count(m), 5U);
+    VX_CHECK(vx_model_visible_at(m, 4) == kiwi);
+    vx_model_remove_row(m, banana);
+    vx_model_remove_row(m, kiwi);
     VX_CHECK_EQ(vx_model_visible_count(m), 3U);
 
     // Trees.
@@ -561,7 +573,7 @@ void test_model_core() {
     VX_CHECK(!vx_model_contains(m, pear) && !vx_model_contains(m, kids));
     VX_CHECK_EQ(vx_model_child_count(m, 0), 2U);
     VX_CHECK(near(vx_signal_get_number(count), 2.0));
-    VX_CHECK_EQ(log.removed, 1);
+    VX_CHECK_EQ(log.removed, 3); // banana, kiwi, pear
     VX_CHECK_EQ(vx_model_unsubscribe(m, sub), VX_OK);
     vx_model_clear(m);
     VX_CHECK_EQ(log.reset, log.reset); // unsubscribed: no more counts
