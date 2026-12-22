@@ -1132,13 +1132,29 @@ class TrayIcon {
     // Finds the icon again (the flyout closes when another window comes to
     // the front) and clicks it. Waits for a window lying over it, such as a
     // notification, to go away; a click that was sent is never repeated.
+    //
+    // A demo that was killed (an earlier run that failed) leaves its icon
+    // behind, with the same tooltip. Explorer removes such an icon when the
+    // pointer rests on it, so the click waits until resting there changes nothing.
     bool click(bool right) {
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 10; ++i) {
             const Element icon = find();
             if (!icon) {
                 return false;
             }
-            if (press_on_tray(center_of(icon), right)) {
+            const size_t count = visible_icons().size();
+            const RECT before = rect_of(icon);
+            const POINT p = center_of(icon);
+            mouse(p);
+            Sleep(600);
+            const std::vector<Element> now = visible_icons();
+            const RECT after = now.empty() ? RECT{} : rect_of(now.front());
+            if (now.size() != count || EqualRect(&before, &after) == FALSE) {
+                note(fmt("the icons changed under the pointer (%zu at %ld,%ld, now %zu at %ld,%ld): looking again", count,
+                         before.left, before.top, now.size(), after.left, after.top));
+                continue;
+            }
+            if (press_on_tray(p, right)) {
                 return true;
             }
             Sleep(1000);
@@ -1177,18 +1193,26 @@ class TrayIcon {
   private:
     // The whole tooltip, not a prefix: the demo's own taskbar button may be
     // called "MiyovUI desktop demo - 1 running window".
-    Element visible_icon() const {
+    std::vector<Element> visible_icons() const {
+        std::vector<Element> out;
         std::vector<HWND> places = windows_of_class(kTaskbarClass);
         if (HWND flyout = open_flyout()) {
             places.push_back(flyout);
         }
         for (HWND h : places) {
-            const Element e = d_.u.find(d_.u.of(h), L"MiyovUI desktop demo");
-            if (e) {
-                return e;
+            for (const Element &e : d_.u.all(d_.u.of(h))) {
+                // The tooltip that hovering brings up has the same name.
+                if (name_of(e) == L"MiyovUI desktop demo" && type_of(e) != UIA_ToolTipControlTypeId) {
+                    out.push_back(e);
+                }
             }
         }
-        return {};
+        return out;
+    }
+
+    Element visible_icon() const {
+        const std::vector<Element> icons = visible_icons();
+        return icons.empty() ? Element() : icons.front();
     }
 
     Element chevron() const {
