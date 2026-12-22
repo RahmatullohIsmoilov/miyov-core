@@ -82,6 +82,14 @@ uint64_t now_ns();
 // OS created the process; the list goes to stderr when the first frame is
 // presented. Off (one cached flag test) unless the variable is set.
 void startup_mark(const char *what);
+// While the trace runs (until the first frame is presented): each widget's
+// own paint time, by kind, summed into one "slowest kinds" mark after the
+// widgets are drawn.
+bool startup_tracing();
+void startup_paint_time(uint32_t kind, double ms);
+void startup_paint_summary();
+// The kind's name as the inspector shows it ("Button", "Table", ...).
+const char *widget_kind_name(uint32_t kind);
 
 // ---- small helpers ----------------------------------------------------------
 

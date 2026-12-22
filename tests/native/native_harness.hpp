@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace vx_native {
 
@@ -115,6 +116,17 @@ struct App {
 
     double last_paint_ms = 0.0; // begin_frame to end_frame, window thread
 
+    // The last paints, for a test that must explain an unexpected frame.
+    struct PaintNote {
+        double at_ms; // steady clock
+        vx_irect damage;
+    };
+    std::vector<PaintNote> paint_log;
+
+    static double steady_ms() {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
     void paint(const vx_irect &damage) {
         const auto paint_start = std::chrono::steady_clock::now();
         if (vx_canvas_begin_frame(canvas, &damage) != VX_OK) {
@@ -145,6 +157,10 @@ struct App {
         }
         last_paint_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paint_start).count();
         ++paints;
+        if (paint_log.size() >= 32) {
+            paint_log.erase(paint_log.begin());
+        }
+        paint_log.push_back(PaintNote{steady_ms(), damage});
     }
 
     static bool on_event(const vx_event *ev, void *userdata) {

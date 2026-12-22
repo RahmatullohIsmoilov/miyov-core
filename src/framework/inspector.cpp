@@ -22,9 +22,7 @@
 
 namespace vexel::ui {
 
-namespace {
-
-const char *kind_name(uint32_t kind) {
+const char *widget_kind_name(uint32_t kind) {
     static const char *const kNames[] = {
         "Custom",      "Column",     "Row",       "Button",    "Label",      "TextInput",  "ScrollView",
         "ListView",    "Checkbox",   "Toggle",    "Slider",    "Dropdown",   "Modal",      "ContextMenu",
@@ -34,6 +32,8 @@ const char *kind_name(uint32_t kind) {
         "Spinner",     "Toast",      "Separator", "ComboBox",  "Calendar"};
     return kind < sizeof(kNames) / sizeof(kNames[0]) ? kNames[kind] : "Widget";
 }
+
+namespace {
 
 const char *role_name(uint32_t role) {
     static const char *const kRoles[] = {
@@ -112,7 +112,7 @@ struct Inspector {
         if (w == nullptr) {
             return;
         }
-        std::string label = kind_name(w->kind);
+        std::string label = widget_kind_name(w->kind);
         if (!w->text.empty()) {
             label += " \xE2\x80\x9C" + short_text(w->text) + "\xE2\x80\x9D";
         }
@@ -163,7 +163,7 @@ struct Inspector {
             s = "Select a widget in the tree, or Pick one in the window.";
         } else {
             vx_widget *w = selected;
-            s += std::string(kind_name(w->kind)) + "\n";
+            s += std::string(widget_kind_name(w->kind)) + "\n";
             if (!w->text.empty()) {
                 s += "Text: " + short_text(w->text, 80) + "\n";
             }

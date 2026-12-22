@@ -63,6 +63,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -82,6 +83,34 @@
 #endif
 
 namespace {
+
+// ---- VEXEL_STARTUP_REPORT ------------------------------------------------------
+
+// bench_framework --startup sets VEXEL_STARTUP_REPORT=<file>: the first
+// presented frame writes the steady clock's time there (the same clock in
+// every process), so the benchmark stops at that frame, not at the exit.
+void write_startup_stamp() {
+    std::string path;
+#if defined(_MSC_VER)
+    char *env = nullptr;
+    size_t len = 0;
+    if (_dupenv_s(&env, &len, "VEXEL_STARTUP_REPORT") == 0 && env != nullptr) {
+        path = env;
+    }
+    std::free(env);
+#else
+    if (const char *env = std::getenv("VEXEL_STARTUP_REPORT")) {
+        path = env;
+    }
+#endif
+    if (path.empty()) {
+        return;
+    }
+    const auto ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch());
+    std::ofstream out(path, std::ios::trunc);
+    out << static_cast<long long>(ns.count()) << "\n";
+}
 
 // ---- --startup-trace ----------------------------------------------------------
 
@@ -980,6 +1009,7 @@ void App::paint(const vx_irect &damage) {
                     damage.y);
     }
     if (exit_after_first_frame) {
+        write_startup_stamp();
         g_trace.print();
         std::_Exit(0); // the startup benchmark times process start to here
     }

@@ -13,9 +13,12 @@
 //             presses that change what is drawn: worst <= 16.7 ms
 //
 // bench_framework --startup EXE [ARGS...] instead times process start to
-// exit of a child that exits as soon as its first frame is presented
-// (widget_gallery --startup, hello_window --startup): one cold run, then
-// the median and worst of warm runs; warm median < 100 ms.
+// the first presented frame of a child run with --startup (widget_gallery,
+// hello_window, ...): the child writes the steady clock's time at that
+// frame to the file named by VEXEL_STARTUP_REPORT (QPC on Windows,
+// CLOCK_MONOTONIC elsewhere: one clock for every process), so its exit is
+// not counted. One cold run, then the median and worst of warm runs; warm
+// median < 100 ms. Process start to exit is printed beside it.
 //
 // Budgets are enforced with VEXEL_BENCH_ENFORCE (optimized builds without
 // sanitizers) unless VEXEL_BENCH_REPORT_ONLY is set; otherwise the numbers
@@ -471,6 +474,53 @@ class Bench {
 
 // ---- startup ----------------------------------------------------------------------
 
+struct ChildTimes {
+    double first_frame_ms = -1.0; // process start to its first presented frame
+    double exit_ms = -1.0;        // process start to its exit
+};
+
+// Where the child writes the time of its first presented frame.
+std::string stamp_path() {
+    std::string dir;
+#if defined(_WIN32)
+    char buf[MAX_PATH + 1] = {};
+    const DWORD n = GetTempPathA(static_cast<DWORD>(sizeof(buf)), buf);
+    dir = n > 0 && n < sizeof(buf) ? std::string(buf, n) : std::string(".\\");
+    return dir + "vexel-startup-" + std::to_string(GetCurrentProcessId()) + ".txt";
+#else
+    const char *tmp = std::getenv("TMPDIR");
+    dir = tmp != nullptr && tmp[0] != '\0' ? tmp : "/tmp";
+    return dir + "/vexel-startup-" + std::to_string(getpid()) + ".txt";
+#endif
+}
+
+void set_env(const char *name, const std::string &value) {
+#if defined(_WIN32)
+    _putenv_s(name, value.c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
+}
+
+double run_child_ms(const std::vector<std::string> &args);
+
+ChildTimes run_child(const std::vector<std::string> &args) {
+    const std::string path = stamp_path();
+    std::remove(path.c_str());
+    set_env("VEXEL_STARTUP_REPORT", path);
+    ChildTimes t;
+    const uint64_t t0 = now_ns();
+    t.exit_ms = run_child_ms(args);
+    long long stamp = 0;
+    std::ifstream in(path);
+    if (t.exit_ms >= 0.0 && in >> stamp && stamp > 0 && static_cast<uint64_t>(stamp) >= t0) {
+        t.first_frame_ms = static_cast<double>(static_cast<uint64_t>(stamp) - t0) / 1.0e6;
+    }
+    in.close();
+    std::remove(path.c_str());
+    return t;
+}
+
 double run_child_ms(const std::vector<std::string> &args) {
     const uint64_t t0 = now_ns();
 #if defined(_WIN32)
@@ -516,15 +566,23 @@ int startup(int argc, char **argv) {
         std::fprintf(stderr, "usage: bench_framework --startup EXE [ARGS...]\n");
         return 2;
     }
-    const double cold = run_child_ms(args);
+    const ChildTimes first = run_child(args);
+    const double cold = first.first_frame_ms;
     Series warm;
+    Series warm_exit;
     for (int i = 0; i < 9; ++i) {
-        const double ms = run_child_ms(args);
-        VX_CHECK(ms >= 0.0);
-        warm.add(ms);
+        const ChildTimes t = run_child(args);
+        // A child that ran but wrote no first-frame time is a failure too:
+        // its exit is not what the budget measures.
+        VX_CHECK(t.exit_ms >= 0.0);
+        VX_CHECK(t.first_frame_ms >= 0.0);
+        warm.add(t.first_frame_ms);
+        warm_exit.add(t.exit_ms);
     }
-    std::printf("startup %s: cold %.1f ms, warm median %.1f ms, worst %.1f ms (budget: warm < %.0f ms)\n",
-                args[0].c_str(), cold, warm.pct(0.5), warm.worst(), kStartupBudgetMs);
+    std::printf("startup %s: to the first presented frame: cold %.1f ms, warm median %.1f ms, worst %.1f ms "
+                "(budget: warm < %.0f ms); to the process exit: cold %.1f ms, warm median %.1f ms\n",
+                args[0].c_str(), cold, warm.pct(0.5), warm.worst(), kStartupBudgetMs, first.exit_ms,
+                warm_exit.pct(0.5));
     VX_CHECK(cold >= 0.0);
     const std::string path = vx_test::test_env("VEXEL_BENCH_REPORT");
     if (!path.empty()) {

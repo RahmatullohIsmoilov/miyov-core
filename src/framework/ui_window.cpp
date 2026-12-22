@@ -555,6 +555,7 @@ void UiWindow::paint(const vx_irect &device_damage) {
         }
     }
     startup_mark("  widgets drawn");
+    startup_paint_summary();
     vx_canvas_end_frame(canvas);
     const uint64_t t1 = now_ns();
     stats.frames++;
@@ -617,7 +618,13 @@ void UiWindow::paint_widget(vx_widget *w, Painter &p) {
     }
     p.opacity *= w->opacity;
     ++p.widgets_painted;
-    w->paint(p);
+    if (startup_tracing()) {
+        const uint64_t t0 = now_ns();
+        w->paint(p);
+        startup_paint_time(w->kind, static_cast<double>(now_ns() - t0) / 1.0e6);
+    } else {
+        w->paint(p);
+    }
     if (!w->children.empty()) {
         const bool clip = w->clips_children();
         if (clip) {

@@ -89,6 +89,162 @@ HWND hwnd_of(const App &app) {
     return static_cast<HWND>(surface.native_window);
 }
 
+// Watches an idle window: every message the window thread gets for it
+// (posted ones through WH_GETMESSAGE, sent ones through WH_CALLWNDPROC),
+// so a frame that should not have come names what came before it.
+class IdleWatch {
+  public:
+    IdleWatch(const App &app) : app_(app), hwnd_(hwnd_of(app)), start_ms_(App::steady_ms()) {
+        active_ = this;
+        get_ = SetWindowsHookExW(WH_GETMESSAGE, on_get, nullptr, GetCurrentThreadId());
+        call_ = SetWindowsHookExW(WH_CALLWNDPROC, on_call, nullptr, GetCurrentThreadId());
+    }
+    ~IdleWatch() {
+        if (get_ != nullptr) {
+            UnhookWindowsHookEx(get_);
+        }
+        if (call_ != nullptr) {
+            UnhookWindowsHookEx(call_);
+        }
+        active_ = nullptr;
+    }
+    IdleWatch(const IdleWatch &) = delete;
+    IdleWatch &operator=(const IdleWatch &) = delete;
+
+    // For each paint since the watch began: when, what it repainted, and the
+    // messages for the window in the 300 ms before it.
+    std::string explain() const {
+        std::string out;
+        char line[256];
+        for (const App::PaintNote &p : app_.paint_log) {
+            if (p.at_ms < start_ms_) {
+                continue;
+            }
+            std::snprintf(line, sizeof(line), "\n      frame at +%.0f ms, damage %dx%d at (%d,%d), after:",
+                          p.at_ms - start_ms_, static_cast<int>(p.damage.width), static_cast<int>(p.damage.height),
+                          static_cast<int>(p.damage.x), static_cast<int>(p.damage.y));
+            out += line;
+            std::string seen;
+            UINT last = 0;
+            int repeat = 0;
+            const auto flush = [&] {
+                if (repeat > 0) {
+                    seen += " " + name(last);
+                    if (repeat > 1) {
+                        std::snprintf(line, sizeof(line), " x%d", repeat);
+                        seen += line;
+                    }
+                }
+            };
+            for (const Seen &m : seen_) {
+                if (m.at_ms > p.at_ms || m.at_ms < p.at_ms - 300.0) {
+                    continue;
+                }
+                if (m.msg == last) {
+                    ++repeat;
+                    continue;
+                }
+                flush();
+                last = m.msg;
+                repeat = 1;
+            }
+            flush();
+            out += seen.empty() ? std::string(" no message for the window in the 300 ms before") : seen;
+        }
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        const HWND under = GetAncestor(WindowFromPoint(cursor), GA_ROOT);
+        std::snprintf(line, sizeof(line), "\n      now: the test window is %sthe foreground window, the cursor is %sover it",
+                      GetForegroundWindow() == hwnd_ ? "" : "not ", under == hwnd_ ? "" : "not ");
+        out += line;
+        return out;
+    }
+
+  private:
+    struct Seen {
+        double at_ms;
+        UINT msg;
+    };
+
+    static std::string name(UINT m) {
+        switch (m) {
+        case WM_PAINT: return "WM_PAINT";
+        case WM_NCPAINT: return "WM_NCPAINT";
+        case WM_ERASEBKGND: return "WM_ERASEBKGND";
+        case WM_SIZE: return "WM_SIZE";
+        case WM_MOVE: return "WM_MOVE";
+        case WM_WINDOWPOSCHANGING: return "WM_WINDOWPOSCHANGING";
+        case WM_WINDOWPOSCHANGED: return "WM_WINDOWPOSCHANGED";
+        case WM_GETMINMAXINFO: return "WM_GETMINMAXINFO";
+        case WM_NCCALCSIZE: return "WM_NCCALCSIZE";
+        case WM_ENTERSIZEMOVE: return "WM_ENTERSIZEMOVE";
+        case WM_EXITSIZEMOVE: return "WM_EXITSIZEMOVE";
+        case WM_SETTINGCHANGE: return "WM_SETTINGCHANGE";
+        case WM_THEMECHANGED: return "WM_THEMECHANGED";
+        case WM_DWMCOMPOSITIONCHANGED: return "WM_DWMCOMPOSITIONCHANGED";
+        case WM_DWMCOLORIZATIONCOLORCHANGED: return "WM_DWMCOLORIZATIONCOLORCHANGED";
+        case WM_DWMNCRENDERINGCHANGED: return "WM_DWMNCRENDERINGCHANGED";
+        case WM_DISPLAYCHANGE: return "WM_DISPLAYCHANGE";
+        case WM_DPICHANGED: return "WM_DPICHANGED";
+        case WM_ACTIVATE: return "WM_ACTIVATE";
+        case WM_ACTIVATEAPP: return "WM_ACTIVATEAPP";
+        case WM_NCACTIVATE: return "WM_NCACTIVATE";
+        case WM_SETFOCUS: return "WM_SETFOCUS";
+        case WM_KILLFOCUS: return "WM_KILLFOCUS";
+        case WM_MOUSEMOVE: return "WM_MOUSEMOVE";
+        case WM_NCMOUSEMOVE: return "WM_NCMOUSEMOVE";
+        case WM_MOUSELEAVE: return "WM_MOUSELEAVE";
+        case WM_NCMOUSELEAVE: return "WM_NCMOUSELEAVE";
+        case WM_SETCURSOR: return "WM_SETCURSOR";
+        case WM_NCHITTEST: return "WM_NCHITTEST";
+        case WM_LBUTTONDOWN: return "WM_LBUTTONDOWN";
+        case WM_LBUTTONUP: return "WM_LBUTTONUP";
+        case WM_NCLBUTTONDOWN: return "WM_NCLBUTTONDOWN";
+        case WM_CAPTURECHANGED: return "WM_CAPTURECHANGED";
+        case WM_TIMER: return "WM_TIMER";
+        case WM_SYSCOMMAND: return "WM_SYSCOMMAND";
+        case WM_GETOBJECT: return "WM_GETOBJECT";
+        case WM_GETICON: return "WM_GETICON";
+        case WM_GETTEXT: return "WM_GETTEXT";
+        case WM_USER: return "WM_USER";
+        default: {
+            char hex[16];
+            std::snprintf(hex, sizeof(hex), "0x%04X", m);
+            return hex;
+        }
+        }
+    }
+
+    void note(HWND h, UINT msg) {
+        if (h != hwnd_ || seen_.size() >= 20000) {
+            return;
+        }
+        seen_.push_back(Seen{App::steady_ms(), msg});
+    }
+    static LRESULT CALLBACK on_get(int code, WPARAM wp, LPARAM lp) {
+        if (code >= 0 && active_ != nullptr && wp == static_cast<WPARAM>(PM_REMOVE)) {
+            const MSG *m = reinterpret_cast<const MSG *>(lp);
+            active_->note(m->hwnd, m->message);
+        }
+        return CallNextHookEx(nullptr, code, wp, lp);
+    }
+    static LRESULT CALLBACK on_call(int code, WPARAM wp, LPARAM lp) {
+        if (code >= 0 && active_ != nullptr) {
+            const CWPSTRUCT *m = reinterpret_cast<const CWPSTRUCT *>(lp);
+            active_->note(m->hwnd, m->message);
+        }
+        return CallNextHookEx(nullptr, code, wp, lp);
+    }
+
+    static inline IdleWatch *active_ = nullptr;
+    const App &app_;
+    HWND hwnd_;
+    double start_ms_;
+    HHOOK get_ = nullptr;
+    HHOOK call_ = nullptr;
+    std::vector<Seen> seen_;
+};
+
 [[noreturn]] void abort_input(const char *what, HWND found) {
     wchar_t cls[128] = {};
     if (found != nullptr) {
@@ -871,9 +1027,14 @@ int main() {
         // Paints stop as soon as input stops, even pinned at the minimum.
         app.pump(300);
         const int before = app.paints;
-        app.pump(1500);
+        std::string why;
+        {
+            const IdleWatch watch(app);
+            app.pump(1500);
+            why = app.paints == before ? std::string() : watch.explain();
+        }
         report.check(app.paints == before,
-                     fmt("no repaints while idle at minimum size (%.0f frames in 1.5 s)", app.paints - before));
+                     fmt("no repaints while idle at minimum size (%.0f frames in 1.5 s)", app.paints - before) + why);
         // Small enough that 1.5x still fits on a 1024x768 CI screen
         // (Windows clamps a window to about the screen size).
         SetWindowPos(hwnd, nullptr, 20, 20, px(static_cast<float>(kDpiWidth)), px(static_cast<float>(kDpiHeight)),
@@ -943,9 +1104,15 @@ int main() {
 
     app.pump(300);
     const int paints_before = app.paints;
-    app.pump(1500);
+    std::string why_idle;
+    {
+        const IdleWatch watch(app);
+        app.pump(1500);
+        why_idle = app.paints == paints_before ? std::string() : watch.explain();
+    }
     report.check(app.paints == paints_before,
-                 fmt("no repaints while idle after interaction (%.0f frames in 1.5 s)", app.paints - paints_before));
+                 fmt("no repaints while idle after interaction (%.0f frames in 1.5 s)", app.paints - paints_before) +
+                     why_idle);
 
     focus(hwnd);
     click_light(0);
