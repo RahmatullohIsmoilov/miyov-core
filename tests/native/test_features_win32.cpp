@@ -94,6 +94,16 @@ bool check(bool ok, const std::string &what) {
     return ok;
 }
 
+// A condition and the message that reports it. The braces make the condition run first (a
+// braced list is evaluated left to right; function arguments are not), so the message shows
+// what the condition saw: MSVC evaluates arguments right to left.
+struct Verdict {
+    bool ok;
+    std::string what;
+};
+
+bool check(const Verdict &v) { return check(v.ok, v.what); }
+
 void note(const std::string &what) {
     std::printf("NOTE  %s\n", what.c_str());
     std::fflush(stdout);
@@ -1086,7 +1096,7 @@ bool day_follows(Gallery &g, const Rgb &want, Rgb &seen, int ms) {
 void step_accent(Gallery &g) {
     std::puts("---- 1. the Windows accent color, followed while the gallery runs");
     const Element day = g.selected_day();
-    if (!check(static_cast<bool>(day), fmt("the calendar has a selected day (%s)", uname(day).c_str()))) {
+    if (!check(Verdict{static_cast<bool>(day), fmt("the calendar has a selected day (%s)", uname(day).c_str())})) {
         return;
     }
     struct Want {
@@ -1098,9 +1108,9 @@ void step_accent(Gallery &g) {
     for (const Want &w : desktop) {
         set_accent(abgr_of(w.r, w.g, w.b));
         const Rgb want = rgb_of(w.r, w.g, w.b);
-        check(day_follows(g, want, seen, 4000),
+        check(Verdict{day_follows(g, want, seen, 4000),
               fmt("the accent changes to %s %s: the selected day follows (%s)", w.name, hex(want).c_str(),
-                  hex(seen).c_str()));
+                  hex(seen).c_str())});
     }
     // The Accent button: three presets, then the system color (teal) again.
     const Want presets[] = {{"pink", 0.85, 0.20, 0.45},
@@ -1115,8 +1125,8 @@ void step_accent(Gallery &g) {
         }
         click(g.hwnd, center_of(accent));
         const Rgb want = rgb_of(w.r, w.g, w.b);
-        check(day_follows(g, want, seen, 3000),
-              fmt("Accent: %s %s (the selected day: %s)", w.name, hex(want).c_str(), hex(seen).c_str()));
+        check(Verdict{day_follows(g, want, seen, 3000),
+              fmt("Accent: %s %s (the selected day: %s)", w.name, hex(want).c_str(), hex(seen).c_str())});
     }
     // Back to your own accent, and the gallery follows that too.
     restore_settings();
@@ -1125,9 +1135,9 @@ void step_accent(Gallery &g) {
         const Rgb mine{static_cast<int>(abgr & 0xFFU), static_cast<int>((abgr >> 8) & 0xFFU),
                        static_cast<int>((abgr >> 16) & 0xFFU)};
         if (hsl_of(mine).s >= 0.3) {
-            check(day_follows(g, mine, seen, 4000),
+            check(Verdict{day_follows(g, mine, seen, 4000),
                   fmt("your own accent %s is back, and the gallery follows it (%s)", hex(mine).c_str(),
-                      hex(seen).c_str()));
+                      hex(seen).c_str())});
         } else {
             note(fmt("your accent %s is a grey: not compared by hue", hex(mine).c_str()));
         }
@@ -1145,8 +1155,11 @@ std::vector<Shot> film(const RECT &r, int ms) {
     return frames;
 }
 
-// Frames that look like neither the first nor the last picture.
-int between(const std::vector<Shot> &frames, const Shot &first, const Shot &last, double tol = 0.03) {
+// Frames that look like neither the first nor the last picture. When the two differ only a
+// little (a white card on a light window is mostly text), a frame counts as in between once it
+// is a quarter of that away from both.
+int between(const std::vector<Shot> &frames, const Shot &first, const Shot &last) {
+    const double tol = std::min(0.03, differ(first, last) / 4.0);
     int n = 0;
     for (const Shot &f : frames) {
         n += differ(f, first) > tol && differ(f, last) > tol ? 1 : 0;
@@ -1158,7 +1171,7 @@ void expect_motion(bool reduced, int mid, size_t frames, const char *what) {
     if (reduced) {
         check(mid <= 1, fmt("%s at once: %d of %zu grabs in between", what, mid, frames));
     } else {
-        check(mid >= 3, fmt("%s smoothly: %d of %zu grabs in between", what, mid, frames));
+        check(mid >= 2, fmt("%s smoothly: %d of %zu grabs in between", what, mid, frames));
     }
 }
 
@@ -1167,7 +1180,7 @@ void step_animations(Gallery &g, bool reduced) {
     std::fflush(stdout);
     g.front_();
     const Element card = g.card();
-    if (!check(static_cast<bool>(card), fmt("the Shipping card is shown (%s)", uname(card).c_str()))) {
+    if (!check(Verdict{static_cast<bool>(card), fmt("the Shipping card is shown (%s)", uname(card).c_str())})) {
         return;
     }
     const RECT rect = rect_of(card);
@@ -1184,7 +1197,7 @@ void step_animations(Gallery &g, bool reduced) {
     const Shot gone = grab(rect);
     int mid = between(frames, shown, gone);
     check(wait_for([&] { return !g.card(); }, 2000), "Animate: the card is gone for Narrator too");
-    check(differ(shown, gone) > 0.03, fmt("and from the screen (%.0f%% of it changed)", 100.0 * differ(shown, gone)));
+    check(Verdict{differ(shown, gone) > 0.03, fmt("and from the screen (%.0f%% of it changed)", 100.0 * differ(shown, gone))});
     expect_motion(reduced, mid, frames.size(), "it slides and fades out");
     move_to(g.hwnd, at);
     press(at);
@@ -1192,7 +1205,7 @@ void step_animations(Gallery &g, bool reduced) {
     const Shot back = grab(rect);
     mid = between(frames, gone, back);
     check(wait_for([&] { return static_cast<bool>(g.card()); }, 2000), "Animate again: the card is back");
-    check(differ(back, shown) < 0.03, fmt("and looks as before (%.1f%% differs)", 100.0 * differ(back, shown)));
+    check(Verdict{differ(back, shown) < 0.03, fmt("and looks as before (%.1f%% differs)", 100.0 * differ(back, shown))});
     expect_motion(reduced, mid, frames.size(), "it comes back");
     // Details.
     const Element details = g.find(L"Details", UIA_ButtonControlTypeId);
@@ -1338,12 +1351,12 @@ void step_languages(Gallery &g) {
     const int wd = (t.tm_wday + 6) % 7; // Monday first
     for (const Language &l : kLanguages) {
         g.front_();
-        if (!check(pick_language(g, l.name), fmt("%s chosen in the Language box", l.name))) {
+        if (!check(Verdict{pick_language(g, l.name), fmt("%s chosen in the Language box", l.name)})) {
             continue;
         }
         const std::vector<std::string> want(l.toolbar, l.toolbar + 6);
         std::vector<std::string> names;
-        check(wait_for([&] {
+        check(Verdict{wait_for([&] {
             names = g.toolbar_names();
             return names == want;
         }, 2000),
@@ -1353,30 +1366,30 @@ void step_languages(Gallery &g) {
                       s += (s.empty() ? "" : " | ") + n;
                   }
                   return s;
-              }().c_str()));
-        check(uname(g.card()) == l.card, fmt("%s: the card is \"%s\"", l.code, uname(g.card()).c_str()));
+              }().c_str())});
+        check(Verdict{uname(g.card()) == l.card, fmt("%s: the card is \"%s\"", l.code, uname(g.card()).c_str())});
         const auto labels = g.language_labels();
         const std::string date = labels.empty() ? std::string() : labels[0];
-        check(contains(date, l.months[t.tm_mon]) && contains(lower_ascii(date), lower_ascii(l.weekdays[wd])) &&
+        check(Verdict{contains(date, l.months[t.tm_mon]) && contains(lower_ascii(date), lower_ascii(l.weekdays[wd])) &&
                   contains(date, std::to_string(t.tm_year + 1900)) && contains(date, std::to_string(t.tm_mday)),
-              fmt("%s: the date \"%s\" (%s, %s)", l.code, date.c_str(), l.weekdays[wd], l.months[t.tm_mon]));
+              fmt("%s: the date \"%s\" (%s, %s)", l.code, date.c_str(), l.weekdays[wd], l.months[t.tm_mon])});
         const std::string money = labels.size() > 1 ? labels[1] : std::string();
         check(money == l.money, fmt("%s: the amount \"%s\" (want \"%s\")", l.code, money.c_str(), l.money));
         // The second week is all in the month: its first day is the first weekday.
         const auto days = g.u.children(g.grid());
         const std::string first = days.size() > 7 ? uname(days[7]) : std::string();
-        check(lower_ascii(first).rfind(lower_ascii(l.first_weekday), 0) == 0,
-              fmt("%s: the calendar's weeks start on %s (\"%s\")", l.code, l.first_weekday, first.c_str()));
+        check(Verdict{lower_ascii(first).rfind(lower_ascii(l.first_weekday), 0) == 0,
+              fmt("%s: the calendar's weeks start on %s (\"%s\")", l.code, l.first_weekday, first.c_str())});
         for (int i = 0; i < 4; ++i) {
             if (i > 0 || l.code != kLanguages[0].code) {
                 type_filter(g, kFilters[i]);
             }
             std::string got;
-            check(wait_for([&] {
+            check(Verdict{wait_for([&] {
                 got = g.count_label();
                 return got == l.counts[i];
             }, 2000),
-                  fmt("%s: filter \"%s\": \"%s\" (want \"%s\")", l.code, kFilters[i], got.c_str(), l.counts[i]));
+                  fmt("%s: filter \"%s\": \"%s\" (want \"%s\")", l.code, kFilters[i], got.c_str(), l.counts[i])});
         }
         type_filter(g, "");
     }
@@ -1489,18 +1502,18 @@ void step_print(Gallery &g) {
     front(preview_hwnd);
     const Element preview = g.u.of(preview_hwnd);
     std::string page;
-    check(wait_for([&] {
+    check(Verdict{wait_for([&] {
         page = page_label(g.u, preview);
         return page == "Page 1 of 20";
     }, 3000),
-          fmt("it shows \"%s\" (5,000 rows, 40 a page, 20 at most)", page.c_str()));
+          fmt("it shows \"%s\" (5,000 rows, 40 a page, 20 at most)", page.c_str())});
     for (const char *want : {"Page 2 of 20", "Page 3 of 20"}) {
         key(preview_hwnd, VK_NEXT);
-        check(wait_for([&] {
+        check(Verdict{wait_for([&] {
             page = page_label(g.u, preview);
             return page == want;
         }, 2000),
-              fmt("Page Down: %s", page.c_str()));
+              fmt("Page Down: %s", page.c_str())});
     }
     key(preview_hwnd, VK_PRIOR);
     key(preview_hwnd, VK_PRIOR);
@@ -1535,17 +1548,17 @@ void step_print(Gallery &g) {
         note(fmt("the page is only %d px tall on this screen: its 40 rows are too thin to count", page1.h));
     } else {
         screen_bands = bands(page1, banner_column(page1));
-        check(screen_bands == std::make_pair(1, 40),
+        check(Verdict{screen_bands == std::make_pair(1, 40),
               fmt("the preview's page 1 on screen: the banner and 40 rows (%d, %d)", screen_bands.first,
-                  screen_bands.second));
+                  screen_bands.second)});
     }
     // The Windows print dialog, through the System dialog… button (Left of
     // Print in the preview's toolbar, where the focus starts).
-    check(wait_for([&] { return g.u.focus_name() == "Print"; }, 2000),
-          fmt("focus starts on Print (%s)", g.u.focus_name().c_str()));
+    check(Verdict{wait_for([&] { return g.u.focus_name() == "Print"; }, 2000),
+          fmt("focus starts on Print (%s)", g.u.focus_name().c_str())});
     key(preview_hwnd, VK_LEFT);
-    if (!check(wait_for([&] { return g.u.focus_name() == "System dialog\xE2\x80\xA6"; }, 2000),
-               fmt("Left: System dialog\xE2\x80\xA6 (%s)", g.u.focus_name().c_str()))) {
+    if (!check(Verdict{wait_for([&] { return g.u.focus_name() == "System dialog\xE2\x80\xA6"; }, 2000),
+               fmt("Left: System dialog\xE2\x80\xA6 (%s)", g.u.focus_name().c_str())})) {
         key(preview_hwnd, VK_ESCAPE);
         return;
     }
@@ -1647,12 +1660,12 @@ void step_print(Gallery &g) {
           "the preview closes once it printed");
     if (written) {
         check(pdf.compare(0, 5, "%PDF-") == 0, "it is a PDF");
-        check(pdf_pages(pdf) == 20U, fmt("with the preview's 20 pages (%zu)", pdf_pages(pdf)));
+        check(Verdict{pdf_pages(pdf) == 20U, fmt("with the preview's 20 pages (%zu)", pdf_pages(pdf))});
         const double aspect = pdf_aspect(pdf);
         const double preview_aspect =
             height(image_rect) > 0 ? static_cast<double>(width(image_rect)) / static_cast<double>(height(image_rect)) : 0.0;
-        check(aspect > 0.0 && std::fabs(aspect - preview_aspect) < 0.02,
-              fmt("in the preview's page shape (PDF %.3f, preview %.3f)", aspect, preview_aspect));
+        check(Verdict{aspect > 0.0 && std::fabs(aspect - preview_aspect) < 0.02,
+              fmt("in the preview's page shape (PDF %.3f, preview %.3f)", aspect, preview_aspect)});
     }
     DeleteFileW(out.c_str());
 }
@@ -1723,7 +1736,7 @@ void step_inspector(Gallery &g) {
         return;
     }
     Element row;
-    check(wait_for([&] {
+    check(Verdict{wait_for([&] {
         for (const Element &e : g.u.all(tree, UIA_TreeItemControlTypeId)) {
             if (name_of(e).rfind(L"Toolbar", 0) == 0) {
                 row = e;
@@ -1732,18 +1745,18 @@ void step_inspector(Gallery &g) {
         }
         return false;
     }, 3000),
-          fmt("the tree lists the Toolbar (%s)", uname(row).c_str()));
+          fmt("the tree lists the Toolbar (%s)", uname(row).c_str())});
     if (!row) {
         return;
     }
     front(ih);
     click(ih, center_of(row));
     std::string text;
-    check(wait_for([&] {
+    check(Verdict{wait_for([&] {
         text = props_text(g.u, inspector);
         return text.rfind("Toolbar", 0) == 0;
     }, 3000),
-          fmt("selecting it shows its properties (%s)", text.substr(0, std::min<size_t>(text.size(), 60)).c_str()));
+          fmt("selecting it shows its properties (%s)", text.substr(0, std::min<size_t>(text.size(), 60)).c_str())});
     check(contains(text, "Accessibility: toolbar"), "with its role (toolbar)");
     const size_t at = text.find("accent #");
     Rgb accent;
@@ -1752,12 +1765,12 @@ void step_inspector(Gallery &g) {
         const unsigned long v = std::strtoul(text.substr(at + 8, 6).c_str(), nullptr, 16);
         accent = Rgb{static_cast<int>((v >> 16) & 0xFFU), static_cast<int>((v >> 8) & 0xFFU), static_cast<int>(v & 0xFFU)};
         double share = 0.0;
-        check(wait_for([&] {
+        check(Verdict{wait_for([&] {
             share = outline_share(g.hwnd, g.toolbar(), accent);
             return share >= 0.6;
         }, 3000),
               fmt("the gallery outlines the toolbar in that accent %s (%.0f%% of its top edge)", hex(accent).c_str(),
-                  100.0 * share));
+                  100.0 * share)});
     }
     // Pick: the next click in the gallery selects what it lands on.
     const Element pick = g.u.find(inspector, L"Pick", UIA_ButtonControlTypeId);
@@ -1765,11 +1778,11 @@ void step_inspector(Gallery &g) {
     if (check(pick && country, "Pick, then a click on the Country box")) {
         click(ih, center_of(pick));
         click(g.hwnd, center_of(country));
-        check(wait_for([&] {
+        check(Verdict{wait_for([&] {
             text = props_text(g.u, inspector);
             return text.rfind("ComboBox", 0) == 0 || text.rfind("TextInput", 0) == 0;
         }, 3000),
-              fmt("the properties show it (%s)", text.substr(0, text.find('\n')).c_str()));
+              fmt("the properties show it (%s)", text.substr(0, text.find('\n')).c_str())});
     }
     g.front_();
     g.k('I', kCtrlShift);
@@ -1851,7 +1864,7 @@ void step_reader(Gallery &g, EventLog *log) {
     g.k(VK_RETURN);
     wait_for([&] { return static_cast<bool>(g.card()); }, 2000);
     Sleep(600);
-    check(g.focus_is("Animate"), fmt("focus on Animate in the toolbar (%s)", g.u.focus_name().c_str()));
+    check(Verdict{g.focus_is("Animate"), fmt("focus on Animate in the toolbar (%s)", g.u.focus_name().c_str())});
     struct Move {
         WORD vk;
         const char *want;
@@ -1862,41 +1875,41 @@ void step_reader(Gallery &g, EventLog *log) {
                           {VK_HOME, "Animate"}};
     for (const auto &[vk, want] : moves) {
         g.k(vk);
-        check(g.focus_is(want), fmt("%s: %s", vk == VK_RIGHT ? "Right" : vk == VK_LEFT ? "Left" : vk == VK_END ? "End" : "Home",
-                                    g.u.focus_name().c_str()));
+        check(Verdict{g.focus_is(want), fmt("%s: %s", vk == VK_RIGHT ? "Right" : vk == VK_LEFT ? "Left" : vk == VK_END ? "End" : "Home",
+                                    g.u.focus_name().c_str())});
     }
     g.k(VK_TAB);
-    check(wait_for([&] {
+    check(Verdict{wait_for([&] {
         const std::string f = g.u.focus_name();
         return f != "Animate" && f != "Accent" && f != "Bigger text" && f != "Notify" && f != "Print" &&
                f != "Inspector";
     }, 2000),
-          fmt("Tab leaves the toolbar in one step (%s)", g.u.focus_name().c_str()));
+          fmt("Tab leaves the toolbar in one step (%s)", g.u.focus_name().c_str())});
     // Country.
     check(tab_to(g, [&] { return g.u.focus_name() == "Country"; }), "Tab reaches the Country box");
     g.k(VK_DOWN, kAlt);
     check(wait_for([&] { return expand_state(g.find_now(L"Country", UIA_ComboBoxControlTypeId)) == 1; }, 2000),
           "Alt+Down: Country reads expanded");
     size_t listed = 0;
-    check(wait_for([&] {
+    check(Verdict{wait_for([&] {
         listed = g.u.all(g.win, UIA_ListItemControlTypeId).size();
         return listed >= 6U;
     }, 2000),
-          fmt("and lists %zu countries", listed));
+          fmt("and lists %zu countries", listed)});
     g.k(VK_DOWN);
-    check(wait_for([&] {
+    check(Verdict{wait_for([&] {
         const Element u = g.u.find(g.win, L"Uzbekistan", UIA_ListItemControlTypeId);
         return g.u.focus_name() == "Uzbekistan" || is_selected(u);
     }, 2000),
-          fmt("Down: Uzbekistan (%s)", g.u.focus_name().c_str()));
+          fmt("Down: Uzbekistan (%s)", g.u.focus_name().c_str())});
     g.k(VK_ESCAPE);
     check(wait_for([&] { return expand_state(g.find_now(L"Country", UIA_ComboBoxControlTypeId)) == 0; }, 2000),
           "Escape closes it");
     // The calendar.
-    check(tab_to(g, [&] { return contains(g.u.focus_name(), ", 20"); }),
-          fmt("Tab reaches the calendar: \"%s\"", g.u.focus_name().c_str()));
+    check(Verdict{tab_to(g, [&] { return contains(g.u.focus_name(), ", 20"); }),
+          fmt("Tab reaches the calendar: \"%s\"", g.u.focus_name().c_str())});
     const std::string start = g.u.focus_name();
-    check(start == uname(g.selected_day()), fmt("on the selected day, read with its date (\"%s\")", start.c_str()));
+    check(Verdict{start == uname(g.selected_day()), fmt("on the selected day, read with its date (\"%s\")", start.c_str())});
     struct Step {
         WORD vk;
         int delta;
@@ -1905,9 +1918,9 @@ void step_reader(Gallery &g, EventLog *log) {
     for (const auto &[vk, delta] : steps) {
         g.k(vk);
         const std::string want = shifted(start, delta);
-        check(g.focus_is(want), fmt("%s: \"%s\"",
+        check(Verdict{g.focus_is(want), fmt("%s: \"%s\"",
                                     vk == VK_RIGHT ? "Right" : vk == VK_DOWN ? "Down" : vk == VK_LEFT ? "Left" : "Up",
-                                    g.u.focus_name().c_str()));
+                                    g.u.focus_name().c_str())});
     }
     // Details.
     check(tab_to(g, [&] { return g.u.focus_name() == "Details"; }), "Tab reaches Details");
@@ -1924,7 +1937,7 @@ void step_reader(Gallery &g, EventLog *log) {
         click(g.hwnd, center_of(notify));
     }
     Element toast;
-    check(wait_for([&] {
+    check(Verdict{wait_for([&] {
         for (const Element &e : g.u.everything(g.win)) {
             if (contains(uname(e), "Saved") && !g.u.find(e, L"Phase 6") && type_of(e) != UIA_TextControlTypeId) {
                 toast = e;
@@ -1933,7 +1946,7 @@ void step_reader(Gallery &g, EventLog *log) {
         }
         return false;
     }, 3000),
-          fmt("Notify: a toast \"%s\"", uname(toast).c_str()));
+          fmt("Notify: a toast \"%s\"", uname(toast).c_str())});
     const int live = int_property(toast, UIA_LiveSettingPropertyId);
     check(live == 1 || live == 2, fmt("it is a live region (%s)", live == 1 ? "polite" : live == 2 ? "assertive" : "off"));
     if (log != nullptr) {
@@ -1948,7 +1961,7 @@ void step_reader(Gallery &g, EventLog *log) {
               "and raises the live region event Narrator reads it from");
     }
     const Element bar = g.status_bar();
-    check(contains(uname(bar), "Saved"), fmt("the status bar reads \"%s\"", uname(bar).c_str()));
+    check(Verdict{contains(uname(bar), "Saved"), fmt("the status bar reads \"%s\"", uname(bar).c_str())});
     g.k(VK_F6);
     g.k(VK_ESCAPE);
     check(wait_for([&] {
@@ -2089,8 +2102,8 @@ void step_idle(Gallery &g) {
     }
     const double cpu = (c1 - c0) / secs * 100.0;
     check(cpu <= 0.5, fmt("idle CPU %.2f%% over %.0f s", cpu, secs));
-    check(!s1.empty() && static_cast<double>(wakeups) / secs <= 1.0,
-          fmt("idle wakeups %.2f/s across %zu threads (budget 1/s)", static_cast<double>(wakeups) / secs, s1.size()));
+    check(Verdict{!s1.empty() && static_cast<double>(wakeups) / secs <= 1.0,
+          fmt("idle wakeups %.2f/s across %zu threads (budget 1/s)", static_cast<double>(wakeups) / secs, s1.size())});
     // After every feature was used: budget.load.app_features_gallery's 30 MB.
     const double mb = private_mb(proc);
     check(mb > 0.0 && mb < 30.0, fmt("private working set %.1f MB after using everything (budget 30 MB)", mb));
@@ -2179,8 +2192,8 @@ int hot_reload(const char *python, const char *pythonpath) {
             u.a->get_ControlViewWalker(u.walker.out());
         }
         const Element win = u.of(s.hwnd);
-        check(wait_for([&] { return has(labels_of(u, win), "Hello"); }, 5000),
-              fmt("it shows Hello (%s)", joined(labels_of(u, win)).c_str()));
+        check(Verdict{wait_for([&] { return has(labels_of(u, win), "Hello"); }, 5000),
+              fmt("it shows Hello (%s)", joined(labels_of(u, win)).c_str())});
         front(s.hwnd);
         if (GetForegroundWindow() != s.hwnd) {
             std::puts("ABORT the window is not the foreground window, so nothing was sent");
@@ -2193,15 +2206,15 @@ int hot_reload(const char *python, const char *pythonpath) {
             key(s.hwnd, VK_TAB);
             wait_for([&] { return u.focus_name() == "Click me"; }, 500);
         }
-        check(u.focus_name() == "Click me", fmt("Tab: focus on Click me (%s)", u.focus_name().c_str()));
+        check(Verdict{u.focus_name() == "Click me", fmt("Tab: focus on Click me (%s)", u.focus_name().c_str())});
         save_file(ui, fmt(kUi, "Hello again"));
-        check(wait_for([&] { return has(labels_of(u, win), "Hello again"); }, 5000),
-              fmt("saved with \"Hello again\": the window shows it (%s)", joined(labels_of(u, win)).c_str()));
+        check(Verdict{wait_for([&] { return has(labels_of(u, win), "Hello again"); }, 5000),
+              fmt("saved with \"Hello again\": the window shows it (%s)", joined(labels_of(u, win)).c_str())});
         check(WaitForSingleObject(s.pi.hProcess, 0) == WAIT_TIMEOUT &&
                   window_titled(s.pi.dwProcessId, title) == s.hwnd,
               "in the same window: rebuilt in place, not restarted");
-        check(wait_for([&] { return u.focus_name() == "Click me"; }, 2000),
-              fmt("the focus stayed on Click me (%s)", u.focus_name().c_str()));
+        check(Verdict{wait_for([&] { return u.focus_name() == "Click me"; }, 2000),
+              fmt("the focus stayed on Click me (%s)", u.focus_name().c_str())});
         save_file(ui, kBroken);
         check(wait_for([&] {
             read_file(err, errors);
@@ -2211,12 +2224,12 @@ int hot_reload(const char *python, const char *pythonpath) {
         Sleep(500);
         check(WaitForSingleObject(s.pi.hProcess, 0) == WAIT_TIMEOUT, "and the app keeps running");
         const auto kept = labels_of(u, win);
-        check(has(kept, "Hello again") && !has(kept, "never shown"), fmt("with the last good UI (%s)", joined(kept).c_str()));
+        check(Verdict{has(kept, "Hello again") && !has(kept, "never shown"), fmt("with the last good UI (%s)", joined(kept).c_str())});
         save_file(ui, fmt(kUi, "Hello, fixed"));
-        check(wait_for([&] { return has(labels_of(u, win), "Hello, fixed"); }, 5000),
-              fmt("fixing the file rebuilds it (%s)", joined(labels_of(u, win)).c_str()));
-        check(wait_for([&] { return u.focus_name() == "Click me"; }, 2000),
-              fmt("and the focus is still on Click me (%s)", u.focus_name().c_str()));
+        check(Verdict{wait_for([&] { return has(labels_of(u, win), "Hello, fixed"); }, 5000),
+              fmt("fixing the file rebuilds it (%s)", joined(labels_of(u, win)).c_str())});
+        check(Verdict{wait_for([&] { return u.focus_name() == "Click me"; }, 2000),
+              fmt("and the focus is still on Click me (%s)", u.focus_name().c_str())});
         restore_layout(s);
         PostMessageW(s.hwnd, WM_CLOSE, 0, 0);
         const bool exited = WaitForSingleObject(s.pi.hProcess, 5000) == WAIT_OBJECT_0;

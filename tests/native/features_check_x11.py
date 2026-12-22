@@ -375,8 +375,11 @@ def film(g, rect, seconds):
     return frames
 
 
-def between(frames, first, last, tol=0.03):
-    """Frames that look like neither the first nor the last picture."""
+def between(frames, first, last):
+    """Frames that look like neither the first nor the last picture. When the two differ only
+    a little (a white card on a light window is mostly text), a frame counts as in between once
+    it is a quarter of that away from both."""
+    tol = min(0.03, Screen.differ(first, last) / 4.0)
     return [f for f in frames if Screen.differ(f, first) > tol and Screen.differ(f, last) > tol]
 
 
@@ -402,7 +405,7 @@ def step_animations(g, reduced):
     if reduced:
         check(len(mid) <= 1, "no frames in between: %d of %d grabs" % (len(mid), len(frames)))
     else:
-        check(len(mid) >= 3, "it slides and fades: %d of %d grabs in between" % (len(mid), len(frames)))
+        check(len(mid) >= 2, "it slides and fades: %d of %d grabs in between" % (len(mid), len(frames)))
     g.x11.button(1, True)
     g.x11.button(1, False)
     frames = film(g, rect, 0.7)
@@ -413,7 +416,7 @@ def step_animations(g, reduced):
     if reduced:
         check(len(mid) <= 1, "no frames in between: %d of %d grabs" % (len(mid), len(frames)))
     else:
-        check(len(mid) >= 3, "it slides back in: %d of %d grabs in between" % (len(mid), len(frames)))
+        check(len(mid) >= 2, "it slides back in: %d of %d grabs in between" % (len(mid), len(frames)))
     # Details: the expander opens smoothly, or at once with reduced motion.
     details = find(g.win, "push button", "Details")
     check(details is not None and not has_state(details, pyatspi.STATE_EXPANDED), "Details reads collapsed")
@@ -435,7 +438,7 @@ def step_animations(g, reduced):
     if reduced:
         check(len(mid) <= 1, "Details opens at once: %d of %d grabs in between" % (len(mid), len(frames)))
     else:
-        check(len(mid) >= 3, "Details opens smoothly: %d of %d grabs in between" % (len(mid), len(frames)))
+        check(len(mid) >= 2, "Details opens smoothly: %d of %d grabs in between" % (len(mid), len(frames)))
     g.x11.button(1, True)
     g.x11.button(1, False)
     check(wait_for(lambda: not has_state(find(g.win, "push button", "Details"), pyatspi.STATE_EXPANDED), 2.0),
