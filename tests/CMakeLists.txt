@@ -516,6 +516,20 @@ if(WIN32)
             set_tests_properties(native.desktop_demo.win32 PROPERTIES
                 LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
         endif()
+        # Phase 6: docs/checklists/phase-6.md on the real app_features_gallery:
+        # the Windows accent color and Animation effects (both put back after),
+        # the five languages, the print preview, the Windows print dialog and
+        # Microsoft Print to PDF, the inspector, and what Narrator reads and
+        # hears, through UI Automation, SendInput and screen pixels.
+        if(TARGET app_features_gallery)
+            vexel_add_native_test(test_features_win32 SOURCES native/test_features_win32.cpp
+                LIBS user32 gdi32 ole32 oleaut32 uuid psapi advapi32)
+            add_dependencies(test_features_win32 app_features_gallery)
+            add_test(NAME native.features.win32
+                     COMMAND test_features_win32 $<TARGET_FILE:app_features_gallery>)
+            set_tests_properties(native.features.win32 PROPERTIES
+                LABELS native TIMEOUT 300 RUN_SERIAL TRUE)
+        endif()
         # The text_editor example read from another process, like Narrator.
         if(TARGET text_editor)
             vexel_add_native_test(test_text_editor_uia_win32 SOURCES native/test_text_editor_uia_win32.cpp
@@ -671,6 +685,20 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
                          sh "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi.sh" $<TARGET_FILE:widget_pack_gallery>
                          "${CMAKE_CURRENT_SOURCE_DIR}/native/pack_check_x11.py")
         set_tests_properties(native.pack.x11 PROPERTIES
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
+    # Phase 6: docs/checklists/phase-6.md on the real app_features_gallery:
+    # the desktop's accent color and "reduce animation" (mock Settings
+    # portal), the five languages, the print preview and the system print
+    # dialog (mock Print portal, a fake CUPS printer), the inspector, and
+    # what Orca reads and hears, with XTest input and screen pixels.
+    if(TARGET app_features_gallery AND TARGET mock_desktop)
+        add_test(NAME native.features.x11
+                 COMMAND sh "${x11_session}" wm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/tools/with_mock_desktop.sh" $<TARGET_FILE:mock_desktop>
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/features_x11.sh" $<TARGET_FILE:app_features_gallery>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/features_check_x11.py")
+        set_tests_properties(native.features.x11 PROPERTIES
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     endif()
     # Phase 5: the desktop demo used like a person would (docs/checklists/

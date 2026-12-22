@@ -16,6 +16,17 @@
 //   org.freedesktop.Notifications     Notify: summary "click" is clicked,
 //                                     "button" presses action a1, "expire"
 //                                     times out; CloseNotification closes.
+//   org.freedesktop.portal.Settings   ReadOne of the accent color,
+//                                     color scheme and enable-animations;
+//                                     the test changes them with
+//                                     org.vexel.MockDesktop.SetAccent(ddd),
+//                                     UnsetAccent() and SetAnimations(b),
+//                                     which emit SettingChanged like a desktop
+//                                     whose settings were changed.
+//   org.freedesktop.portal.Print      PreparePrint: answers printer
+//                                     "vexel-test-pdf", 1 copy, all pages
+//                                     (the print dialog, as if the person
+//                                     picked that printer and pressed Print).
 //
 // It speaks the protocol with vexel-window's own D-Bus client (a private
 // header; this helper links the static library). Prints "ready" once it
@@ -55,9 +66,145 @@ std::string sender_path(const std::string &unique) {
     return out;
 }
 
-// ---- portal ----------------------------------------------------------------
+// ---- portal: settings ---------------------------------------------------------
+
+struct Settings {
+    bool has_accent = false;
+    double accent[3] = {0.0, 0.0, 0.0};
+    bool animations = true;
+} settings;
+
+// One setting's value as a variant; false if the portal does not know it.
+bool write_setting(Writer &w, const std::string &ns, const std::string &key) {
+    if (ns == "org.freedesktop.appearance" && key == "accent-color") {
+        w.variant("(ddd)");
+        w.begin_struct();
+        for (const double c : settings.accent) {
+            // Out of range means "no accent", as the portal specification says.
+            w.f64(settings.has_accent ? c : -1.0);
+        }
+        return true;
+    }
+    if (ns == "org.freedesktop.appearance" && key == "color-scheme") {
+        w.variant_u32(0);
+        return true;
+    }
+    if (ns == "org.gnome.desktop.interface" && key == "enable-animations") {
+        w.variant_bool(settings.animations);
+        return true;
+    }
+    return false;
+}
+
+void setting_changed(const std::string &ns, const std::string &key) {
+    Message sig = Message::signal("/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings",
+                                  "SettingChanged");
+    Writer w;
+    w.str(ns);
+    w.str(key);
+    write_setting(w, ns, key);
+    sig.signature = "ssv";
+    sig.body = std::move(w.bytes());
+    bus->send(std::move(sig));
+    log("settings changed " + ns + " " + key);
+}
+
+bool on_settings(const Message &call) {
+    std::vector<Value> a;
+    call.args(a);
+    if (call.member == "ReadOne" && a.size() >= 2) {
+        Writer w;
+        if (!write_setting(w, a[0].s, a[1].s)) {
+            bus->reply_error(call, "org.freedesktop.portal.Error.NotFound", "no such setting");
+            return true;
+        }
+        bus->reply(call, "v", std::move(w.bytes()));
+        return true;
+    }
+    return false;
+}
+
+bool on_test_control(const Message &call) {
+    std::vector<Value> a;
+    call.args(a);
+    if (call.member == "SetAccent" && a.size() >= 3) {
+        settings.has_accent = true;
+        for (size_t i = 0; i < 3; ++i) {
+            settings.accent[i] = a[i].d;
+        }
+        bus->reply(call, "", std::string());
+        setting_changed("org.freedesktop.appearance", "accent-color");
+        return true;
+    }
+    if (call.member == "UnsetAccent") {
+        settings.has_accent = false;
+        bus->reply(call, "", std::string());
+        setting_changed("org.freedesktop.appearance", "accent-color");
+        return true;
+    }
+    if (call.member == "SetAnimations" && !a.empty()) {
+        settings.animations = a[0].as_bool();
+        bus->reply(call, "", std::string());
+        setting_changed("org.gnome.desktop.interface", "enable-animations");
+        return true;
+    }
+    return false;
+}
+
+// ---- portal: print dialog ------------------------------------------------------
+
+bool on_print(const Message &call) {
+    if (call.member != "PreparePrint") {
+        return false;
+    }
+    std::vector<Value> a;
+    if (!call.args(a) || a.size() < 5) {
+        bus->reply_error(call, "org.freedesktop.DBus.Error.InvalidArgs", "bad args");
+        return true;
+    }
+    const Value *token = a[4].find("handle_token");
+    const std::string handle = "/org/freedesktop/portal/desktop/request/" + sender_path(call.sender) + "/" +
+                               (token != nullptr ? token->as_str() : std::string("t"));
+    Writer r;
+    r.path(handle);
+    bus->reply(call, "o", std::move(r.bytes()));
+    log("portal PreparePrint " + a[1].s);
+    Message sig = Message::signal(handle, "org.freedesktop.portal.Request", "Response");
+    sig.destination = call.sender;
+    Writer w;
+    w.u32(0);
+    const Writer::ArrayMark res = w.begin_array(8);
+    dict_key(w, "settings");
+    w.variant("a{sv}");
+    const Writer::ArrayMark st = w.begin_array(8);
+    dict_key(w, "printer");
+    w.variant_str("vexel-test-pdf");
+    dict_key(w, "n-copies");
+    w.variant_str("1");
+    dict_key(w, "print-pages");
+    w.variant_str("all");
+    w.end_array(st);
+    dict_key(w, "token");
+    w.variant_u32(1);
+    w.end_array(res);
+    sig.signature = "ua{sv}";
+    sig.body = std::move(w.bytes());
+    bus->send(std::move(sig));
+    return true;
+}
+
+// ---- portal: file chooser ------------------------------------------------------
 
 bool on_portal(const Message &call) {
+    if (call.interface == "org.freedesktop.portal.Settings") {
+        return on_settings(call);
+    }
+    if (call.interface == "org.vexel.MockDesktop") {
+        return on_test_control(call);
+    }
+    if (call.interface == "org.freedesktop.portal.Print") {
+        return on_print(call);
+    }
     if (call.interface != "org.freedesktop.portal.FileChooser") {
         return false;
     }

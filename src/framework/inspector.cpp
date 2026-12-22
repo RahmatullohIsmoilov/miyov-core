@@ -548,8 +548,8 @@ bool inspector_key(UiWindow *w, const vx_event_key &k) {
     if (!app.inspector_shortcut && !inspector_env_on()) {
         return false;
     }
-    if (app.inspector && app.inspector->window == w) {
-        app.inspector.reset(); // toggles off from the inspector itself
+    if (app.inspector && (app.inspector->window == w || app.inspector->target == w)) {
+        app.inspector.reset(); // toggles off, from the inspector or from the window it inspects
         return true;
     }
     return vx_ui_inspector_open(static_cast<vx_ui_window *>(w), nullptr) == VX_OK;

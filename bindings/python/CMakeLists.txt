@@ -67,4 +67,23 @@ if(VEXEL_BUILD_TESTS)
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_phase6.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(python.phase6 PROPERTIES TIMEOUT 120)
+    # docs/checklists/phase-6.md step 7 on a real window: `python -m
+    # vexel.reload ui.py`, ui.py edited and saved, the window read like a
+    # screen reader reads it. Labels native (it opens a real window) and
+    # python_native: ctest --preset windows-python-native / linux-python-native.
+    if(WIN32 AND TARGET test_features_win32)
+        add_test(NAME native.hot_reload.win32
+            COMMAND test_features_win32 --hot-reload "${Python_EXECUTABLE}" "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(native.hot_reload.win32 PROPERTIES
+            LABELS "native;python_native" TIMEOUT 120 RUN_SERIAL TRUE)
+    elseif(UNIX AND NOT APPLE)
+        set(vx_native "${PROJECT_SOURCE_DIR}/tests/native")
+        add_test(NAME native.hot_reload.x11
+            COMMAND sh "${vx_native}/x11_session.sh" nowm sh "${vx_native}/atspi_session.sh"
+                    sh "${vx_native}/hot_reload_x11.sh" "${Python_EXECUTABLE}" "${CMAKE_CURRENT_BINARY_DIR}"
+                    "${vx_native}/hot_reload_check.py")
+        set_tests_properties(native.hot_reload.x11 PROPERTIES
+            LABELS "native;python_native" TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+            ENVIRONMENT "VEXEL_WINDOW_BACKEND=x11")
+    endif()
 endif()

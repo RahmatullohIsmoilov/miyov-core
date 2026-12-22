@@ -461,6 +461,16 @@ void test_combo_box() {
     VX_CHECK_EQ(role(edit), static_cast<uint32_t>(VX_A11Y_ROLE_TEXT_INPUT));
     VX_CHECK_EQ(vx_a11y_node_get_auto_complete(edit), static_cast<uint32_t>(VX_A11Y_AUTO_COMPLETE_LIST));
     VX_CHECK_STR(label(edit), "Country");
+    // Hidden and shown again (with its parent, as a card that animates out
+    // and back): the field still reads "Country", not an unnamed edit.
+    vx_widget_set_visible(f.root, false);
+    f.update();
+    vx_widget_set_visible(f.root, true);
+    f.update();
+    VX_CHECK_STR(label(edit), "Country");
+    key(f.win, VX_KEY_TAB, VX_MOD_SHIFT);
+    key(f.win, VX_KEY_TAB);
+    VX_CHECK(focused(f.win) == edit);
 
     // Typing filters by prefix and opens the suggestions.
     type_text(f.win, "U");

@@ -1216,6 +1216,10 @@ void test_inspector() {
     vx_app_set_inspector_shortcut(f.app, true);
     key(f.win, VX_KEY_I, VX_MOD_CTRL | VX_MOD_SHIFT);
     VX_CHECK_EQ(vx_ui_inspector_close(f.app), VX_OK);
+    // Pressed again in the inspected window, it closes the inspector (a toggle).
+    key(f.win, VX_KEY_I, VX_MOD_CTRL | VX_MOD_SHIFT);
+    key(f.win, VX_KEY_I, VX_MOD_CTRL | VX_MOD_SHIFT);
+    VX_CHECK(vx_ui_inspector_close(f.app) == VX_ERROR_NOT_FOUND);
     // Closing the target closes the inspector.
     vx_ui_inspector_open(f.win, &iw);
     vx_ui_window_destroy(f.win);

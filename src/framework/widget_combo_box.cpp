@@ -402,9 +402,15 @@ class ComboBox final : public vx_widget {
         vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_EXPAND);
         vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_COLLAPSE);
         vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_SET_VALUE);
-        if (input_ != nullptr && input_->a11y != nullptr) {
-            // The field is named like the combo box ("City, edit").
-            vx_a11y_node_set_label(input_->a11y, a11y_label().c_str());
+        if (input_ != nullptr) {
+            // The field is named like the combo box ("City, edit"), as its
+            // own label: the field's update_a11y (when the combo box is
+            // shown again after being hidden, say) keeps it.
+            input_->has_label_override = true;
+            input_->a11y_label_override = a11y_label();
+            if (input_->a11y != nullptr) {
+                vx_a11y_node_set_label(input_->a11y, input_->a11y_label_override.c_str());
+            }
         }
         sync_options();
     }
