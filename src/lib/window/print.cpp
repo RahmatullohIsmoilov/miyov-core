@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-window printing (see vexel/print.h).
+// miyov-window printing (see miyov/print.h).
 //
 // Pages arrive as RGBA images and are kept as RGB composited over white
 // (3 bytes per pixel, only while a job exists). From there:
@@ -21,7 +21,7 @@
 // results reach the UI thread through post_ui(). Nothing runs while idle.
 
 #include "desktop_impl.hpp"
-#include "vexel/print.h"
+#include "miyov/print.h"
 
 #include <algorithm>
 #include <atomic>
@@ -60,11 +60,11 @@
 extern char **environ;
 #endif
 
-struct vx_print_job {
+struct mv_print_job {
     std::string title;
     std::string printer;
     std::string output_file;
-    vx_print_page_size size{};
+    mv_print_page_size size{};
     uint32_t copies = 1;
     uint32_t flags = 0;
     struct Page {
@@ -75,12 +75,12 @@ struct vx_print_job {
     std::vector<Page> pages;
 };
 
-namespace vexel::window::print {
+namespace miyov::window::print {
 
 namespace {
 
 bool backend_off() {
-    return vexel::window::get_env("VEXEL_PRINT_BACKEND") == "none";
+    return miyov::window::get_env("MIYOV_PRINT_BACKEND") == "none";
 }
 
 // Letter where it is the custom paper, else A4.
@@ -112,30 +112,30 @@ bool letter_by_default() {
 #endif
 }
 
-vx_result page_size_of(const vx_print_job_desc &d, vx_print_page_size &out) {
+mv_result page_size_of(const mv_print_job_desc &d, mv_print_page_size &out) {
     float w = d.paper_width_mm;
     float h = d.paper_height_mm;
     if (!(w > 0.0f) || !(h > 0.0f)) {
         const bool letter = letter_by_default();
-        w = letter ? VX_PAPER_LETTER_WIDTH_MM : VX_PAPER_A4_WIDTH_MM;
-        h = letter ? VX_PAPER_LETTER_HEIGHT_MM : VX_PAPER_A4_HEIGHT_MM;
+        w = letter ? MV_PAPER_LETTER_WIDTH_MM : MV_PAPER_A4_WIDTH_MM;
+        h = letter ? MV_PAPER_LETTER_HEIGHT_MM : MV_PAPER_A4_HEIGHT_MM;
     }
     if (!std::isfinite(w) || !std::isfinite(h) || w > 5000.0f || h > 5000.0f) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    if ((d.flags & VX_PRINT_LANDSCAPE) != 0U) {
+    if ((d.flags & MV_PRINT_LANDSCAPE) != 0U) {
         std::swap(w, h);
     }
     const float dpi = d.dpi == 0.0f ? 150.0f : d.dpi;
     if (!(dpi >= 72.0f && dpi <= 1200.0f)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     out.width_mm = w;
     out.height_mm = h;
     out.dpi = dpi;
     out.width_px = static_cast<int32_t>(std::lround(w / 25.4f * dpi));
     out.height_px = static_cast<int32_t>(std::lround(h / 25.4f * dpi));
-    return VX_OK;
+    return MV_OK;
 }
 
 // ---- deflate (RFC 1951, fixed Huffman) in a zlib stream (RFC 1950) -----------------------
@@ -353,7 +353,7 @@ std::string fmt(double v) {
     return buf;
 }
 
-std::string build_pdf(const vx_print_job &job) {
+std::string build_pdf(const mv_print_job &job) {
     std::string pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
     std::vector<size_t> offsets;
     auto begin_obj = [&]() {
@@ -363,7 +363,7 @@ std::string build_pdf(const vx_print_job &job) {
     const size_t n = job.pages.size();
     const double pw = job.size.width_mm / 25.4 * 72.0;
     const double ph = job.size.height_mm / 25.4 * 72.0;
-    const bool gray = (job.flags & VX_PRINT_GRAYSCALE) != 0U;
+    const bool gray = (job.flags & MV_PRINT_GRAYSCALE) != 0U;
     begin_obj(); // 1
     pdf += "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
     begin_obj(); // 2
@@ -374,9 +374,9 @@ std::string build_pdf(const vx_print_job &job) {
     pdf += "] >>\nendobj\n";
     begin_obj(); // 3
     pdf += "<< /Title " + pdf_text(job.title.empty() ? std::string("Document") : job.title) +
-           " /Producer (VexelUI) >>\nendobj\n";
+           " /Producer (MiyovUI) >>\nendobj\n";
     for (size_t i = 0; i < n; ++i) {
-        const vx_print_job::Page &p = job.pages[i];
+        const mv_print_job::Page &p = job.pages[i];
         const double iw = p.width * 72.0 / job.size.dpi;
         const double ih = p.height * 72.0 / job.size.dpi;
         const double x = (pw - iw) / 2.0;
@@ -434,20 +434,20 @@ std::FILE *open_file(const std::string &path) {
 #endif
 }
 
-vx_result write_pdf(const vx_print_job &job, const std::string &path) {
+mv_result write_pdf(const mv_print_job &job, const std::string &path) {
     std::string pdf;
     try {
         pdf = build_pdf(job);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     std::FILE *f = open_file(path);
     if (f == nullptr) {
-        return VX_ERROR_NOT_FOUND;
+        return MV_ERROR_NOT_FOUND;
     }
     const size_t wrote = std::fwrite(pdf.data(), 1, pdf.size(), f);
     const int closed = std::fclose(f);
-    return wrote == pdf.size() && closed == 0 ? VX_OK : VX_ERROR_PLATFORM;
+    return wrote == pdf.size() && closed == 0 ? MV_OK : MV_ERROR_PLATFORM;
 }
 
 std::string base_name(const std::string &path) {
@@ -458,7 +458,7 @@ std::string base_name(const std::string &path) {
 // ---- platforms -----------------------------------------------------------------------------
 
 struct Outcome {
-    vx_result status = VX_ERROR_UNKNOWN;
+    mv_result status = MV_ERROR_UNKNOWN;
     std::string detail;
 };
 
@@ -505,22 +505,22 @@ int run(const std::vector<std::string> &argv, std::string &out) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 255;
 }
 
-Outcome platform_print(const vx_print_job &job) {
+Outcome platform_print(const mv_print_job &job) {
     Outcome o;
     const char *tmp = std::getenv("TMPDIR");
-    std::string path = std::string(tmp != nullptr && tmp[0] != '\0' ? tmp : "/tmp") + "/vexel-print-XXXXXX.pdf";
+    std::string path = std::string(tmp != nullptr && tmp[0] != '\0' ? tmp : "/tmp") + "/miyov-print-XXXXXX.pdf";
     std::vector<char> name(path.begin(), path.end());
     name.push_back('\0');
     const int fd = mkstemps(name.data(), 4);
     if (fd < 0) {
-        o.status = VX_ERROR_PLATFORM;
+        o.status = MV_ERROR_PLATFORM;
         o.detail = "could not create a temporary file";
         return o;
     }
     close(fd);
     path = name.data();
     o.status = write_pdf(job, path);
-    if (o.status != VX_OK) {
+    if (o.status != MV_OK) {
         unlink(path.c_str());
         o.detail = "could not write the PDF";
         return o;
@@ -534,7 +534,7 @@ Outcome platform_print(const vx_print_job &job) {
     argv.push_back(std::to_string(job.copies));
     argv.push_back("-t");
     argv.push_back(job.title.empty() ? std::string("Document") : job.title);
-    if ((job.flags & VX_PRINT_GRAYSCALE) != 0U) {
+    if ((job.flags & MV_PRINT_GRAYSCALE) != 0U) {
         argv.push_back("-o");
         argv.push_back("print-color-mode=monochrome");
     }
@@ -544,22 +544,22 @@ Outcome platform_print(const vx_print_job &job) {
     const int code = run(argv, out);
     unlink(path.c_str()); // lp has copied it into the spool
     if (code == 127) {
-        o.status = VX_ERROR_UNSUPPORTED;
+        o.status = MV_ERROR_UNSUPPORTED;
         o.detail = "no lp command (CUPS is not installed)";
     } else if (code != 0) {
-        o.status = VX_ERROR_PLATFORM;
+        o.status = MV_ERROR_PLATFORM;
         o.detail = "lp failed";
     } else {
-        o.status = VX_OK;
+        o.status = MV_OK;
         o.detail = "sent to " + (job.printer.empty() ? std::string("the default printer") : job.printer) + " (lp)";
     }
     return o;
 }
 
-vx_result platform_enumerate(vx_printer_fn fn, void *userdata) {
+mv_result platform_enumerate(mv_printer_fn fn, void *userdata) {
     std::string names;
     if (run({"lpstat", "-e"}, names) == 127) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     std::string def;
     run({"lpstat", "-d"}, def);
@@ -589,7 +589,7 @@ vx_result platform_enumerate(vx_printer_fn fn, void *userdata) {
     for (const std::string &n : list) {
         fn(n.c_str(), n == default_name, userdata);
     }
-    return VX_OK;
+    return MV_OK;
 }
 
 std::atomic<uint32_t> tokens{0};
@@ -598,12 +598,12 @@ struct DialogRequest {
     std::string parent;
     std::string title;
     uint32_t page_count = 0;
-    vx_print_job_desc initial{};
+    mv_print_job_desc initial{};
     std::string printer;
 };
 
 struct DialogAnswer {
-    vx_result status = VX_ERROR_UNSUPPORTED;
+    mv_result status = MV_ERROR_UNSUPPORTED;
     std::string printer;
     uint32_t copies = 1;
     bool landscape = false;
@@ -633,7 +633,7 @@ void portal_dialog(DialogRequest r, std::function<void(DialogAnswer)> done) {
             sender.erase(0, 1);
         }
         std::replace(sender.begin(), sender.end(), '.', '_');
-        const std::string token = "vexelprint" + std::to_string(++tokens);
+        const std::string token = "miyovprint" + std::to_string(++tokens);
         const std::string handle = "/org/freedesktop/portal/desktop/request/" + sender + "/" + token;
         auto match = std::make_shared<uint32_t>(0);
         auto finished = std::make_shared<bool>(false);
@@ -646,17 +646,17 @@ void portal_dialog(DialogRequest r, std::function<void(DialogAnswer)> done) {
             DialogAnswer a;
             std::vector<Value> args;
             if (!sig.args(args) || args.size() < 2) {
-                a.status = VX_ERROR_PLATFORM;
+                a.status = MV_ERROR_PLATFORM;
                 done(a);
                 return;
             }
             const uint32_t response = args[0].as_u32();
             if (response != 0) {
-                a.status = response == 1 ? VX_ERROR_CANCELLED : VX_ERROR_PLATFORM;
+                a.status = response == 1 ? MV_ERROR_CANCELLED : MV_ERROR_PLATFORM;
                 done(a);
                 return;
             }
-            a.status = VX_OK;
+            a.status = MV_OK;
             if (const Value *settings = args[1].find("settings")) {
                 if (const Value *p = settings->find("printer")) {
                     a.printer = p->as_str();
@@ -700,7 +700,7 @@ void portal_dialog(DialogRequest r, std::function<void(DialogAnswer)> done) {
         key(w, "n-copies");
         w.variant_str(std::to_string(r.initial.copies == 0 ? 1U : r.initial.copies));
         key(w, "orientation");
-        w.variant_str((r.initial.flags & VX_PRINT_LANDSCAPE) != 0U ? "landscape" : "portrait");
+        w.variant_str((r.initial.flags & MV_PRINT_LANDSCAPE) != 0U ? "landscape" : "portrait");
         w.end_array(settings);
         const auto setup = w.begin_array(8);
         w.end_array(setup);
@@ -727,8 +727,8 @@ void portal_dialog(DialogRequest r, std::function<void(DialogAnswer)> done) {
                                              e.find("UnknownInterface") != std::string::npos ||
                                              e.find("NameHasNoOwner") != std::string::npos ||
                                              e.find("Disconnected") != std::string::npos
-                                         ? VX_ERROR_UNSUPPORTED
-                                         : VX_ERROR_PLATFORM;
+                                         ? MV_ERROR_UNSUPPORTED
+                                         : MV_ERROR_PLATFORM;
                           done(a);
                           return;
                       }
@@ -743,13 +743,13 @@ void portal_dialog(DialogRequest r, std::function<void(DialogAnswer)> done) {
     });
 }
 
-std::string parent_handle(vx_window *parent) {
+std::string parent_handle(mv_window *parent) {
     if (parent == nullptr) {
         return std::string();
     }
-    vx_surface_desc s{};
+    mv_surface_desc s{};
     s.struct_size = sizeof(s);
-    if (vx_window_get_surface(parent, &s) != VX_OK || s.kind != VX_SURFACE_X11) {
+    if (mv_window_get_surface(parent, &s) != MV_OK || s.kind != MV_SURFACE_X11) {
         return std::string();
     }
     char buf[32];
@@ -793,7 +793,7 @@ std::wstring default_printer() {
 }
 
 // The printer's DEVMODE with paper, orientation, copies and color applied.
-std::vector<uint8_t> devmode_for(const std::wstring &printer, const vx_print_job &job) {
+std::vector<uint8_t> devmode_for(const std::wstring &printer, const mv_print_job &job) {
     HANDLE h = nullptr;
     std::vector<uint8_t> dm;
     if (!OpenPrinterW(const_cast<wchar_t *>(printer.c_str()), &h, nullptr)) {
@@ -813,7 +813,7 @@ std::vector<uint8_t> devmode_for(const std::wstring &printer, const vx_print_job
             const float pl = landscape ? job.size.width_mm : job.size.height_mm;
             d->dmPaperWidth = static_cast<short>(std::lround(pw * 10.0f));
             d->dmPaperLength = static_cast<short>(std::lround(pl * 10.0f));
-            d->dmColor = static_cast<short>((job.flags & VX_PRINT_GRAYSCALE) != 0U ? DMCOLOR_MONOCHROME : DMCOLOR_COLOR);
+            d->dmColor = static_cast<short>((job.flags & MV_PRINT_GRAYSCALE) != 0U ? DMCOLOR_MONOCHROME : DMCOLOR_COLOR);
             DocumentPropertiesW(nullptr, h, const_cast<wchar_t *>(printer.c_str()), d, d, DM_IN_BUFFER | DM_OUT_BUFFER);
         } else {
             dm.clear();
@@ -823,11 +823,11 @@ std::vector<uint8_t> devmode_for(const std::wstring &printer, const vx_print_job
     return dm;
 }
 
-Outcome platform_print(const vx_print_job &job) {
+Outcome platform_print(const mv_print_job &job) {
     Outcome o;
     const std::wstring printer = job.printer.empty() ? default_printer() : wide(job.printer);
     if (printer.empty()) {
-        o.status = VX_ERROR_NOT_FOUND;
+        o.status = MV_ERROR_NOT_FOUND;
         o.detail = "no printer";
         return o;
     }
@@ -835,7 +835,7 @@ Outcome platform_print(const vx_print_job &job) {
     HDC dc = CreateDCW(L"WINSPOOL", printer.c_str(), nullptr,
                        dm.empty() ? nullptr : reinterpret_cast<const DEVMODEW *>(dm.data()));
     if (dc == nullptr) {
-        o.status = VX_ERROR_NOT_FOUND;
+        o.status = MV_ERROR_NOT_FOUND;
         o.detail = "cannot open the printer";
         return o;
     }
@@ -845,7 +845,7 @@ Outcome platform_print(const vx_print_job &job) {
     di.lpszDocName = title.c_str();
     if (StartDocW(dc, &di) <= 0) {
         DeleteDC(dc);
-        o.status = GetLastError() == ERROR_CANCELLED ? VX_ERROR_CANCELLED : VX_ERROR_PLATFORM;
+        o.status = GetLastError() == ERROR_CANCELLED ? MV_ERROR_CANCELLED : MV_ERROR_PLATFORM;
         o.detail = "StartDoc failed";
         return o;
     }
@@ -859,7 +859,7 @@ Outcome platform_print(const vx_print_job &job) {
     SetBrushOrgEx(dc, 0, 0, nullptr);
     bool ok = true;
     std::vector<uint8_t> bgr;
-    for (const vx_print_job::Page &p : job.pages) {
+    for (const mv_print_job::Page &p : job.pages) {
         if (StartPage(dc) <= 0) {
             ok = false;
             break;
@@ -898,19 +898,19 @@ Outcome platform_print(const vx_print_job &job) {
         AbortDoc(dc);
     }
     DeleteDC(dc);
-    o.status = ok ? VX_OK : VX_ERROR_PLATFORM;
+    o.status = ok ? MV_OK : MV_ERROR_PLATFORM;
     o.detail = ok ? "sent to " + narrow(printer.c_str()) + " (GDI)" : std::string("printing failed");
     return o;
 }
 
-vx_result platform_enumerate(vx_printer_fn fn, void *userdata) {
+mv_result platform_enumerate(mv_printer_fn fn, void *userdata) {
     DWORD needed = 0;
     DWORD count = 0;
     const DWORD flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
     EnumPrintersW(flags, nullptr, 4, nullptr, 0, &needed, &count);
     std::vector<uint8_t> buf(std::max<DWORD>(needed, 1));
     if (needed > 0 && !EnumPrintersW(flags, nullptr, 4, buf.data(), needed, &needed, &count)) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     const std::string def = narrow(default_printer().c_str());
     const auto *info = reinterpret_cast<const PRINTER_INFO_4W *>(buf.data());
@@ -922,63 +922,63 @@ vx_result platform_enumerate(vx_printer_fn fn, void *userdata) {
     for (const std::string &n : names) {
         fn(n.c_str(), n == def, userdata);
     }
-    return VX_OK;
+    return MV_OK;
 }
 
 #else
 
-Outcome platform_print(const vx_print_job &) {
+Outcome platform_print(const mv_print_job &) {
     Outcome o;
-    o.status = VX_ERROR_UNSUPPORTED;
+    o.status = MV_ERROR_UNSUPPORTED;
     o.detail = "no print system";
     return o;
 }
 
-vx_result platform_enumerate(vx_printer_fn, void *) { return VX_ERROR_UNSUPPORTED; }
+mv_result platform_enumerate(mv_printer_fn, void *) { return MV_ERROR_UNSUPPORTED; }
 
 #endif
 
 } // namespace
 
-} // namespace vexel::window::print
+} // namespace miyov::window::print
 
-namespace pr = vexel::window::print;
+namespace pr = miyov::window::print;
 
 extern "C" {
 
-vx_result vx_print_enumerate_printers(vx_printer_fn callback, void *userdata) {
+mv_result mv_print_enumerate_printers(mv_printer_fn callback, void *userdata) {
     if (callback == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (pr::backend_off()) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     try {
         return pr::platform_enumerate(callback, userdata);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
 }
 
-vx_result vx_print_page_pixels(const vx_print_job_desc *desc, vx_print_page_size *out_size) {
-    if (desc == nullptr || out_size == nullptr || desc->struct_size < sizeof(vx_print_job_desc)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_print_page_pixels(const mv_print_job_desc *desc, mv_print_page_size *out_size) {
+    if (desc == nullptr || out_size == nullptr || desc->struct_size < sizeof(mv_print_job_desc)) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     return pr::page_size_of(*desc, *out_size);
 }
 
-vx_result vx_print_job_create(const vx_print_job_desc *desc, vx_print_job **out_job) {
+mv_result mv_print_job_create(const mv_print_job_desc *desc, mv_print_job **out_job) {
     if (out_job != nullptr) {
         *out_job = nullptr;
     }
-    if (desc == nullptr || out_job == nullptr || desc->struct_size < sizeof(vx_print_job_desc) ||
+    if (desc == nullptr || out_job == nullptr || desc->struct_size < sizeof(mv_print_job_desc) ||
         desc->copies > 999) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     try {
-        auto job = std::make_unique<vx_print_job>();
-        const vx_result r = pr::page_size_of(*desc, job->size);
-        if (r != VX_OK) {
+        auto job = std::make_unique<mv_print_job>();
+        const mv_result r = pr::page_size_of(*desc, job->size);
+        if (r != MV_OK) {
             return r;
         }
         job->title = desc->title != nullptr ? desc->title : "";
@@ -988,18 +988,18 @@ vx_result vx_print_job_create(const vx_print_job_desc *desc, vx_print_job **out_
         job->flags = desc->flags;
         *out_job = job.release();
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_print_job_add_page(vx_print_job *job, const void *rgba, int32_t width, int32_t height, int32_t stride) {
+mv_result mv_print_job_add_page(mv_print_job *job, const void *rgba, int32_t width, int32_t height, int32_t stride) {
     if (job == nullptr || rgba == nullptr || width <= 0 || height <= 0 || width > 20000 || height > 20000 ||
         stride < width * 4) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     try {
-        vx_print_job::Page p;
+        mv_print_job::Page p;
         p.width = width;
         p.height = height;
         p.rgb.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 3);
@@ -1017,97 +1017,97 @@ vx_result vx_print_job_add_page(vx_print_job *job, const void *rgba, int32_t wid
         }
         job->pages.push_back(std::move(p));
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-uint32_t vx_print_job_page_count(const vx_print_job *job) {
+uint32_t mv_print_job_page_count(const mv_print_job *job) {
     return job != nullptr ? static_cast<uint32_t>(job->pages.size()) : 0U;
 }
 
-vx_result vx_print_job_submit(vx_print_job *job, vx_print_done_fn done, void *userdata) {
+mv_result mv_print_job_submit(mv_print_job *job, mv_print_done_fn done, void *userdata) {
     if (job == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    std::unique_ptr<vx_print_job> owned(job);
+    std::unique_ptr<mv_print_job> owned(job);
     if (owned->pages.empty()) {
-        return VX_ERROR_INVALID_STATE;
+        return MV_ERROR_INVALID_STATE;
     }
     if (owned->output_file.empty() && pr::backend_off()) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     try {
-        std::thread([j = std::shared_ptr<vx_print_job>(std::move(owned)), done, userdata] {
+        std::thread([j = std::shared_ptr<mv_print_job>(std::move(owned)), done, userdata] {
             pr::Outcome o;
             if (!j->output_file.empty()) {
                 o.status = pr::write_pdf(*j, j->output_file);
                 o.detail = pr::base_name(j->output_file) + ": " + std::to_string(j->pages.size()) +
                            (j->pages.size() == 1 ? " page" : " pages");
-                if (o.status != VX_OK) {
+                if (o.status != MV_OK) {
                     o.detail = pr::base_name(j->output_file) + ": could not write";
                 }
             } else {
                 o = pr::platform_print(*j);
             }
             if (done != nullptr) {
-                vexel::window::post_ui([o, done, userdata] { done(o.status, o.detail.c_str(), userdata); });
+                miyov::window::post_ui([o, done, userdata] { done(o.status, o.detail.c_str(), userdata); });
             }
         }).detach();
     } catch (const std::exception &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-void vx_print_job_destroy(vx_print_job *job) { delete job; }
+void mv_print_job_destroy(mv_print_job *job) { delete job; }
 
-vx_result vx_print_job_write_pdf(const vx_print_job *job, const char *path_utf8) {
+mv_result mv_print_job_write_pdf(const mv_print_job *job, const char *path_utf8) {
     if (job == nullptr || path_utf8 == nullptr || path_utf8[0] == '\0') {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (job->pages.empty()) {
-        return VX_ERROR_INVALID_STATE;
+        return MV_ERROR_INVALID_STATE;
     }
     return pr::write_pdf(*job, path_utf8);
 }
 
-vx_result vx_print_dialog_show(const vx_print_dialog_desc *desc, vx_print_dialog_fn callback, void *userdata) {
-    if (desc == nullptr || callback == nullptr || desc->struct_size < sizeof(vx_print_dialog_desc)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_print_dialog_show(const mv_print_dialog_desc *desc, mv_print_dialog_fn callback, void *userdata) {
+    if (desc == nullptr || callback == nullptr || desc->struct_size < sizeof(mv_print_dialog_desc)) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     // The answer, applied to a copy of the initial settings on the UI thread.
     struct Answer {
-        vx_result status = VX_ERROR_UNSUPPORTED;
+        mv_result status = MV_ERROR_UNSUPPORTED;
         std::string printer;
         uint32_t copies = 1;
         bool landscape = false;
         uint32_t first = 0;
         uint32_t last = 0;
     };
-    vx_print_job_desc initial = desc->initial;
-    initial.struct_size = sizeof(vx_print_job_desc);
+    mv_print_job_desc initial = desc->initial;
+    initial.struct_size = sizeof(mv_print_job_desc);
     const std::string title = desc->title != nullptr ? desc->title : "";
     const std::string printer0 = initial.printer != nullptr ? initial.printer : "";
     const std::string output0 = initial.output_file != nullptr ? initial.output_file : "";
     const std::string jtitle0 = initial.title != nullptr ? initial.title : "";
     auto deliver = [callback, userdata, initial, printer0, output0, jtitle0](Answer a) {
-        vexel::window::post_ui([callback, userdata, initial, printer0, output0, jtitle0, a] {
-            vx_print_job_desc d = initial;
+        miyov::window::post_ui([callback, userdata, initial, printer0, output0, jtitle0, a] {
+            mv_print_job_desc d = initial;
             d.title = jtitle0.empty() ? nullptr : jtitle0.c_str();
             d.output_file = output0.empty() ? nullptr : output0.c_str();
-            d.printer = a.status == VX_OK ? (a.printer.empty() ? nullptr : a.printer.c_str())
+            d.printer = a.status == MV_OK ? (a.printer.empty() ? nullptr : a.printer.c_str())
                                           : (printer0.empty() ? nullptr : printer0.c_str());
-            if (a.status == VX_OK) {
+            if (a.status == MV_OK) {
                 d.copies = a.copies;
-                d.flags = a.landscape ? (d.flags | VX_PRINT_LANDSCAPE) : (d.flags & ~static_cast<uint32_t>(VX_PRINT_LANDSCAPE));
+                d.flags = a.landscape ? (d.flags | MV_PRINT_LANDSCAPE) : (d.flags & ~static_cast<uint32_t>(MV_PRINT_LANDSCAPE));
             }
             callback(a.status, &d, a.first, a.last, userdata);
         });
     };
     if (pr::backend_off()) {
         deliver(Answer{});
-        return VX_OK;
+        return MV_OK;
     }
 #if defined(__linux__)
     pr::DialogRequest r;
@@ -1126,18 +1126,18 @@ vx_result vx_print_dialog_show(const vx_print_dialog_desc *desc, vx_print_dialog
         a.last = da.last;
         deliver(a);
     });
-    return VX_OK;
+    return MV_OK;
 #elif defined(_WIN32)
     HWND owner = nullptr;
     if (desc->parent != nullptr) {
-        vx_surface_desc s{};
+        mv_surface_desc s{};
         s.struct_size = sizeof(s);
-        if (vx_window_get_surface(desc->parent, &s) == VX_OK && s.kind == VX_SURFACE_WIN32) {
+        if (mv_window_get_surface(desc->parent, &s) == MV_OK && s.kind == MV_SURFACE_WIN32) {
             owner = static_cast<HWND>(s.native_window);
         }
     }
     const uint32_t pages = desc->page_count;
-    const bool landscape0 = (initial.flags & VX_PRINT_LANDSCAPE) != 0U;
+    const bool landscape0 = (initial.flags & MV_PRINT_LANDSCAPE) != 0U;
     const uint32_t copies0 = initial.copies == 0 ? 1U : initial.copies;
     try {
         std::thread([owner, pages, landscape0, copies0, printer0, deliver] {
@@ -1191,9 +1191,9 @@ vx_result vx_print_dialog_show(const vx_print_dialog_desc *desc, vx_print_dialog
             Answer a;
             const HRESULT r = PrintDlgExW(&pd);
             if (FAILED(r)) {
-                a.status = VX_ERROR_PLATFORM;
+                a.status = MV_ERROR_PLATFORM;
             } else if (pd.dwResultAction == PD_RESULT_PRINT) {
-                a.status = VX_OK;
+                a.status = MV_OK;
                 if (pd.hDevNames != nullptr) {
                     const auto *dn = static_cast<const DEVNAMES *>(GlobalLock(pd.hDevNames));
                     a.printer = pr::narrow(reinterpret_cast<const wchar_t *>(dn) + dn->wDeviceOffset);
@@ -1211,7 +1211,7 @@ vx_result vx_print_dialog_show(const vx_print_dialog_desc *desc, vx_print_dialog
                     a.last = range.nToPage;
                 }
             } else {
-                a.status = VX_ERROR_CANCELLED;
+                a.status = MV_ERROR_CANCELLED;
             }
             if (pd.hDevMode != nullptr) {
                 GlobalFree(pd.hDevMode);
@@ -1228,13 +1228,13 @@ vx_result vx_print_dialog_show(const vx_print_dialog_desc *desc, vx_print_dialog
             deliver(a);
         }).detach();
     } catch (const std::exception &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 #else
     (void)title;
     deliver(Answer{});
-    return VX_OK;
+    return MV_OK;
 #endif
 }
 

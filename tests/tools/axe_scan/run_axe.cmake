@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # Builds and runs axe_scan for the native.editor.axe.win32 test:
 #   cmake -DDOTNET=<dotnet> -DPROJECT=<axe_scan.csproj> -DEDITOR=<text_editor.exe>

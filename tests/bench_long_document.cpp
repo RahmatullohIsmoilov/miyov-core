@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Frame-time budget: a long multi-script document scrolled and edited the
 // way an editor built on Layer 1 would do it, headless (no window):
@@ -7,12 +7,12 @@
 //   document  2,000 paragraphs cycled from tests/data/multiscript.txt (Latin,
 //             Cyrillic, Greek, Arabic, Hebrew, Devanagari, Chinese, Japanese,
 //             Korean, mixed bidi), about 400 KB of UTF-8
-//   shaping   vexel-text: one vx_text_layout per paragraph, created lazily
+//   shaping   miyov-text: one mv_text_layout per paragraph, created lazily
 //             when it first scrolls into view, re-created when edited
-//   layout    vexel-layout: toolbar, sidebar and a scroll view whose content
+//   layout    miyov-layout: toolbar, sidebar and a scroll view whose content
 //             column has one measured node per paragraph, solved every
 //             frame (incremental: only the changed paragraphs are measured)
-//   painting  vexel-render software canvas, 1280x800 logical at the given
+//   painting  miyov-render software canvas, 1280x800 logical at the given
 //             scale, whole frame repainted (worst case: no damage culling):
 //             chrome, visible paragraphs, selection rects and caret
 //
@@ -23,21 +23,21 @@
 //
 // Budget: every frame after the first <= 16.7 ms (60 Hz); the first frame
 // (cold glyph atlas, font fallback) <= 100 ms, part of the startup budget. Shared CI machines preempt
-// processes at random, so the run is repeated (VEXEL_BENCH_RUNS, default 3)
+// processes at random, so the run is repeated (MIYOV_BENCH_RUNS, default 3)
 // with identical, deterministic input and each frame's time is the minimum
 // over runs: a frame that is really slow is slow in every run, a frame that
 // was preempted once is not. The raw worst frame is reported as well.
 // The gate applies only to optimized builds without sanitizers
-// (VEXEL_BENCH_ENFORCE); other builds report the numbers.
+// (MIYOV_BENCH_ENFORCE); other builds report the numbers.
 //
-// Options: --scale <s>  (default 1), VEXEL_BENCH_REPORT=<file> appends a
+// Options: --scale <s>  (default 1), MIYOV_BENCH_REPORT=<file> appends a
 // Markdown table row for the CI job summary.
 
-#include "vx_test.hpp"
+#include "mv_test.hpp"
 
-#include <vexel/layout.h>
-#include <vexel/render.h>
-#include <vexel/text.h>
+#include <miyov/layout.h>
+#include <miyov/render.h>
+#include <miyov/text.h>
 
 #include <algorithm>
 #include <chrono>
@@ -51,8 +51,8 @@
 #include <string>
 #include <vector>
 
-#ifndef VEXEL_TEST_FONT_DIR
-#error "VEXEL_TEST_FONT_DIR must point at tests/fonts"
+#ifndef MIYOV_TEST_FONT_DIR
+#error "MIYOV_TEST_FONT_DIR must point at tests/fonts"
 #endif
 
 namespace {
@@ -73,12 +73,12 @@ constexpr double kBudgetMs = 1000.0 / 60.0;
 // < 100 ms to the first painted window), not the per-frame budget.
 constexpr double kFirstFrameBudgetMs = 100.0;
 
-const char *kChain = "Vexel Sans, Vexel Arabic, Vexel Hebrew, Vexel Devanagari, Vexel CJK";
+const char *kChain = "Miyov Sans, Miyov Arabic, Miyov Hebrew, Miyov Devanagari, Miyov CJK";
 
 struct Paragraph {
     std::string text;
-    vx_text_layout *layout = nullptr;
-    vx_layout_node *node = nullptr; // owned by the layout tree
+    mv_text_layout *layout = nullptr;
+    mv_layout_node *node = nullptr; // owned by the layout tree
     float height = kEstimatedHeight;
 };
 
@@ -91,95 +91,95 @@ struct FrameTimes {
 
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
-vx_size measure_paragraph(vx_layout_node *, vx_size available, void *userdata) {
+mv_size measure_paragraph(mv_layout_node *, mv_size available, void *userdata) {
     const auto *p = static_cast<const Paragraph *>(userdata);
-    return vx_size{std::isfinite(available.width) ? available.width : kWidth, p->height};
+    return mv_size{std::isfinite(available.width) ? available.width : kWidth, p->height};
 }
 
 class Document {
   public:
     Document(const std::vector<std::string> &lines, float scale) : scale_(scale) {
-        VX_CHECK_EQ(vx_text_context_create(&ctx_), VX_OK);
-        const char *files[][2] = {{"Vexel Sans", "VexelTestSans.ttf"},
-                                  {"Vexel Arabic", "VexelTestArabic.ttf"},
-                                  {"Vexel Hebrew", "VexelTestHebrew.ttf"},
-                                  {"Vexel Devanagari", "VexelTestDevanagari.ttf"},
-                                  {"Vexel CJK", "VexelTestCJK.otf"}};
+        MV_CHECK_EQ(mv_text_context_create(&ctx_), MV_OK);
+        const char *files[][2] = {{"Miyov Sans", "MiyovTestSans.ttf"},
+                                  {"Miyov Arabic", "MiyovTestArabic.ttf"},
+                                  {"Miyov Hebrew", "MiyovTestHebrew.ttf"},
+                                  {"Miyov Devanagari", "MiyovTestDevanagari.ttf"},
+                                  {"Miyov CJK", "MiyovTestCJK.otf"}};
         for (const auto &f : files) {
-            const std::string path = std::string(VEXEL_TEST_FONT_DIR) + "/" + f[1];
-            VX_CHECK_EQ(vx_font_register_file(ctx_, f[0], path.c_str()), VX_OK);
+            const std::string path = std::string(MIYOV_TEST_FONT_DIR) + "/" + f[1];
+            MV_CHECK_EQ(mv_font_register_file(ctx_, f[0], path.c_str()), MV_OK);
         }
-        vx_font_desc fd{};
+        mv_font_desc fd{};
         fd.struct_size = sizeof(fd);
         fd.family = kChain;
         fd.size = 16.0f;
-        VX_CHECK_EQ(vx_font_create(ctx_, &fd, &font_), VX_OK);
+        MV_CHECK_EQ(mv_font_create(ctx_, &fd, &font_), MV_OK);
 
-        vx_canvas_desc cd{};
+        mv_canvas_desc cd{};
         cd.struct_size = sizeof(cd);
-        cd.backend = VX_RENDER_BACKEND_SOFTWARE;
-        cd.surface.struct_size = sizeof(vx_surface_desc);
-        cd.surface.kind = VX_SURFACE_HEADLESS;
+        cd.backend = MV_RENDER_BACKEND_SOFTWARE;
+        cd.surface.struct_size = sizeof(mv_surface_desc);
+        cd.surface.kind = MV_SURFACE_HEADLESS;
         cd.surface.pixel_width = static_cast<int32_t>(std::lround(kWidth * scale));
         cd.surface.pixel_height = static_cast<int32_t>(std::lround(kHeight * scale));
         cd.surface.dpi_scale = scale;
-        VX_CHECK_EQ(vx_canvas_create(&cd, &canvas_), VX_OK);
+        MV_CHECK_EQ(mv_canvas_create(&cd, &canvas_), MV_OK);
 
         // root (column): toolbar, body (row): sidebar, editor (column of paragraphs)
-        vx_layout_style s;
-        vx_layout_style_init(&s);
-        VX_CHECK_EQ(vx_layout_node_create(&root_), VX_OK);
-        s.direction = VX_FLEX_COLUMN;
-        s.width = vx_dimension{kWidth, VX_UNIT_POINTS};
-        s.height = vx_dimension{kHeight, VX_UNIT_POINTS};
-        vx_layout_node_set_style(root_, &s);
+        mv_layout_style s;
+        mv_layout_style_init(&s);
+        MV_CHECK_EQ(mv_layout_node_create(&root_), MV_OK);
+        s.direction = MV_FLEX_COLUMN;
+        s.width = mv_dimension{kWidth, MV_UNIT_POINTS};
+        s.height = mv_dimension{kHeight, MV_UNIT_POINTS};
+        mv_layout_node_set_style(root_, &s);
 
-        vx_layout_node *toolbar = nullptr;
-        vx_layout_node_create(&toolbar);
-        vx_layout_style_init(&s);
-        s.height = vx_dimension{kToolbar, VX_UNIT_POINTS};
-        vx_layout_node_set_style(toolbar, &s);
-        vx_layout_node_append_child(root_, toolbar);
+        mv_layout_node *toolbar = nullptr;
+        mv_layout_node_create(&toolbar);
+        mv_layout_style_init(&s);
+        s.height = mv_dimension{kToolbar, MV_UNIT_POINTS};
+        mv_layout_node_set_style(toolbar, &s);
+        mv_layout_node_append_child(root_, toolbar);
 
-        vx_layout_node *body = nullptr;
-        vx_layout_node_create(&body);
-        vx_layout_style_init(&s);
-        s.direction = VX_FLEX_ROW;
+        mv_layout_node *body = nullptr;
+        mv_layout_node_create(&body);
+        mv_layout_style_init(&s);
+        s.direction = MV_FLEX_ROW;
         s.flex_grow = 1.0f;
-        s.flex_basis = vx_dimension{0.0f, VX_UNIT_POINTS};
-        s.min_height = vx_dimension{0.0f, VX_UNIT_POINTS};
-        vx_layout_node_set_style(body, &s);
-        vx_layout_node_append_child(root_, body);
+        s.flex_basis = mv_dimension{0.0f, MV_UNIT_POINTS};
+        s.min_height = mv_dimension{0.0f, MV_UNIT_POINTS};
+        mv_layout_node_set_style(body, &s);
+        mv_layout_node_append_child(root_, body);
 
-        vx_layout_node *sidebar = nullptr;
-        vx_layout_node_create(&sidebar);
-        vx_layout_style_init(&s);
-        s.width = vx_dimension{kSidebar, VX_UNIT_POINTS};
-        vx_layout_node_set_style(sidebar, &s);
-        vx_layout_node_append_child(body, sidebar);
+        mv_layout_node *sidebar = nullptr;
+        mv_layout_node_create(&sidebar);
+        mv_layout_style_init(&s);
+        s.width = mv_dimension{kSidebar, MV_UNIT_POINTS};
+        mv_layout_node_set_style(sidebar, &s);
+        mv_layout_node_append_child(body, sidebar);
 
         // Scroll view: fills the rest of the body (min size 0, like an
         // overflow container) and holds one auto-height content column.
-        vx_layout_node *view = nullptr;
-        vx_layout_node_create(&view);
-        vx_layout_style_init(&s);
-        s.direction = VX_FLEX_COLUMN;
+        mv_layout_node *view = nullptr;
+        mv_layout_node_create(&view);
+        mv_layout_style_init(&s);
+        s.direction = MV_FLEX_COLUMN;
         s.flex_grow = 1.0f;
         s.flex_shrink = 1.0f;
-        s.flex_basis = vx_dimension{0.0f, VX_UNIT_POINTS};
-        s.min_width = vx_dimension{0.0f, VX_UNIT_POINTS};
-        s.min_height = vx_dimension{0.0f, VX_UNIT_POINTS};
-        vx_layout_node_set_style(view, &s);
-        vx_layout_node_append_child(body, view);
+        s.flex_basis = mv_dimension{0.0f, MV_UNIT_POINTS};
+        s.min_width = mv_dimension{0.0f, MV_UNIT_POINTS};
+        s.min_height = mv_dimension{0.0f, MV_UNIT_POINTS};
+        mv_layout_node_set_style(view, &s);
+        mv_layout_node_append_child(body, view);
 
-        vx_layout_node_create(&editor_);
-        vx_layout_style_init(&s);
-        s.direction = VX_FLEX_COLUMN;
+        mv_layout_node_create(&editor_);
+        mv_layout_style_init(&s);
+        s.direction = MV_FLEX_COLUMN;
         s.flex_shrink = 0.0f;
         s.row_gap = kParagraphGap;
-        s.padding = vx_edges{kPadding, kPadding, kPadding, kPadding};
-        vx_layout_node_set_style(editor_, &s);
-        vx_layout_node_append_child(view, editor_);
+        s.padding = mv_edges{kPadding, kPadding, kPadding, kPadding};
+        mv_layout_node_set_style(editor_, &s);
+        mv_layout_node_append_child(view, editor_);
 
         paragraphs_.resize(kParagraphs);
         for (int i = 0; i < kParagraphs; ++i) {
@@ -188,24 +188,24 @@ class Document {
             if (i % 7 == 3) { // some longer paragraphs: two source lines joined
                 p.text += " " + lines[static_cast<size_t>(i + 3) % lines.size()];
             }
-            vx_layout_node_create(&p.node);
-            vx_layout_style_init(&s);
+            mv_layout_node_create(&p.node);
+            mv_layout_style_init(&s);
             s.flex_shrink = 0.0f;
-            vx_layout_node_set_style(p.node, &s);
-            vx_layout_node_set_measure(p.node, measure_paragraph, &p);
-            vx_layout_node_append_child(editor_, p.node);
+            mv_layout_node_set_style(p.node, &s);
+            mv_layout_node_set_measure(p.node, measure_paragraph, &p);
+            mv_layout_node_append_child(editor_, p.node);
         }
         text_width_ = kWidth - kSidebar - 2.0f * kPadding;
     }
 
     ~Document() {
         for (Paragraph &p : paragraphs_) {
-            vx_text_layout_destroy(p.layout);
+            mv_text_layout_destroy(p.layout);
         }
-        vx_layout_node_destroy(root_);
-        vx_canvas_destroy(canvas_);
-        vx_font_destroy(font_);
-        vx_text_context_destroy(ctx_);
+        mv_layout_node_destroy(root_);
+        mv_canvas_destroy(canvas_);
+        mv_font_destroy(font_);
+        mv_text_context_destroy(ctx_);
     }
     Document(const Document &) = delete;
     Document &operator=(const Document &) = delete;
@@ -232,9 +232,9 @@ class Document {
         // (estimated heights are replaced by real ones).
         for (int pass = 0; pass < 3; ++pass) {
             mark = Clock::now();
-            VX_CHECK_EQ(vx_layout_compute(root_, vx_size{kWidth, kHeight}), VX_OK);
-            vx_rect frame{};
-            vx_layout_node_get_frame(editor_, &frame);
+            MV_CHECK_EQ(mv_layout_compute(root_, mv_size{kWidth, kHeight}), MV_OK);
+            mv_rect frame{};
+            mv_layout_node_get_frame(editor_, &frame);
             editor_frame_ = frame;
             content_height_ = frame.height;
             find_visible();
@@ -269,7 +269,7 @@ class Document {
     }
     void backspace() {
         Paragraph &p = paragraphs_[edit_];
-        const size_t prev = vx_utf8_prev_grapheme(p.text.data(), p.text.size(), caret_);
+        const size_t prev = mv_utf8_prev_grapheme(p.text.data(), p.text.size(), caret_);
         p.text.erase(prev, caret_ - prev);
         caret_ = prev;
         anchor_ = std::min(anchor_, caret_);
@@ -280,7 +280,7 @@ class Document {
         const Paragraph &p = paragraphs_[edit_];
         if (p.layout != nullptr) {
             size_t out = caret_;
-            vx_text_layout_move_caret(p.layout, caret_, motion, &out);
+            mv_text_layout_move_caret(p.layout, caret_, motion, &out);
             caret_ = out;
         }
         if (!extend) {
@@ -293,28 +293,28 @@ class Document {
     float viewport_height() const { return kHeight - kToolbar; }
 
     void reshape(Paragraph &p) {
-        vx_text_layout_destroy(p.layout);
+        mv_text_layout_destroy(p.layout);
         p.layout = nullptr;
-        vx_text_layout_desc d{};
+        mv_text_layout_desc d{};
         d.struct_size = sizeof(d);
         d.utf8 = p.text.data();
         d.utf8_length = p.text.size();
         d.font = font_;
         d.max_width = text_width_;
-        VX_CHECK_EQ(vx_text_layout_create(ctx_, &d, &p.layout), VX_OK);
-        vx_text_metrics m{};
-        vx_text_layout_get_metrics(p.layout, &m);
+        MV_CHECK_EQ(mv_text_layout_create(ctx_, &d, &p.layout), MV_OK);
+        mv_text_metrics m{};
+        mv_text_layout_get_metrics(p.layout, &m);
         if (m.height != p.height) {
             p.height = m.height;
-            vx_layout_node_mark_dirty(p.node);
+            mv_layout_node_mark_dirty(p.node);
         }
     }
 
     void find_visible() {
         // Paragraph frames are in editor space and increase with the index.
         auto top_of = [&](size_t i) {
-            vx_rect f{};
-            vx_layout_node_get_frame(paragraphs_[i].node, &f);
+            mv_rect f{};
+            mv_layout_node_get_frame(paragraphs_[i].node, &f);
             return f;
         };
         const float view_top = scroll_;
@@ -323,7 +323,7 @@ class Document {
         size_t hi = paragraphs_.size();
         while (lo < hi) { // first paragraph whose bottom is below the view top
             const size_t mid = (lo + hi) / 2;
-            const vx_rect f = top_of(mid);
+            const mv_rect f = top_of(mid);
             if (f.y + f.height < view_top) {
                 lo = mid + 1;
             } else {
@@ -353,10 +353,10 @@ class Document {
         if (p.layout == nullptr) {
             return;
         }
-        vx_rect caret{};
-        vx_text_layout_caret_rect(p.layout, caret_, &caret);
-        vx_rect f{};
-        vx_layout_node_get_frame(p.node, &f);
+        mv_rect caret{};
+        mv_text_layout_caret_rect(p.layout, caret_, &caret);
+        mv_rect f{};
+        mv_layout_node_get_frame(p.node, &f);
         const float y = f.y + caret.y;
         if (y < scroll_) {
             scroll_ = y;
@@ -365,57 +365,57 @@ class Document {
         }
     }
 
-    static void draw_glyphs(const vx_image_view *atlas, const vx_image_quad *quads, size_t count, void *userdata) {
+    static void draw_glyphs(const mv_image_view *atlas, const mv_image_quad *quads, size_t count, void *userdata) {
         auto *self = static_cast<Document *>(userdata);
-        if (vx_canvas_draw_image_quads(self->canvas_, atlas, quads, count, vx_color{0.1f, 0.1f, 0.12f, 1.0f}) !=
-            VX_OK) {
+        if (mv_canvas_draw_image_quads(self->canvas_, atlas, quads, count, mv_color{0.1f, 0.1f, 0.12f, 1.0f}) !=
+            MV_OK) {
             self->draw_errors_++;
         }
     }
 
     void paint() {
-        VX_CHECK_EQ(vx_canvas_begin_frame(canvas_, nullptr), VX_OK);
-        vx_canvas_clear(canvas_, vx_color{1.0f, 1.0f, 1.0f, 1.0f});
-        const vx_rect toolbar{0.0f, 0.0f, kWidth, kToolbar};
-        vx_canvas_fill_rect(canvas_, &toolbar, vx_color{0.93f, 0.93f, 0.95f, 1.0f});
-        const vx_rect sidebar{0.0f, kToolbar, kSidebar, kHeight - kToolbar};
-        vx_canvas_fill_rect(canvas_, &sidebar, vx_color{0.96f, 0.96f, 0.97f, 1.0f});
+        MV_CHECK_EQ(mv_canvas_begin_frame(canvas_, nullptr), MV_OK);
+        mv_canvas_clear(canvas_, mv_color{1.0f, 1.0f, 1.0f, 1.0f});
+        const mv_rect toolbar{0.0f, 0.0f, kWidth, kToolbar};
+        mv_canvas_fill_rect(canvas_, &toolbar, mv_color{0.93f, 0.93f, 0.95f, 1.0f});
+        const mv_rect sidebar{0.0f, kToolbar, kSidebar, kHeight - kToolbar};
+        mv_canvas_fill_rect(canvas_, &sidebar, mv_color{0.96f, 0.96f, 0.97f, 1.0f});
 
         const float ex = kSidebar;
         const float ey = kToolbar;
-        const vx_rect view{ex, ey, kWidth - ex, kHeight - ey};
-        vx_canvas_push_clip(canvas_, &view);
+        const mv_rect view{ex, ey, kWidth - ex, kHeight - ey};
+        mv_canvas_push_clip(canvas_, &view);
         for (size_t i = first_; i < last_; ++i) {
             const Paragraph &p = paragraphs_[i];
             if (p.layout == nullptr) {
                 continue;
             }
-            vx_rect f{};
-            vx_layout_node_get_frame(p.node, &f);
-            const vx_point origin{ex + f.x, ey + f.y - scroll_};
+            mv_rect f{};
+            mv_layout_node_get_frame(p.node, &f);
+            const mv_point origin{ex + f.x, ey + f.y - scroll_};
             if (i == edit_ && caret_ != anchor_) {
-                vx_rect rects[64];
+                mv_rect rects[64];
                 size_t n = 0;
-                vx_text_layout_selection_rects(p.layout, anchor_, caret_, rects, 64, &n);
+                mv_text_layout_selection_rects(p.layout, anchor_, caret_, rects, 64, &n);
                 for (size_t k = 0; k < std::min<size_t>(n, 64); ++k) {
-                    vx_rect r = rects[k];
+                    mv_rect r = rects[k];
                     r.x += origin.x;
                     r.y += origin.y;
-                    vx_canvas_fill_rect(canvas_, &r, vx_color{0.6f, 0.75f, 1.0f, 1.0f});
+                    mv_canvas_fill_rect(canvas_, &r, mv_color{0.6f, 0.75f, 1.0f, 1.0f});
                 }
             }
-            vx_text_layout_draw(p.layout, origin, scale_, &view, draw_glyphs, this);
+            mv_text_layout_draw(p.layout, origin, scale_, &view, draw_glyphs, this);
             if (i == edit_) {
-                vx_rect c{};
-                vx_text_layout_caret_rect(p.layout, caret_, &c);
+                mv_rect c{};
+                mv_text_layout_caret_rect(p.layout, caret_, &c);
                 c.x += origin.x;
                 c.y += origin.y;
                 c.width = 1.5f;
-                vx_canvas_fill_rect(canvas_, &c, vx_color{0.0f, 0.0f, 0.0f, 1.0f});
+                mv_canvas_fill_rect(canvas_, &c, mv_color{0.0f, 0.0f, 0.0f, 1.0f});
             }
         }
-        vx_canvas_pop_clip(canvas_);
-        VX_CHECK_EQ(vx_canvas_end_frame(canvas_), VX_OK);
+        mv_canvas_pop_clip(canvas_);
+        MV_CHECK_EQ(mv_canvas_end_frame(canvas_), MV_OK);
     }
 
   public:
@@ -425,12 +425,12 @@ class Document {
 
   private:
     float scale_;
-    vx_text_context *ctx_ = nullptr;
-    vx_font *font_ = nullptr;
-    vx_canvas *canvas_ = nullptr;
-    vx_layout_node *root_ = nullptr;
-    vx_layout_node *editor_ = nullptr;
-    vx_rect editor_frame_{};
+    mv_text_context *ctx_ = nullptr;
+    mv_font *font_ = nullptr;
+    mv_canvas *canvas_ = nullptr;
+    mv_layout_node *root_ = nullptr;
+    mv_layout_node *editor_ = nullptr;
+    mv_rect editor_frame_{};
     std::vector<Paragraph> paragraphs_;
     float text_width_ = 0.0f;
     float scroll_ = 0.0f;
@@ -497,9 +497,9 @@ std::vector<FrameTimes> run_once(const std::vector<std::string> &lines, float sc
             } else if (step < 16) {
                 d.backspace();
             } else if (step < 18) {
-                d.move(VX_CARET_PREV_WORD, true); // grow a selection
+                d.move(MV_CARET_PREV_WORD, true); // grow a selection
             } else {
-                d.move(i % 40 < 20 ? VX_CARET_LINE_DOWN : VX_CARET_LINE_UP, false);
+                d.move(i % 40 < 20 ? MV_CARET_LINE_DOWN : MV_CARET_LINE_UP, false);
             }
         }));
     }
@@ -526,22 +526,22 @@ int main(int argc, char **argv) {
             scale = static_cast<float>(std::atof(argv[i + 1]));
         }
     }
-#if defined(VEXEL_BENCH_ENFORCE)
+#if defined(MIYOV_BENCH_ENFORCE)
     int runs = 3;
     int divisor = 1;
 #else
     int runs = 1;    // numbers are informational only (debug or sanitizer build)
     int divisor = 5; // a shorter script keeps ASan/debug runs within the test timeout
 #endif
-    if (vx_test::test_env("VEXEL_BENCH_FULL") == "1") {
+    if (mv_test::test_env("MIYOV_BENCH_FULL") == "1") {
         divisor = 1;
     }
-    const std::string runs_env = vx_test::test_env("VEXEL_BENCH_RUNS");
+    const std::string runs_env = mv_test::test_env("MIYOV_BENCH_RUNS");
     if (!runs_env.empty()) {
         runs = std::max(1, std::atoi(runs_env.c_str()));
     }
 
-    std::ifstream in(std::string(VEXEL_TEST_DATA_DIR) + "/multiscript.txt", std::ios::binary);
+    std::ifstream in(std::string(MIYOV_TEST_DATA_DIR) + "/multiscript.txt", std::ios::binary);
     std::vector<std::string> lines;
     for (std::string line; std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') {
@@ -551,7 +551,7 @@ int main(int argc, char **argv) {
             lines.push_back(line);
         }
     }
-    VX_CHECK(lines.size() >= 10);
+    MV_CHECK(lines.size() >= 10);
 
     std::vector<Phase> phases;
     std::vector<FrameTimes> best;
@@ -573,7 +573,7 @@ int main(int argc, char **argv) {
             }
         }
     }
-    VX_CHECK_EQ(draw_errors, 0);
+    MV_CHECK_EQ(draw_errors, 0);
 
     std::printf("long document: %d paragraphs, %zu KB UTF-8, %.0fx%.0f logical at scale %.2f, %d run(s)%s\n",
                 kParagraphs, doc_bytes / 1024, static_cast<double>(kWidth), static_cast<double>(kHeight),
@@ -605,7 +605,7 @@ int main(int argc, char **argv) {
     std::printf("first frame %.2f ms (cold glyph atlas and font fallback), budget %.0f ms\n", best[0].total,
                 kFirstFrameBudgetMs);
 
-    const std::string report = vx_test::test_env("VEXEL_BENCH_REPORT");
+    const std::string report = mv_test::test_env("MIYOV_BENCH_REPORT");
     if (!report.empty()) {
         std::ofstream out(report, std::ios::app);
         std::vector<double> all;
@@ -620,14 +620,14 @@ int main(int argc, char **argv) {
         out << row;
     }
 
-#if defined(VEXEL_BENCH_ENFORCE)
-    VX_CHECK(worst <= kBudgetMs);
-    VX_CHECK(best[0].total <= kFirstFrameBudgetMs);
+#if defined(MIYOV_BENCH_ENFORCE)
+    MV_CHECK(worst <= kBudgetMs);
+    MV_CHECK(best[0].total <= kFirstFrameBudgetMs);
     if (worst > kBudgetMs) {
         std::printf("FAIL  frame %zu took %.2f ms, over the %.1f ms budget\n", worst_frame, worst, kBudgetMs);
     }
 #else
     std::printf("NOTE  budget not enforced in this build (debug or sanitizers)\n");
 #endif
-    VX_TEST_MAIN_END();
+    MV_TEST_MAIN_END();
 }

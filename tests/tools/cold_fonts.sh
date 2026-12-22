@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # Drops every installed font file from the page cache (as on a freshly booted
 # machine), then runs the command. GNU dd's iflag=nocache with count=0 asks

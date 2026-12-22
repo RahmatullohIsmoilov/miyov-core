@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # The text_editor example read like Orca reads it, on a private X server
 # and a private AT-SPI bus (never your desktop):

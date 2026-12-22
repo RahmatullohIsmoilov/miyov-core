@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2): application lifecycle and the framework loop.
+// miyov-ui (Layer 2): application lifecycle and the framework loop.
 //
 // Layering rule: files under src/framework/ include ONLY public headers from
-// include/vexel/. This is enforced by the `layering` test.
+// include/miyov/. This is enforced by the `layering` test.
 //
-// vx_app_run() is a vx_wait_events() loop: between frames it blocks in the
+// mv_app_run() is a mv_wait_events() loop: between frames it blocks in the
 // OS until input, damage, a posted task, a due timer or an idle trim. With
 // nothing changing it makes no wakeups at all once the trims are done.
 
@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
@@ -59,11 +59,11 @@ bool startup_trace_on() {
         char *env = nullptr;
 #if defined(_MSC_VER)
         size_t len = 0;
-        if (_dupenv_s(&env, &len, "VEXEL_STARTUP_TRACE") != 0) {
+        if (_dupenv_s(&env, &len, "MIYOV_STARTUP_TRACE") != 0) {
             env = nullptr;
         }
 #else
-        env = std::getenv("VEXEL_STARTUP_TRACE");
+        env = std::getenv("MIYOV_STARTUP_TRACE");
 #endif
         t.enabled = env != nullptr && env[0] != '\0' && std::strcmp(env, "0") != 0 ? 1 : 0;
 #if defined(_MSC_VER)
@@ -89,7 +89,7 @@ void startup_report() {
     std::fflush(stderr);
 }
 
-// VEXEL_STARTUP_REPORT=<file>: bench_framework --startup sets it, and the
+// MIYOV_STARTUP_REPORT=<file>: bench_framework --startup sets it, and the
 // first presented frame writes the steady clock's time there (QPC on
 // Windows, CLOCK_MONOTONIC elsewhere: the same clock in every process), so
 // the benchmark stops at that frame rather than at the process exit.
@@ -98,12 +98,12 @@ void startup_report_stamp() {
 #if defined(_MSC_VER)
     char *env = nullptr;
     size_t len = 0;
-    if (_dupenv_s(&env, &len, "VEXEL_STARTUP_REPORT") == 0 && env != nullptr) {
+    if (_dupenv_s(&env, &len, "MIYOV_STARTUP_REPORT") == 0 && env != nullptr) {
         path = env;
     }
     std::free(env);
 #else
-    if (const char *env = std::getenv("VEXEL_STARTUP_REPORT")) {
+    if (const char *env = std::getenv("MIYOV_STARTUP_REPORT")) {
         path = env;
     }
 #endif
@@ -165,26 +165,26 @@ void startup_mark(const char *what) {
     if (t.reported || !startup_trace_on() || t.count >= StartupTrace::kMax) {
         return;
     }
-    t.marks[t.count++] = StartupTrace::Mark{what, vx_process_uptime_ms()};
+    t.marks[t.count++] = StartupTrace::Mark{what, mv_process_uptime_ms()};
 }
 
-vx_font *App::font(const std::string &family, float size, uint32_t weight) {
+mv_font *App::font(const std::string &family, float size, uint32_t weight) {
     FontKey key{family, size, weight};
     auto it = fonts.find(key);
     if (it != fonts.end()) {
         return it->second;
     }
-    vx_font_desc d{};
+    mv_font_desc d{};
     d.struct_size = sizeof(d);
     d.family = family.c_str();
     d.size = size;
     d.weight = weight;
-    vx_font *f = nullptr;
-    if (vx_font_create(text, &d, &f) != VX_OK) {
+    mv_font *f = nullptr;
+    if (mv_font_create(text, &d, &f) != MV_OK) {
         // The chain had nothing usable: the generic family always resolves
         // when any font is installed.
         d.family = "sans-serif";
-        if (vx_font_create(text, &d, &f) != VX_OK) {
+        if (mv_font_create(text, &d, &f) != MV_OK) {
             return nullptr;
         }
     }
@@ -192,12 +192,12 @@ vx_font *App::font(const std::string &family, float size, uint32_t weight) {
     // chrome presets reuses every shaped text layout when the installed
     // fonts make the presets look alike (e.g. Segoe UI on Windows).
     char face[128] = {0};
-    vx_font_get_face_family(f, 0, face, sizeof(face));
+    mv_font_get_face_family(f, 0, face, sizeof(face));
     FontKey face_key{face, size, weight};
     try {
         if (face[0] != '\0') {
             if (auto same = faces.find(face_key); same != faces.end()) {
-                vx_font_destroy(f);
+                mv_font_destroy(f);
                 fonts.emplace(std::move(key), same->second);
                 return same->second;
             }
@@ -209,7 +209,7 @@ vx_font *App::font(const std::string &family, float size, uint32_t weight) {
         fonts.emplace(std::move(key), f);
     } catch (const std::bad_alloc &) {
         if (owned_fonts.empty() || owned_fonts.back() != f) {
-            vx_font_destroy(f);
+            mv_font_destroy(f);
         }
         return nullptr;
     }
@@ -248,7 +248,7 @@ void App::run_tasks() {
         now.swap(tasks);
     }
     for (const Task &t : now) {
-        t.fn(static_cast<vx_app *>(this), t.userdata);
+        t.fn(static_cast<mv_app *>(this), t.userdata);
     }
 }
 
@@ -268,7 +268,7 @@ void App::run_timers() {
                                 [now](const Timer &t) { return t.interval_ms == 0 && t.due <= now; }),
                  timers.end());
     for (const Timer &t : due) {
-        t.fn(static_cast<vx_app *>(this), t.userdata);
+        t.fn(static_cast<mv_app *>(this), t.userdata);
     }
 }
 
@@ -287,10 +287,10 @@ void App::run_trims() {
     }
     for (auto &w : windows) {
         if (w->canvas != nullptr) {
-            vx_canvas_trim(w->canvas);
+            mv_canvas_trim(w->canvas);
         }
     }
-    vx_text_context_trim(text);
+    mv_text_context_trim(text);
 }
 
 void App::flush_windows() {
@@ -307,7 +307,7 @@ void App::flush_windows() {
         list.push_back(w.get());
     }
     for (UiWindow *w : list) {
-        if (std::find_if(windows.begin(), windows.end(), [w](const std::unique_ptr<vx_ui_window> &p) {
+        if (std::find_if(windows.begin(), windows.end(), [w](const std::unique_ptr<mv_ui_window> &p) {
                 return p.get() == w;
             }) == windows.end()) {
             continue;
@@ -336,7 +336,7 @@ uint32_t App::next_wait_ms() const {
         next = std::min(next, long_trim_at);
     }
     if (next == Clock::time_point::max()) {
-        return VX_WAIT_FOREVER;
+        return MV_WAIT_FOREVER;
     }
     if (next <= now) {
         return 0;
@@ -358,13 +358,13 @@ App::~App() {
     model_destroy_all(*this);
     inspector.reset();
     if (appearance_watch != 0) {
-        vx_desktop_unwatch_appearance(appearance_watch);
+        mv_desktop_unwatch_appearance(appearance_watch);
         appearance_watch = 0;
     }
     drag = WidgetDrag{};
     popouts.clear();
     // Built-in dialogs still open are dismissed (file dialogs report
-    // VX_ERROR_CANCELLED, message boxes what Escape answers): every dialog
+    // MV_ERROR_CANCELLED, message boxes what Escape answers): every dialog
     // callback runs exactly once. (Index loop: a callback may open windows.)
     for (size_t i = 0; i < windows.size(); ++i) {
         if (windows[i]->on_close) {
@@ -380,7 +380,7 @@ App::~App() {
     // Widgets unbind from signals as they go. One window at a time, after it
     // left the list: a window's destructor walks the others (owners, pop-outs).
     while (!windows.empty()) {
-        std::unique_ptr<vx_ui_window> w = std::move(windows.back());
+        std::unique_ptr<mv_ui_window> w = std::move(windows.back());
         windows.pop_back();
         w.reset();
     }
@@ -391,66 +391,66 @@ App::~App() {
     i18n.reset();
     fonts.clear();
     faces.clear();
-    for (vx_font *f : owned_fonts) {
-        vx_font_destroy(f);
+    for (mv_font *f : owned_fonts) {
+        mv_font_destroy(f);
     }
     owned_fonts.clear();
     if (loop_retained) {
-        vx_loop_release();
+        mv_loop_release();
         loop_retained = false;
     }
     if (text != nullptr) {
-        vx_text_context_destroy(text);
+        mv_text_context_destroy(text);
         text = nullptr;
     }
 }
 
-} // namespace vexel::ui
+} // namespace miyov::ui
 
-using vexel::ui::App;
+using miyov::ui::App;
 
 extern "C" {
 
-vx_result vx_app_create(const vx_app_desc *desc, vx_app **out_app) {
+mv_result mv_app_create(const mv_app_desc *desc, mv_app **out_app) {
     if (out_app == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     *out_app = nullptr;
-    if (desc == nullptr || desc->struct_size < sizeof(vx_app_desc) || desc->chrome > VX_CHROME_LINUX) {
-        return VX_ERROR_INVALID_ARGUMENT;
+    if (desc == nullptr || desc->struct_size < sizeof(mv_app_desc) || desc->chrome > MV_CHROME_LINUX) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    vexel::ui::startup_mark("vx_app_create");
+    miyov::ui::startup_mark("mv_app_create");
     // The GPU device (30-40 ms on Windows) is made on a thread while the
     // first window is created and shown; that window's canvas adopts it.
-    vx_render_prewarm(VX_RENDER_BACKEND_AUTO);
-    vexel::ui::register_builtin_themes();
-    std::unique_ptr<vx_app> app(new (std::nothrow) vx_app());
+    mv_render_prewarm(MV_RENDER_BACKEND_AUTO);
+    miyov::ui::register_builtin_themes();
+    std::unique_ptr<mv_app> app(new (std::nothrow) mv_app());
     if (!app) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     try {
         app->name = desc->name != nullptr ? desc->name : "";
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     app->chrome = desc->chrome;
     if (desc->theme != nullptr && desc->theme[0] != '\0') {
-        if (const vx_result r = vx_app_set_theme(app.get(), desc->theme); VX_FAILED(r)) {
+        if (const mv_result r = mv_app_set_theme(app.get(), desc->theme); MV_FAILED(r)) {
             return r;
         }
     }
-    if (const vx_result r = vx_text_context_create(&app->text); VX_FAILED(r)) {
+    if (const mv_result r = mv_text_context_create(&app->text); MV_FAILED(r)) {
         return r;
     }
-    vexel::ui::startup_mark("  text context created");
+    miyov::ui::startup_mark("  text context created");
     char *env = nullptr;
 #if defined(_MSC_VER)
     size_t len = 0;
-    if (_dupenv_s(&env, &len, "VEXEL_GPU_IDLE_RELEASE_SECONDS") != 0) {
+    if (_dupenv_s(&env, &len, "MIYOV_GPU_IDLE_RELEASE_SECONDS") != 0) {
         env = nullptr;
     }
 #else
-    env = std::getenv("VEXEL_GPU_IDLE_RELEASE_SECONDS");
+    env = std::getenv("MIYOV_GPU_IDLE_RELEASE_SECONDS");
 #endif
     if (env != nullptr) {
         if (std::strcmp(env, "off") == 0) {
@@ -465,18 +465,18 @@ vx_result vx_app_create(const vx_app_desc *desc, vx_app **out_app) {
         std::free(env);
 #endif
     }
-    vexel::ui::startup_mark("vx_app_create done");
+    miyov::ui::startup_mark("mv_app_create done");
     *out_app = app.release(); // ownership passes to the caller
-    return VX_OK;
+    return MV_OK;
 }
 
-void vx_app_destroy(vx_app *app) { std::unique_ptr<vx_app> owner(app); }
+void mv_app_destroy(mv_app *app) { std::unique_ptr<mv_app> owner(app); }
 
-int32_t vx_app_run(vx_app *app) {
+int32_t mv_app_run(mv_app *app) {
     if (app == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    vexel::ui::startup_mark("vx_app_run");
+    miyov::ui::startup_mark("mv_app_run");
     while (!app->quit_requested.load(std::memory_order_acquire)) {
         app->run_tasks();
         app->run_timers();
@@ -488,7 +488,7 @@ int32_t vx_app_run(vx_app *app) {
         }
         // Blocks until input, damage, a wake (task, quit, a11y request) or
         // the next timer/trim; dispatches events into the windows.
-        if (!vx_wait_events(app->next_wait_ms())) {
+        if (!mv_wait_events(app->next_wait_ms())) {
             break; // all windows closed
         }
     }
@@ -496,93 +496,93 @@ int32_t vx_app_run(vx_app *app) {
     return app->exit_code.exchange(0, std::memory_order_acq_rel);
 }
 
-void vx_app_quit(vx_app *app, int32_t exit_code) {
+void mv_app_quit(mv_app *app, int32_t exit_code) {
     if (app == nullptr) {
         return;
     }
     app->exit_code.store(exit_code, std::memory_order_release);
     app->quit_requested.store(true, std::memory_order_release);
-    vx_wake_event_loop();
+    mv_wake_event_loop();
 }
 
-vx_result vx_app_set_theme(vx_app *app, const char *theme_name) {
+mv_result mv_app_set_theme(mv_app *app, const char *theme_name) {
     if (app == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    vexel::ui::register_builtin_themes();
+    miyov::ui::register_builtin_themes();
     if (theme_name == nullptr || theme_name[0] == '\0') {
         app->theme.clear();
     } else {
-        vx_theme_id id = 0;
-        if (const vx_result r = vx_find_theme(theme_name, &id); VX_FAILED(r)) {
+        mv_theme_id id = 0;
+        if (const mv_result r = mv_find_theme(theme_name, &id); MV_FAILED(r)) {
             return r;
         }
         try {
             app->theme = theme_name;
         } catch (const std::bad_alloc &) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
     }
     app->themes_changed();
-    return VX_OK;
+    return MV_OK;
 }
 
-const char *vx_app_get_theme(const vx_app *app) { return app != nullptr ? app->theme.c_str() : ""; }
+const char *mv_app_get_theme(const mv_app *app) { return app != nullptr ? app->theme.c_str() : ""; }
 
-vx_result vx_app_set_color_scheme(vx_app *app, uint32_t scheme) {
-    if (app == nullptr || scheme > VX_COLOR_SCHEME_DARK) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_app_set_color_scheme(mv_app *app, uint32_t scheme) {
+    if (app == nullptr || scheme > MV_COLOR_SCHEME_DARK) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    app->follow_system &= ~static_cast<uint32_t>(VX_FOLLOW_COLOR_SCHEME);
+    app->follow_system &= ~static_cast<uint32_t>(MV_FOLLOW_COLOR_SCHEME);
     if (app->scheme != scheme) {
         app->scheme = scheme;
         app->themes_changed();
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-uint32_t vx_app_get_color_scheme(const vx_app *app) {
-    return app != nullptr ? app->scheme : static_cast<uint32_t>(VX_COLOR_SCHEME_LIGHT);
+uint32_t mv_app_get_color_scheme(const mv_app *app) {
+    return app != nullptr ? app->scheme : static_cast<uint32_t>(MV_COLOR_SCHEME_LIGHT);
 }
 
-vx_text_context *vx_app_text_context(vx_app *app) { return app != nullptr ? app->text : nullptr; }
+mv_text_context *mv_app_text_context(mv_app *app) { return app != nullptr ? app->text : nullptr; }
 
-vx_result vx_app_set_font_family(vx_app *app, const char *family_chain) {
+mv_result mv_app_set_font_family(mv_app *app, const char *family_chain) {
     if (app == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     try {
-        app->font_family = vexel::ui::utf8_copy(family_chain);
+        app->font_family = miyov::ui::utf8_copy(family_chain);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     app->themes_changed();
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_app_post(vx_app *app, vx_app_task_fn task, void *userdata) {
+mv_result mv_app_post(mv_app *app, mv_app_task_fn task, void *userdata) {
     if (app == nullptr || task == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     try {
         std::lock_guard<std::mutex> lock(app->task_mutex);
-        app->tasks.push_back(vexel::ui::Task{task, userdata});
+        app->tasks.push_back(miyov::ui::Task{task, userdata});
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    vx_wake_event_loop();
-    return VX_OK;
+    mv_wake_event_loop();
+    return MV_OK;
 }
 
-vx_result vx_app_add_timer(vx_app *app, uint32_t delay_ms, uint32_t interval_ms, vx_app_task_fn task,
+mv_result mv_app_add_timer(mv_app *app, uint32_t delay_ms, uint32_t interval_ms, mv_app_task_fn task,
                            void *userdata, uint32_t *out_timer_id) {
     if (app == nullptr || task == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     try {
-        vexel::ui::Timer t;
+        miyov::ui::Timer t;
         t.id = app->next_timer_id++;
-        t.due = vexel::ui::Clock::now() + std::chrono::milliseconds(delay_ms);
+        t.due = miyov::ui::Clock::now() + std::chrono::milliseconds(delay_ms);
         t.interval_ms = interval_ms;
         t.fn = task;
         t.userdata = userdata;
@@ -591,52 +591,52 @@ vx_result vx_app_add_timer(vx_app *app, uint32_t delay_ms, uint32_t interval_ms,
             *out_timer_id = t.id;
         }
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_app_remove_timer(vx_app *app, uint32_t timer_id) {
+mv_result mv_app_remove_timer(mv_app *app, uint32_t timer_id) {
     if (app == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     auto it = std::find_if(app->timers.begin(), app->timers.end(),
-                           [timer_id](const vexel::ui::Timer &t) { return t.id == timer_id; });
+                           [timer_id](const miyov::ui::Timer &t) { return t.id == timer_id; });
     if (it == app->timers.end()) {
-        return VX_ERROR_NOT_FOUND;
+        return MV_ERROR_NOT_FOUND;
     }
     app->timers.erase(it);
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_app_add_shortcut(vx_app *app, uint32_t key, uint32_t modifiers, vx_shortcut_fn callback, void *userdata,
+mv_result mv_app_add_shortcut(mv_app *app, uint32_t key, uint32_t modifiers, mv_shortcut_fn callback, void *userdata,
                               uint32_t *out_shortcut_id) {
-    if (app == nullptr || callback == nullptr || key == VX_KEY_UNKNOWN) {
-        return VX_ERROR_INVALID_ARGUMENT;
+    if (app == nullptr || callback == nullptr || key == MV_KEY_UNKNOWN) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     try {
         const uint32_t id = app->next_shortcut_id++;
-        app->shortcuts.push_back(vexel::ui::Shortcut{id, key, modifiers, callback, userdata});
+        app->shortcuts.push_back(miyov::ui::Shortcut{id, key, modifiers, callback, userdata});
         if (out_shortcut_id != nullptr) {
             *out_shortcut_id = id;
         }
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_app_remove_shortcut(vx_app *app, uint32_t shortcut_id) {
+mv_result mv_app_remove_shortcut(mv_app *app, uint32_t shortcut_id) {
     if (app == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     auto it = std::find_if(app->shortcuts.begin(), app->shortcuts.end(),
-                           [shortcut_id](const vexel::ui::Shortcut &s) { return s.id == shortcut_id; });
+                           [shortcut_id](const miyov::ui::Shortcut &s) { return s.id == shortcut_id; });
     if (it == app->shortcuts.end()) {
-        return VX_ERROR_NOT_FOUND;
+        return MV_ERROR_NOT_FOUND;
     }
     app->shortcuts.erase(it);
-    return VX_OK;
+    return MV_OK;
 }
 
 } // extern "C"

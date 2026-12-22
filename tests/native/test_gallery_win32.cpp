@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // docs/checklists/phase-3.md, steps 1-10 and 12, done on Windows the way a
 // person does them: the test starts widget_gallery.exe (path in argv[1]),
@@ -27,8 +27,8 @@
 //      the dialog, Escape closes it.
 //   2b Snap layouts: hover the maximize button and look for the shell's
 //      flyout window next to it. A normal-frame window, a minimal custom
-//      title bar, the same with VexelUI's mouse tracking and a plain
-//      VexelUI window are hovered first, so a missing flyout says where it
+//      title bar, the same with MiyovUI's mouse tracking and a plain
+//      MiyovUI window are hovered first, so a missing flyout says where it
 //      is lost (Windows 11 only).
 //   9  Where a monitor with another scale is connected, the gallery is moved
 //      there and back: the title bar and widgets scale with it.
@@ -66,7 +66,7 @@
 #include <psapi.h>
 #include <uiautomation.h>
 
-#include <vexel/window.h>
+#include <miyov/window.h>
 
 #include <algorithm>
 #include <chrono>
@@ -1348,8 +1348,8 @@ void step9b_display_scale(Gallery &g) {
 //   custom     the minimal custom title bar from Microsoft's snap layouts
 //              guide (WM_NCCALCSIZE 0, HTMAXBUTTON, everything else to
 //              DefWindowProc)
-//   custom+tme the same, tracking the non-client mouse leave like VexelUI
-//   vexel      a plain Library-mode VexelUI window with a maximize region
+//   custom+tme the same, tracking the non-client mouse leave like MiyovUI
+//   miyov      a plain Library-mode MiyovUI window with a maximize region
 // then the gallery itself.
 
 DWORD windows_build() {
@@ -1483,15 +1483,15 @@ void pump_messages(int ms) {
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
-        if (vx_window_open_count() > 0) {
-            vx_poll_events();
+        if (mv_window_open_count() > 0) {
+            mv_poll_events();
         }
         Sleep(10);
     } while (std::chrono::steady_clock::now() < end);
 }
 
 // Control windows. `features` (bits) says what each one does; 0 is a
-// normal-frame window, and each bit adds one thing VexelUI's Win32 backend
+// normal-frame window, and each bit adds one thing MiyovUI's Win32 backend
 // does, so the first window without a flyout names the culprit.
 enum ControlFeature : int {
     kCustom = 1,      // WM_NCCALCSIZE 0 + HTMAXBUTTON (Microsoft's guide)
@@ -1580,19 +1580,19 @@ LRESULT CALLBACK control_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-uint32_t vexel_control_hit(vx_window *w, vx_point p, void *) {
+uint32_t miyov_control_hit(mv_window *w, mv_point p, void *) {
     int32_t width_l = 0;
     int32_t height_l = 0;
-    vx_window_get_size(w, &width_l, &height_l);
+    mv_window_get_size(w, &width_l, &height_l);
     const auto right = static_cast<float>(width_l);
     if (p.y >= 0.0f && p.y < static_cast<float>(kCaptionHeight)) {
         if (p.x >= right - 2.0f * kButtonWidth && p.x < right - static_cast<float>(kButtonWidth)) {
-            return VX_HIT_MAXIMIZE;
+            return MV_HIT_MAXIMIZE;
         }
-        const uint32_t edge = vx_window_default_hit_test(w, p);
-        return edge != VX_HIT_CLIENT ? edge : static_cast<uint32_t>(VX_HIT_CAPTION);
+        const uint32_t edge = mv_window_default_hit_test(w, p);
+        return edge != MV_HIT_CLIENT ? edge : static_cast<uint32_t>(MV_HIT_CAPTION);
     }
-    return vx_window_default_hit_test(w, p);
+    return mv_window_default_hit_test(w, p);
 }
 
 // Inside `h`, far from its maximize button: near the bottom-left corner.
@@ -1611,7 +1611,7 @@ std::string hover_window(HWND h, POINT button, DWORD gallery_pid, bool &hovered)
 std::string hover_control(int features, const RECT &place, DWORD gallery_pid, bool &hovered) {
     hovered = false;
     const bool styles = (features & kStyles) != 0;
-    const wchar_t *cls = styles ? L"VexelSnapControlDbl" : L"VexelSnapControl";
+    const wchar_t *cls = styles ? L"MiyovSnapControlDbl" : L"MiyovSnapControl";
     static bool registered[2] = {false, false};
     if (!registered[styles ? 1 : 0]) {
         WNDCLASSEXW wc{};
@@ -1626,7 +1626,7 @@ std::string hover_control(int features, const RECT &place, DWORD gallery_pid, bo
     }
     const DWORD style = WS_OVERLAPPEDWINDOW | (styles ? static_cast<DWORD>(WS_CLIPCHILDREN) : 0U);
     const DWORD ex_style = styles ? static_cast<DWORD>(WS_EX_APPWINDOW) : 0U;
-    HWND h = CreateWindowExW(ex_style, cls, L"VexelUI snap layouts control", style, place.left, place.top,
+    HWND h = CreateWindowExW(ex_style, cls, L"MiyovUI snap layouts control", style, place.left, place.top,
                              width(place), height(place), nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (h == nullptr) {
         return {};
@@ -1665,42 +1665,42 @@ std::string hover_control(int features, const RECT &place, DWORD gallery_pid, bo
     return found;
 }
 
-// The same with a plain Library-mode VexelUI window.
+// The same with a plain Library-mode MiyovUI window.
 // `mica` makes it a transparent window with the Mica backdrop forced (the
-// backend reads VEXEL_BACKDROP when the window is created); `backdrop`
+// backend reads MIYOV_BACKDROP when the window is created); `backdrop`
 // receives its backdrop description.
-std::string hover_vexel_control(const RECT &place, DWORD gallery_pid, bool &hovered, bool mica = false,
+std::string hover_miyov_control(const RECT &place, DWORD gallery_pid, bool &hovered, bool mica = false,
                                 std::string *backdrop = nullptr) {
     hovered = false;
     const float s = static_cast<float>(GetDpiForSystem()) / 96.0f;
-    vx_window_desc d{};
+    mv_window_desc d{};
     d.struct_size = sizeof(d);
-    d.title = "VexelUI snap layouts control";
+    d.title = "MiyovUI snap layouts control";
     d.width = static_cast<int32_t>(std::lround(static_cast<float>(width(place)) / s));
     d.height = static_cast<int32_t>(std::lround(static_cast<float>(height(place)) / s));
-    d.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW |
-              (mica ? static_cast<uint32_t>(VX_WINDOW_TRANSPARENT) : 0U);
-    vx_window *w = nullptr;
+    d.flags = MV_WINDOW_BORDERLESS | MV_WINDOW_RESIZABLE | MV_WINDOW_ROUNDED | MV_WINDOW_SHADOW |
+              (mica ? static_cast<uint32_t>(MV_WINDOW_TRANSPARENT) : 0U);
+    mv_window *w = nullptr;
     if (mica) {
-        _putenv_s("VEXEL_BACKDROP", "mica");
+        _putenv_s("MIYOV_BACKDROP", "mica");
     }
-    const vx_result created = vx_window_create(&d, &w);
+    const mv_result created = mv_window_create(&d, &w);
     if (mica) {
-        _putenv_s("VEXEL_BACKDROP", "");
+        _putenv_s("MIYOV_BACKDROP", "");
     }
-    if (created != VX_OK) {
+    if (created != MV_OK) {
         return {};
     }
     if (backdrop != nullptr) {
         char text[256] = {};
-        vx_window_backdrop_description(w, text, sizeof(text));
+        mv_window_backdrop_description(w, text, sizeof(text));
         *backdrop = text;
     }
-    vx_window_set_hit_test_callback(w, vexel_control_hit, nullptr);
-    vx_window_show(w);
-    vx_surface_desc surface{};
+    mv_window_set_hit_test_callback(w, miyov_control_hit, nullptr);
+    mv_window_show(w);
+    mv_surface_desc surface{};
     surface.struct_size = sizeof(surface);
-    vx_window_get_surface(w, &surface);
+    mv_window_get_surface(w, &surface);
     const auto h = static_cast<HWND>(surface.native_window);
     SetWindowPos(h, HWND_TOPMOST, place.left, place.top, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
     bring_to_front(h);
@@ -1713,10 +1713,10 @@ std::string hover_vexel_control(const RECT &place, DWORD gallery_pid, bool &hove
     const auto ht = static_cast<UINT>(
         SendMessageW(h, WM_NCHITTEST, 0, MAKELPARAM(static_cast<SHORT>(button.x), static_cast<SHORT>(button.y))));
     if (ht != HTMAXBUTTON) {
-        note(fmt("the plain VexelUI window answers %u at its maximize button", ht));
+        note(fmt("the plain MiyovUI window answers %u at its maximize button", ht));
     }
     const std::string found = hover_window(h, button, gallery_pid, hovered);
-    vx_window_destroy(w);
+    mv_window_destroy(w);
     pump_messages(200);
     return found;
 }
@@ -1774,15 +1774,15 @@ void step2b_snap_layouts(Gallery &g) {
                  : !found.empty() ? ("flyout (" + found + ")").c_str()
                                   : "no flyout"));
     }
-    bool vexel_hovered = false;
-    const bool got_vexel = !hover_vexel_control(place, gpid, vexel_hovered).empty();
-    note(fmt("a plain Library-mode VexelUI window: %s",
-             !vexel_hovered ? "could not hover its maximize button" : got_vexel ? "flyout" : "no flyout"));
+    bool miyov_hovered = false;
+    const bool got_miyov = !hover_miyov_control(place, gpid, miyov_hovered).empty();
+    note(fmt("a plain Library-mode MiyovUI window: %s",
+             !miyov_hovered ? "could not hover its maximize button" : got_miyov ? "flyout" : "no flyout"));
     // A transparent window with Mica: its frame covers the whole window.
     bool mica_hovered = false;
     std::string mica_backdrop;
-    const std::string mica_found = hover_vexel_control(place, gpid, mica_hovered, true, &mica_backdrop);
-    note("transparent VexelUI window, backdrop: " + mica_backdrop);
+    const std::string mica_found = hover_miyov_control(place, gpid, mica_hovered, true, &mica_backdrop);
+    note("transparent MiyovUI window, backdrop: " + mica_backdrop);
     const bool mica_on = mica_backdrop.rfind("mica", 0) == 0;
     g.front();
     g.pick_style(L"Windows 11");
@@ -1809,13 +1809,13 @@ void step2b_snap_layouts(Gallery &g) {
         check(!mica_found.empty(), "a transparent window with Mica shows the snap layouts flyout too" +
                                        (mica_found.empty() ? std::string() : " (" + mica_found + ")"));
     }
-    if (found.empty() || !got_vexel) {
+    if (found.empty() || !got_miyov) {
         const std::string lost = !got_minimal ? std::string("already the minimal custom title bar has none: Windows "
                                                             "does not offer it to custom title bars on this build")
                                  : !lost_by.empty() ? "first lost with: " + lost_by
-                                 : !got_vexel       ? std::string("lost inside the VexelUI window backend, by "
+                                 : !got_miyov       ? std::string("lost inside the MiyovUI window backend, by "
                                                                   "something not in the controls above")
-                                                    : std::string("lost in the framework (the plain VexelUI window "
+                                                    : std::string("lost in the framework (the plain MiyovUI window "
                                                                   "has it)");
         note("where the flyout is lost: " + lost);
     }
@@ -1960,10 +1960,10 @@ double private_mb(HANDLE process) {
 
 double settle_seconds() {
     // The gallery releases its GPU resources after this many idle seconds
-    // (VEXEL_GPU_IDLE_RELEASE_SECONDS, default 10): measure after that.
+    // (MIYOV_GPU_IDLE_RELEASE_SECONDS, default 10): measure after that.
     double release = 10.0;
     char value[32] = {};
-    if (GetEnvironmentVariableA("VEXEL_GPU_IDLE_RELEASE_SECONDS", value, sizeof(value)) > 0) {
+    if (GetEnvironmentVariableA("MIYOV_GPU_IDLE_RELEASE_SECONDS", value, sizeof(value)) > 0) {
         release = std::strtod(value, nullptr);
     }
     return std::max(2.0, release + 1.5);

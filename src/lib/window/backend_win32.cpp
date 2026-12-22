@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-window Win32 backend.
+// miyov-window Win32 backend.
 //
 // Borderless windows keep WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
 // WS_MAXIMIZEBOX so the shell still treats them as normal top-level windows:
@@ -43,7 +43,7 @@
 #include <cwchar>
 #include <string>
 
-namespace vexel::window {
+namespace miyov::window {
 namespace desktop {
 void appearance_changed(); // desktop_extras.cpp
 } // namespace desktop
@@ -76,7 +76,7 @@ class PerMonitorDpiScope {
     DPI_AWARENESS_CONTEXT previous_;
 };
 
-constexpr wchar_t kClassName[] = L"VexelUIWindow";
+constexpr wchar_t kClassName[] = L"MiyovUIWindow";
 constexpr int kMinLogicalWidth = 160;
 constexpr int kMinLogicalHeight = 100;
 
@@ -97,34 +97,34 @@ std::wstring widen(const std::string &utf8) {
 uint32_t current_modifiers() {
     uint32_t m = 0;
     if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
-        m |= VX_MOD_SHIFT;
+        m |= MV_MOD_SHIFT;
     }
     if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
-        m |= VX_MOD_CTRL;
+        m |= MV_MOD_CTRL;
     }
     if ((GetKeyState(VK_MENU) & 0x8000) != 0) {
-        m |= VX_MOD_ALT;
+        m |= MV_MOD_ALT;
     }
     if (((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0) {
-        m |= VX_MOD_SUPER;
+        m |= MV_MOD_SUPER;
     }
     return m;
 }
 
 LRESULT to_ht(uint32_t region) {
     switch (region) {
-    case VX_HIT_CAPTION: return HTCAPTION;
-    case VX_HIT_LEFT: return HTLEFT;
-    case VX_HIT_RIGHT: return HTRIGHT;
-    case VX_HIT_TOP: return HTTOP;
-    case VX_HIT_BOTTOM: return HTBOTTOM;
-    case VX_HIT_TOP_LEFT: return HTTOPLEFT;
-    case VX_HIT_TOP_RIGHT: return HTTOPRIGHT;
-    case VX_HIT_BOTTOM_LEFT: return HTBOTTOMLEFT;
-    case VX_HIT_BOTTOM_RIGHT: return HTBOTTOMRIGHT;
-    case VX_HIT_MINIMIZE: return HTMINBUTTON;
-    case VX_HIT_MAXIMIZE: return HTMAXBUTTON;
-    case VX_HIT_CLOSE: return HTCLOSE;
+    case MV_HIT_CAPTION: return HTCAPTION;
+    case MV_HIT_LEFT: return HTLEFT;
+    case MV_HIT_RIGHT: return HTRIGHT;
+    case MV_HIT_TOP: return HTTOP;
+    case MV_HIT_BOTTOM: return HTBOTTOM;
+    case MV_HIT_TOP_LEFT: return HTTOPLEFT;
+    case MV_HIT_TOP_RIGHT: return HTTOPRIGHT;
+    case MV_HIT_BOTTOM_LEFT: return HTBOTTOMLEFT;
+    case MV_HIT_BOTTOM_RIGHT: return HTBOTTOMRIGHT;
+    case MV_HIT_MINIMIZE: return HTMINBUTTON;
+    case MV_HIT_MAXIMIZE: return HTMAXBUTTON;
+    case MV_HIT_CLOSE: return HTCLOSE;
     default: return HTCLIENT;
     }
 }
@@ -135,7 +135,7 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
 class Win32Window final : public NativeWindow {
   public:
-    explicit Win32Window(vx_window *w) : window_(w) {}
+    explicit Win32Window(mv_window *w) : window_(w) {}
 
     ~Win32Window() override {
         if (hwnd_ != nullptr) {
@@ -147,11 +147,11 @@ class Win32Window final : public NativeWindow {
         }
     }
 
-    vx_result create(const vx_window_desc &desc) {
-        borderless_ = (window_->flags & VX_WINDOW_BORDERLESS) != 0U;
-        const bool resizable = (window_->flags & VX_WINDOW_RESIZABLE) != 0U;
+    mv_result create(const mv_window_desc &desc) {
+        borderless_ = (window_->flags & MV_WINDOW_BORDERLESS) != 0U;
+        const bool resizable = (window_->flags & MV_WINDOW_RESIZABLE) != 0U;
         style_ = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        if (borderless_ && (window_->flags & VX_WINDOW_TRANSPARENT) != 0U) {
+        if (borderless_ && (window_->flags & MV_WINDOW_TRANSPARENT) != 0U) {
             // A transparent window extends the DWM frame over the whole
             // client ("sheet of glass"), and DWM then draws the classic
             // minimize/maximize/close glyphs wherever the app's pixels are
@@ -164,15 +164,15 @@ class Win32Window final : public NativeWindow {
             style_ |= WS_THICKFRAME | WS_MAXIMIZEBOX;
         }
         DWORD ex_style = WS_EX_APPWINDOW;
-        if ((window_->flags & VX_WINDOW_TRANSPARENT) != 0U) {
+        if ((window_->flags & MV_WINDOW_TRANSPARENT) != 0U) {
             // DirectComposition draws the content either way. The system
             // backdrop (build 22621+) works without a redirection bitmap and
             // saves its memory; the accent-policy blur of older builds only
             // shows through where the redirection bitmap is transparent, so
             // keep it there (measured on Windows 11 22000 and Server 2022 by
             // the backdrop matrix in tests/native/test_chrome_win32.cpp).
-            // VEXEL_WIN32_REDIRECTION=1/0 overrides, for diagnostics.
-            const std::string force = get_env("VEXEL_WIN32_REDIRECTION");
+            // MIYOV_WIN32_REDIRECTION=1/0 overrides, for diagnostics.
+            const std::string force = get_env("MIYOV_WIN32_REDIRECTION");
             keep_redirection_ = force == "1" || (force != "0" && windows_build() < 22621);
             if (!keep_redirection_) {
                 ex_style |= WS_EX_NOREDIRECTIONBITMAP;
@@ -191,7 +191,7 @@ class Win32Window final : public NativeWindow {
                                 CW_USEDEFAULT, desc.width, desc.height, nullptr, nullptr,
                                 GetModuleHandleW(nullptr), this);
         if (hwnd_ == nullptr) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
 
         // Size the window for the monitor it landed on.
@@ -206,7 +206,7 @@ class Win32Window final : public NativeWindow {
             apply_owner();
         }
         // Composing input methods stay off until an editable field enables
-        // text input (vx_window_set_text_input_enabled). WM_CHAR still flows.
+        // text input (mv_window_set_text_input_enabled). WM_CHAR still flows.
         ImmAssociateContextEx(hwnd_, nullptr, 0);
         window_->dpi_scale = scale; // before WM_SIZE converts to logical
         SetWindowPos(hwnd_, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
@@ -218,14 +218,14 @@ class Win32Window final : public NativeWindow {
         window_->width = to_logical(window_->pixel_width, scale);
         window_->height = to_logical(window_->pixel_height, scale);
 
-        if ((window_->flags & VX_WINDOW_HIDDEN) == 0U) {
+        if ((window_->flags & MV_WINDOW_HIDDEN) == 0U) {
             ShowWindow(hwnd_, SW_SHOWNORMAL);
             UpdateWindow(hwnd_);
         }
-        return VX_OK;
+        return MV_OK;
     }
 
-    void set_text_input(bool enabled, const vx_rect &caret) override {
+    void set_text_input(bool enabled, const mv_rect &caret) override {
         if (enabled != ime_enabled_) {
             ime_enabled_ = enabled;
             if (enabled) {
@@ -251,13 +251,13 @@ class Win32Window final : public NativeWindow {
 
     void apply_chrome() override {
         const bool borderless =
-            window_->chrome != VX_CHROME_NATIVE || (window_->flags & VX_WINDOW_BORDERLESS) != 0U;
+            window_->chrome != MV_CHROME_NATIVE || (window_->flags & MV_WINDOW_BORDERLESS) != 0U;
         if (borderless != borderless_) {
             borderless_ = borderless;
             if (borderless) {
-                window_->flags |= VX_WINDOW_BORDERLESS;
+                window_->flags |= MV_WINDOW_BORDERLESS;
             } else {
-                window_->flags &= ~static_cast<uint32_t>(VX_WINDOW_BORDERLESS);
+                window_->flags &= ~static_cast<uint32_t>(MV_WINDOW_BORDERLESS);
             }
         }
         apply_dwm_attributes();
@@ -282,22 +282,22 @@ class Win32Window final : public NativeWindow {
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 
-    vx_result set_drop_target(uint32_t formats) override {
+    mv_result set_drop_target(uint32_t formats) override {
         const bool want = formats != 0U;
         if (want == drop_registered_) {
-            return VX_OK;
+            return MV_OK;
         }
-        const vx_result r = win32_set_drop_target(hwnd_, window_, want);
-        if (r == VX_OK) {
+        const mv_result r = win32_set_drop_target(hwnd_, window_, want);
+        if (r == MV_OK) {
             drop_registered_ = want;
         }
         return r;
     }
 
-    vx_result start_drag(const DragPayload &payload, uint32_t actions) override {
-        uint32_t action = VX_DRAG_ACTION_NONE;
-        const vx_result r = win32_do_drag(payload, actions, action);
-        if (r != VX_OK) {
+    mv_result start_drag(const DragPayload &payload, uint32_t actions) override {
+        uint32_t action = MV_DRAG_ACTION_NONE;
+        const mv_result r = win32_do_drag(payload, actions, action);
+        if (r != MV_OK) {
             return r;
         }
         // OLE swallowed the button release: end the press for the app.
@@ -307,10 +307,10 @@ class Win32Window final : public NativeWindow {
             POINT pt{};
             GetCursorPos(&pt);
             ScreenToClient(hwnd_, &pt);
-            post_button(client_logical(pt), VX_MOUSE_LEFT, false, 0U);
+            post_button(client_logical(pt), MV_MOUSE_LEFT, false, 0U);
         }
         finish_self_drag(action);
-        return VX_OK;
+        return MV_OK;
     }
 
     void cancel_drag() override { win32_cancel_drag(); }
@@ -319,18 +319,18 @@ class Win32Window final : public NativeWindow {
     void minimize() override { ShowWindow(hwnd_, SW_MINIMIZE); }
     void maximize() override { ShowWindow(hwnd_, SW_MAXIMIZE); }
     void restore() override { ShowWindow(hwnd_, SW_RESTORE); }
-    vx_result activate() override {
+    mv_result activate() override {
         if (IsIconic(hwnd_) != FALSE) {
             ShowWindow(hwnd_, SW_RESTORE);
         }
         // Granted while this process owns the foreground (the user is in
         // one of its windows); otherwise Windows flashes the taskbar button.
         SetForegroundWindow(hwnd_);
-        return VX_OK;
+        return MV_OK;
     }
 
-    void describe_surface(vx_surface_desc &surface) const override {
-        surface.kind = VX_SURFACE_WIN32;
+    void describe_surface(mv_surface_desc &surface) const override {
+        surface.kind = MV_SURFACE_WIN32;
         surface.native_display = nullptr;
         surface.native_window = hwnd_;
     }
@@ -419,7 +419,7 @@ class Win32Window final : public NativeWindow {
         return fn(hwnd_, &data) != FALSE;
     }
 
-    // Backdrop tiers for VX_WINDOW_TRANSPARENT, best first:
+    // Backdrop tiers for MV_WINDOW_TRANSPARENT, best first:
     //   build 22621+ (Windows 11 22H2): documented system backdrop (acrylic)
     //   build 17134+ (Windows 10 1803, Windows 11 21H2): accent acrylic
     //   anything else, or a refused call: none; the app draws a dense tint.
@@ -429,12 +429,12 @@ class Win32Window final : public NativeWindow {
     // plain-blur switch during moves was dropped for the same reason.
 
     void apply_dwm_attributes() {
-        const bool transparent = (window_->flags & VX_WINDOW_TRANSPARENT) != 0U;
-        const int corner = (window_->flags & VX_WINDOW_ROUNDED) != 0U ? kDwmCornerRound
+        const bool transparent = (window_->flags & MV_WINDOW_TRANSPARENT) != 0U;
+        const int corner = (window_->flags & MV_WINDOW_ROUNDED) != 0U ? kDwmCornerRound
                                                                       : kDwmCornerDoNotRound;
         DwmSetWindowAttribute(hwnd_, kDwmaWindowCornerPreference, &corner, sizeof(corner));
         MARGINS margins{0, 0, 0, 0};
-        if (borderless_ && (window_->flags & VX_WINDOW_SHADOW) != 0U) {
+        if (borderless_ && (window_->flags & MV_WINDOW_SHADOW) != 0U) {
             // Keeps the DWM shadow without a frame. Bottom edge only: a frame
             // extended along the top (where the caption buttons are) stops
             // Windows 11 from showing the snap layouts flyout over the
@@ -447,9 +447,9 @@ class Win32Window final : public NativeWindow {
             build_ = windows_build();
             const BOOL dark = FALSE;
             DwmSetWindowAttribute(hwnd_, kDwmaUseImmersiveDarkMode, &dark, sizeof(dark));
-            // VEXEL_BACKDROP forces one tier (diagnostics): system,
+            // MIYOV_BACKDROP forces one tier (diagnostics): system,
             // accent-acrylic, accent-blur, mica or none.
-            const std::string force = get_env("VEXEL_BACKDROP");
+            const std::string force = get_env("MIYOV_BACKDROP");
             const bool any = force.empty() || force == "auto";
             HRESULT hr = E_NOTIMPL;
             if (force == "mica" && build_ >= 22000) {
@@ -520,7 +520,7 @@ class Win32Window final : public NativeWindow {
             }
             backdrop_description_ = text;
             if (!any) {
-                backdrop_description_ += " [forced by VEXEL_BACKDROP=" + force + "]";
+                backdrop_description_ += " [forced by MIYOV_BACKDROP=" + force + "]";
             }
             if (keep_redirection_) {
                 backdrop_description_ += ", with redirection bitmap";
@@ -529,26 +529,26 @@ class Win32Window final : public NativeWindow {
         DwmExtendFrameIntoClientArea(hwnd_, &margins);
     }
 
-    vx_point client_logical(POINT pt) const {
+    mv_point client_logical(POINT pt) const {
         const float s = window_->dpi_scale;
-        return vx_point{static_cast<float>(pt.x) / s, static_cast<float>(pt.y) / s};
+        return mv_point{static_cast<float>(pt.x) / s, static_cast<float>(pt.y) / s};
     }
 
-    vx_point screen_to_logical(LPARAM lp) const {
+    mv_point screen_to_logical(LPARAM lp) const {
         POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(hwnd_, &pt);
         return client_logical(pt);
     }
 
-    void post_mouse_move(vx_point p) {
-        vx_event ev = make_event(window_, VX_EVENT_MOUSE_MOVE);
+    void post_mouse_move(mv_point p) {
+        mv_event ev = make_event(window_, MV_EVENT_MOUSE_MOVE);
         ev.data.mouse.position = p;
         ev.data.mouse.modifiers = current_modifiers();
         post_event(window_, ev);
     }
 
-    void post_button(vx_point p, uint32_t button, bool pressed, uint32_t clicks) {
-        vx_event ev = make_event(window_, VX_EVENT_MOUSE_BUTTON);
+    void post_button(mv_point p, uint32_t button, bool pressed, uint32_t clicks) {
+        mv_event ev = make_event(window_, MV_EVENT_MOUSE_BUTTON);
         ev.data.mouse.position = p;
         ev.data.mouse.button = button;
         ev.data.mouse.pressed = pressed;
@@ -557,7 +557,7 @@ class Win32Window final : public NativeWindow {
         post_event(window_, ev);
     }
 
-    void post_leave() { post_event(window_, make_event(window_, VX_EVENT_MOUSE_LEAVE)); }
+    void post_leave() { post_event(window_, make_event(window_, MV_EVENT_MOUSE_LEAVE)); }
 
     void track_leave(bool nonclient) {
         bool &tracking = nonclient ? tracking_nc_leave_ : tracking_leave_;
@@ -578,19 +578,19 @@ class Win32Window final : public NativeWindow {
     }
 
     LRESULT on_button(UINT msg, LPARAM lp) {
-        uint32_t button = VX_MOUSE_LEFT;
+        uint32_t button = MV_MOUSE_LEFT;
         bool pressed = true;
         uint32_t clicks = 1;
         switch (msg) {
         case WM_LBUTTONDBLCLK: clicks = 2; [[fallthrough]];
-        case WM_LBUTTONDOWN: button = VX_MOUSE_LEFT; break;
-        case WM_LBUTTONUP: button = VX_MOUSE_LEFT; pressed = false; break;
+        case WM_LBUTTONDOWN: button = MV_MOUSE_LEFT; break;
+        case WM_LBUTTONUP: button = MV_MOUSE_LEFT; pressed = false; break;
         case WM_RBUTTONDBLCLK: clicks = 2; [[fallthrough]];
-        case WM_RBUTTONDOWN: button = VX_MOUSE_RIGHT; break;
-        case WM_RBUTTONUP: button = VX_MOUSE_RIGHT; pressed = false; break;
+        case WM_RBUTTONDOWN: button = MV_MOUSE_RIGHT; break;
+        case WM_RBUTTONUP: button = MV_MOUSE_RIGHT; pressed = false; break;
         case WM_MBUTTONDBLCLK: clicks = 2; [[fallthrough]];
-        case WM_MBUTTONDOWN: button = VX_MOUSE_MIDDLE; break;
-        case WM_MBUTTONUP: button = VX_MOUSE_MIDDLE; pressed = false; break;
+        case WM_MBUTTONDOWN: button = MV_MOUSE_MIDDLE; break;
+        case WM_MBUTTONUP: button = MV_MOUSE_MIDDLE; pressed = false; break;
         default: break;
         }
         if (pressed) {
@@ -693,7 +693,7 @@ class Win32Window final : public NativeWindow {
         const bool pressed = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         const auto scancode = static_cast<uint32_t>((static_cast<uint64_t>(lp) >> 16U) & 0xFFU);
         const bool extended = (static_cast<uint64_t>(lp) & (1ULL << 24U)) != 0U;
-        vx_event ev = make_event(window_, VX_EVENT_KEY);
+        mv_event ev = make_event(window_, MV_EVENT_KEY);
         ev.data.key.keycode = key_from_win32(scancode, extended, static_cast<uint32_t>(wp));
         ev.data.key.scancode = scancode | (extended ? 0xE000U : 0U);
         ev.data.key.pressed = pressed;
@@ -715,7 +715,7 @@ class Win32Window final : public NativeWindow {
         if (msg == WM_SYSKEYUP && (wp == VK_MENU || wp == VK_LMENU || wp == VK_RMENU)) {
             // Alt pressed and released alone: DefWindowProc would start the
             // same modal menu loop as F10 (SC_KEYMENU). The app's menu bar
-            // takes Alt (vexel-ui focuses its MenuBar), Alt+Space still
+            // takes Alt (miyov-ui focuses its MenuBar), Alt+Space still
             // opens the window menu.
             return 0;
         }
@@ -736,7 +736,7 @@ class Win32Window final : public NativeWindow {
             return;
         }
         const bool zoomed = IsZoomed(hwnd_) != FALSE;
-        const bool resizable = (window_->flags & VX_WINDOW_RESIZABLE) != 0U;
+        const bool resizable = (window_->flags & MV_WINDOW_RESIZABLE) != 0U;
         auto enable = [menu](UINT item, bool on) {
             EnableMenuItem(menu, item, static_cast<UINT>(MF_BYCOMMAND | (on ? MF_ENABLED : MF_GRAYED)));
         };
@@ -752,14 +752,14 @@ class Win32Window final : public NativeWindow {
         }
     }
 
-    vx_window *window_;
+    mv_window *window_;
     DWORD style_ = 0;
     bool borderless_ = true;
     bool tracking_leave_ = false;
     bool tracking_nc_leave_ = false;
     bool ime_enabled_ = false;
     bool drop_registered_ = false;
-    vx_rect caret_{0.0f, 0.0f, 0.0f, 0.0f};
+    mv_rect caret_{0.0f, 0.0f, 0.0f, 0.0f};
     char16_t high_surrogate_ = 0;
     bool in_size_move_ = false;
     int buttons_down_ = 0;
@@ -818,7 +818,7 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NCLBUTTONDBLCLK:
         if (borderless_ && is_caption_button(wp)) {
             pressed_caption_button_ = wp;
-            post_button(screen_to_logical(lp), VX_MOUSE_LEFT, true, 1);
+            post_button(screen_to_logical(lp), MV_MOUSE_LEFT, true, 1);
             return 0; // no classic caption-button tracking
         }
         break;
@@ -827,7 +827,7 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (borderless_ && is_caption_button(wp)) {
             const WPARAM pressed = pressed_caption_button_;
             pressed_caption_button_ = HTNOWHERE;
-            post_button(screen_to_logical(lp), VX_MOUSE_LEFT, false, 0);
+            post_button(screen_to_logical(lp), MV_MOUSE_LEFT, false, 0);
             if (pressed == wp) {
                 if (wp == HTMINBUTTON) {
                     ShowWindow(hwnd_, SW_MINIMIZE);
@@ -856,8 +856,8 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp != VK_SPACE) {
-            // Alt+letter is a menu mnemonic for the app (VX_EVENT_KEY with
-            // VX_MOD_ALT, sent from WM_SYSKEYDOWN). DefWindowProc would look
+            // Alt+letter is a menu mnemonic for the app (MV_EVENT_KEY with
+            // MV_MOD_ALT, sent from WM_SYSKEYDOWN). DefWindowProc would look
             // for a native menu, find none and beep.
             return 0;
         }
@@ -881,7 +881,7 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         // An empty update region (spurious WM_PAINT, e.g. during a modal
         // resize pinned at the minimum size) repaints nothing.
         if (r.right > r.left && r.bottom > r.top) {
-            post_damage(window_, vx_irect{r.left, r.top, r.right - r.left, r.bottom - r.top});
+            post_damage(window_, mv_irect{r.left, r.top, r.right - r.left, r.bottom - r.top});
         }
         after_state_change();
         return 0;
@@ -907,7 +907,7 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_SETTINGCHANGE:
         // Transparency effects or the theme changed: repaint so the app can
-        // re-read vx_window_has_blur_backdrop().
+        // re-read mv_window_has_blur_backdrop().
         if (lp != 0 && std::wcscmp(reinterpret_cast<const wchar_t *>(lp), L"ImmersiveColorSet") == 0) {
             InvalidateRect(hwnd_, nullptr, FALSE);
             desktop::appearance_changed(); // accent or light/dark
@@ -916,7 +916,7 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             desktop::appearance_changed(); // "Animation effects"
         }
         // "Underline access keys" changed: repaint so menus re-read
-        // vx_window_access_keys_always_underlined().
+        // mv_window_access_keys_always_underlined().
         if (wp == SPI_SETKEYBOARDCUES) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
@@ -988,7 +988,7 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL: {
         const float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA;
-        vx_event ev = make_event(window_, VX_EVENT_MOUSE_WHEEL);
+        mv_event ev = make_event(window_, MV_EVENT_MOUSE_WHEEL);
         if (msg == WM_MOUSEWHEEL) {
             ev.data.wheel.delta_y = delta;
         } else {
@@ -1008,7 +1008,7 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CHAR:
         return on_char(wp);
 
-    // IME: the app draws the composition inline (VX_EVENT_IME_COMPOSITION),
+    // IME: the app draws the composition inline (MV_EVENT_IME_COMPOSITION),
     // so the IME's own composition window is hidden; its candidate list is
     // placed next to the caret.
     case WM_IME_SETCONTEXT:
@@ -1075,12 +1075,12 @@ class Win32Platform final : public Platform {
 
     const char *name() const override { return "win32"; }
 
-    vx_result create_window(vx_window &window, const vx_window_desc &desc) override {
+    mv_result create_window(mv_window &window, const mv_window_desc &desc) override {
         auto native = std::make_unique<Win32Window>(&window);
         Win32Window *raw = native.get();
         window.native = std::move(native);
-        const vx_result r = raw->create(desc);
-        if (r != VX_OK) {
+        const mv_result r = raw->create(desc);
+        if (r != MV_OK) {
             window.native.reset();
         }
         return r;
@@ -1098,7 +1098,7 @@ class Win32Platform final : public Platform {
     }
 
     void wait(uint32_t timeout_ms) override {
-        const DWORD timeout = timeout_ms == VX_WAIT_FOREVER ? INFINITE : static_cast<DWORD>(timeout_ms);
+        const DWORD timeout = timeout_ms == MV_WAIT_FOREVER ? INFINITE : static_cast<DWORD>(timeout_ms);
         MsgWaitForMultipleObjectsEx(1, &wake_event_, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
 
@@ -1119,14 +1119,14 @@ std::unique_ptr<Platform> create_win32_platform() {
     return platform;
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
 #else // !_WIN32
 
 #include "window_impl.hpp"
 
-namespace vexel::window {
+namespace miyov::window {
 std::unique_ptr<Platform> create_win32_platform() { return nullptr; }
-} // namespace vexel::window
+} // namespace miyov::window
 
 #endif

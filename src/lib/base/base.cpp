@@ -1,64 +1,64 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-base: ABI version queries and error strings.
+// miyov-base: ABI version queries and error strings.
 
-#include "vexel/base.h"
+#include "miyov/base.h"
 
 #include <cstdint>
 
 namespace {
 
-#define VX_STR_IMPL(x) #x
-#define VX_STR(x) VX_STR_IMPL(x)
+#define MV_STR_IMPL(x) #x
+#define MV_STR(x) MV_STR_IMPL(x)
 
-constexpr const char kVersionString[] = VX_STR(VX_API_VERSION_MAJOR_VALUE) "." VX_STR(
-    VX_API_VERSION_MINOR_VALUE) "." VX_STR(VX_API_VERSION_PATCH_VALUE);
+constexpr const char kVersionString[] = MV_STR(MV_API_VERSION_MAJOR_VALUE) "." MV_STR(
+    MV_API_VERSION_MINOR_VALUE) "." MV_STR(MV_API_VERSION_PATCH_VALUE);
 
-#undef VX_STR
-#undef VX_STR_IMPL
+#undef MV_STR
+#undef MV_STR_IMPL
 
 } // namespace
 
 extern "C" {
 
-uint32_t vx_api_version(void) { return VX_API_VERSION; }
+uint32_t mv_api_version(void) { return MV_API_VERSION; }
 
-const char *vx_api_version_string(void) { return kVersionString; }
+const char *mv_api_version_string(void) { return kVersionString; }
 
-bool vx_api_version_compatible(uint32_t header_version) {
-    const uint32_t runtime = VX_API_VERSION;
-    return VX_VERSION_MAJOR(header_version) == VX_VERSION_MAJOR(runtime) &&
-           VX_VERSION_MINOR(header_version) <= VX_VERSION_MINOR(runtime);
+bool mv_api_version_compatible(uint32_t header_version) {
+    const uint32_t runtime = MV_API_VERSION;
+    return MV_VERSION_MAJOR(header_version) == MV_VERSION_MAJOR(runtime) &&
+           MV_VERSION_MINOR(header_version) <= MV_VERSION_MINOR(runtime);
 }
 
-const char *vx_result_string(vx_result result) {
+const char *mv_result_string(mv_result result) {
     switch (result) {
-    case VX_OK:
+    case MV_OK:
         return "success";
-    case VX_ERROR_UNKNOWN:
+    case MV_ERROR_UNKNOWN:
         return "unknown error";
-    case VX_ERROR_INVALID_ARGUMENT:
+    case MV_ERROR_INVALID_ARGUMENT:
         return "invalid argument";
-    case VX_ERROR_OUT_OF_MEMORY:
+    case MV_ERROR_OUT_OF_MEMORY:
         return "out of memory";
-    case VX_ERROR_NOT_IMPLEMENTED:
+    case MV_ERROR_NOT_IMPLEMENTED:
         return "not implemented";
-    case VX_ERROR_UNSUPPORTED:
+    case MV_ERROR_UNSUPPORTED:
         return "unsupported";
-    case VX_ERROR_PLATFORM:
+    case MV_ERROR_PLATFORM:
         return "platform error";
-    case VX_ERROR_ABI_MISMATCH:
+    case MV_ERROR_ABI_MISMATCH:
         return "ABI version mismatch";
-    case VX_ERROR_ALREADY_EXISTS:
+    case MV_ERROR_ALREADY_EXISTS:
         return "already exists";
-    case VX_ERROR_NOT_FOUND:
+    case MV_ERROR_NOT_FOUND:
         return "not found";
-    case VX_ERROR_INVALID_STATE:
+    case MV_ERROR_INVALID_STATE:
         return "invalid state";
-    case VX_ERROR_LIMIT_REACHED:
+    case MV_ERROR_LIMIT_REACHED:
         return "limit reached";
-    case VX_ERROR_CANCELLED:
+    case MV_ERROR_CANCELLED:
         return "cancelled";
     default:
         return "unrecognized result code";

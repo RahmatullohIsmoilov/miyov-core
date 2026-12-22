@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // A pointer for scripted Wayland tests: a wlr virtual pointer (sway,
 // wlroots) that stays plugged in while the tool runs, driven by lines on

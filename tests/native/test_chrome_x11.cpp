@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Automated version of the Linux X11 part of docs/checklists/phase-1.md.
 // Drives the window with XTest pointer input and checks geometry, window
-// state and captured pixels. Run it again with VEXEL_SCALE=1.5 for the
+// state and captured pixels. Run it again with MIYOV_SCALE=1.5 for the
 // scaled checks. Exit code 77 (skipped) when there is no X display.
 //
 // It runs on a private X server that tests/native/x11_session.sh starts
 // (Xvfb, with openbox or another WM, or none), never on the desktop you are
 // logged in to: synthetic clicks there would reach your dock and other
 // apps, and the Xft.dpi/XSETTINGS changes would change your session. Run
-// directly, it skips unless VEXEL_TEST_ALLOW_LIVE_DISPLAY=1. Even then, a
+// directly, it skips unless MIYOV_TEST_ALLOW_LIVE_DISPLAY=1. Even then, a
 // press is only sent when the pointer is over the test window itself.
 //
 // Covered: borderless (no WM frame), title-bar drag, double-click
@@ -19,7 +19,7 @@
 // it at the current scale.
 //
 // --scale-change: live scale changes the way desktops make them, with no
-// VEXEL_SCALE: Xft.dpi in RESOURCE_MANAGER (KDE, xrdb), then an XSETTINGS
+// MIYOV_SCALE: Xft.dpi in RESOURCE_MANAGER (KDE, xrdb), then an XSETTINGS
 // manager's Xft/DPI (GNOME, Xfce, MATE, Cinnamon, LXQt), a change through
 // it, the manager exiting, and back to 96 dpi. After each change: the
 // logical size is kept, the X window has the new physical size, pixels are
@@ -44,7 +44,7 @@
 #include <thread>
 #include <vector>
 
-using namespace vx_native;
+using namespace mv_native;
 
 namespace {
 
@@ -251,15 +251,15 @@ class X11Driver {
 // window manager that x11_session.sh starts. Returns 0 to go on, or an exit
 // code.
 int check_environment() {
-    const char *priv = std::getenv("VEXEL_TEST_PRIVATE_DISPLAY");
-    const char *live = std::getenv("VEXEL_TEST_ALLOW_LIVE_DISPLAY");
+    const char *priv = std::getenv("MIYOV_TEST_PRIVATE_DISPLAY");
+    const char *live = std::getenv("MIYOV_TEST_ALLOW_LIVE_DISPLAY");
     if ((priv == nullptr || std::strcmp(priv, "1") != 0) && (live == nullptr || std::strcmp(live, "1") != 0)) {
         std::puts("SKIP  this test clicks and changes display settings, so it runs on its own private X server:\n"
                   "      ctest --preset linux-native (or: sh tests/native/x11_session.sh wm <this test>).\n"
-                  "      Set VEXEL_TEST_ALLOW_LIVE_DISPLAY=1 to run it on $DISPLAY anyway.");
+                  "      Set MIYOV_TEST_ALLOW_LIVE_DISPLAY=1 to run it on $DISPLAY anyway.");
         return 77;
     }
-    const char *expect_wm = std::getenv("VEXEL_TEST_EXPECT_WM");
+    const char *expect_wm = std::getenv("MIYOV_TEST_EXPECT_WM");
     if (expect_wm != nullptr && std::strcmp(expect_wm, "1") == 0) {
         Display *d = XOpenDisplay(nullptr);
         if (d == nullptr) {
@@ -422,8 +422,8 @@ int scale_change_test() {
         write_resources(ctl, original);
         return 1;
     }
-    vx_surface_desc surface{};
-    vx_window_get_surface(app.window, &surface);
+    mv_surface_desc surface{};
+    mv_window_get_surface(app.window, &surface);
     Display *dpy = static_cast<Display *>(surface.native_display);
     const Window win = static_cast<Window>(reinterpret_cast<uintptr_t>(surface.native_window));
     Display *drv_dpy = XOpenDisplay(DisplayString(dpy));
@@ -444,7 +444,7 @@ int scale_change_test() {
                      fmt("scale %.2f", static_cast<double>(expect)) + fmt(" (got %.2f)", static_cast<double>(sc)) + w);
         int32_t nw = 0;
         int32_t nh = 0;
-        vx_window_get_size(app.window, &nw, &nh);
+        mv_window_get_size(app.window, &nw, &nh);
         report.check(nw == lw && nh == lh, fmt("logical size kept at %.0fx%.0f", lw, lh) +
                                                fmt(" (got %.0fx%.0f)", nw, nh) + w);
         drv.place_in_work_area(40, 40);
@@ -452,7 +452,7 @@ int scale_change_test() {
         Geometry g = drv.geometry();
         int32_t pw = 0;
         int32_t ph = 0;
-        vx_window_get_pixel_size(app.window, &pw, &ph);
+        mv_window_get_pixel_size(app.window, &pw, &ph);
         report.check(near(g.width, px(static_cast<float>(lw)), 2) && near(g.height, px(static_cast<float>(lh)), 2) &&
                          pw == g.width && ph == g.height,
                      fmt("X window is %.0fx%.0f px", px(static_cast<float>(lw)), px(static_cast<float>(lh))) +
@@ -479,15 +479,15 @@ int scale_change_test() {
         report.check(near(moved.x - g.x, 60, 6) && near(moved.y - g.y, 30, 6) && moved.width == g.width,
                      fmt("title bar drag moves the window by (60,30) (got %.0f,%.0f)", moved.x - g.x,
                          moved.y - g.y) + w);
-        const vx_rect green = App::light_rect(2);
+        const mv_rect green = App::light_rect(2);
         drv.move(moved.x + px(green.x + green.width / 2.0f), moved.y + px(green.y + green.height / 2.0f));
         app.pump(60);
         drv.press();
         app.pump(40);
         drv.release();
         app.pump(400);
-        report.check(vx_window_is_maximized(app.window), "green light (hit test at this scale) maximizes" + w);
-        vx_window_restore(app.window);
+        report.check(mv_window_is_maximized(app.window), "green light (hit test at this scale) maximizes" + w);
+        mv_window_restore(app.window);
         app.pump(400);
         drv.place_in_work_area(40, 40);
         app.pump(300);
@@ -509,7 +509,7 @@ int scale_change_test() {
                      fmt("right edge (hit test at this scale) resizes by 40 px (got %.0f)", wider.width - g.width) + w);
         report.check(!app.failed, "no rendering errors" + w);
     };
-    auto logical = [&](int32_t &lw, int32_t &lh) { vx_window_get_size(app.window, &lw, &lh); };
+    auto logical = [&](int32_t &lw, int32_t &lh) { mv_window_get_size(app.window, &lw, &lh); };
 
     int32_t lw = 0;
     int32_t lh = 0;
@@ -573,9 +573,9 @@ int main(int argc, char **argv) {
         std::puts("FAIL  could not open window and canvas");
         return 1;
     }
-    report.check(std::strcmp(vx_window_backend_name(), "x11") == 0, "window backend is x11");
-    vx_surface_desc surface{};
-    vx_window_get_surface(app.window, &surface);
+    report.check(std::strcmp(mv_window_backend_name(), "x11") == 0, "window backend is x11");
+    mv_surface_desc surface{};
+    mv_window_get_surface(app.window, &surface);
     Display *dpy = static_cast<Display *>(surface.native_display);
     const Window win = static_cast<Window>(reinterpret_cast<uintptr_t>(surface.native_window));
     // Separate connection for input/queries so the backend's queue is untouched.
@@ -595,7 +595,7 @@ int main(int argc, char **argv) {
                      g.width, g.height));
     int32_t lw = 0;
     int32_t lh = 0;
-    vx_window_get_size(app.window, &lw, &lh);
+    mv_window_get_size(app.window, &lw, &lh);
     report.check(lw == kWidth && lh == kHeight, fmt("logical size 800x500 (got %.0fx%.0f)", lw, lh));
 
     // --- pixels: sidebar and content where they are drawn ---------------------
@@ -648,16 +648,16 @@ int main(int argc, char **argv) {
         const Geometry max = drv.geometry();
         // Maximized fills the work area: the screen minus docks and panels.
         const Geometry area = drv.work_area();
-        report.check(vx_window_is_maximized(app.window) && drv.has_state("_NET_WM_STATE_MAXIMIZED_VERT") &&
+        report.check(mv_window_is_maximized(app.window) && drv.has_state("_NET_WM_STATE_MAXIMIZED_VERT") &&
                          max.width >= area.width - 4,
                      fmt("double-click on title bar maximizes (width %.0f of work area %.0f)", max.width,
                          area.width));
         check_pixels("maximized");
-        report.check(vx_window_default_hit_test(app.window, vx_point{1.0f, 200.0f}) == VX_HIT_CLIENT,
+        report.check(mv_window_default_hit_test(app.window, mv_point{1.0f, 200.0f}) == MV_HIT_CLIENT,
                      "no resize edges while maximized");
         double_click(max.x + px(400.0f), max.y + px(kTitleBarHeight / 2.0f));
         const Geometry restored = drv.geometry();
-        report.check(!vx_window_is_maximized(app.window) && near(restored.width, g.width, 2),
+        report.check(!mv_window_is_maximized(app.window) && near(restored.width, g.width, 2),
                      fmt("second double-click restores (width %.0f)", restored.width));
     }
     // A quick double-click (both clicks queued before the app or the window
@@ -676,11 +676,11 @@ int main(int argc, char **argv) {
     quick_double_click(g.x + px(400.0f), g.y + px(kTitleBarHeight / 2.0f));
     {
         const Geometry max = drv.geometry();
-        report.check(vx_window_is_maximized(app.window) && max.width >= drv.work_area().width - 4,
+        report.check(mv_window_is_maximized(app.window) && max.width >= drv.work_area().width - 4,
                      fmt("quick double-click maximizes (width %.0f)", max.width));
         quick_double_click(max.x + px(400.0f), max.y + px(kTitleBarHeight / 2.0f));
         const Geometry restored = drv.geometry();
-        report.check(!vx_window_is_maximized(app.window) && near(restored.width, g.width, 2),
+        report.check(!mv_window_is_maximized(app.window) && near(restored.width, g.width, 2),
                      fmt("quick double-click restores (width %.0f)", restored.width));
     }
 
@@ -743,7 +743,7 @@ int main(int argc, char **argv) {
                              after.height - g.height, after.x - g.x, after.y - g.y));
         int32_t pw = 0;
         int32_t ph = 0;
-        vx_window_get_pixel_size(app.window, &pw, &ph);
+        mv_window_get_pixel_size(app.window, &pw, &ph);
         report.check(pw == after.width && ph == after.height,
                      std::string("window reports the new size after ") + e.name + " resize");
     }
@@ -774,7 +774,7 @@ int main(int argc, char **argv) {
         report.check(small.width >= px(static_cast<float>(kMinWidth)) - 1 &&
                          small.height >= px(static_cast<float>(kMinHeight)) - 1,
                      fmt("cannot shrink below the minimum (got %.0fx%.0f px)", small.width, small.height));
-        vx_window_restore(app.window);
+        mv_window_restore(app.window);
         // Grow back for the button checks.
         drv.move(small.x + small.width - 2, small.y + small.height - 2);
         app.pump(50);
@@ -791,7 +791,7 @@ int main(int argc, char **argv) {
     // --- traffic lights -------------------------------------------------------------
     auto click_light = [&](int index) {
         const Geometry now = drv.geometry();
-        const vx_rect r = App::light_rect(index);
+        const mv_rect r = App::light_rect(index);
         drv.move(now.x + px(r.x + r.width / 2.0f), now.y + px(r.y + r.height / 2.0f));
         app.pump(60);
         drv.press();
@@ -800,13 +800,13 @@ int main(int argc, char **argv) {
         app.pump(400);
     };
     click_light(2);
-    report.check(vx_window_is_maximized(app.window) && drv.has_state("_NET_WM_STATE_MAXIMIZED_VERT"),
+    report.check(mv_window_is_maximized(app.window) && drv.has_state("_NET_WM_STATE_MAXIMIZED_VERT"),
                  "green traffic light maximizes");
     click_light(2);
-    report.check(!vx_window_is_maximized(app.window), "green traffic light restores");
+    report.check(!mv_window_is_maximized(app.window), "green traffic light restores");
     click_light(1);
     report.check(drv.iconic(), "yellow traffic light minimizes (WM_STATE Iconic)");
-    vx_window_restore(app.window);
+    mv_window_restore(app.window);
     app.pump(400);
     report.check(!drv.iconic(), "window restores from minimized");
     // Idle: once input stops, nothing repaints.

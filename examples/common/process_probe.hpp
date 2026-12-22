@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Process statistics for the budget checks of the framework-mode examples
 // and benchmarks: CPU time, wakeups of every thread, private resident
@@ -32,7 +32,7 @@
 #include <unistd.h>
 #endif
 
-namespace vx_probe {
+namespace mv_probe {
 
 // ---- process statistics (budget checks) -----------------------------------
 
@@ -302,4 +302,4 @@ inline double private_mb() {
     return resident_mb(&shared);
 }
 
-} // namespace vx_probe
+} // namespace mv_probe

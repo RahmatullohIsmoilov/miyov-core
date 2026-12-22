@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Phase 5 desktop integration in Framework mode (Layer 2), all at once:
 //
@@ -12,7 +12,7 @@
 //     or another app land in the Basket; Ctrl+Shift+D on a fruit, then Tab
 //     and Enter, is the keyboard alternative;
 //   - native dialogs: Open, Save as, Choose folder and a message box (the
-//     built-in VexelUI dialogs where Linux has no portal, kdialog or zenity);
+//     built-in MiyovUI dialogs where Linux has no portal, kdialog or zenity);
 //   - a system tray icon with a menu, and an OS notification.
 //
 // Usage: desktop_demo [--frames N] [--measure-idle S] [--exercise]
@@ -30,7 +30,7 @@
 //   --no-tray          skip the tray icon (it stays optional anyway: with no
 //                      tray host the demo still runs, and says so)
 
-#include <vexel/vexel.h>
+#include <miyov/miyov.h>
 
 #include "../common/process_probe.hpp"
 
@@ -66,16 +66,16 @@ struct Options {
 
 struct Demo {
     Options opt;
-    vx_app *app = nullptr;
-    vx_ui_window *main = nullptr;
-    vx_ui_window *notes = nullptr;
-    vx_widget *status = nullptr;
-    vx_widget *inspector = nullptr;
-    vx_widget *inspector_text = nullptr;
-    vx_widget *basket = nullptr;
-    vx_widget *notes_zone = nullptr;
-    std::vector<vx_widget *> fruits;
-    vx_tray *tray = nullptr;
+    mv_app *app = nullptr;
+    mv_ui_window *main = nullptr;
+    mv_ui_window *notes = nullptr;
+    mv_widget *status = nullptr;
+    mv_widget *inspector = nullptr;
+    mv_widget *inspector_text = nullptr;
+    mv_widget *basket = nullptr;
+    mv_widget *notes_zone = nullptr;
+    std::vector<mv_widget *> fruits;
+    mv_tray *tray = nullptr;
     std::vector<uint8_t> icon;
     int drops = 0;
     int drops_at_drag_start = 0; // a fruit drag that adds none went to another app
@@ -83,26 +83,26 @@ struct Demo {
     // --measure-idle
     int phase = 0;
     double cpu0 = 0.0;
-    vx_probe::WakeupSnapshot wake0;
+    mv_probe::WakeupSnapshot wake0;
     Clock::time_point t0{};
 };
 
 Demo *g_demo = nullptr;
 
-vx_widget *create(vx_widget *parent, uint32_t kind, const char *text = nullptr) {
-    vx_widget *w = nullptr;
-    if (vx_widget_create(parent, kind, &w) != VX_OK) {
-        std::fprintf(stderr, "desktop_demo: vx_widget_create failed\n");
+mv_widget *create(mv_widget *parent, uint32_t kind, const char *text = nullptr) {
+    mv_widget *w = nullptr;
+    if (mv_widget_create(parent, kind, &w) != MV_OK) {
+        std::fprintf(stderr, "desktop_demo: mv_widget_create failed\n");
         std::exit(1);
     }
     if (text != nullptr) {
-        vx_widget_set_text(w, text);
+        mv_widget_set_text(w, text);
     }
     return w;
 }
 
 void set_status(Demo &d, const std::string &text) {
-    vx_widget_set_text(d.status, text.c_str());
+    mv_widget_set_text(d.status, text.c_str());
 }
 
 // ---- tray and notifications ---------------------------------------------------
@@ -129,8 +129,8 @@ void make_icon(Demo &d) {
     }
 }
 
-vx_icon_image icon_image(const Demo &d) {
-    vx_icon_image img{};
+mv_icon_image icon_image(const Demo &d) {
+    mv_icon_image img{};
     img.width = 32;
     img.height = 32;
     img.stride = 32 * 4;
@@ -138,16 +138,16 @@ vx_icon_image icon_image(const Demo &d) {
     return img;
 }
 
-void on_notification(const vx_notification_event *e, void *userdata) {
+void on_notification(const mv_notification_event *e, void *userdata) {
     auto *d = static_cast<Demo *>(userdata);
     switch (e->type) {
-    case VX_NOTIFICATION_EVENT_ACTIVATED:
+    case MV_NOTIFICATION_EVENT_ACTIVATED:
         set_status(*d, "Notification clicked");
         break;
-    case VX_NOTIFICATION_EVENT_ACTION:
+    case MV_NOTIFICATION_EVENT_ACTION:
         set_status(*d, e->action_index == 0 ? "Notification: Open basket" : "Notification: Dismiss");
         break;
-    case VX_NOTIFICATION_EVENT_FAILED:
+    case MV_NOTIFICATION_EVENT_FAILED:
         set_status(*d, "This desktop shows no notifications");
         break;
     default:
@@ -157,45 +157,45 @@ void on_notification(const vx_notification_event *e, void *userdata) {
 
 void notify(Demo &d) {
     static const char *const actions[] = {"Open basket", "Dismiss"};
-    vx_notification_desc nd{};
+    mv_notification_desc nd{};
     nd.struct_size = sizeof(nd);
-    nd.title = "VexelUI desktop demo";
+    nd.title = "MiyovUI desktop demo";
     char body[96];
     std::snprintf(body, sizeof(body), "%d item%s in the basket.", d.drops, d.drops == 1 ? "" : "s");
     nd.body = body;
     nd.icon = icon_image(d);
     nd.actions = actions;
     nd.action_count = 2;
-    nd.urgency = VX_NOTIFICATION_NORMAL;
+    nd.urgency = MV_NOTIFICATION_NORMAL;
     nd.callback = on_notification;
     nd.userdata = &d;
-    if (vx_notification_show(&nd, nullptr) != VX_OK) {
+    if (mv_notification_show(&nd, nullptr) != MV_OK) {
         set_status(d, "Could not show a notification");
     }
 }
 
-void on_tray(const vx_tray_event *e, void *userdata) {
+void on_tray(const mv_tray_event *e, void *userdata) {
     auto *d = static_cast<Demo *>(userdata);
     switch (e->type) {
-    case VX_TRAY_EVENT_ACTIVATE:
-    case VX_TRAY_EVENT_SECONDARY:
+    case MV_TRAY_EVENT_ACTIVATE:
+    case MV_TRAY_EVENT_SECONDARY:
         set_status(*d, "Tray icon clicked");
-        vx_ui_window_show(d->main);
+        mv_ui_window_show(d->main);
         break;
-    case VX_TRAY_EVENT_MENU_ITEM:
+    case MV_TRAY_EVENT_MENU_ITEM:
         if (e->item_id == kTrayShow) {
-            vx_ui_window_show(d->main);
-            vx_ui_window_show(d->notes);
+            mv_ui_window_show(d->main);
+            mv_ui_window_show(d->notes);
         } else if (e->item_id == kTrayNotify) {
             notify(*d);
         } else if (e->item_id == kTrayQuit) {
-            vx_app_quit(d->app, 0);
+            mv_app_quit(d->app, 0);
         }
         break;
-    case VX_TRAY_EVENT_STATUS: {
-        const uint32_t s = vx_tray_get_status(e->tray);
-        set_status(*d, s == VX_TRAY_STATUS_VISIBLE       ? "Tray icon shown"
-                       : s == VX_TRAY_STATUS_UNAVAILABLE ? "No tray host on this desktop (the icon waits for one)"
+    case MV_TRAY_EVENT_STATUS: {
+        const uint32_t s = mv_tray_get_status(e->tray);
+        set_status(*d, s == MV_TRAY_STATUS_VISIBLE       ? "Tray icon shown"
+                       : s == MV_TRAY_STATUS_UNAVAILABLE ? "No tray host on this desktop (the icon waits for one)"
                                                          : "Tray icon registering");
         break;
     }
@@ -205,37 +205,37 @@ void on_tray(const vx_tray_event *e, void *userdata) {
 }
 
 void create_tray(Demo &d) {
-    vx_tray_desc td{};
+    mv_tray_desc td{};
     td.struct_size = sizeof(td);
-    td.tooltip = "VexelUI desktop demo";
+    td.tooltip = "MiyovUI desktop demo";
     td.icon = icon_image(d);
     td.callback = on_tray;
     td.userdata = &d;
-    if (vx_tray_create(&td, &d.tray) != VX_OK) {
+    if (mv_tray_create(&td, &d.tray) != MV_OK) {
         d.tray = nullptr;
         set_status(d, "No system tray here (no session bus)");
         return;
     }
-    const vx_tray_menu_item items[] = {
+    const mv_tray_menu_item items[] = {
         {kTrayShow, 0, "&Show windows", 0},
         {kTrayNotify, 0, "Send a &notification", 0},
-        {kTraySeparator, 0, nullptr, VX_TRAY_ITEM_SEPARATOR},
+        {kTraySeparator, 0, nullptr, MV_TRAY_ITEM_SEPARATOR},
         {kTrayQuit, 0, "&Quit", 0},
     };
-    vx_tray_set_menu(d.tray, items, static_cast<uint32_t>(sizeof(items) / sizeof(items[0])));
+    mv_tray_set_menu(d.tray, items, static_cast<uint32_t>(sizeof(items) / sizeof(items[0])));
 }
 
 // ---- dialogs -------------------------------------------------------------------
 
-void on_file_dialog(const vx_dialog_result *r, void *userdata) {
+void on_file_dialog(const mv_dialog_result *r, void *userdata) {
     auto *d = static_cast<Demo *>(userdata);
     std::string s;
-    if (r->status == VX_OK) {
+    if (r->status == MV_OK) {
         s = r->path_count == 1 ? "Chose " : "Chose " + std::to_string(r->path_count) + " files: ";
         for (uint32_t i = 0; i < r->path_count && i < 3; ++i) {
             s += (i > 0 ? ", " : "") + std::string(r->paths[i]);
         }
-    } else if (r->status == VX_ERROR_CANCELLED) {
+    } else if (r->status == MV_ERROR_CANCELLED) {
         s = "Cancelled";
     } else {
         s = "No file dialog here";
@@ -244,80 +244,80 @@ void on_file_dialog(const vx_dialog_result *r, void *userdata) {
 }
 
 void file_dialog(Demo &d, uint32_t kind) {
-    static const vx_file_filter filters[] = {{"Text files", "*.txt;*.md"}, {"All files", "*"}};
-    vx_file_dialog_desc fd{};
+    static const mv_file_filter filters[] = {{"Text files", "*.txt;*.md"}, {"All files", "*"}};
+    mv_file_dialog_desc fd{};
     fd.struct_size = sizeof(fd);
     fd.kind = kind;
-    fd.flags = kind == VX_FILE_DIALOG_OPEN ? static_cast<uint32_t>(VX_FILE_DIALOG_MULTIPLE) : 0U;
-    fd.title = kind == VX_FILE_DIALOG_OPEN ? "Open files" : kind == VX_FILE_DIALOG_SAVE ? "Save basket" : "Choose a folder";
-    fd.file_name = kind == VX_FILE_DIALOG_SAVE ? "basket.txt" : nullptr;
-    if (kind != VX_FILE_DIALOG_FOLDER) {
+    fd.flags = kind == MV_FILE_DIALOG_OPEN ? static_cast<uint32_t>(MV_FILE_DIALOG_MULTIPLE) : 0U;
+    fd.title = kind == MV_FILE_DIALOG_OPEN ? "Open files" : kind == MV_FILE_DIALOG_SAVE ? "Save basket" : "Choose a folder";
+    fd.file_name = kind == MV_FILE_DIALOG_SAVE ? "basket.txt" : nullptr;
+    if (kind != MV_FILE_DIALOG_FOLDER) {
         fd.filters = filters;
         fd.filter_count = 2;
     }
-    if (vx_ui_file_dialog(d.app, d.main, &fd, on_file_dialog, &d) != VX_OK) {
+    if (mv_ui_file_dialog(d.app, d.main, &fd, on_file_dialog, &d) != MV_OK) {
         set_status(d, "Could not open the dialog");
     }
 }
 
-void on_message_box(const vx_dialog_result *r, void *userdata) {
+void on_message_box(const mv_dialog_result *r, void *userdata) {
     auto *d = static_cast<Demo *>(userdata);
-    const char *answer = r->button == VX_MESSAGE_BUTTON_YES      ? "Yes"
-                         : r->button == VX_MESSAGE_BUTTON_NO     ? "No"
-                         : r->button == VX_MESSAGE_BUTTON_CANCEL ? "Cancel"
+    const char *answer = r->button == MV_MESSAGE_BUTTON_YES      ? "Yes"
+                         : r->button == MV_MESSAGE_BUTTON_NO     ? "No"
+                         : r->button == MV_MESSAGE_BUTTON_CANCEL ? "Cancel"
                                                                  : "nothing";
     set_status(*d, std::string("Answered ") + answer + " (" + r->backend + ")");
-    if (r->button == VX_MESSAGE_BUTTON_YES) {
-        for (size_t i = vx_widget_child_count(d->basket); i > 1; --i) {
-            vx_widget_destroy(vx_widget_child_at(d->basket, i - 1));
+    if (r->button == MV_MESSAGE_BUTTON_YES) {
+        for (size_t i = mv_widget_child_count(d->basket); i > 1; --i) {
+            mv_widget_destroy(mv_widget_child_at(d->basket, i - 1));
         }
         d->drops = 0;
     }
 }
 
 void message_box(Demo &d) {
-    vx_message_box_desc md{};
+    mv_message_box_desc md{};
     md.struct_size = sizeof(md);
     md.title = "Empty the basket?";
     md.message = "Empty the basket?";
     md.detail = "The fruit dropped into it are removed.";
-    md.icon = VX_MESSAGE_QUESTION;
-    md.buttons = VX_MESSAGE_BUTTONS_YES_NO_CANCEL;
-    md.default_button = VX_MESSAGE_BUTTON_NO;
-    if (vx_ui_message_box(d.app, d.main, &md, on_message_box, &d) != VX_OK) {
+    md.icon = MV_MESSAGE_QUESTION;
+    md.buttons = MV_MESSAGE_BUTTONS_YES_NO_CANCEL;
+    md.default_button = MV_MESSAGE_BUTTON_NO;
+    if (mv_ui_message_box(d.app, d.main, &md, on_message_box, &d) != MV_OK) {
         set_status(d, "Could not open the message box");
     }
 }
 
 // ---- drag and drop ------------------------------------------------------------------
 
-bool provide_fruit(vx_widget *source, vx_drag_data *data, uint32_t *actions, void *userdata) {
+bool provide_fruit(mv_widget *source, mv_drag_data *data, uint32_t *actions, void *userdata) {
     static_cast<Demo *>(userdata)->drops_at_drag_start = static_cast<Demo *>(userdata)->drops;
     // The strings are copied right after this call.
     static thread_local char text[64];
-    vx_widget_get_text(source, text, sizeof(text));
+    mv_widget_get_text(source, text, sizeof(text));
     data->text = text;
     data->text_length = SIZE_MAX;
-    *actions = VX_DRAG_ACTION_COPY;
+    *actions = MV_DRAG_ACTION_COPY;
     return true;
 }
 
-void fruit_finished(vx_widget *source, uint32_t action, void *userdata) {
+void fruit_finished(mv_widget *source, uint32_t action, void *userdata) {
     auto *d = static_cast<Demo *>(userdata);
-    if (action == VX_DRAG_ACTION_NONE) {
+    if (action == MV_DRAG_ACTION_NONE) {
         set_status(*d, "Drag cancelled");
     } else if (d->drops == d->drops_at_drag_start) {
         char text[64];
-        vx_widget_get_text(source, text, sizeof(text));
+        mv_widget_get_text(source, text, sizeof(text));
         set_status(*d, std::string("Copied ") + text + " to another app");
     }
 }
 
-uint32_t on_drop(vx_widget *target, const vx_drop_event *e, void *userdata) {
+uint32_t on_drop(mv_widget *target, const mv_drop_event *e, void *userdata) {
     auto *d = static_cast<Demo *>(userdata);
-    if (e->type != VX_EVENT_DROP) {
+    if (e->type != MV_EVENT_DROP) {
         // ENTER / OVER: accept with a copy; the target is outlined meanwhile.
-        return (e->actions & VX_DRAG_ACTION_COPY) != 0U ? static_cast<uint32_t>(VX_DRAG_ACTION_COPY) : 0U;
+        return (e->actions & MV_DRAG_ACTION_COPY) != 0U ? static_cast<uint32_t>(MV_DRAG_ACTION_COPY) : 0U;
     }
     std::string what;
     if (e->text != nullptr) {
@@ -326,36 +326,36 @@ uint32_t on_drop(vx_widget *target, const vx_drop_event *e, void *userdata) {
     for (uint32_t i = 0; i < e->file_count; ++i) {
         what += (what.empty() ? "" : ", ") + std::string(e->files[i]);
     }
-    vx_widget *item = create(target, VX_WIDGET_LABEL, what.c_str());
+    mv_widget *item = create(target, MV_WIDGET_LABEL, what.c_str());
     (void)item;
     ++d->drops;
     const char *where = target == d->basket ? "Basket" : "Notes";
     set_status(*d, std::string("Dropped into ") + where + (e->from_keyboard ? " with the keyboard" : "") +
                        (e->from_self ? "" : " from another app") + ": " + what);
-    return VX_DRAG_ACTION_COPY;
+    return MV_DRAG_ACTION_COPY;
 }
 
 // ---- pop-out -------------------------------------------------------------------------
 
-void on_dock(vx_widget *widget, uint32_t, void *userdata) {
+void on_dock(mv_widget *widget, uint32_t, void *userdata) {
     auto *d = static_cast<Demo *>(userdata);
-    const bool out = vx_widget_popout_window(widget) != nullptr;
+    const bool out = mv_widget_popout_window(widget) != nullptr;
     set_status(*d, out ? "Inspector popped out" : "Inspector docked");
 }
 
 void toggle_inspector(Demo &d) {
-    if (vx_widget_popout_window(d.inspector) != nullptr) {
-        vx_widget_dock(d.inspector);
+    if (mv_widget_popout_window(d.inspector) != nullptr) {
+        mv_widget_dock(d.inspector);
         return;
     }
-    vx_ui_window_desc wd{};
+    mv_ui_window_desc wd{};
     wd.struct_size = sizeof(wd);
     wd.title = "Inspector";
     wd.width = 320;
     wd.height = 220;
-    wd.flags = VX_WINDOW_RESIZABLE;
-    wd.chrome = VX_CHROME_APP_DEFAULT;
-    if (vx_widget_pop_out(d.inspector, &wd, nullptr) != VX_OK) {
+    wd.flags = MV_WINDOW_RESIZABLE;
+    wd.chrome = MV_CHROME_APP_DEFAULT;
+    if (mv_widget_pop_out(d.inspector, &wd, nullptr) != MV_OK) {
         set_status(d, "Could not pop the Inspector out");
     }
 }
@@ -371,18 +371,18 @@ struct ButtonCtx {
 
 std::vector<ButtonCtx> g_buttons; // reserved up front: pointers stay valid
 
-void on_button(vx_widget *, uint32_t, void *userdata) {
+void on_button(mv_widget *, uint32_t, void *userdata) {
     auto *b = static_cast<ButtonCtx *>(userdata);
     Demo &d = *b->demo;
     switch (b->action) {
     case kOpen:
-        file_dialog(d, VX_FILE_DIALOG_OPEN);
+        file_dialog(d, MV_FILE_DIALOG_OPEN);
         break;
     case kSave:
-        file_dialog(d, VX_FILE_DIALOG_SAVE);
+        file_dialog(d, MV_FILE_DIALOG_SAVE);
         break;
     case kFolder:
-        file_dialog(d, VX_FILE_DIALOG_FOLDER);
+        file_dialog(d, MV_FILE_DIALOG_FOLDER);
         break;
     case kMessage:
         message_box(d);
@@ -396,19 +396,19 @@ void on_button(vx_widget *, uint32_t, void *userdata) {
     }
 }
 
-void add_button(Demo &d, vx_widget *row, const char *text, Action action) {
-    vx_widget *b = create(row, VX_WIDGET_BUTTON, text);
+void add_button(Demo &d, mv_widget *row, const char *text, Action action) {
+    mv_widget *b = create(row, MV_WIDGET_BUTTON, text);
     g_buttons.push_back(ButtonCtx{&d, action});
-    vx_widget_connect(b, VX_WIDGET_ON_ACTIVATE, on_button, &g_buttons.back(), nullptr);
+    mv_widget_connect(b, MV_WIDGET_ON_ACTIVATE, on_button, &g_buttons.back(), nullptr);
 }
 
 bool build(Demo &d) {
     g_buttons.reserve(8);
-    vx_widget *root = vx_ui_window_root(d.main);
-    create(root, VX_WIDGET_LABEL,
+    mv_widget *root = mv_ui_window_root(d.main);
+    create(root, MV_WIDGET_LABEL,
            "Drag a fruit into the Basket, into Notes or into another app; drop files or text from other apps "
            "into the Basket. Keyboard: focus a fruit, Ctrl+Shift+D, then Tab to a target and Enter.");
-    vx_widget *row = create(root, VX_WIDGET_ROW);
+    mv_widget *row = create(root, MV_WIDGET_ROW);
     add_button(d, row, "Open...", kOpen);
     add_button(d, row, "Save as...", kSave);
     add_button(d, row, "Choose folder...", kFolder);
@@ -416,72 +416,72 @@ bool build(Demo &d) {
     add_button(d, row, "Notify", kNotify);
     add_button(d, row, "Pop out / dock Inspector", kPopOut);
 
-    vx_widget *body = create(root, VX_WIDGET_ROW);
-    vx_widget *fruit_col = create(body, VX_WIDGET_COLUMN);
-    vx_widget_set_accessible_label(fruit_col, "Fruit");
-    create(fruit_col, VX_WIDGET_LABEL, "Fruit");
-    vx_drag_source_desc sd{};
+    mv_widget *body = create(root, MV_WIDGET_ROW);
+    mv_widget *fruit_col = create(body, MV_WIDGET_COLUMN);
+    mv_widget_set_accessible_label(fruit_col, "Fruit");
+    create(fruit_col, MV_WIDGET_LABEL, "Fruit");
+    mv_drag_source_desc sd{};
     sd.struct_size = sizeof(sd);
     sd.provide = provide_fruit;
     sd.finished = fruit_finished;
     sd.userdata = &d;
     for (const char *name : {"Apple", "Banana", "Cherry"}) {
-        vx_widget *f = create(fruit_col, VX_WIDGET_BUTTON, name);
-        vx_widget_set_drag_source(f, &sd);
+        mv_widget *f = create(fruit_col, MV_WIDGET_BUTTON, name);
+        mv_widget_set_drag_source(f, &sd);
         d.fruits.push_back(f);
     }
 
-    d.basket = create(body, VX_WIDGET_COLUMN);
-    vx_widget_set_accessible_label(d.basket, "Basket");
-    vx_widget_set_size(d.basket, 260.0f, 0.0f);
-    create(d.basket, VX_WIDGET_LABEL, "Basket (drop here)");
-    vx_widget_set_drop_target(d.basket, VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES, on_drop, &d);
+    d.basket = create(body, MV_WIDGET_COLUMN);
+    mv_widget_set_accessible_label(d.basket, "Basket");
+    mv_widget_set_size(d.basket, 260.0f, 0.0f);
+    create(d.basket, MV_WIDGET_LABEL, "Basket (drop here)");
+    mv_widget_set_drop_target(d.basket, MV_DRAG_FORMAT_TEXT | MV_DRAG_FORMAT_FILES, on_drop, &d);
 
-    d.inspector = create(body, VX_WIDGET_COLUMN);
-    vx_widget_set_accessible_label(d.inspector, "Inspector");
-    create(d.inspector, VX_WIDGET_LABEL, "Inspector");
-    d.inspector_text = create(d.inspector, VX_WIDGET_LABEL, "Pop me out into my own window and back.");
-    vx_widget_connect(d.inspector, VX_WIDGET_ON_DOCK, on_dock, &d, nullptr);
+    d.inspector = create(body, MV_WIDGET_COLUMN);
+    mv_widget_set_accessible_label(d.inspector, "Inspector");
+    create(d.inspector, MV_WIDGET_LABEL, "Inspector");
+    d.inspector_text = create(d.inspector, MV_WIDGET_LABEL, "Pop me out into my own window and back.");
+    mv_widget_connect(d.inspector, MV_WIDGET_ON_DOCK, on_dock, &d, nullptr);
 
-    d.status = create(root, VX_WIDGET_LABEL, "Ready");
+    d.status = create(root, MV_WIDGET_LABEL, "Ready");
 
     // The second top-level window, owned by the main one.
-    vx_ui_window_desc wd{};
+    mv_ui_window_desc wd{};
     wd.struct_size = sizeof(wd);
     wd.title = "Notes";
     wd.width = 360;
     wd.height = 260;
-    wd.flags = VX_WINDOW_RESIZABLE;
-    wd.chrome = VX_CHROME_APP_DEFAULT;
-    if (vx_ui_window_create(d.app, &wd, &d.notes) != VX_OK) {
+    wd.flags = MV_WINDOW_RESIZABLE;
+    wd.chrome = MV_CHROME_APP_DEFAULT;
+    if (mv_ui_window_create(d.app, &wd, &d.notes) != MV_OK) {
         return false;
     }
-    vx_ui_window_set_owner(d.notes, d.main);
-    vx_widget *nroot = vx_ui_window_root(d.notes);
-    d.notes_zone = create(nroot, VX_WIDGET_COLUMN);
-    vx_widget_set_accessible_label(d.notes_zone, "Notes");
-    create(d.notes_zone, VX_WIDGET_LABEL, "Notes (drop fruit here)");
-    vx_widget_set_drop_target(d.notes_zone, VX_DRAG_FORMAT_TEXT, on_drop, &d);
+    mv_ui_window_set_owner(d.notes, d.main);
+    mv_widget *nroot = mv_ui_window_root(d.notes);
+    d.notes_zone = create(nroot, MV_WIDGET_COLUMN);
+    mv_widget_set_accessible_label(d.notes_zone, "Notes");
+    create(d.notes_zone, MV_WIDGET_LABEL, "Notes (drop fruit here)");
+    mv_widget_set_drop_target(d.notes_zone, MV_DRAG_FORMAT_TEXT, on_drop, &d);
     return true;
 }
 
 // ---- --frames, --exercise and --measure-idle ------------------------------------------------
 
-void key(vx_ui_window *w, uint32_t keycode, uint32_t mods = 0) {
-    vx_event e{};
+void key(mv_ui_window *w, uint32_t keycode, uint32_t mods = 0) {
+    mv_event e{};
     e.struct_size = sizeof(e);
-    e.type = VX_EVENT_KEY;
+    e.type = MV_EVENT_KEY;
     e.data.key.keycode = keycode;
     e.data.key.pressed = true;
     e.data.key.modifiers = mods;
-    vx_ui_window_dispatch_event(w, &e);
+    mv_ui_window_dispatch_event(w, &e);
     e.data.key.pressed = false;
-    vx_ui_window_dispatch_event(w, &e);
+    mv_ui_window_dispatch_event(w, &e);
 }
 
 void update_all(Demo &d) {
-    for (size_t i = 0; i < vx_app_window_count(d.app); ++i) {
-        vx_ui_window_update(vx_app_window_at(d.app, i));
+    for (size_t i = 0; i < mv_app_window_count(d.app); ++i) {
+        mv_ui_window_update(mv_app_window_at(d.app, i));
     }
 }
 
@@ -490,29 +490,29 @@ void update_all(Demo &d) {
 // window); the Inspector out, docked and out again.
 bool exercise(Demo &d) {
     const int before = d.drops;
-    vx_widget_focus(d.fruits[0]);
-    key(d.main, VX_KEY_D, VX_MOD_CTRL | VX_MOD_SHIFT);
-    key(d.main, VX_KEY_ENTER); // the first target is the Basket
+    mv_widget_focus(d.fruits[0]);
+    key(d.main, MV_KEY_D, MV_MOD_CTRL | MV_MOD_SHIFT);
+    key(d.main, MV_KEY_ENTER); // the first target is the Basket
     update_all(d);
-    vx_widget_focus(d.fruits[1]);
-    key(d.main, VX_KEY_D, VX_MOD_CTRL | VX_MOD_SHIFT);
-    key(d.main, VX_KEY_TAB); // on to Notes, in the other window
-    key(d.main, VX_KEY_ENTER);
-    update_all(d);
-    toggle_inspector(d);
+    mv_widget_focus(d.fruits[1]);
+    key(d.main, MV_KEY_D, MV_MOD_CTRL | MV_MOD_SHIFT);
+    key(d.main, MV_KEY_TAB); // on to Notes, in the other window
+    key(d.main, MV_KEY_ENTER);
     update_all(d);
     toggle_inspector(d);
     update_all(d);
     toggle_inspector(d);
     update_all(d);
-    const bool ok = d.drops == before + 2 && vx_widget_popout_window(d.inspector) != nullptr && !vx_app_drag_active(d.app);
+    toggle_inspector(d);
+    update_all(d);
+    const bool ok = d.drops == before + 2 && mv_widget_popout_window(d.inspector) != nullptr && !mv_app_drag_active(d.app);
     std::printf("exercise: %d keyboard drops, Inspector %s: %s\n", d.drops - before,
-                vx_widget_popout_window(d.inspector) != nullptr ? "popped out" : "docked", ok ? "ok" : "FAILED");
+                mv_widget_popout_window(d.inspector) != nullptr ? "popped out" : "docked", ok ? "ok" : "FAILED");
     return ok;
 }
 
 // The framework releases an idle window's GPU device after
-// VEXEL_GPU_IDLE_RELEASE_SECONDS (default 10, "off" = never). That release
+// MIYOV_GPU_IDLE_RELEASE_SECONDS (default 10, "off" = never). That release
 // wakes threads and ends driver threads, so measure after it.
 double settle_seconds() {
     double release = 10.0;
@@ -520,12 +520,12 @@ double settle_seconds() {
 #if defined(_MSC_VER)
     char *value = nullptr;
     size_t length = 0;
-    if (_dupenv_s(&value, &length, "VEXEL_GPU_IDLE_RELEASE_SECONDS") == 0 && value != nullptr) {
+    if (_dupenv_s(&value, &length, "MIYOV_GPU_IDLE_RELEASE_SECONDS") == 0 && value != nullptr) {
         env = value;
     }
     std::free(value);
 #else
-    if (const char *value = std::getenv("VEXEL_GPU_IDLE_RELEASE_SECONDS")) {
+    if (const char *value = std::getenv("MIYOV_GPU_IDLE_RELEASE_SECONDS")) {
         env = value;
     }
 #endif
@@ -539,7 +539,7 @@ double settle_seconds() {
 
 // Wakeups between two snapshots: Linux counts the process total, Windows
 // adds up each live thread's own increase.
-double wakeups_between(const vx_probe::WakeupSnapshot &a, const vx_probe::WakeupSnapshot &b) {
+double wakeups_between(const mv_probe::WakeupSnapshot &a, const mv_probe::WakeupSnapshot &b) {
     if (!a.ok || !b.ok) {
         return 0.0;
     }
@@ -564,54 +564,54 @@ const char *tray_state(const Demo &d) {
     if (d.tray == nullptr) {
         return "none (no session bus)";
     }
-    switch (vx_tray_get_status(d.tray)) {
-    case VX_TRAY_STATUS_VISIBLE:
+    switch (mv_tray_get_status(d.tray)) {
+    case MV_TRAY_STATUS_VISIBLE:
         return "visible";
-    case VX_TRAY_STATUS_UNAVAILABLE:
+    case MV_TRAY_STATUS_UNAVAILABLE:
         return "created, no tray host";
     default:
         return "registering";
     }
 }
 
-void measure_step(vx_app *app, void *) {
+void measure_step(mv_app *app, void *) {
     Demo &d = *g_demo;
     if (d.phase == 0) {
         if (d.opt.exercise && !exercise(d)) {
-            vx_app_quit(app, 4);
+            mv_app_quit(app, 4);
             return;
         }
-        if (vx_widget_popout_window(d.inspector) == nullptr) {
+        if (mv_widget_popout_window(d.inspector) == nullptr) {
             toggle_inspector(d); // three windows open while idle
         }
         d.phase = 1;
-        vx_app_add_timer(app, static_cast<uint32_t>(settle_seconds() * 1000.0), 0, measure_step, nullptr, nullptr);
+        mv_app_add_timer(app, static_cast<uint32_t>(settle_seconds() * 1000.0), 0, measure_step, nullptr, nullptr);
         return;
     }
     if (d.phase == 1) {
         d.phase = 2;
-        d.cpu0 = vx_probe::process_cpu_seconds();
-        d.wake0 = vx_probe::wakeup_snapshot(false);
+        d.cpu0 = mv_probe::process_cpu_seconds();
+        d.wake0 = mv_probe::wakeup_snapshot(false);
         d.t0 = Clock::now();
-        vx_app_add_timer(app, static_cast<uint32_t>(d.opt.measure_idle * 1000.0), 0, measure_step, nullptr,
+        mv_app_add_timer(app, static_cast<uint32_t>(d.opt.measure_idle * 1000.0), 0, measure_step, nullptr,
                          nullptr);
         return;
     }
     const double secs = std::chrono::duration<double>(Clock::now() - d.t0).count();
-    const double cpu = (vx_probe::process_cpu_seconds() - d.cpu0) / secs;
-    const vx_probe::WakeupSnapshot wake1 = vx_probe::wakeup_snapshot(true);
+    const double cpu = (mv_probe::process_cpu_seconds() - d.cpu0) / secs;
+    const mv_probe::WakeupSnapshot wake1 = mv_probe::wakeup_snapshot(true);
     // The timer wakeup that ends this measurement is ours.
     const double wakes = std::max(0.0, wakeups_between(d.wake0, wake1) - 1.0);
     double shared = 0.0;
-    const double mem = vx_probe::resident_mb(&shared);
+    const double mem = mv_probe::resident_mb(&shared);
     const double per_s = wakes / secs;
     std::printf("idle with %zu windows open, tray icon %s, %u tray icon%s: %.1f s, CPU %.2f%%, wakeups %.2f/s, "
                 "private memory %.1f MB (budget %.0f MB), shared %.1f MB\n",
-                vx_app_window_count(app), tray_state(d), vx_tray_count(), vx_tray_count() == 1 ? "" : "s", secs,
+                mv_app_window_count(app), tray_state(d), mv_tray_count(), mv_tray_count() == 1 ? "" : "s", secs,
                 cpu * 100.0, per_s, mem, kIdleMemoryBudgetMb, shared);
     const bool tray_ok = !d.opt.require_tray ||
-                         (d.tray != nullptr && vx_tray_get_status(d.tray) == VX_TRAY_STATUS_VISIBLE);
-    const bool ok = tray_ok && vx_app_window_count(app) >= 3 && mem >= 0.0 && mem < kIdleMemoryBudgetMb &&
+                         (d.tray != nullptr && mv_tray_get_status(d.tray) == MV_TRAY_STATUS_VISIBLE);
+    const bool ok = tray_ok && mv_app_window_count(app) >= 3 && mem >= 0.0 && mem < kIdleMemoryBudgetMb &&
                     cpu <= kIdleCpuBudget && per_s <= kWakeupsPerSecond;
     if (!ok) {
         for (const auto &t : wake1.threads) {
@@ -627,19 +627,19 @@ void measure_step(vx_app *app, void *) {
     }
     std::printf("%s\n", ok ? "PASS" : "FAIL: over budget");
     std::fflush(stdout);
-    vx_app_quit(app, ok ? 0 : 3);
+    mv_app_quit(app, ok ? 0 : 3);
 }
 
-void frames_tick(vx_app *app, void *) {
+void frames_tick(mv_app *app, void *) {
     Demo &d = *g_demo;
-    vx_ui_frame_stats st{};
+    mv_ui_frame_stats st{};
     st.struct_size = sizeof(st);
-    vx_ui_window_get_frame_stats(d.main, &st);
+    mv_ui_window_get_frame_stats(d.main, &st);
     if (st.frames >= static_cast<uint64_t>(d.opt.frames)) {
-        vx_app_quit(app, 0);
+        mv_app_quit(app, 0);
         return;
     }
-    vx_widget_invalidate(vx_ui_window_root(d.main));
+    mv_widget_invalidate(mv_ui_window_root(d.main));
 }
 
 bool parse(int argc, char **argv, Options &o) {
@@ -673,30 +673,30 @@ int main(int argc, char **argv) {
     }
     g_demo = &d;
     make_icon(d);
-    vx_desktop_set_app_info("dev.vexelui.DesktopDemo", "VexelUI desktop demo");
+    mv_desktop_set_app_info("dev.miyovui.DesktopDemo", "MiyovUI desktop demo");
 
-    vx_app_desc ad{};
+    mv_app_desc ad{};
     ad.struct_size = sizeof(ad);
-    ad.name = "VexelUI desktop demo";
+    ad.name = "MiyovUI desktop demo";
 #if defined(_WIN32)
-    ad.chrome = VX_CHROME_WIN11;
+    ad.chrome = MV_CHROME_WIN11;
 #else
-    ad.chrome = VX_CHROME_LINUX;
+    ad.chrome = MV_CHROME_LINUX;
 #endif
-    if (vx_app_create(&ad, &d.app) != VX_OK) {
-        std::fprintf(stderr, "desktop_demo: vx_app_create failed\n");
+    if (mv_app_create(&ad, &d.app) != MV_OK) {
+        std::fprintf(stderr, "desktop_demo: mv_app_create failed\n");
         return 1;
     }
-    vx_ui_window_desc wd{};
+    mv_ui_window_desc wd{};
     wd.struct_size = sizeof(wd);
-    wd.title = "VexelUI desktop demo";
+    wd.title = "MiyovUI desktop demo";
     wd.width = 900;
     wd.height = 520;
-    wd.flags = VX_WINDOW_RESIZABLE;
-    wd.chrome = VX_CHROME_APP_DEFAULT;
-    if (vx_ui_window_create(d.app, &wd, &d.main) != VX_OK || !build(d)) {
+    wd.flags = MV_WINDOW_RESIZABLE;
+    wd.chrome = MV_CHROME_APP_DEFAULT;
+    if (mv_ui_window_create(d.app, &wd, &d.main) != MV_OK || !build(d)) {
         std::fprintf(stderr, "desktop_demo: cannot create the windows\n");
-        vx_app_destroy(d.app);
+        mv_app_destroy(d.app);
         return 1;
     }
     if (d.opt.tray) {
@@ -705,15 +705,15 @@ int main(int argc, char **argv) {
     // The tray icon keeps the app running with every window closed; its
     // Quit item ends it. Tests quit on their own.
     if (d.opt.frames >= 0) {
-        vx_app_add_timer(d.app, 10, 10, frames_tick, nullptr, nullptr);
+        mv_app_add_timer(d.app, 10, 10, frames_tick, nullptr, nullptr);
     }
     if (d.opt.measure_idle > 0.0) {
-        vx_app_add_timer(d.app, 300, 0, measure_step, nullptr, nullptr);
+        mv_app_add_timer(d.app, 300, 0, measure_step, nullptr, nullptr);
     }
-    const int32_t code = vx_app_run(d.app);
+    const int32_t code = mv_app_run(d.app);
     if (d.tray != nullptr) {
-        vx_tray_destroy(d.tray);
+        mv_tray_destroy(d.tray);
     }
-    vx_app_destroy(d.app);
+    mv_app_destroy(d.app);
     return code;
 }

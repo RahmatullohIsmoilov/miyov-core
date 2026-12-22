@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2), Phase 4 widget pack: SpinBox (NumberInput).
+// miyov-ui (Layer 2), Phase 4 widget pack: SpinBox (NumberInput).
 //
 // A number in a range, typed or stepped:
 //   typing      digits, "-" and "." (or ","); the first key after focus
@@ -23,26 +23,26 @@
 #include <cstdlib>
 #include <new>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
 constexpr float kButtonWidth = 22.0f;
 constexpr float kPadX = 8.0f;
 
-class SpinBox final : public vx_widget {
+class SpinBox final : public mv_widget {
   public:
-    explicit SpinBox(UiWindow *w) : vx_widget(VX_WIDGET_SPIN_BOX, w) {}
+    explicit SpinBox(UiWindow *w) : mv_widget(MV_WIDGET_SPIN_BOX, w) {}
     ~SpinBox() override {
         if (has_focus() && window->window != nullptr) {
-            vx_window_set_text_input_enabled(window->window, false);
+            mv_window_set_text_input_enabled(window->window, false);
         }
     }
 
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_SPIN_BUTTON; }
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_SPIN_BUTTON; }
     bool focusable() const override { return true; }
     bool measures() const override { return true; }
-    vx_size measure(vx_size available) override {
+    mv_size measure(mv_size available) override {
         (void)available;
         // Wide enough for the longest of the range's ends.
         TextBlock b;
@@ -51,7 +51,7 @@ class SpinBox final : public vx_widget {
             b.update(text_context(), font(), format(v), -1.0f);
             w = std::max(w, b.size().width);
         }
-        return vx_size{std::ceil(std::max(96.0f, w + 2.0f * kPadX + kButtonWidth + 8.0f)), control_height()};
+        return mv_size{std::ceil(std::max(96.0f, w + 2.0f * kPadX + kButtonWidth + 8.0f)), control_height()};
     }
     void on_theme_changed() override { block_.reset(); }
     void text_changed(bool from_user) override {
@@ -76,7 +76,7 @@ class SpinBox final : public vx_widget {
         update_a11y();
         if (value_ != before) {
             notify_value_binding();
-            emit(VX_WIDGET_ON_CHANGE);
+            emit(MV_WIDGET_ON_CHANGE);
         }
     }
     void set_value(double v, bool from_user) override {
@@ -96,25 +96,25 @@ class SpinBox final : public vx_widget {
         value_ = c;
         update_a11y();
         notify_value_binding();
-        emit(VX_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_ON_CHANGE);
     }
 
     // ---- input --------------------------------------------------------------------
 
-    bool on_key(const vx_event_key &k) override {
+    bool on_key(const mv_event_key &k) override {
         const uint32_t mods = k.modifiers & kModMask;
-        if (mods == VX_MOD_CTRL) {
-            if (k.keycode == VX_KEY_C || k.keycode == VX_KEY_INSERT) {
+        if (mods == MV_MOD_CTRL) {
+            if (k.keycode == MV_KEY_C || k.keycode == MV_KEY_INSERT) {
                 if (window->window != nullptr) {
-                    vx_clipboard_set_text(window->window, draft_.data(), draft_.size());
+                    mv_clipboard_set_text(window->window, draft_.data(), draft_.size());
                 }
                 return true;
             }
-            if (k.keycode == VX_KEY_V) {
+            if (k.keycode == MV_KEY_V) {
                 paste();
                 return true;
             }
-            if (k.keycode == VX_KEY_A) {
+            if (k.keycode == MV_KEY_A) {
                 replace_ = true;
                 caret_ = draft_.size();
                 invalidate();
@@ -122,7 +122,7 @@ class SpinBox final : public vx_widget {
             }
             return false;
         }
-        if (mods == VX_MOD_SHIFT && k.keycode == VX_KEY_INSERT) {
+        if (mods == MV_MOD_SHIFT && k.keycode == MV_KEY_INSERT) {
             paste();
             return true;
         }
@@ -131,39 +131,39 @@ class SpinBox final : public vx_widget {
         }
         const double step = step_ > 0.0 ? step_ : (max_ - min_) / 100.0;
         switch (k.keycode) {
-        case VX_KEY_UP:
+        case MV_KEY_UP:
             step_by(step);
             return true;
-        case VX_KEY_DOWN:
+        case MV_KEY_DOWN:
             step_by(-step);
             return true;
-        case VX_KEY_PAGE_UP:
+        case MV_KEY_PAGE_UP:
             step_by(step * 10.0);
             return true;
-        case VX_KEY_PAGE_DOWN:
+        case MV_KEY_PAGE_DOWN:
             step_by(-step * 10.0);
             return true;
-        case VX_KEY_HOME:
+        case MV_KEY_HOME:
             set_value(min_, true);
             return true;
-        case VX_KEY_END:
+        case MV_KEY_END:
             set_value(max_, true);
             return true;
-        case VX_KEY_LEFT:
+        case MV_KEY_LEFT:
             if (caret_ > 0) {
                 --caret_;
             }
             replace_ = false;
             invalidate();
             return true;
-        case VX_KEY_RIGHT:
+        case MV_KEY_RIGHT:
             if (caret_ < draft_.size()) {
                 ++caret_;
             }
             replace_ = false;
             invalidate();
             return true;
-        case VX_KEY_BACKSPACE:
+        case MV_KEY_BACKSPACE:
             if (replace_) {
                 edit_replace("");
             } else if (caret_ > 0) {
@@ -172,7 +172,7 @@ class SpinBox final : public vx_widget {
                 edited();
             }
             return true;
-        case VX_KEY_DELETE:
+        case MV_KEY_DELETE:
             if (replace_) {
                 edit_replace("");
             } else if (caret_ < draft_.size()) {
@@ -180,12 +180,12 @@ class SpinBox final : public vx_widget {
                 edited();
             }
             return true;
-        case VX_KEY_ENTER:
-        case VX_KEY_KP_ENTER:
+        case MV_KEY_ENTER:
+        case MV_KEY_KP_ENTER:
             commit();
-            emit(VX_WIDGET_ON_SUBMIT);
+            emit(MV_WIDGET_ON_SUBMIT);
             return true;
-        case VX_KEY_ESCAPE:
+        case MV_KEY_ESCAPE:
             if (editing_) {
                 revert();
                 return true;
@@ -221,7 +221,7 @@ class SpinBox final : public vx_widget {
         return true;
     }
 
-    bool on_wheel(const vx_event_wheel &w, vx_point p) override {
+    bool on_wheel(const mv_event_wheel &w, mv_point p) override {
         (void)p;
         if (!has_focus() || w.delta_y == 0.0f) {
             return false; // the wheel scrolls the page unless the field is focused
@@ -232,7 +232,7 @@ class SpinBox final : public vx_widget {
     }
 
     bool on_mouse_down(const MouseEvent &e) override {
-        if (e.button != VX_MOUSE_LEFT) {
+        if (e.button != MV_MOUSE_LEFT) {
             return false;
         }
         const double step = step_ > 0.0 ? step_ : (max_ - min_) / 100.0;
@@ -256,7 +256,7 @@ class SpinBox final : public vx_widget {
         pressed_button_ = 0;
         invalidate();
     }
-    void on_mouse_move(vx_point p) override {
+    void on_mouse_move(mv_point p) override {
         const int hot = contains(up_rect(), p) ? 1 : contains(down_rect(), p) ? -1 : 0;
         if (hot != hot_button_) {
             hot_button_ = hot;
@@ -267,25 +267,25 @@ class SpinBox final : public vx_widget {
         if (!inside) {
             hot_button_ = 0;
         }
-        vx_widget::on_hover(inside);
+        mv_widget::on_hover(inside);
     }
 
     void on_focus(bool focused) override {
         if (window->window != nullptr) {
-            vx_window_set_text_input_enabled(window->window, focused);
+            mv_window_set_text_input_enabled(window->window, focused);
         }
         if (focused) {
             replace_ = true; // typing replaces the number
             caret_ = draft_.size();
             if (window->window != nullptr) {
-                const vx_rect c = caret_rect();
-                vx_window_set_text_input_rect(window->window, &c);
+                const mv_rect c = caret_rect();
+                mv_window_set_text_input_rect(window->window, &c);
             }
         } else {
             commit();
             replace_ = false;
         }
-        vx_widget::on_focus(focused);
+        mv_widget::on_focus(focused);
     }
 
     // ---- painting ------------------------------------------------------------------
@@ -298,13 +298,13 @@ class SpinBox final : public vx_widget {
         if (focused && window->focus_visible) {
             p.focus_ring(frame, r);
         }
-        const vx_color field = on ? t.surface : t.control_bg;
+        const mv_color field = on ? t.surface : t.control_bg;
         p.bordered(frame, r, field, focused ? t.accent : t.control_border, focused ? 1.5f : 1.0f);
-        const vx_color saved = p.bg;
+        const mv_color saved = p.bg;
         // Arrow buttons.
         for (int dir : {1, -1}) {
-            const vx_rect b = dir > 0 ? up_rect() : down_rect();
-            vx_color fill = field;
+            const mv_rect b = dir > 0 ? up_rect() : down_rect();
+            mv_color fill = field;
             if (on && pressed_button_ == dir) {
                 fill = t.control_pressed;
             } else if (on && hot_button_ == dir) {
@@ -314,26 +314,26 @@ class SpinBox final : public vx_widget {
                 p.round(inset(b, 1.0f, 1.0f), r, fill);
             }
             p.bg = fill;
-            p.icon(dir > 0 ? Icon::ChevronUp : Icon::ChevronDown, vx_point{b.x + b.width * 0.5f, b.y + b.height * 0.5f},
+            p.icon(dir > 0 ? Icon::ChevronUp : Icon::ChevronDown, mv_point{b.x + b.width * 0.5f, b.y + b.height * 0.5f},
                    on ? t.text_secondary : t.text_disabled);
         }
-        p.fill(vx_rect{frame.x + frame.width - kButtonWidth - 1.0f, frame.y + 4.0f, 1.0f, frame.height - 8.0f},
+        p.fill(mv_rect{frame.x + frame.width - kButtonWidth - 1.0f, frame.y + 4.0f, 1.0f, frame.height - 8.0f},
                t.control_border);
         p.bg = field;
         block_.update(text_context(), font(), draft_, -1.0f);
-        const vx_size s = block_.size();
-        const vx_rect in = text_rect();
+        const mv_size s = block_.size();
+        const mv_rect in = text_rect();
         const float ty = frame.y + std::round((frame.height - s.height) * 0.5f);
-        const vx_rect clip = intersect(in, visible);
+        const mv_rect clip = intersect(in, visible);
         if (focused && replace_ && !draft_.empty()) {
-            p.fill(vx_rect{in.x, ty, std::min(s.width, in.width), s.height}, t.selection);
+            p.fill(mv_rect{in.x, ty, std::min(s.width, in.width), s.height}, t.selection);
             p.bg = t.selection;
         }
-        p.text(block_, vx_point{in.x, ty}, !on ? t.text_disabled : (focused && replace_ ? t.selection_text : t.text),
+        p.text(block_, mv_point{in.x, ty}, !on ? t.text_disabled : (focused && replace_ ? t.selection_text : t.text),
                &clip);
         if (focused && window->active && on && !replace_) {
-            const vx_rect c = caret_rect();
-            p.fill(vx_rect{std::round(c.x * p.scale) / p.scale, c.y, std::max(1.0f, 1.0f / p.scale) * 1.5f, c.height},
+            const mv_rect c = caret_rect();
+            p.fill(mv_rect{std::round(c.x * p.scale) / p.scale, c.y, std::max(1.0f, 1.0f / p.scale) * 1.5f, c.height},
                    t.text);
         }
         p.bg = saved;
@@ -342,16 +342,16 @@ class SpinBox final : public vx_widget {
     // ---- accessibility -----------------------------------------------------------------
 
     void update_a11y() override {
-        vx_widget::update_a11y();
+        mv_widget::update_a11y();
         if (a11y == nullptr) {
             return;
         }
-        vx_a11y_node_set_numeric_value(a11y, value_, min_, max_, step_);
-        vx_a11y_node_set_value(a11y, format(value_).c_str());
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_INCREMENT);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_DECREMENT);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_SET_VALUE);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_FOCUS);
+        mv_a11y_node_set_numeric_value(a11y, value_, min_, max_, step_);
+        mv_a11y_node_set_value(a11y, format(value_).c_str());
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_INCREMENT);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_DECREMENT);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_SET_VALUE);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_FOCUS);
     }
     bool on_a11y_action(const A11yAction &a) override {
         if (!is_enabled_in_tree()) {
@@ -359,13 +359,13 @@ class SpinBox final : public vx_widget {
         }
         const double step = step_ > 0.0 ? step_ : (max_ - min_) / 100.0;
         switch (a.action) {
-        case VX_A11Y_ACTION_INCREMENT:
+        case MV_A11Y_ACTION_INCREMENT:
             step_by(step);
             return true;
-        case VX_A11Y_ACTION_DECREMENT:
+        case MV_A11Y_ACTION_DECREMENT:
             step_by(-step);
             return true;
-        case VX_A11Y_ACTION_SET_VALUE: {
+        case MV_A11Y_ACTION_SET_VALUE: {
             double v = 0.0;
             if (parse(a.value, v)) {
                 set_value(v, true);
@@ -374,7 +374,7 @@ class SpinBox final : public vx_widget {
             return false;
         }
         default:
-            return vx_widget::on_a11y_action(a);
+            return mv_widget::on_a11y_action(a);
         }
     }
 
@@ -449,8 +449,8 @@ class SpinBox final : public vx_widget {
         replace_ = false;
         invalidate();
         if (has_focus() && window->window != nullptr) {
-            const vx_rect c = caret_rect();
-            vx_window_set_text_input_rect(window->window, &c);
+            const mv_rect c = caret_rect();
+            mv_window_set_text_input_rect(window->window, &c);
         }
     }
     void commit() {
@@ -476,32 +476,32 @@ class SpinBox final : public vx_widget {
             return;
         }
         char buf[128];
-        const size_t n = vx_clipboard_get_text(window->window, buf, sizeof(buf));
+        const size_t n = mv_clipboard_get_text(window->window, buf, sizeof(buf));
         double v = 0.0;
         if (n < sizeof(buf) && parse(std::string(buf, n), v)) {
             set_value(v, true);
         }
     }
 
-    vx_rect up_rect() const {
-        return vx_rect{frame.x + frame.width - kButtonWidth, frame.y, kButtonWidth, std::floor(frame.height * 0.5f)};
+    mv_rect up_rect() const {
+        return mv_rect{frame.x + frame.width - kButtonWidth, frame.y, kButtonWidth, std::floor(frame.height * 0.5f)};
     }
-    vx_rect down_rect() const {
+    mv_rect down_rect() const {
         const float h = std::floor(frame.height * 0.5f);
-        return vx_rect{frame.x + frame.width - kButtonWidth, frame.y + h, kButtonWidth, frame.height - h};
+        return mv_rect{frame.x + frame.width - kButtonWidth, frame.y + h, kButtonWidth, frame.height - h};
     }
-    vx_rect text_rect() const {
-        return vx_rect{frame.x + kPadX, frame.y, std::max(0.0f, frame.width - 2.0f * kPadX - kButtonWidth), frame.height};
+    mv_rect text_rect() const {
+        return mv_rect{frame.x + kPadX, frame.y, std::max(0.0f, frame.width - 2.0f * kPadX - kButtonWidth), frame.height};
     }
-    vx_rect caret_rect() {
+    mv_rect caret_rect() {
         block_.update(text_context(), font(), draft_, -1.0f);
-        vx_rect r{0.0f, 0.0f, 0.0f, block_.size().height};
+        mv_rect r{0.0f, 0.0f, 0.0f, block_.size().height};
         if (block_.layout() != nullptr) {
-            vx_text_layout_caret_rect(block_.layout(), std::min(caret_, draft_.size()), &r);
+            mv_text_layout_caret_rect(block_.layout(), std::min(caret_, draft_.size()), &r);
         }
-        const vx_rect in = text_rect();
+        const mv_rect in = text_rect();
         const float ty = frame.y + std::round((frame.height - block_.size().height) * 0.5f);
-        return vx_rect{in.x + r.x, ty + r.y, 1.0f, std::max(r.height, 1.0f)};
+        return mv_rect{in.x + r.x, ty + r.y, 1.0f, std::max(r.height, 1.0f)};
     }
 
     double value_ = 0.0;
@@ -520,6 +520,6 @@ class SpinBox final : public vx_widget {
 
 } // namespace
 
-std::unique_ptr<vx_widget> make_spin_box(UiWindow *window) { return std::make_unique<SpinBox>(window); }
+std::unique_ptr<mv_widget> make_spin_box(UiWindow *window) { return std::make_unique<SpinBox>(window); }
 
-} // namespace vexel::ui
+} // namespace miyov::ui

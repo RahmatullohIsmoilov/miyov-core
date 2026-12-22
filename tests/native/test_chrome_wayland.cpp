@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Wayland part of the native chrome tests, run under a real compositor.
 // tests/native/wayland_session.sh starts one headless and runs this:
@@ -17,8 +17,8 @@
 //     output scale only (--scale); checks the scale, the sizes and that no
 //     system frame is reported. Input and screenshots are not available.
 //
-// Mode by environment: VEXEL_TEST_SWAYSOCK (sway IPC socket) selects sway;
-// otherwise VEXEL_TEST_EXPECT_SCALE gives the weston output scale. Exits 77
+// Mode by environment: MIYOV_TEST_SWAYSOCK (sway IPC socket) selects sway;
+// otherwise MIYOV_TEST_EXPECT_SCALE gives the weston output scale. Exits 77
 // (skipped) without a Wayland display.
 
 #include "native_harness.hpp"
@@ -33,7 +33,7 @@
 #include <string>
 #include <vector>
 
-using namespace vx_native;
+using namespace mv_native;
 
 namespace {
 
@@ -80,7 +80,7 @@ class Sway {
         tree.erase(std::remove_if(tree.begin(), tree.end(), [](char c) { return c == ' ' || c == '\n'; }),
                    tree.end());
         Placement p;
-        const size_t at = tree.find("\"app_id\":\"dev.vexelui.app\"");
+        const size_t at = tree.find("\"app_id\":\"dev.miyovui.app\"");
         if (at == std::string::npos) {
             return p;
         }
@@ -254,16 +254,16 @@ class VirtualPointer {
 bool near(int a, int b, int tolerance) { return std::abs(a - b) <= tolerance; }
 
 // Wayland hides window positions from clients by design: the call says
-// so instead of inventing one, and no VX_EVENT_MOVE is sent (AT-SPI
+// so instead of inventing one, and no MV_EVENT_MOVE is sent (AT-SPI
 // positions then stay window-relative, as with GTK 4).
 void check_position_unknown(Report &report, const App &app) {
-    vx_irect client{1, 2, 3, 4};
-    vx_irect frame{1, 2, 3, 4};
-    const vx_result r = vx_window_get_screen_bounds(app.window, &client, &frame);
-    report.check(r == VX_ERROR_UNSUPPORTED && client.x == 0 && client.y == 0 && client.width == 0 &&
+    mv_irect client{1, 2, 3, 4};
+    mv_irect frame{1, 2, 3, 4};
+    const mv_result r = mv_window_get_screen_bounds(app.window, &client, &frame);
+    report.check(r == MV_ERROR_UNSUPPORTED && client.x == 0 && client.y == 0 && client.width == 0 &&
                      client.height == 0 && frame.x == 0 && frame.y == 0 && frame.width == 0 && frame.height == 0,
-                 std::string("screen position reported as unknown (") + vx_result_string(r) + ", zeroed)");
-    report.check(app.moves == 0, "no VX_EVENT_MOVE on Wayland");
+                 std::string("screen position reported as unknown (") + mv_result_string(r) + ", zeroed)");
+    report.check(app.moves == 0, "no MV_EVENT_MOVE on Wayland");
 }
 
 int sway_test(const std::string &socket) {
@@ -276,16 +276,16 @@ int sway_test(const std::string &socket) {
         std::puts("FAIL  could not open window and canvas");
         return 1;
     }
-    report.check(std::strcmp(vx_window_backend_name(), "wayland") == 0, "window backend is wayland");
+    report.check(std::strcmp(mv_window_backend_name(), "wayland") == 0, "window backend is wayland");
     app.pump(600);
-    report.check(!vx_window_has_system_frame(app.window),
+    report.check(!mv_window_has_system_frame(app.window),
                  "sway honors the client-side decoration request (no system frame)");
 
     auto place = [&](const std::string &output) {
         int ox = 0;
         int oy = 0;
         sway.output_origin(output, ox, oy);
-        sway.cmd("[app_id=\"dev.vexelui.app\"] move absolute position " + std::to_string(ox + 100) + " " +
+        sway.cmd("[app_id=\"dev.miyovui.app\"] move absolute position " + std::to_string(ox + 100) + " " +
                  std::to_string(oy + 100));
         app.pump(600);
     };
@@ -294,7 +294,7 @@ int sway_test(const std::string &socket) {
         const std::string w = " (" + when + ")";
         int32_t lw = 0;
         int32_t lh = 0;
-        vx_window_get_size(app.window, &lw, &lh);
+        mv_window_get_size(app.window, &lw, &lh);
         place(output);
         Sway::Placement p = sway.window();
         report.check(p.found && p.output == output, "window is on " + output + " (sway: " + p.output + ")" + w);
@@ -305,8 +305,8 @@ int sway_test(const std::string &socket) {
         int32_t nh = 0;
         int32_t pw = 0;
         int32_t ph = 0;
-        vx_window_get_size(app.window, &nw, &nh);
-        vx_window_get_pixel_size(app.window, &pw, &ph);
+        mv_window_get_size(app.window, &nw, &nh);
+        mv_window_get_pixel_size(app.window, &pw, &ph);
         report.check(nw == lw && nh == lh && p.width == lw && p.height == lh,
                      fmt("logical size kept at %.0fx%.0f (window %.0fx%.0f, ", lw, lh, nw, nh) +
                          fmt("sway %.0fx%.0f)", p.width, p.height) + w);
@@ -363,7 +363,7 @@ int sway_test(const std::string &socket) {
         const Sway::Placement wider = sway.window();
         int32_t rw = 0;
         int32_t rh = 0;
-        vx_window_get_size(app.window, &rw, &rh);
+        mv_window_get_size(app.window, &rw, &rh);
         report.check(near(wider.width - moved.width, 40, 3) && rw == wider.width && rh == lh,
                      fmt("right edge resizes by 40 (sway %.0f, window %.0f logical)", wider.width - moved.width,
                          rw - lw) + w);
@@ -382,7 +382,7 @@ int sway_test(const std::string &socket) {
 
     // Close through the red light (hit test once more).
     const Sway::Placement p = sway.window();
-    const vx_rect red = App::light_rect(0);
+    const mv_rect red = App::light_rect(0);
     sway.cursor_to(p.x + static_cast<int>(red.x + red.width / 2.0f), p.y + static_cast<int>(red.y + red.height / 2.0f));
     app.pump(100);
     pointer.button(true);
@@ -402,17 +402,17 @@ int weston_test(float expect) {
         std::puts("FAIL  could not open window and canvas");
         return 1;
     }
-    report.check(std::strcmp(vx_window_backend_name(), "wayland") == 0, "window backend is wayland");
+    report.check(std::strcmp(mv_window_backend_name(), "wayland") == 0, "window backend is wayland");
     app.pump(800);
     check_position_unknown(report, app);
-    report.check(!vx_window_has_system_frame(app.window),
+    report.check(!mv_window_has_system_frame(app.window),
                  "no xdg-decoration: client-side decorations, no system frame reported");
     int32_t lw = 0;
     int32_t lh = 0;
     int32_t pw = 0;
     int32_t ph = 0;
-    vx_window_get_size(app.window, &lw, &lh);
-    vx_window_get_pixel_size(app.window, &pw, &ph);
+    mv_window_get_size(app.window, &lw, &lh);
+    mv_window_get_pixel_size(app.window, &pw, &ph);
     const float sc = app.scale();
     report.check(std::fabs(sc - expect) < 0.01f,
                  fmt("scale %.2f from the output (got %.2f)", static_cast<double>(expect), static_cast<double>(sc)));
@@ -428,20 +428,20 @@ int weston_test(float expect) {
 } // namespace
 
 int main() {
-    if (env("VEXEL_TEST_PRIVATE_DISPLAY") != "1" && env("VEXEL_TEST_ALLOW_LIVE_DISPLAY") != "1") {
+    if (env("MIYOV_TEST_PRIVATE_DISPLAY") != "1" && env("MIYOV_TEST_ALLOW_LIVE_DISPLAY") != "1") {
         std::puts("SKIP  this test drives its own compositor: ctest --preset linux-native\n"
                   "      (or: sh tests/native/wayland_session.sh sway <this test>).\n"
-                  "      Set VEXEL_TEST_ALLOW_LIVE_DISPLAY=1 to run it on $WAYLAND_DISPLAY anyway.");
+                  "      Set MIYOV_TEST_ALLOW_LIVE_DISPLAY=1 to run it on $WAYLAND_DISPLAY anyway.");
         return 77;
     }
     if (env("WAYLAND_DISPLAY").empty()) {
         std::puts("SKIP  no Wayland display");
         return 77;
     }
-    const std::string sock = env("VEXEL_TEST_SWAYSOCK");
+    const std::string sock = env("MIYOV_TEST_SWAYSOCK");
     if (!sock.empty()) {
         return sway_test(sock);
     }
-    const std::string expect = env("VEXEL_TEST_EXPECT_SCALE");
+    const std::string expect = env("MIYOV_TEST_EXPECT_SCALE");
     return weston_test(expect.empty() ? 1.0f : std::strtof(expect.c_str(), nullptr));
 }

@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
-# Builds VexelUI's patched AccessKit (third_party/accesskit) for every
-# target cmake/VexelA11y.cmake links, and publishes it as one release
+# Builds MiyovUI's patched AccessKit (third_party/accesskit) for every
+# target cmake/MiyovA11y.cmake links, and publishes it as one release
 # asset of this repository:
 #
 #   releases/download/accesskit-c-<version>-<build>/accesskit-c-<version>-<build>.zip
 #
 # The archive has accesskit-c's own layout (include/, lib/<os>/<arch>/...),
 # so CMake downloads it pinned by SHA-256 and no Rust toolchain is needed to
-# build VexelUI. A release, once published, is never replaced: change the
-# patches, bump BUILD below and VEXEL_ACCESSKIT_BUILD in VexelA11y.cmake,
-# then put the new SHA-256 (in this run's summary) into VexelA11y.cmake.
+# build MiyovUI. A release, once published, is never replaced: change the
+# patches, bump BUILD below and MIYOV_ACCESSKIT_BUILD in MiyovA11y.cmake,
+# then put the new SHA-256 (in this run's summary) into MiyovA11y.cmake.
 
 name: AccessKit (patched build)
 
@@ -115,4 +115,4 @@ jobs:
           gh release create "$NAME" "$NAME.zip" \
             --title "Patched AccessKit $VERSION ($BUILD)" \
             --target "$GITHUB_SHA" \
-            --notes "accesskit-c $VERSION with VexelUI's patches (third_party/accesskit): menu access keys and keyboard shortcuts, table row and column counts, for Narrator (UI Automation) and Orca (AT-SPI). Static libraries for Linux x86_64/x86, Windows x86_64/x86/arm64 (MSVC) and x86_64/x86 (MinGW). SHA-256: $SHA. Licensed MIT OR Apache-2.0, as AccessKit."
+            --notes "accesskit-c $VERSION with MiyovUI's patches (third_party/accesskit): menu access keys and keyboard shortcuts, table row and column counts, for Narrator (UI Automation) and Orca (AT-SPI). Static libraries for Linux x86_64/x86, Windows x86_64/x86/arm64 (MSVC) and x86_64/x86 (MinGW). SHA-256: $SHA. Licensed MIT OR Apache-2.0, as AccessKit."

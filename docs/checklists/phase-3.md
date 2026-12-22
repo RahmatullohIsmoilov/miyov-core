@@ -1,7 +1,7 @@
 # Phase 3 checklist: framework, chrome presets and widgets
 
-Phase 3 adds Layer 2 (`vexel-ui`, `include/vexel/ui.h`): the retained
-widget tree, signals, the Tab focus ring, shortcuts, `vx_app_run()`, the
+Phase 3 adds Layer 2 (`miyov-ui`, `include/miyov/ui.h`): the retained
+widget tree, signals, the Tab focus ring, shortcuts, `mv_app_run()`, the
 `MACOS` / `WIN11` / `LINUX` chrome presets and the 12 core widgets
 (Button, Label, TextInput, ScrollView, ListView, Checkbox, Toggle,
 RadioGroup, Slider, Dropdown, Modal, ContextMenu). Most of it is checked by
@@ -11,8 +11,8 @@ the two reference machines, and the short list that needs a person.
 Reference machines:
 
 - **Windows 11**, Visual Studio Developer Command Prompt, repository at
-  `D:\hppppppp\My_Projects\vexelcore\vexel-core`, display at 125%.
-- **Ubuntu 24.04 in VirtualBox**, GNOME on X11, repository at `~/vexel-core`.
+  `D:\hppppppp\My_Projects\miyovcore\miyov-core`, display at 125%.
+- **Ubuntu 24.04 in VirtualBox**, GNOME on X11, repository at `~/miyov-core`.
 
 ## What runs automatically
 
@@ -27,7 +27,7 @@ Reference machines:
 | `native.gallery.checklist.x11` | `-L native`, Linux (openbox, and mutter in CI) | manual steps 1-9, 11 and 12 below, done with real clicks, drags and keys (XTest) on the real gallery and checked through AT-SPI, screen pixels and `/proc` |
 | `native.gallery.pinyin.x11` | `-L native`, Linux | step 6 with real Pinyin: a private IBus types "nihao" + Space into Name and gets 你好 |
 | `native.gallery.win32` | `-L native`, Windows | manual steps 1-10 and 12 below, done with SendInput on the real gallery and checked through UI Automation (what Narrator reads), screen pixels and the gallery's process counters |
-| `layering` | ctest | `src/framework` includes only `<vexel/*.h>` |
+| `layering` | ctest | `src/framework` includes only `<miyov/*.h>` |
 | CI only | GitHub Actions | the gallery on Xvfb, weston and a Win32 window (idle and list budgets), under ASan on X11 and Wayland |
 
 ## Get the code and build
@@ -38,7 +38,7 @@ Until the Phase 3 PR is merged, the code is on the branch
 **Windows 11** (Developer Command Prompt):
 
 ```bat
-cd /d D:\hppppppp\My_Projects\vexelcore\vexel-core
+cd /d D:\hppppppp\My_Projects\miyovcore\miyov-core
 git fetch origin
 git checkout claude/project-thread-cdtvo2
 git pull
@@ -59,7 +59,7 @@ mouse alone while it runs. If your active keyboard has an input method
 **Ubuntu 24.04:**
 
 ```bash
-cd ~/vexel-core
+cd ~/miyov-core
 git fetch origin && git checkout claude/project-thread-cdtvo2 && git pull
 cmake --preset linux-release && cmake --build --preset linux-release
 ctest --preset linux-release
@@ -71,7 +71,7 @@ The native tests start their own private X server and D-Bus, so nothing
 happens on your desktop while they run. `native.gallery.checklist.x11`
 needs a window manager in that private server (`sudo apt install openbox`;
 or run it under GNOME's own with
-`VEXEL_TEST_X11_WM="mutter --x11 --replace" ctest --preset linux-native -R native.gallery`),
+`MIYOV_TEST_X11_WM="mutter --x11 --replace" ctest --preset linux-native -R native.gallery`),
 and `native.gallery.pinyin.x11` needs `sudo apt install ibus ibus-libpinyin`.
 Without them they print SKIP. `ctest --preset linux-asan` and
 `windows-asan` run the unit tests under the sanitizers.
@@ -109,7 +109,7 @@ checks the flyout on a transparent Mica window too.
 | Step | Ubuntu (`native.gallery.checklist.x11`) | Windows (`native.gallery.win32`) |
 |---|---|---|
 | 1 Chrome switch | automated | automated |
-| 2 Drag, double-click, resize | automated | automated; the snap layouts flyout too: the test hovers the maximize button and looks for the shell's flyout window (Windows 11), after hovering a normal window, a minimal custom title bar and a plain VexelUI window, so a missing flyout says where it is lost |
+| 2 Drag, double-click, resize | automated | automated; the snap layouts flyout too: the test hovers the maximize button and looks for the shell's flyout window (Windows 11), after hovering a normal window, a minimal custom title bar and a plain MiyovUI window, so a missing flyout says where it is lost |
 | 3 Caption buttons | automated (the window comes back the way a taskbar asks) | automated (`SW_RESTORE`, as the taskbar does) |
 | 4 Dark mode | automated (screen pixels) | automated (screen pixels) |
 | 5 Keyboard only | automated | automated |

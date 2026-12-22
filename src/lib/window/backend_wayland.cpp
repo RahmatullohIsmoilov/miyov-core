@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-window Wayland backend.
+// miyov-window Wayland backend.
 //
 // xdg-shell toplevels with client-side decorations: requested through
 // xdg-decoration where the compositor offers it (KWin, sway, Hyprland,
 // labwc, ...), assumed where it does not (GNOME, weston). A compositor that
 // answers with server-side mode anyway is reported by
-// vx_window_has_system_frame(). No desktop-specific code.
+// mv_window_has_system_frame(). No desktop-specific code.
 // Custom chrome works by hit testing pointer presses: caption presses start
 // xdg_toplevel.move, edge presses start xdg_toplevel.resize, so the
 // compositor performs moves, edge tiling and resizes itself. Right-click on
@@ -28,7 +28,7 @@
 
 #include "window_impl.hpp"
 
-#if defined(VEXEL_HAVE_WAYLAND)
+#if defined(MIYOV_HAVE_WAYLAND)
 
 #include <wayland-client.h>
 
@@ -40,7 +40,7 @@
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-#ifdef VEXEL_HAVE_XKBCOMMON
+#ifdef MIYOV_HAVE_XKBCOMMON
 #include <xkbcommon/xkbcommon-compose.h>
 #include <xkbcommon/xkbcommon.h>
 #endif
@@ -61,7 +61,7 @@
 #include <new>
 #include <string>
 
-namespace vexel::window {
+namespace miyov::window {
 namespace {
 
 constexpr uint32_t kBtnLeft = 0x110;
@@ -84,40 +84,40 @@ struct Output {
 
 uint32_t xdg_edge(uint32_t region) {
     switch (region) {
-    case VX_HIT_TOP: return XDG_TOPLEVEL_RESIZE_EDGE_TOP;
-    case VX_HIT_BOTTOM: return XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
-    case VX_HIT_LEFT: return XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
-    case VX_HIT_RIGHT: return XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
-    case VX_HIT_TOP_LEFT: return XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT;
-    case VX_HIT_TOP_RIGHT: return XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT;
-    case VX_HIT_BOTTOM_LEFT: return XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT;
-    case VX_HIT_BOTTOM_RIGHT: return XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT;
+    case MV_HIT_TOP: return XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+    case MV_HIT_BOTTOM: return XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    case MV_HIT_LEFT: return XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    case MV_HIT_RIGHT: return XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    case MV_HIT_TOP_LEFT: return XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT;
+    case MV_HIT_TOP_RIGHT: return XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT;
+    case MV_HIT_BOTTOM_LEFT: return XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT;
+    case MV_HIT_BOTTOM_RIGHT: return XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT;
     default: return XDG_TOPLEVEL_RESIZE_EDGE_NONE;
     }
 }
 
 uint32_t cursor_shape(uint32_t region) {
     switch (region) {
-    case VX_HIT_TOP: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE;
-    case VX_HIT_BOTTOM: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE;
-    case VX_HIT_LEFT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE;
-    case VX_HIT_RIGHT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE;
-    case VX_HIT_TOP_LEFT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE;
-    case VX_HIT_TOP_RIGHT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE;
-    case VX_HIT_BOTTOM_LEFT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE;
-    case VX_HIT_BOTTOM_RIGHT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE;
+    case MV_HIT_TOP: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE;
+    case MV_HIT_BOTTOM: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE;
+    case MV_HIT_LEFT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE;
+    case MV_HIT_RIGHT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE;
+    case MV_HIT_TOP_LEFT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE;
+    case MV_HIT_TOP_RIGHT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE;
+    case MV_HIT_BOTTOM_LEFT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE;
+    case MV_HIT_BOTTOM_RIGHT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE;
     default: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
     }
 }
 
-bool is_edge(uint32_t region) { return region >= VX_HIT_LEFT && region <= VX_HIT_BOTTOM_RIGHT; }
+bool is_edge(uint32_t region) { return region >= MV_HIT_LEFT && region <= MV_HIT_BOTTOM_RIGHT; }
 
 class WaylandWindow final : public NativeWindow {
   public:
-    WaylandWindow(vx_window *w, WaylandPlatform &p) : window_(w), platform_(p) {}
+    WaylandWindow(mv_window *w, WaylandPlatform &p) : window_(w), platform_(p) {}
     ~WaylandWindow() override;
 
-    vx_result create(const vx_window_desc &desc);
+    mv_result create(const mv_window_desc &desc);
 
     void set_title(const std::string &title) override { xdg_toplevel_set_title(toplevel_, title.c_str()); }
     void apply_chrome() override;
@@ -125,8 +125,8 @@ class WaylandWindow final : public NativeWindow {
     void minimize() override { xdg_toplevel_set_minimized(toplevel_); }
     void maximize() override { xdg_toplevel_set_maximized(toplevel_); }
     void restore() override { xdg_toplevel_unset_maximized(toplevel_); }
-    vx_result activate() override;
-    void describe_surface(vx_surface_desc &surface) const override;
+    mv_result activate() override;
+    void describe_surface(mv_surface_desc &surface) const override;
     void before_paint() override;
     bool paint_throttled() const override {
         return frame_callback_ != nullptr && Clock::now() - frame_requested_ < kFrameTimeout;
@@ -135,7 +135,7 @@ class WaylandWindow final : public NativeWindow {
     Clock::time_point frame_requested() const { return frame_requested_; }
 
     wl_surface *surface() const { return surface_; }
-    vx_window *window() const { return window_; }
+    mv_window *window() const { return window_; }
 
     // Listener entry points.
     void on_toplevel_configure(int32_t width, int32_t height, wl_array *states);
@@ -156,7 +156,7 @@ class WaylandWindow final : public NativeWindow {
     }
     void on_decoration_mode(uint32_t mode) {
         system_frame_ = mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE &&
-                        (window_->flags & VX_WINDOW_BORDERLESS) != 0U;
+                        (window_->flags & MV_WINDOW_BORDERLESS) != 0U;
     }
     bool has_system_frame() const override { return system_frame_; }
     void outputs_changed() { update_integer_scale(); }
@@ -164,16 +164,16 @@ class WaylandWindow final : public NativeWindow {
     // Owned windows (xdg_toplevel.set_parent) and drag and drop (the
     // protocol lives in the platform's wl_data_device).
     void apply_owner() override;
-    vx_result set_drop_target(uint32_t formats) override;
-    vx_result start_drag(const DragPayload &payload, uint32_t actions) override;
+    mv_result set_drop_target(uint32_t formats) override;
+    mv_result start_drag(const DragPayload &payload, uint32_t actions) override;
     void cancel_drag() override;
     void drop_action_changed() override;
     xdg_toplevel *toplevel() const { return toplevel_; }
 
     // Text input (zwp_text_input_v3): state kept here, protocol in the platform.
-    void set_text_input(bool enabled, const vx_rect &caret) override;
+    void set_text_input(bool enabled, const mv_rect &caret) override;
     bool text_input_wanted() const { return text_input_; }
-    const vx_rect &caret() const { return caret_; }
+    const mv_rect &caret() const { return caret_; }
 
     // Pointer handling (called by the platform).
     void pointer_motion(double x, double y, bool buttons_down);
@@ -187,7 +187,7 @@ class WaylandWindow final : public NativeWindow {
     void update_integer_scale();
     void start_move_or_resize(uint32_t region, uint32_t serial);
 
-    vx_window *window_;
+    mv_window *window_;
     WaylandPlatform &platform_;
     wl_surface *surface_ = nullptr;
     xdg_surface *xdg_surface_ = nullptr;
@@ -217,17 +217,17 @@ class WaylandWindow final : public NativeWindow {
     int32_t opaque_w_ = 0;
     int32_t opaque_h_ = 0;
 
-    uint32_t pressed_button_region_ = VX_HIT_CLIENT;
+    uint32_t pressed_button_region_ = MV_HIT_CLIENT;
     Clock::time_point last_press_{};
     uint32_t last_press_button_ = 99;
     float last_press_x_ = 0.0f;
     float last_press_y_ = 0.0f;
 
     bool text_input_ = false;
-    vx_rect caret_{0.0f, 0.0f, 0.0f, 0.0f};
+    mv_rect caret_{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-#ifdef VEXEL_HAVE_XKBCOMMON
+#ifdef MIYOV_HAVE_XKBCOMMON
 template <typename T, void (*Unref)(T *)> struct XkbUnref {
     void operator()(T *p) const { Unref(p); }
 };
@@ -255,20 +255,20 @@ class WaylandPlatform final : public Platform {
 
     bool init();
     const char *name() const override { return "wayland"; }
-    vx_result create_window(vx_window &window, const vx_window_desc &desc) override;
+    mv_result create_window(mv_window &window, const mv_window_desc &desc) override;
     void pump() override;
     void wait(uint32_t timeout_ms) override;
-    bool set_clipboard(vx_window &window, const std::string &utf8) override;
-    bool get_clipboard(vx_window &window, std::string &out_utf8) override;
+    bool set_clipboard(mv_window &window, const std::string &utf8) override;
+    bool get_clipboard(mv_window &window, std::string &out_utf8) override;
     void wake() override {
         const uint64_t one = 1;
         ssize_t n = write(wake_fd_, &one, sizeof(one));
         (void)n;
     }
 
-    // vx_window_activate: an xdg-activation token for the latest input in
+    // mv_window_activate: an xdg-activation token for the latest input in
     // the focused window, handed to `target` when the compositor sends it.
-    vx_result activate(WaylandWindow *target);
+    mv_result activate(WaylandWindow *target);
     void on_activation_token(xdg_activation_token_v1 *token, const char *token_string);
 
     void forget(WaylandWindow *w) {
@@ -384,7 +384,7 @@ class WaylandPlatform final : public Platform {
     void on_source_dnd_finished(wl_data_source *source);
     void on_source_action(wl_data_source *source, uint32_t action);
     void answer_dnd(WaylandWindow *w);
-    vx_result start_drag(WaylandWindow &w, const DragPayload &payload, uint32_t actions);
+    mv_result start_drag(WaylandWindow &w, const DragPayload &payload, uint32_t actions);
     void cancel_drag();
     uint32_t button_serial = 0; // latest pointer button press (drag source)
 
@@ -423,7 +423,7 @@ class WaylandPlatform final : public Platform {
     uint32_t repeat_key_ = 0;
     bool repeating_ = false;
 
-#ifdef VEXEL_HAVE_XKBCOMMON
+#ifdef MIYOV_HAVE_XKBCOMMON
     XkbContext xkb_context_;
     XkbKeymap xkb_keymap_;
     XkbState xkb_state_;
@@ -447,7 +447,7 @@ class WaylandPlatform final : public Platform {
     WaylandWindow *dnd_window_ = nullptr;
     uint32_t dnd_serial_ = 0;
     uint32_t dnd_formats_ = 0;
-    vx_point dnd_pos_{0.0f, 0.0f};
+    mv_point dnd_pos_{0.0f, 0.0f};
     // The drag this process started (source side).
     wl_data_source *drag_source_ = nullptr;
     DragPayload drag_payload_;
@@ -458,7 +458,7 @@ class WaylandPlatform final : public Platform {
     zwp_text_input_v3 *text_input_ = nullptr;
     WaylandWindow *text_input_focus_ = nullptr; // surface the text input entered
     bool text_input_enabled_ = false;           // enable sent and committed
-    vx_rect sent_caret_{0.0f, 0.0f, -1.0f, -1.0f};
+    mv_rect sent_caret_{0.0f, 0.0f, -1.0f, -1.0f};
     std::string pending_preedit_;
     int32_t pending_preedit_cursor_ = -1;
     std::string pending_commit_;
@@ -700,7 +700,7 @@ WaylandWindow::~WaylandWindow() {
     wl_display_flush(platform_.display);
 }
 
-vx_result WaylandWindow::create(const vx_window_desc &desc) {
+mv_result WaylandWindow::create(const mv_window_desc &desc) {
     logical_width_ = desc.width;
     logical_height_ = desc.height;
     window_->dpi_scale = 1.0f;
@@ -709,7 +709,7 @@ vx_result WaylandWindow::create(const vx_window_desc &desc) {
 
     surface_ = wl_compositor_create_surface(platform_.compositor);
     if (surface_ == nullptr) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     wl_surface_add_listener(surface_, &kSurfaceListener, this);
     xdg_surface_ = xdg_wm_base_get_xdg_surface(platform_.wm_base, surface_);
@@ -717,8 +717,8 @@ vx_result WaylandWindow::create(const vx_window_desc &desc) {
     toplevel_ = xdg_surface_get_toplevel(xdg_surface_);
     xdg_toplevel_add_listener(toplevel_, &kToplevelListener, this);
     xdg_toplevel_set_title(toplevel_, window_->title.c_str());
-    xdg_toplevel_set_app_id(toplevel_, "dev.vexelui.app");
-    if ((window_->flags & VX_WINDOW_RESIZABLE) != 0U) {
+    xdg_toplevel_set_app_id(toplevel_, "dev.miyovui.app");
+    if ((window_->flags & MV_WINDOW_RESIZABLE) != 0U) {
         xdg_toplevel_set_min_size(toplevel_, kMinLogicalWidth, kMinLogicalHeight);
     } else {
         xdg_toplevel_set_min_size(toplevel_, desc.width, desc.height);
@@ -743,23 +743,23 @@ vx_result WaylandWindow::create(const vx_window_desc &desc) {
     // The first buffer may only be attached after the initial configure.
     for (int i = 0; i < 16 && !configured_; ++i) {
         if (wl_display_roundtrip(platform_.display) < 0) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
     }
-    return configured_ ? VX_OK : VX_ERROR_PLATFORM;
+    return configured_ ? MV_OK : MV_ERROR_PLATFORM;
 }
 
 void WaylandWindow::apply_chrome() {
     if (decoration_ != nullptr) {
-        const bool borderless = (window_->flags & VX_WINDOW_BORDERLESS) != 0U;
+        const bool borderless = (window_->flags & MV_WINDOW_BORDERLESS) != 0U;
         zxdg_toplevel_decoration_v1_set_mode(decoration_,
                                              borderless ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
                                                         : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     }
 }
 
-void WaylandWindow::describe_surface(vx_surface_desc &surface) const {
-    surface.kind = VX_SURFACE_WAYLAND;
+void WaylandWindow::describe_surface(mv_surface_desc &surface) const {
+    surface.kind = MV_SURFACE_WAYLAND;
     surface.native_display = platform_.display;
     surface.native_window = surface_;
 }
@@ -846,7 +846,7 @@ void WaylandWindow::before_paint() {
         applied_buffer_scale_ = buffer_scale_;
         wl_surface_set_buffer_scale(surface_, buffer_scale_);
     }
-    const bool opaque = (window_->flags & (VX_WINDOW_TRANSPARENT | VX_WINDOW_ROUNDED)) == 0U;
+    const bool opaque = (window_->flags & (MV_WINDOW_TRANSPARENT | MV_WINDOW_ROUNDED)) == 0U;
     if (opaque && (opaque_w_ != logical_width_ || opaque_h_ != logical_height_)) {
         opaque_w_ = logical_width_;
         opaque_h_ = logical_height_;
@@ -866,7 +866,7 @@ void WaylandWindow::start_move_or_resize(uint32_t region, uint32_t serial) {
     if (platform_.seat == nullptr) {
         return;
     }
-    if (region == VX_HIT_CAPTION) {
+    if (region == MV_HIT_CAPTION) {
         xdg_toplevel_move(toplevel_, platform_.seat, serial);
     } else {
         xdg_toplevel_resize(toplevel_, platform_.seat, serial, xdg_edge(region));
@@ -876,28 +876,28 @@ void WaylandWindow::start_move_or_resize(uint32_t region, uint32_t serial) {
 void WaylandWindow::pointer_motion(double x, double y, bool buttons_down) {
     logical_x = static_cast<float>(x);
     logical_y = static_cast<float>(y);
-    const vx_point p{logical_x, logical_y};
+    const mv_point p{logical_x, logical_y};
     if (!buttons_down) {
         platform_.set_cursor(cursor_shape(hit_test(window_, p)));
     }
-    vx_event ev = make_event(window_, VX_EVENT_MOUSE_MOVE);
+    mv_event ev = make_event(window_, MV_EVENT_MOUSE_MOVE);
     ev.data.mouse.position = p;
     ev.data.mouse.modifiers = platform_.modifiers;
     post_event(window_, ev);
 }
 
-void WaylandWindow::pointer_leave() { post_event(window_, make_event(window_, VX_EVENT_MOUSE_LEAVE)); }
+void WaylandWindow::pointer_leave() { post_event(window_, make_event(window_, MV_EVENT_MOUSE_LEAVE)); }
 
 void WaylandWindow::pointer_button(uint32_t serial, uint32_t code, bool pressed) {
-    uint32_t button = VX_MOUSE_LEFT;
+    uint32_t button = MV_MOUSE_LEFT;
     if (code == kBtnRight) {
-        button = VX_MOUSE_RIGHT;
+        button = MV_MOUSE_RIGHT;
     } else if (code == kBtnMiddle) {
-        button = VX_MOUSE_MIDDLE;
+        button = MV_MOUSE_MIDDLE;
     } else if (code != kBtnLeft) {
         return; // side buttons are not part of the Phase 1 event model
     }
-    const vx_point p{logical_x, logical_y};
+    const mv_point p{logical_x, logical_y};
     const uint32_t region = hit_test(window_, p);
     uint32_t clicks = 0;
     if (pressed) {
@@ -910,40 +910,40 @@ void WaylandWindow::pointer_button(uint32_t serial, uint32_t code, bool pressed)
         last_press_button_ = button;
         last_press_x_ = p.x;
         last_press_y_ = p.y;
-        if (region == VX_HIT_CAPTION) {
-            if (button == VX_MOUSE_LEFT) {
-                if (dbl && (window_->flags & VX_WINDOW_RESIZABLE) != 0U) {
+        if (region == MV_HIT_CAPTION) {
+            if (button == MV_MOUSE_LEFT) {
+                if (dbl && (window_->flags & MV_WINDOW_RESIZABLE) != 0U) {
                     window_->maximized ? restore() : maximize();
                 } else {
                     start_move_or_resize(region, serial);
                 }
-            } else if (button == VX_MOUSE_RIGHT && platform_.seat != nullptr) {
+            } else if (button == MV_MOUSE_RIGHT && platform_.seat != nullptr) {
                 xdg_toplevel_show_window_menu(toplevel_, platform_.seat, serial,
                                               static_cast<int32_t>(p.x), static_cast<int32_t>(p.y));
             }
             return; // non-client press
         }
-        if (is_edge(region) && button == VX_MOUSE_LEFT) {
+        if (is_edge(region) && button == MV_MOUSE_LEFT) {
             start_move_or_resize(region, serial);
             return;
         }
-        if (region >= VX_HIT_MINIMIZE && button == VX_MOUSE_LEFT) {
+        if (region >= MV_HIT_MINIMIZE && button == MV_MOUSE_LEFT) {
             pressed_button_region_ = region;
         }
-    } else if (button == VX_MOUSE_LEFT) {
+    } else if (button == MV_MOUSE_LEFT) {
         const uint32_t pressed_region = pressed_button_region_;
-        pressed_button_region_ = VX_HIT_CLIENT;
-        if (pressed_region >= VX_HIT_MINIMIZE && pressed_region == region) {
-            if (region == VX_HIT_MINIMIZE) {
+        pressed_button_region_ = MV_HIT_CLIENT;
+        if (pressed_region >= MV_HIT_MINIMIZE && pressed_region == region) {
+            if (region == MV_HIT_MINIMIZE) {
                 minimize();
-            } else if (region == VX_HIT_MAXIMIZE) {
+            } else if (region == MV_HIT_MAXIMIZE) {
                 window_->maximized ? restore() : maximize();
             } else {
                 post_close_request(window_);
             }
         }
     }
-    vx_event ev = make_event(window_, VX_EVENT_MOUSE_BUTTON);
+    mv_event ev = make_event(window_, MV_EVENT_MOUSE_BUTTON);
     ev.data.mouse.position = p;
     ev.data.mouse.button = button;
     ev.data.mouse.pressed = pressed;
@@ -952,7 +952,7 @@ void WaylandWindow::pointer_button(uint32_t serial, uint32_t code, bool pressed)
     post_event(window_, ev);
 }
 
-void WaylandWindow::set_text_input(bool enabled, const vx_rect &caret) {
+void WaylandWindow::set_text_input(bool enabled, const mv_rect &caret) {
     text_input_ = enabled;
     caret_ = caret;
     platform_.sync_text_input();
@@ -1049,7 +1049,7 @@ bool WaylandPlatform::init() {
     if (repeat_fd_ < 0) {
         return false;
     }
-#ifdef VEXEL_HAVE_XKBCOMMON
+#ifdef MIYOV_HAVE_XKBCOMMON
     xkb_context_.reset(xkb_context_new(XKB_CONTEXT_NO_FLAGS));
 #endif
     registry_ = wl_display_get_registry(display);
@@ -1117,20 +1117,20 @@ const xdg_activation_token_v1_listener kActivationTokenListener = {
     },
 };
 
-vx_result WaylandPlatform::activate(WaylandWindow *target) {
+mv_result WaylandPlatform::activate(WaylandWindow *target) {
     if (activation == nullptr) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     if (activations_.size() == activations_.capacity()) {
         try {
             activations_.reserve(activations_.size() + 4);
         } catch (const std::bad_alloc &) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
     }
     xdg_activation_token_v1 *token = xdg_activation_v1_get_activation_token(activation);
     if (token == nullptr) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     xdg_activation_token_v1_add_listener(token, &kActivationTokenListener, this);
     // Compositors grant the request for the latest input in the window that
@@ -1144,7 +1144,7 @@ vx_result WaylandPlatform::activate(WaylandWindow *target) {
     xdg_activation_token_v1_commit(token);
     activations_.push_back(PendingActivation{token, target});
     wl_display_flush(display);
-    return VX_OK;
+    return MV_OK;
 }
 
 void WaylandPlatform::on_activation_token(xdg_activation_token_v1 *token, const char *token_string) {
@@ -1163,7 +1163,7 @@ void WaylandPlatform::on_activation_token(xdg_activation_token_v1 *token, const 
     }
 }
 
-vx_result WaylandWindow::activate() { return platform_.activate(this); }
+mv_result WaylandWindow::activate() { return platform_.activate(this); }
 
 // ---- clipboard (wl_data_device) ---------------------------------------------
 
@@ -1261,7 +1261,7 @@ void WaylandPlatform::on_source_cancelled(wl_data_source *source) {
         drag_source_ = nullptr;
         drag_payload_ = DragPayload{};
         wl_data_source_destroy(source);
-        finish_self_drag(VX_DRAG_ACTION_NONE);
+        finish_self_drag(MV_DRAG_ACTION_NONE);
         return;
     }
     if (source == clip_source_) {
@@ -1272,7 +1272,7 @@ void WaylandPlatform::on_source_cancelled(wl_data_source *source) {
     wl_data_source_destroy(source);
 }
 
-bool WaylandPlatform::set_clipboard(vx_window &window, const std::string &utf8) {
+bool WaylandPlatform::set_clipboard(mv_window &window, const std::string &utf8) {
     (void)window;
     create_data_device();
     if (data_device_ == nullptr) {
@@ -1296,7 +1296,7 @@ bool WaylandPlatform::set_clipboard(vx_window &window, const std::string &utf8) 
     return true;
 }
 
-bool WaylandPlatform::get_clipboard(vx_window &window, std::string &out) {
+bool WaylandPlatform::get_clipboard(mv_window &window, std::string &out) {
     (void)window;
     out.clear();
     if (data_device_ == nullptr) {
@@ -1410,7 +1410,7 @@ void WaylandPlatform::on_pointer_axis(uint32_t axis, wl_fixed_t value) {
     }
     // ~10 surface units per wheel notch on common compositors.
     const float notches = static_cast<float>(wl_fixed_to_double(value)) / 10.0f;
-    vx_event ev = make_event(pointer_focus_->window(), VX_EVENT_MOUSE_WHEEL);
+    mv_event ev = make_event(pointer_focus_->window(), MV_EVENT_MOUSE_WHEEL);
     if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
         ev.data.wheel.delta_y = -notches;
     } else {
@@ -1425,7 +1425,7 @@ void WaylandPlatform::on_keyboard_enter(wl_surface *surface) { keyboard_focus_ =
 void WaylandPlatform::on_keyboard_leave(wl_surface *) {
     keyboard_focus_ = nullptr;
     stop_repeat();
-#ifdef VEXEL_HAVE_XKBCOMMON
+#ifdef MIYOV_HAVE_XKBCOMMON
     if (compose_state_) {
         xkb_compose_state_reset(compose_state_.get());
     }
@@ -1433,7 +1433,7 @@ void WaylandPlatform::on_keyboard_leave(wl_surface *) {
 }
 
 void WaylandPlatform::on_keymap(uint32_t format, int fd, uint32_t size) {
-#ifdef VEXEL_HAVE_XKBCOMMON
+#ifdef MIYOV_HAVE_XKBCOMMON
     if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && xkb_context_ && size > 0) {
         void *map = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
         if (map != MAP_FAILED) {
@@ -1481,7 +1481,7 @@ void WaylandPlatform::on_keymap(uint32_t format, int fd, uint32_t size) {
 }
 
 void WaylandPlatform::post_key(uint32_t key, bool pressed, bool repeat) {
-    vx_event ev = make_event(keyboard_focus_->window(), VX_EVENT_KEY);
+    mv_event ev = make_event(keyboard_focus_->window(), MV_EVENT_KEY);
     ev.data.key.keycode = key_from_evdev(key);
     ev.data.key.scancode = key;
     ev.data.key.pressed = pressed;
@@ -1491,8 +1491,8 @@ void WaylandPlatform::post_key(uint32_t key, bool pressed, bool repeat) {
 }
 
 void WaylandPlatform::post_key_text(uint32_t key) {
-#ifdef VEXEL_HAVE_XKBCOMMON
-    if (!xkb_state_ || (modifiers & (VX_MOD_CTRL | VX_MOD_ALT | VX_MOD_SUPER)) != 0U) {
+#ifdef MIYOV_HAVE_XKBCOMMON
+    if (!xkb_state_ || (modifiers & (MV_MOD_CTRL | MV_MOD_ALT | MV_MOD_SUPER)) != 0U) {
         return; // shortcuts are not text (same as WM_CHAR vs WM_SYSCHAR)
     }
     const xkb_keycode_t code = key + 8; // evdev -> xkb
@@ -1544,7 +1544,7 @@ void WaylandPlatform::on_key(uint32_t key, uint32_t state) {
 
 void WaylandPlatform::start_repeat(uint32_t key) {
     bool repeats = !is_modifier_key(key);
-#ifdef VEXEL_HAVE_XKBCOMMON
+#ifdef MIYOV_HAVE_XKBCOMMON
     if (xkb_keymap_) {
         repeats = xkb_keymap_key_repeats(xkb_keymap_.get(), key + 8) != 0;
     }
@@ -1617,7 +1617,7 @@ void WaylandPlatform::sync_text_input() {
         }
         return;
     }
-    const vx_rect &c = text_input_focus_->caret();
+    const mv_rect &c = text_input_focus_->caret();
     const bool moved = std::memcmp(&c, &sent_caret_, sizeof(c)) != 0;
     if (text_input_enabled_ && !moved) {
         return;
@@ -1638,7 +1638,7 @@ void WaylandPlatform::sync_text_input() {
 void WaylandPlatform::on_text_input_enter(wl_surface *surface) {
     text_input_focus_ = find(surface);
     text_input_enabled_ = false; // a new enter starts disabled
-    sent_caret_ = vx_rect{0.0f, 0.0f, -1.0f, -1.0f};
+    sent_caret_ = mv_rect{0.0f, 0.0f, -1.0f, -1.0f};
     sync_text_input();
 }
 
@@ -1666,7 +1666,7 @@ void WaylandPlatform::on_text_input_done() {
     if (text_input_focus_ == nullptr || !text_input_enabled_) {
         return;
     }
-    vx_window *w = text_input_focus_->window();
+    mv_window *w = text_input_focus_->window();
     if (!commit.empty()) {
         if (preedit_shown_) {
             post_composition(w, std::string(), -1);
@@ -1684,7 +1684,7 @@ void WaylandPlatform::on_text_input_done() {
 
 void WaylandPlatform::on_modifiers(uint32_t depressed, uint32_t latched, uint32_t locked,
                                    uint32_t group) {
-#ifdef VEXEL_HAVE_XKBCOMMON
+#ifdef MIYOV_HAVE_XKBCOMMON
     if (xkb_state_) {
         xkb_state_update_mask(xkb_state_.get(), depressed, latched, locked, 0, 0, group);
     }
@@ -1696,30 +1696,30 @@ void WaylandPlatform::on_modifiers(uint32_t depressed, uint32_t latched, uint32_
     const uint32_t mask = depressed | latched;
     modifiers = 0;
     if ((mask & (1U << 0U)) != 0U) {
-        modifiers |= VX_MOD_SHIFT;
+        modifiers |= MV_MOD_SHIFT;
     }
     if ((mask & (1U << 2U)) != 0U) {
-        modifiers |= VX_MOD_CTRL;
+        modifiers |= MV_MOD_CTRL;
     }
     if ((mask & (1U << 3U)) != 0U) {
-        modifiers |= VX_MOD_ALT;
+        modifiers |= MV_MOD_ALT;
     }
     if ((mask & (1U << 6U)) != 0U) {
-        modifiers |= VX_MOD_SUPER;
+        modifiers |= MV_MOD_SUPER;
     }
 }
 
-vx_result WaylandPlatform::create_window(vx_window &window, const vx_window_desc &desc) {
+mv_result WaylandPlatform::create_window(mv_window &window, const mv_window_desc &desc) {
     auto native = std::make_unique<WaylandWindow>(&window, *this);
     WaylandWindow *raw = native.get();
     try {
         windows_.push_back(raw);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     window.native = std::move(native);
-    const vx_result r = raw->create(desc);
-    if (r != VX_OK) {
+    const mv_result r = raw->create(desc);
+    if (r != MV_OK) {
         window.native.reset(); // also forgets it
     }
     return r;
@@ -1770,24 +1770,24 @@ namespace {
 
 constexpr const char *kTextMimes[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"};
 
-uint32_t wl_actions_from(uint32_t vx_actions) {
+uint32_t wl_actions_from(uint32_t mv_actions) {
     uint32_t out = 0;
-    if ((vx_actions & VX_DRAG_ACTION_COPY) != 0U) {
+    if ((mv_actions & MV_DRAG_ACTION_COPY) != 0U) {
         out |= WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
     }
-    if ((vx_actions & VX_DRAG_ACTION_MOVE) != 0U) {
+    if ((mv_actions & MV_DRAG_ACTION_MOVE) != 0U) {
         out |= WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
     }
     return out; // Wayland has no link action
 }
 
-uint32_t vx_actions_from(uint32_t wl_actions) {
+uint32_t mv_actions_from(uint32_t wl_actions) {
     uint32_t out = 0;
     if ((wl_actions & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY) != 0U) {
-        out |= VX_DRAG_ACTION_COPY;
+        out |= MV_DRAG_ACTION_COPY;
     }
     if ((wl_actions & WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE) != 0U) {
-        out |= VX_DRAG_ACTION_MOVE;
+        out |= MV_DRAG_ACTION_MOVE;
     }
     return out;
 }
@@ -1818,7 +1818,7 @@ void WaylandPlatform::answer_dnd(WaylandWindow *w) {
     }
     const uint32_t action = effective_drop_action(*w->window());
     const char *mime = nullptr;
-    if (action != VX_DRAG_ACTION_NONE) {
+    if (action != MV_DRAG_ACTION_NONE) {
         if (const Offer *o = find_offer(dnd_offer_)) {
             for (const std::string &m : o->mimes) {
                 if (mime == nullptr && (m == "text/uri-list" || m == kTextMimes[0] || m == kTextMimes[1] ||
@@ -1845,17 +1845,17 @@ void WaylandPlatform::on_dnd_enter(uint32_t serial, wl_surface *surface, wl_fixe
     dnd_serial_ = serial;
     dnd_offer_ = offer;
     dnd_formats_ = 0;
-    uint32_t allowed = VX_DRAG_ACTION_COPY;
+    uint32_t allowed = MV_DRAG_ACTION_COPY;
     if (const Offer *o = offer != nullptr ? find_offer(offer) : nullptr) {
         for (const std::string &m : o->mimes) {
             if (m == "text/uri-list") {
-                dnd_formats_ |= VX_DRAG_FORMAT_FILES;
+                dnd_formats_ |= MV_DRAG_FORMAT_FILES;
             } else if (m == kTextMimes[0] || m == kTextMimes[1] || m == kTextMimes[2]) {
-                dnd_formats_ |= VX_DRAG_FORMAT_TEXT;
+                dnd_formats_ |= MV_DRAG_FORMAT_TEXT;
             }
         }
         if (o->source_actions != 0U) {
-            allowed = vx_actions_from(o->source_actions);
+            allowed = mv_actions_from(o->source_actions);
         }
     }
     if (dnd_window_ == nullptr || offer == nullptr || allowed == 0U) {
@@ -1864,8 +1864,8 @@ void WaylandPlatform::on_dnd_enter(uint32_t serial, wl_surface *surface, wl_fixe
         }
         return;
     }
-    dnd_pos_ = vx_point{static_cast<float>(wl_fixed_to_double(x)), static_cast<float>(wl_fixed_to_double(y))};
-    post_drag(dnd_window_->window(), VX_EVENT_DRAG_ENTER, dnd_pos_, dnd_formats_, allowed, modifiers);
+    dnd_pos_ = mv_point{static_cast<float>(wl_fixed_to_double(x)), static_cast<float>(wl_fixed_to_double(y))};
+    post_drag(dnd_window_->window(), MV_EVENT_DRAG_ENTER, dnd_pos_, dnd_formats_, allowed, modifiers);
     answer_dnd(dnd_window_);
 }
 
@@ -1873,16 +1873,16 @@ void WaylandPlatform::on_dnd_motion(wl_fixed_t x, wl_fixed_t y) {
     if (dnd_window_ == nullptr || dnd_offer_ == nullptr) {
         return;
     }
-    dnd_pos_ = vx_point{static_cast<float>(wl_fixed_to_double(x)), static_cast<float>(wl_fixed_to_double(y))};
-    vx_window *w = dnd_window_->window();
-    post_drag(w, VX_EVENT_DRAG_OVER, dnd_pos_, dnd_formats_, w->drag_allowed, modifiers);
+    dnd_pos_ = mv_point{static_cast<float>(wl_fixed_to_double(x)), static_cast<float>(wl_fixed_to_double(y))};
+    mv_window *w = dnd_window_->window();
+    post_drag(w, MV_EVENT_DRAG_OVER, dnd_pos_, dnd_formats_, w->drag_allowed, modifiers);
     answer_dnd(dnd_window_);
 }
 
 void WaylandPlatform::on_dnd_leave() {
     if (dnd_window_ != nullptr) {
-        vx_window *w = dnd_window_->window();
-        post_drag(w, VX_EVENT_DRAG_LEAVE, dnd_pos_, dnd_formats_, w->drag_allowed, modifiers);
+        mv_window *w = dnd_window_->window();
+        post_drag(w, MV_EVENT_DRAG_LEAVE, dnd_pos_, dnd_formats_, w->drag_allowed, modifiers);
     }
     if (dnd_offer_ != nullptr) {
         drop_offer(dnd_offer_);
@@ -1903,10 +1903,10 @@ void WaylandPlatform::on_dnd_drop() {
         drop_offer(offer);
         return;
     }
-    vx_window *w = target->window();
+    mv_window *w = target->window();
     const uint32_t action = effective_drop_action(*w);
     DragPayload data;
-    if (action != VX_DRAG_ACTION_NONE) {
+    if (action != MV_DRAG_ACTION_NONE) {
         if (drag_source_ != nullptr && self_drag().active) {
             // Our own drag: reading it through the compositor would wait on
             // ourselves (the source is served by this thread).
@@ -1917,7 +1917,7 @@ void WaylandPlatform::on_dnd_drop() {
         } else if (const Offer *o = find_offer(offer)) {
             std::vector<std::string> mimes = o->mimes; // receive() may not touch offers_, but be safe
             for (const std::string &m : mimes) {
-                if ((dnd_formats_ & w->drop_formats & VX_DRAG_FORMAT_FILES) != 0U && m == "text/uri-list" &&
+                if ((dnd_formats_ & w->drop_formats & MV_DRAG_FORMAT_FILES) != 0U && m == "text/uri-list" &&
                     data.files.empty()) {
                     std::string list;
                     if (receive(offer, m.c_str(), list)) {
@@ -1925,7 +1925,7 @@ void WaylandPlatform::on_dnd_drop() {
                     }
                 }
             }
-            if ((dnd_formats_ & w->drop_formats & VX_DRAG_FORMAT_TEXT) != 0U) {
+            if ((dnd_formats_ & w->drop_formats & MV_DRAG_FORMAT_TEXT) != 0U) {
                 for (const char *want : kTextMimes) {
                     if (data.has_text) {
                         break;
@@ -1941,7 +1941,7 @@ void WaylandPlatform::on_dnd_drop() {
     }
     const uint32_t allowed = w->drag_allowed;
     const uint32_t done = post_drop(w, dnd_pos_, std::move(data), allowed, modifiers);
-    if (done != VX_DRAG_ACTION_NONE && wl_data_offer_get_version(offer) >= WL_DATA_OFFER_FINISH_SINCE_VERSION) {
+    if (done != MV_DRAG_ACTION_NONE && wl_data_offer_get_version(offer) >= WL_DATA_OFFER_FINISH_SINCE_VERSION) {
         wl_data_offer_set_actions(offer, wl_actions_from(done), wl_actions_from(done));
         wl_data_offer_finish(offer);
     }
@@ -1951,7 +1951,7 @@ void WaylandPlatform::on_dnd_drop() {
 
 void WaylandPlatform::on_source_action(wl_data_source *source, uint32_t action) {
     if (source == drag_source_) {
-        drag_action_ = vx_actions_from(action);
+        drag_action_ = mv_actions_from(action);
     }
 }
 
@@ -1959,34 +1959,34 @@ void WaylandPlatform::on_source_dnd_finished(wl_data_source *source) {
     if (source != drag_source_) {
         return;
     }
-    const uint32_t action = drag_action_ != 0U ? drag_action_ : static_cast<uint32_t>(VX_DRAG_ACTION_COPY);
+    const uint32_t action = drag_action_ != 0U ? drag_action_ : static_cast<uint32_t>(MV_DRAG_ACTION_COPY);
     drag_source_ = nullptr;
     drag_payload_ = DragPayload{};
     wl_data_source_destroy(source);
     finish_self_drag(action);
 }
 
-vx_result WaylandPlatform::start_drag(WaylandWindow &w, const DragPayload &payload, uint32_t actions) {
+mv_result WaylandPlatform::start_drag(WaylandWindow &w, const DragPayload &payload, uint32_t actions) {
     create_data_device();
     if (data_device_ == nullptr) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     if (drag_source_ != nullptr || button_serial == 0 || buttons_down_ == 0) {
-        return VX_ERROR_INVALID_STATE; // a drag needs the button that is still held
+        return MV_ERROR_INVALID_STATE; // a drag needs the button that is still held
     }
     const uint32_t wl_actions = wl_actions_from(actions);
     if (wl_actions == 0U) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     try {
         drag_payload_ = payload;
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     wl_data_source *source = wl_data_device_manager_create_data_source(data_device_manager);
     if (source == nullptr) {
         drag_payload_ = DragPayload{};
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     }
     wl_data_source_add_listener(source, &kDataSourceListener, this);
     if (!payload.files.empty()) {
@@ -2004,7 +2004,7 @@ vx_result WaylandPlatform::start_drag(WaylandWindow &w, const DragPayload &paylo
     drag_action_ = 0;
     wl_data_device_start_drag(data_device_, source, w.surface(), nullptr, button_serial);
     wl_display_flush(display);
-    return VX_OK;
+    return MV_OK;
 }
 
 void WaylandPlatform::cancel_drag() {
@@ -2013,7 +2013,7 @@ void WaylandPlatform::cancel_drag() {
         drag_source_ = nullptr;
         drag_payload_ = DragPayload{};
         wl_display_flush(display);
-        finish_self_drag(VX_DRAG_ACTION_NONE);
+        finish_self_drag(MV_DRAG_ACTION_NONE);
     }
 }
 
@@ -2028,12 +2028,12 @@ void WaylandWindow::apply_owner() {
     wl_display_flush(platform_.display);
 }
 
-vx_result WaylandWindow::set_drop_target(uint32_t formats) {
+mv_result WaylandWindow::set_drop_target(uint32_t formats) {
     (void)formats; // every surface receives wl_data_device events; post_drag() filters
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result WaylandWindow::start_drag(const DragPayload &payload, uint32_t actions) {
+mv_result WaylandWindow::start_drag(const DragPayload &payload, uint32_t actions) {
     return platform_.start_drag(*this, payload, actions);
 }
 
@@ -2080,7 +2080,7 @@ void WaylandPlatform::pump() {
 }
 
 void WaylandPlatform::wait(uint32_t timeout_ms) {
-    int timeout = timeout_ms == VX_WAIT_FOREVER
+    int timeout = timeout_ms == MV_WAIT_FOREVER
                       ? -1
                       : static_cast<int>(std::min<uint32_t>(timeout_ms, 0x7FFFFFFFU));
     // Damage held back by a frame callback must not wait forever if the
@@ -2110,12 +2110,12 @@ std::unique_ptr<Platform> create_wayland_platform() {
     return platform;
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
-#else // !VEXEL_HAVE_WAYLAND
+#else // !MIYOV_HAVE_WAYLAND
 
-namespace vexel::window {
+namespace miyov::window {
 std::unique_ptr<Platform> create_wayland_platform() { return nullptr; }
-} // namespace vexel::window
+} // namespace miyov::window
 
 #endif

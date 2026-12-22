@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// Phase 5 on a real Windows desktop (vexel-window only, Layer 1):
+// Phase 5 on a real Windows desktop (miyov-window only, Layer 1):
 //
-//   - Owned windows: GWLP_HWNDPARENT follows vx_window_set_owner.
+//   - Owned windows: GWLP_HWNDPARENT follows mv_window_set_owner.
 //   - Dialogs: IFileOpenDialog / IFileSaveDialog / folder picker shown on
 //     their own thread, found by title and cancelled; TaskDialogIndirect and
 //     the MessageBoxW fallback answered by button id. The parent window is
 //     disabled while a dialog is open.
 //   - Tray: Shell_NotifyIconW; activation and a menu choice through the
-//     icon's real window messages (vx_tray_simulate).
+//     icon's real window messages (mv_tray_simulate).
 //   - Toasts: shown and closed (the outcome depends on the machine's
 //     notification settings, so it is reported, not gated).
 //   - OLE drag and drop with real mouse input (SendInput from a helper
@@ -21,8 +21,8 @@
 // Input only ever goes to this test's own windows: every press is checked
 // against WindowFromPoint first.
 
-#include <vexel/desktop.h>
-#include <vexel/window.h>
+#include <miyov/desktop.h>
+#include <miyov/window.h>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -88,30 +88,30 @@ std::string narrow(const wchar_t *s, size_t n) {
 // ---- the app's windows ----------------------------------------------------------
 
 struct Recorder {
-    std::vector<vx_event> events;
-    uint32_t answer = VX_DRAG_ACTION_COPY;
+    std::vector<mv_event> events;
+    uint32_t answer = MV_DRAG_ACTION_COPY;
     std::string text;
     std::vector<std::string> files;
-    std::function<void(const vx_event &)> on_press; // runs inside the callback
+    std::function<void(const mv_event &)> on_press; // runs inside the callback
 };
 
-bool on_event(const vx_event *ev, void *userdata) {
+bool on_event(const mv_event *ev, void *userdata) {
     auto *r = static_cast<Recorder *>(userdata);
     r->events.push_back(*ev);
-    if (ev->type == VX_EVENT_DRAG_ENTER || ev->type == VX_EVENT_DRAG_OVER) {
-        vx_window_set_drop_action(ev->window, r->answer);
+    if (ev->type == MV_EVENT_DRAG_ENTER || ev->type == MV_EVENT_DRAG_OVER) {
+        mv_window_set_drop_action(ev->window, r->answer);
     }
-    if (ev->type == VX_EVENT_DROP) {
+    if (ev->type == MV_EVENT_DROP) {
         char buf[512];
-        vx_drag_get_text(ev->window, buf, sizeof(buf));
+        mv_drag_get_text(ev->window, buf, sizeof(buf));
         r->text = buf;
         r->files.clear();
-        for (uint32_t i = 0; i < vx_drag_get_file_count(ev->window); ++i) {
-            vx_drag_get_file(ev->window, i, buf, sizeof(buf));
+        for (uint32_t i = 0; i < mv_drag_get_file_count(ev->window); ++i) {
+            mv_drag_get_file(ev->window, i, buf, sizeof(buf));
             r->files.emplace_back(buf);
         }
     }
-    if (ev->type == VX_EVENT_MOUSE_BUTTON && ev->data.mouse.pressed && r->on_press) {
+    if (ev->type == MV_EVENT_MOUSE_BUTTON && ev->data.mouse.pressed && r->on_press) {
         auto fn = std::move(r->on_press);
         r->on_press = nullptr;
         fn(*ev);
@@ -121,13 +121,13 @@ bool on_event(const vx_event *ev, void *userdata) {
 
 size_t count(const Recorder &r, uint32_t type) {
     size_t n = 0;
-    for (const vx_event &e : r.events) {
+    for (const mv_event &e : r.events) {
         n += e.type == type ? 1U : 0U;
     }
     return n;
 }
 
-const vx_event *last(const Recorder &r, uint32_t type) {
+const mv_event *last(const Recorder &r, uint32_t type) {
     for (auto it = r.events.rbegin(); it != r.events.rend(); ++it) {
         if (it->type == type) {
             return &*it;
@@ -136,26 +136,26 @@ const vx_event *last(const Recorder &r, uint32_t type) {
     return nullptr;
 }
 
-HWND hwnd_of(vx_window *w) {
-    vx_surface_desc s{};
+HWND hwnd_of(mv_window *w) {
+    mv_surface_desc s{};
     s.struct_size = sizeof(s);
-    vx_window_get_surface(w, &s);
+    mv_window_get_surface(w, &s);
     return static_cast<HWND>(s.native_window);
 }
 
-vx_window *open_window(const char *title, Recorder *rec, int x, int y, vx_window *owner = nullptr) {
-    vx_window_desc d{};
+mv_window *open_window(const char *title, Recorder *rec, int x, int y, mv_window *owner = nullptr) {
+    mv_window_desc d{};
     d.struct_size = sizeof(d);
     d.title = title;
     d.width = 300;
     d.height = 200;
     d.owner = owner;
-    vx_window *w = nullptr;
-    if (vx_window_create(&d, &w) != VX_OK) {
+    mv_window *w = nullptr;
+    if (mv_window_create(&d, &w) != MV_OK) {
         return nullptr;
     }
-    vx_window_set_event_callback(w, on_event, rec);
-    vx_window_show(w);
+    mv_window_set_event_callback(w, on_event, rec);
+    mv_window_show(w);
     SetWindowPos(hwnd_of(w), HWND_TOP, x, y, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
     return w;
 }
@@ -171,7 +171,7 @@ POINT client_center(HWND hwnd) {
 bool pump_until(const std::function<bool()> &done, int ms = 5000) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (std::chrono::steady_clock::now() < end) {
-        vx_wait_events(5);
+        mv_wait_events(5);
         if (done()) {
             return true;
         }
@@ -268,7 +268,7 @@ class ForeignData final : public IDataObject {
             GlobalUnlock(medium->hGlobal);
             return S_OK;
         }
-        const std::wstring list = std::wstring(L"C:\\vexel test\\one.txt") + L'\0' + L"C:\\two.txt" + L'\0' + L'\0';
+        const std::wstring list = std::wstring(L"C:\\miyov test\\one.txt") + L'\0' + L"C:\\two.txt" + L'\0' + L'\0';
         const size_t bytes = sizeof(DROPFILES) + list.size() * sizeof(wchar_t);
         medium->hGlobal = GlobalAlloc(GHND, bytes);
         auto *df = static_cast<DROPFILES *>(GlobalLock(medium->hGlobal));
@@ -423,7 +423,7 @@ class ForeignTarget final : public IDropTarget {
 };
 
 LRESULT CALLBACK foreign_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_LBUTTONDOWN && GetPropW(hwnd, L"VexelTestSource") != nullptr) {
+    if (msg == WM_LBUTTONDOWN && GetPropW(hwnd, L"MiyovTestSource") != nullptr) {
         auto *data = new ForeignData();
         auto *source = new ForeignSource();
         DWORD effect = 0;
@@ -451,7 +451,7 @@ struct ForeignApp {
             WNDCLASSW wc{};
             wc.lpfnWndProc = foreign_proc;
             wc.hInstance = GetModuleHandleW(nullptr);
-            wc.lpszClassName = L"VexelTestForeign";
+            wc.lpszClassName = L"MiyovTestForeign";
             wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(GRAY_BRUSH));
             wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)) /* IDC_ARROW */;
             RegisterClassW(&wc);
@@ -461,7 +461,7 @@ struct ForeignApp {
             HWND s = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Foreign source",
                                      WS_POPUP | WS_VISIBLE | WS_BORDER, sx, sy, 300, 150, nullptr, nullptr,
                                      wc.hInstance, nullptr);
-            SetPropW(s, L"VexelTestSource", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));
+            SetPropW(s, L"MiyovTestSource", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));
             auto *drop_target = new ForeignTarget();
             RegisterDragDrop(t, drop_target);
             drop_target->Release(); // RegisterDragDrop holds it
@@ -474,7 +474,7 @@ struct ForeignApp {
                 DispatchMessageW(&m);
             }
             RevokeDragDrop(t);
-            RemovePropW(s, L"VexelTestSource");
+            RemovePropW(s, L"MiyovTestSource");
             DestroyWindow(s);
             DestroyWindow(t);
             OleUninitialize();
@@ -491,9 +491,9 @@ struct ForeignApp {
 
 // ---- owned windows ----------------------------------------------------------------
 
-void test_owner(vx_window *a) {
+void test_owner(mv_window *a) {
     Recorder rt;
-    vx_window *tool = open_window("Tool", &rt, 40, 260, a);
+    mv_window *tool = open_window("Tool", &rt, 40, 260, a);
     check(tool != nullptr, "owned window created");
     if (tool == nullptr) {
         return;
@@ -502,11 +502,11 @@ void test_owner(vx_window *a) {
     check(reinterpret_cast<HWND>(GetWindowLongPtrW(th, GWLP_HWNDPARENT)) == hwnd_of(a),
           "owner sets GWLP_HWNDPARENT");
     check((GetWindowLongPtrW(th, GWL_EXSTYLE) & WS_EX_APPWINDOW) == 0, "owned: no taskbar button of its own");
-    vx_window_set_owner(tool, nullptr);
+    mv_window_set_owner(tool, nullptr);
     check(GetWindowLongPtrW(th, GWLP_HWNDPARENT) == 0, "clearing the owner clears GWLP_HWNDPARENT");
-    vx_window_set_owner(tool, a);
+    mv_window_set_owner(tool, a);
     check(reinterpret_cast<HWND>(GetWindowLongPtrW(th, GWLP_HWNDPARENT)) == hwnd_of(a), "owned again");
-    vx_window_destroy(tool);
+    mv_window_destroy(tool);
     pump_for(30);
 }
 
@@ -514,12 +514,12 @@ void test_owner(vx_window *a) {
 
 struct DialogResult {
     bool called = false;
-    vx_result status = VX_OK;
+    mv_result status = MV_OK;
     std::string backend;
     uint32_t button = 0;
 };
 
-void on_dialog(const vx_dialog_result *r, void *userdata) {
+void on_dialog(const mv_dialog_result *r, void *userdata) {
     auto *out = static_cast<DialogResult *>(userdata);
     out->called = true;
     out->status = r->status;
@@ -555,17 +555,17 @@ HWND wait_for_window(const std::wstring &title) {
     return found;
 }
 
-void test_dialogs(vx_window *parent) {
+void test_dialogs(mv_window *parent) {
     const HWND ph = hwnd_of(parent);
     struct FileCase {
         uint32_t kind;
         const char *title;
     };
-    for (const FileCase &c : {FileCase{VX_FILE_DIALOG_OPEN, "Vexel test open"},
-                              FileCase{VX_FILE_DIALOG_SAVE, "Vexel test save"},
-                              FileCase{VX_FILE_DIALOG_FOLDER, "Vexel test folder"}}) {
-        const vx_file_filter filters[] = {{"Text", "*.txt"}, {"All", "*.*"}};
-        vx_file_dialog_desc d{};
+    for (const FileCase &c : {FileCase{MV_FILE_DIALOG_OPEN, "Miyov test open"},
+                              FileCase{MV_FILE_DIALOG_SAVE, "Miyov test save"},
+                              FileCase{MV_FILE_DIALOG_FOLDER, "Miyov test folder"}}) {
+        const mv_file_filter filters[] = {{"Text", "*.txt"}, {"All", "*.*"}};
+        mv_file_dialog_desc d{};
         d.struct_size = sizeof(d);
         d.kind = c.kind;
         d.parent = parent;
@@ -574,63 +574,63 @@ void test_dialogs(vx_window *parent) {
         d.filters = filters;
         d.filter_count = 2;
         DialogResult r;
-        check(vx_file_dialog_show(&d, on_dialog, &r) == VX_OK, std::string(c.title) + ": shown");
+        check(mv_file_dialog_show(&d, on_dialog, &r) == MV_OK, std::string(c.title) + ": shown");
         const HWND dlg = wait_for_window(wide(c.title));
         check(dlg != nullptr, std::string(c.title) + ": the dialog window is up (own thread, UI thread free)");
         check(IsWindowEnabled(ph) == FALSE, "the parent is disabled while it is open");
-        check(vx_dialog_pending_count() == 1, "one dialog pending");
+        check(mv_dialog_pending_count() == 1, "one dialog pending");
         if (dlg != nullptr) {
             PostMessageW(dlg, WM_COMMAND, IDCANCEL, 0);
         }
         check(pump_until([&] { return r.called; }, 10000), "cancelled dialog reports");
-        check(r.status == VX_ERROR_CANCELLED && r.backend == "ifiledialog",
-              "status VX_ERROR_CANCELLED from ifiledialog (" + r.backend + ")");
+        check(r.status == MV_ERROR_CANCELLED && r.backend == "ifiledialog",
+              "status MV_ERROR_CANCELLED from ifiledialog (" + r.backend + ")");
         check(IsWindowEnabled(ph) != FALSE, "the parent is enabled again");
     }
 
     // TaskDialogIndirect, then the MessageBoxW fallback.
-    vx_message_box_desc m{};
+    mv_message_box_desc m{};
     m.struct_size = sizeof(m);
     m.parent = parent;
-    m.title = "Vexel test box";
+    m.title = "Miyov test box";
     m.message = "Save changes?";
     m.detail = "Your edits are not saved.";
-    m.icon = VX_MESSAGE_QUESTION;
-    m.buttons = VX_MESSAGE_BUTTONS_YES_NO_CANCEL;
+    m.icon = MV_MESSAGE_QUESTION;
+    m.buttons = MV_MESSAGE_BUTTONS_YES_NO_CANCEL;
     DialogResult r;
-    check(vx_message_box_show(&m, on_dialog, &r) == VX_OK, "task dialog shown");
-    HWND box = wait_for_window(L"Vexel test box");
+    check(mv_message_box_show(&m, on_dialog, &r) == MV_OK, "task dialog shown");
+    HWND box = wait_for_window(L"Miyov test box");
     check(box != nullptr, "task dialog window is up");
     if (box != nullptr) {
         PostMessageW(box, TDM_CLICK_BUTTON, IDNO, 0);
     }
     check(pump_until([&] { return r.called; }, 10000), "task dialog answered");
-    check(r.status == VX_OK && r.button == VX_MESSAGE_BUTTON_NO && r.backend == "taskdialog",
+    check(r.status == MV_OK && r.button == MV_MESSAGE_BUTTON_NO && r.backend == "taskdialog",
           "No pressed, backend taskdialog (" + r.backend + ")");
 
-    _putenv_s("VEXEL_TASKDIALOG", "0");
-    m.buttons = VX_MESSAGE_BUTTONS_YES_NO;
+    _putenv_s("MIYOV_TASKDIALOG", "0");
+    m.buttons = MV_MESSAGE_BUTTONS_YES_NO;
     r = DialogResult{};
-    check(vx_message_box_show(&m, on_dialog, &r) == VX_OK, "message box shown");
-    box = wait_for_window(L"Vexel test box");
+    check(mv_message_box_show(&m, on_dialog, &r) == MV_OK, "message box shown");
+    box = wait_for_window(L"Miyov test box");
     check(box != nullptr, "MessageBoxW window is up");
     if (box != nullptr) {
         PostMessageW(box, WM_COMMAND, IDYES, 0);
     }
     check(pump_until([&] { return r.called; }, 10000), "message box answered");
-    check(r.status == VX_OK && r.button == VX_MESSAGE_BUTTON_YES && r.backend == "messagebox",
+    check(r.status == MV_OK && r.button == MV_MESSAGE_BUTTON_YES && r.backend == "messagebox",
           "Yes pressed, backend messagebox (" + r.backend + ")");
-    _putenv_s("VEXEL_TASKDIALOG", "");
-    check(vx_dialog_pending_count() == 0, "no dialog pending");
+    _putenv_s("MIYOV_TASKDIALOG", "");
+    check(mv_dialog_pending_count() == 0, "no dialog pending");
 }
 
 // ---- tray and toasts ------------------------------------------------------------------
 
 struct TrayLog {
-    std::vector<vx_tray_event> events;
+    std::vector<mv_tray_event> events;
 };
 
-void on_tray(const vx_tray_event *ev, void *userdata) { static_cast<TrayLog *>(userdata)->events.push_back(*ev); }
+void on_tray(const mv_tray_event *ev, void *userdata) { static_cast<TrayLog *>(userdata)->events.push_back(*ev); }
 
 void test_tray() {
     static uint8_t px[32 * 32 * 4];
@@ -641,73 +641,73 @@ void test_tray() {
         px[i + 3] = 0xFF;
     }
     TrayLog log;
-    vx_tray_desc td{};
+    mv_tray_desc td{};
     td.struct_size = sizeof(td);
-    td.tooltip = "VexelUI test tray";
-    td.icon = vx_icon_image{32, 32, 32 * 4, px};
+    td.tooltip = "MiyovUI test tray";
+    td.icon = mv_icon_image{32, 32, 32 * 4, px};
     td.callback = on_tray;
     td.userdata = &log;
-    vx_tray *tray = nullptr;
-    check(vx_tray_create(&td, &tray) == VX_OK && tray != nullptr, "tray icon created (Shell_NotifyIconW)");
+    mv_tray *tray = nullptr;
+    check(mv_tray_create(&td, &tray) == MV_OK && tray != nullptr, "tray icon created (Shell_NotifyIconW)");
     if (tray == nullptr) {
         return;
     }
-    const vx_tray_menu_item items[] = {{1, 0, "&Open", 0},
-                                       {2, 0, nullptr, VX_TRAY_ITEM_SEPARATOR},
+    const mv_tray_menu_item items[] = {{1, 0, "&Open", 0},
+                                       {2, 0, nullptr, MV_TRAY_ITEM_SEPARATOR},
                                        {3, 0, "&Quit", 0},
-                                       {4, 0, "Off", VX_TRAY_ITEM_DISABLED}};
-    check(vx_tray_set_menu(tray, items, 4) == VX_OK, "menu set");
+                                       {4, 0, "Off", MV_TRAY_ITEM_DISABLED}};
+    check(mv_tray_set_menu(tray, items, 4) == MV_OK, "menu set");
     pump_for(100);
-    const uint32_t status = vx_tray_get_status(tray);
-    if (status != VX_TRAY_STATUS_VISIBLE) {
+    const uint32_t status = mv_tray_get_status(tray);
+    if (status != MV_TRAY_STATUS_VISIBLE) {
         note("no taskbar notification area on this desktop: the icon waits (status " + std::to_string(status) + ")");
     }
-    check(vx_tray_simulate(tray, VX_TRAY_EVENT_ACTIVATE, 0) == VX_OK, "simulate activate");
-    check(vx_tray_simulate(tray, VX_TRAY_EVENT_MENU_ITEM, 3) == VX_OK, "simulate menu item");
-    check(vx_tray_simulate(tray, VX_TRAY_EVENT_MENU_ITEM, 4) == VX_ERROR_INVALID_STATE, "disabled item refused");
+    check(mv_tray_simulate(tray, MV_TRAY_EVENT_ACTIVATE, 0) == MV_OK, "simulate activate");
+    check(mv_tray_simulate(tray, MV_TRAY_EVENT_MENU_ITEM, 3) == MV_OK, "simulate menu item");
+    check(mv_tray_simulate(tray, MV_TRAY_EVENT_MENU_ITEM, 4) == MV_ERROR_INVALID_STATE, "disabled item refused");
     check(pump_until([&] { return log.events.size() >= 2; }), "tray events arrive on the UI thread");
     bool activated = false;
     bool chose = false;
-    for (const vx_tray_event &e : log.events) {
-        activated = activated || e.type == VX_TRAY_EVENT_ACTIVATE;
-        chose = chose || (e.type == VX_TRAY_EVENT_MENU_ITEM && e.item_id == 3);
+    for (const mv_tray_event &e : log.events) {
+        activated = activated || e.type == MV_TRAY_EVENT_ACTIVATE;
+        chose = chose || (e.type == MV_TRAY_EVENT_MENU_ITEM && e.item_id == 3);
     }
     check(activated && chose, "ACTIVATE and MENU_ITEM 3");
-    check(vx_tray_set_tooltip(tray, "Renamed") == VX_OK, "tooltip changed");
-    check(vx_tray_set_icon(tray, &td.icon) == VX_OK, "icon changed");
-    vx_tray_destroy(tray);
-    check(vx_tray_count() == 0, "tray destroyed");
+    check(mv_tray_set_tooltip(tray, "Renamed") == MV_OK, "tooltip changed");
+    check(mv_tray_set_icon(tray, &td.icon) == MV_OK, "icon changed");
+    mv_tray_destroy(tray);
+    check(mv_tray_count() == 0, "tray destroyed");
 }
 
 struct NotificationLog {
-    std::vector<vx_notification_event> events;
+    std::vector<mv_notification_event> events;
 };
 
-void on_notification(const vx_notification_event *ev, void *userdata) {
+void on_notification(const mv_notification_event *ev, void *userdata) {
     static_cast<NotificationLog *>(userdata)->events.push_back(*ev);
 }
 
 void test_toast() {
     NotificationLog log;
     const char *const actions[] = {"Reply", "Archive"};
-    vx_notification_desc nd{};
+    mv_notification_desc nd{};
     nd.struct_size = sizeof(nd);
-    nd.title = "VexelUI test";
+    nd.title = "MiyovUI test";
     nd.body = "A toast from the Phase 5 test";
     nd.actions = actions;
     nd.action_count = 2;
     nd.callback = on_notification;
     nd.userdata = &log;
     uint32_t id = 0;
-    check(vx_notification_show(&nd, &id) == VX_OK && id != 0, "toast shown");
+    check(mv_notification_show(&nd, &id) == MV_OK && id != 0, "toast shown");
     pump_for(1500);
-    check(vx_notification_close(id) == VX_OK, "toast closed");
+    check(mv_notification_close(id) == MV_OK, "toast closed");
     pump_until([&] { return !log.events.empty(); }, 3000);
     if (log.events.empty()) {
         note("no toast event (the toast was removed from the Action Center)");
     } else {
         note("toast event type " + std::to_string(log.events.back().type) +
-             (log.events.back().type == VX_NOTIFICATION_EVENT_FAILED ? " (notifications are off on this machine)"
+             (log.events.back().type == MV_NOTIFICATION_EVENT_FAILED ? " (notifications are off on this machine)"
                                                                      : ""));
         check(log.events.back().id == id, "the event carries the toast's id");
     }
@@ -715,9 +715,9 @@ void test_toast() {
 
 // ---- drag and drop ------------------------------------------------------------------------
 
-void test_drag(vx_window *a, Recorder &ra, vx_window *b, Recorder &rb, ForeignApp &foreign) {
-    const char *files[] = {"C:\\vexel test\\a.txt", "C:\\\xC3\xA9t\xC3\xA9.png"};
-    vx_drag_data data{};
+void test_drag(mv_window *a, Recorder &ra, mv_window *b, Recorder &rb, ForeignApp &foreign) {
+    const char *files[] = {"C:\\miyov test\\a.txt", "C:\\\xC3\xA9t\xC3\xA9.png"};
+    mv_drag_data data{};
     data.struct_size = sizeof(data);
     data.text = "hello win32";
     data.text_length = SIZE_MAX;
@@ -729,15 +729,15 @@ void test_drag(vx_window *a, Recorder &ra, vx_window *b, Recorder &rb, ForeignAp
     const POINT ps = client_center(foreign.source.load());
     const std::vector<HWND> own = {hwnd_of(a), hwnd_of(b), foreign.source.load(), foreign.target.load()};
 
-    vx_result start_result = VX_ERROR_INVALID_STATE;
+    mv_result start_result = MV_ERROR_INVALID_STATE;
     auto arm = [&] {
-        ra.on_press = [&](const vx_event &ev) {
+        ra.on_press = [&](const mv_event &ev) {
             // DoDragDrop: returns when the drag ended.
-            start_result = vx_window_start_drag(ev.window, &data, VX_DRAG_ACTION_COPY | VX_DRAG_ACTION_MOVE);
+            start_result = mv_window_start_drag(ev.window, &data, MV_DRAG_ACTION_COPY | MV_DRAG_ACTION_MOVE);
         };
     };
 
-    for (const uint32_t answer : {static_cast<uint32_t>(VX_DRAG_ACTION_COPY), static_cast<uint32_t>(VX_DRAG_ACTION_NONE)}) {
+    for (const uint32_t answer : {static_cast<uint32_t>(MV_DRAG_ACTION_COPY), static_cast<uint32_t>(MV_DRAG_ACTION_NONE)}) {
         const std::string name = answer != 0U ? "copy" : "refused";
         ra.events.clear();
         rb.events.clear();
@@ -748,27 +748,27 @@ void test_drag(vx_window *a, Recorder &ra, vx_window *b, Recorder &rb, ForeignAp
         std::atomic<bool> done{false};
         std::atomic<bool> refused{false};
         std::thread t = gesture(pa, pb, own, &done, &refused);
-        pump_until([&] { return done.load() && count(ra, VX_EVENT_DRAG_FINISHED) > 0; }, 10000);
+        pump_until([&] { return done.load() && count(ra, MV_EVENT_DRAG_FINISHED) > 0; }, 10000);
         t.join();
         if (refused.load()) {
             check(false, "A -> B: another window covers A; nothing was pressed");
             ra.on_press = nullptr;
             continue;
         }
-        check(start_result == VX_OK, "A -> B (" + name + "): DoDragDrop ran");
-        check(count(rb, VX_EVENT_DRAG_ENTER) >= 1, "B sees DRAG_ENTER during the modal drag loop");
-        const vx_event *en = last(rb, VX_EVENT_DRAG_ENTER);
+        check(start_result == MV_OK, "A -> B (" + name + "): DoDragDrop ran");
+        check(count(rb, MV_EVENT_DRAG_ENTER) >= 1, "B sees DRAG_ENTER during the modal drag loop");
+        const mv_event *en = last(rb, MV_EVENT_DRAG_ENTER);
         check(en != nullptr && en->data.drag.from_self &&
-                  en->data.drag.formats == (VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES),
+                  en->data.drag.formats == (MV_DRAG_FORMAT_TEXT | MV_DRAG_FORMAT_FILES),
               "DRAG_ENTER: from this process, CF_HDROP and CF_UNICODETEXT");
-        const vx_event *fin = last(ra, VX_EVENT_DRAG_FINISHED);
+        const mv_event *fin = last(ra, MV_EVENT_DRAG_FINISHED);
         check(fin != nullptr && fin->data.drag.action == answer, "A's DRAG_FINISHED carries B's answer: " + name);
         if (answer != 0U) {
             check(rb.text == "hello win32", "B read the text");
-            check(rb.files.size() == 2 && rb.files[0] == "C:\\vexel test\\a.txt" && rb.files[1] == files[1],
+            check(rb.files.size() == 2 && rb.files[0] == "C:\\miyov test\\a.txt" && rb.files[1] == files[1],
                   "B read the files (spaces, UTF-8)");
         } else {
-            check(count(rb, VX_EVENT_DROP) == 0, "refused: no DROP");
+            check(count(rb, MV_EVENT_DROP) == 0, "refused: no DROP");
         }
         pump_for(100);
     }
@@ -780,20 +780,20 @@ void test_drag(vx_window *a, Recorder &ra, vx_window *b, Recorder &rb, ForeignAp
         std::atomic<bool> done{false};
         std::atomic<bool> refused{false};
         std::thread t = gesture(pa, pt, own, &done, &refused);
-        pump_until([&] { return done.load() && count(ra, VX_EVENT_DRAG_FINISHED) > 0; }, 10000);
+        pump_until([&] { return done.load() && count(ra, MV_EVENT_DRAG_FINISHED) > 0; }, 10000);
         t.join();
         std::lock_guard<std::mutex> lock(g_foreign.mutex);
         check(!refused.load() && g_foreign.enters >= 1 && g_foreign.dropped, "the foreign app received the drop");
         check(g_foreign.text == "hello win32", "it read CF_UNICODETEXT: " + g_foreign.text);
-        check(g_foreign.files.size() == 2 && g_foreign.files[0] == "C:\\vexel test\\a.txt",
+        check(g_foreign.files.size() == 2 && g_foreign.files[0] == "C:\\miyov test\\a.txt",
               "it read CF_HDROP");
-        const vx_event *fin = last(ra, VX_EVENT_DRAG_FINISHED);
-        check(fin != nullptr && fin->data.drag.action == VX_DRAG_ACTION_COPY, "A's drag finished with copy");
+        const mv_event *fin = last(ra, MV_EVENT_DRAG_FINISHED);
+        check(fin != nullptr && fin->data.drag.action == MV_DRAG_ACTION_COPY, "A's drag finished with copy");
     }
 
     // Into the app: the foreign app's own DoDragDrop onto B.
     rb.events.clear();
-    rb.answer = VX_DRAG_ACTION_COPY;
+    rb.answer = MV_DRAG_ACTION_COPY;
     rb.text.clear();
     rb.files.clear();
     {
@@ -811,37 +811,37 @@ void test_drag(vx_window *a, Recorder &ra, vx_window *b, Recorder &rb, ForeignAp
               "the foreign DoDragDrop dropped");
         check(g_foreign.drag_effect == DROPEFFECT_COPY, "with the effect B answered (copy)");
     }
-    const vx_event *en = last(rb, VX_EVENT_DRAG_ENTER);
+    const mv_event *en = last(rb, MV_EVENT_DRAG_ENTER);
     check(en != nullptr && !en->data.drag.from_self &&
-              en->data.drag.formats == (VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES) &&
-              en->data.drag.actions == (VX_DRAG_ACTION_COPY | VX_DRAG_ACTION_MOVE),
+              en->data.drag.formats == (MV_DRAG_FORMAT_TEXT | MV_DRAG_FORMAT_FILES) &&
+              en->data.drag.actions == (MV_DRAG_ACTION_COPY | MV_DRAG_ACTION_MOVE),
           "DRAG_ENTER: from another app, text and files, copy and move");
-    check(count(rb, VX_EVENT_DROP) == 1, "B gets one DROP");
+    check(count(rb, MV_EVENT_DROP) == 1, "B gets one DROP");
     check(rb.text == "from the foreign app \xC3\xA9", "B read the foreign text: " + rb.text);
-    check(rb.files.size() == 2 && rb.files[0] == "C:\\vexel test\\one.txt" && rb.files[1] == "C:\\two.txt",
+    check(rb.files.size() == 2 && rb.files[0] == "C:\\miyov test\\one.txt" && rb.files[1] == "C:\\two.txt",
           "B read the foreign files");
 }
 
 } // namespace
 
 int main() {
-    check(vx_desktop_set_app_info("dev.vexelui.DesktopTestWin32", "VexelUI desktop test") == VX_OK, "app info");
+    check(mv_desktop_set_app_info("dev.miyovui.DesktopTestWin32", "MiyovUI desktop test") == MV_OK, "app info");
     Recorder ra;
     Recorder rb;
-    vx_window *a = open_window("Vexel source A", &ra, 20, 20);
-    vx_window *b = open_window("Vexel target B", &rb, 340, 20);
+    mv_window *a = open_window("Miyov source A", &ra, 20, 20);
+    mv_window *b = open_window("Miyov target B", &rb, 340, 20);
     if (a == nullptr || b == nullptr) {
         std::puts("FAIL  could not open windows");
         return 1;
     }
     // The backend is chosen when the first window opens ("none" before).
-    if (std::strcmp(vx_window_backend_name(), "win32") != 0) {
-        std::printf("SKIP  not the Win32 backend (%s)\n", vx_window_backend_name());
-        vx_window_destroy(a);
-        vx_window_destroy(b);
+    if (std::strcmp(mv_window_backend_name(), "win32") != 0) {
+        std::printf("SKIP  not the Win32 backend (%s)\n", mv_window_backend_name());
+        mv_window_destroy(a);
+        mv_window_destroy(b);
         return 77;
     }
-    check(vx_window_set_drop_target(b, VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES) == VX_OK,
+    check(mv_window_set_drop_target(b, MV_DRAG_FORMAT_TEXT | MV_DRAG_FORMAT_FILES) == MV_OK,
           "B registered as an OLE drop target");
     ForeignApp foreign;
     foreign.start(660, 20, 660, 260);
@@ -854,9 +854,9 @@ int main() {
     test_drag(a, ra, b, rb, foreign);
 
     foreign.stop();
-    vx_window_destroy(a);
-    vx_window_destroy(b);
-    vx_poll_events();
+    mv_window_destroy(a);
+    mv_window_destroy(b);
+    mv_poll_events();
     std::printf("%d check(s) failed\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

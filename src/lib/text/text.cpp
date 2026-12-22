@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-text: public C API. Validates arguments, converts C++ exceptions
-// (allocation failures) into vx_result codes and forwards to fonts.cpp,
+// miyov-text: public C API. Validates arguments, converts C++ exceptions
+// (allocation failures) into mv_result codes and forwards to fonts.cpp,
 // shaper.cpp and layout_query.cpp.
 
 #include "text_impl.hpp"
@@ -16,17 +16,17 @@
 #include <memory>
 #include <new>
 
-namespace vexel::text {
-vx_result layout_hit_test(const vx_text_layout &L, vx_point p, size_t &out);
-vx_result layout_caret_rect(const vx_text_layout &L, size_t off, vx_rect &out);
-vx_result layout_selection_rects(const vx_text_layout &L, size_t a, size_t b, vx_rect *rects,
+namespace miyov::text {
+mv_result layout_hit_test(const mv_text_layout &L, mv_point p, size_t &out);
+mv_result layout_caret_rect(const mv_text_layout &L, size_t off, mv_rect &out);
+mv_result layout_selection_rects(const mv_text_layout &L, size_t a, size_t b, mv_rect *rects,
                                  size_t capacity, size_t &count);
-vx_result layout_move_caret(const vx_text_layout &L, size_t off, uint32_t motion, size_t &out);
-vx_result layout_draw(const vx_text_layout &L, vx_point origin, float scale, const vx_rect *clip,
-                      vx_glyph_batch_fn callback, void *userdata);
-} // namespace vexel::text
+mv_result layout_move_caret(const mv_text_layout &L, size_t off, uint32_t motion, size_t &out);
+mv_result layout_draw(const mv_text_layout &L, mv_point origin, float scale, const mv_rect *clip,
+                      mv_glyph_batch_fn callback, void *userdata);
+} // namespace miyov::text
 
-vx_text_context::~vx_text_context() {
+mv_text_context::~mv_text_context() {
     atlas.reset();
     faces.clear(); // FT faces before the library
     if (buffer != nullptr) {
@@ -35,7 +35,7 @@ vx_text_context::~vx_text_context() {
     if (library != nullptr) {
         FT_Done_FreeType(library);
     }
-    vexel::text::system_fonts_release();
+    miyov::text::system_fonts_release();
 }
 
 namespace {
@@ -46,61 +46,61 @@ constexpr size_t kMaxTextBytes = 64U * 1024U * 1024U;
 constexpr float kMaxFontSize = 4096.0f;
 constexpr float kMaxScale = 16.0f;
 
-template <typename F> vx_result guarded(F &&f) {
+template <typename F> mv_result guarded(F &&f) {
     try {
         return f();
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     } catch (...) {
-        return VX_ERROR_UNKNOWN;
+        return MV_ERROR_UNKNOWN;
     }
 }
 
-bool finite_point(vx_point p) { return std::isfinite(p.x) && std::isfinite(p.y); }
+bool finite_point(mv_point p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
 } // namespace
 
 extern "C" {
 
-vx_result vx_text_context_create(vx_text_context **out_context) {
+mv_result mv_text_context_create(mv_text_context **out_context) {
     if (out_context == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     *out_context = nullptr;
-    return guarded([&]() -> vx_result {
-        auto ctx = std::make_unique<vx_text_context>();
+    return guarded([&]() -> mv_result {
+        auto ctx = std::make_unique<mv_text_context>();
         if (FT_Init_FreeType(&ctx->library) != 0) {
             ctx->library = nullptr;
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         FT_Library_SetLcdFilter(ctx->library, FT_LCD_FILTER_DEFAULT);
         ctx->buffer = hb_buffer_create();
         if (hb_buffer_allocation_successful(ctx->buffer) == 0) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         *out_context = ctx.release(); // ownership passes to the caller
-        return VX_OK;
+        return MV_OK;
     });
 }
 
-void vx_text_context_destroy(vx_text_context *context) {
-    std::unique_ptr<vx_text_context> owner(context);
+void mv_text_context_destroy(mv_text_context *context) {
+    std::unique_ptr<mv_text_context> owner(context);
 }
 
-vx_result vx_text_set_antialias(vx_text_context *context, uint32_t mode) {
-    if (context == nullptr || mode > VX_TEXT_AA_NONE) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_text_set_antialias(mv_text_context *context, uint32_t mode) {
+    if (context == nullptr || mode > MV_TEXT_AA_NONE) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (context->antialias != mode) {
         context->antialias = mode;
         context->atlas.reset();
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_text_context_trim(vx_text_context *context) {
+mv_result mv_text_context_trim(mv_text_context *context) {
     if (context == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     context->atlas.reset();
     for (auto &entry : context->faces) {
@@ -110,92 +110,92 @@ vx_result vx_text_context_trim(vx_text_context *context) {
         }
         sizes.clear();
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_text_context_get_stats(const vx_text_context *context, vx_text_stats *out_stats) {
+mv_result mv_text_context_get_stats(const mv_text_context *context, mv_text_stats *out_stats) {
     if (context == nullptr || out_stats == nullptr ||
-        out_stats->struct_size < sizeof(vx_text_stats)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        out_stats->struct_size < sizeof(mv_text_stats)) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     out_stats->face_count = static_cast<uint32_t>(context->faces.size());
     out_stats->atlas_pages = static_cast<uint32_t>(context->atlas.page_count());
     out_stats->glyphs_cached = static_cast<uint32_t>(context->atlas.glyph_count());
     out_stats->atlas_bytes = context->atlas.bytes();
     out_stats->glyphs_rasterized = context->atlas.rasterized();
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_font_register_memory(vx_text_context *context, const char *family, const void *data,
+mv_result mv_font_register_memory(mv_text_context *context, const char *family, const void *data,
                                   size_t size) {
     if (context == nullptr || family == nullptr || family[0] == '\0' || data == nullptr ||
         size == 0) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return guarded([&]() -> vx_result {
-        const std::string folded = vexel::text::fold_family(family);
+    return guarded([&]() -> mv_result {
+        const std::string folded = miyov::text::fold_family(family);
         if (context->memory_fonts.count(folded) != 0 || context->file_fonts.count(folded) != 0) {
-            return VX_ERROR_ALREADY_EXISTS;
+            return MV_ERROR_ALREADY_EXISTS;
         }
-        context->memory_fonts.emplace(folded, vexel::text::FontData::from_memory(data, size));
+        context->memory_fonts.emplace(folded, miyov::text::FontData::from_memory(data, size));
         context->registered_names[folded] = family;
         context->family_cache.clear();
-        return VX_OK;
+        return MV_OK;
     });
 }
 
-vx_result vx_font_register_file(vx_text_context *context, const char *family,
+mv_result mv_font_register_file(mv_text_context *context, const char *family,
                                 const char *path_utf8) {
     if (context == nullptr || family == nullptr || family[0] == '\0' || path_utf8 == nullptr ||
         path_utf8[0] == '\0') {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return guarded([&]() -> vx_result {
-        const std::string folded = vexel::text::fold_family(family);
+    return guarded([&]() -> mv_result {
+        const std::string folded = miyov::text::fold_family(family);
         if (context->memory_fonts.count(folded) != 0 || context->file_fonts.count(folded) != 0) {
-            return VX_ERROR_ALREADY_EXISTS;
+            return MV_ERROR_ALREADY_EXISTS;
         }
         context->file_fonts.emplace(folded, path_utf8);
         context->registered_names[folded] = family;
         context->family_cache.clear();
-        return VX_OK;
+        return MV_OK;
     });
 }
 
-vx_result vx_font_create(vx_text_context *context, const vx_font_desc *desc, vx_font **out_font) {
+mv_result mv_font_create(mv_text_context *context, const mv_font_desc *desc, mv_font **out_font) {
     if (out_font != nullptr) {
         *out_font = nullptr;
     }
-    if (context == nullptr || desc == nullptr || desc->struct_size < sizeof(vx_font_desc) ||
+    if (context == nullptr || desc == nullptr || desc->struct_size < sizeof(mv_font_desc) ||
         out_font == nullptr || !std::isfinite(desc->size) || desc->size <= 0.0f ||
         desc->size > kMaxFontSize) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return guarded([&]() -> vx_result {
-        vx_font *font = nullptr;
-        const vx_result r = vexel::text::create_font(*context, *desc, font);
-        if (r == VX_OK) {
+    return guarded([&]() -> mv_result {
+        mv_font *font = nullptr;
+        const mv_result r = miyov::text::create_font(*context, *desc, font);
+        if (r == MV_OK) {
             *out_font = font;
         }
         return r;
     });
 }
 
-void vx_font_destroy(vx_font *font) { std::unique_ptr<vx_font> owner(font); }
+void mv_font_destroy(mv_font *font) { std::unique_ptr<mv_font> owner(font); }
 
-vx_result vx_font_get_metrics(const vx_font *font, vx_font_metrics *out_metrics) {
+mv_result mv_font_get_metrics(const mv_font *font, mv_font_metrics *out_metrics) {
     if (font == nullptr || out_metrics == nullptr || font->faces.empty()) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     const auto &ff = font->faces.front();
     out_metrics->ascent = ff.ascent;
     out_metrics->descent = ff.descent;
     out_metrics->line_gap = ff.line_gap;
     out_metrics->line_height = ff.ascent + ff.descent + ff.line_gap;
-    return VX_OK;
+    return MV_OK;
 }
 
-size_t vx_font_get_face_family(const vx_font *font, size_t index, char *buffer,
+size_t mv_font_get_face_family(const mv_font *font, size_t index, char *buffer,
                                size_t buffer_size) {
     if (font == nullptr || index >= font->faces.size()) {
         if (buffer != nullptr && buffer_size > 0) {
@@ -212,36 +212,36 @@ size_t vx_font_get_face_family(const vx_font *font, size_t index, char *buffer,
     return name.size();
 }
 
-vx_result vx_font_prefetch(vx_font *font) {
+mv_result mv_font_prefetch(mv_font *font) {
     if (font == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     const size_t n = std::min(font->chain_size, font->faces.size());
     for (size_t i = 0; i < n; ++i) {
-        const vexel::text::Face *face = font->faces[i].face;
+        const miyov::text::Face *face = font->faces[i].face;
         if (face != nullptr && face->data) {
             face->data->prefetch();
         }
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_text_layout_create(vx_text_context *context, const vx_text_layout_desc *desc,
-                                vx_text_layout **out_layout) {
+mv_result mv_text_layout_create(mv_text_context *context, const mv_text_layout_desc *desc,
+                                mv_text_layout **out_layout) {
     if (out_layout != nullptr) {
         *out_layout = nullptr;
     }
-    if (context == nullptr || desc == nullptr || desc->struct_size < sizeof(vx_text_layout_desc) ||
+    if (context == nullptr || desc == nullptr || desc->struct_size < sizeof(mv_text_layout_desc) ||
         out_layout == nullptr || (desc->utf8 == nullptr && desc->utf8_length != 0) ||
         desc->font == nullptr || desc->font->context != context ||
-        desc->utf8_length > kMaxTextBytes || desc->direction > VX_TEXT_DIRECTION_RTL ||
-        desc->align > VX_TEXT_ALIGN_RIGHT || !std::isfinite(desc->max_width) ||
+        desc->utf8_length > kMaxTextBytes || desc->direction > MV_TEXT_DIRECTION_RTL ||
+        desc->align > MV_TEXT_ALIGN_RIGHT || !std::isfinite(desc->max_width) ||
         !std::isfinite(desc->line_spacing) || desc->line_spacing < 0.0f ||
         desc->line_spacing > 100.0f) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return guarded([&]() -> vx_result {
-        auto layout = std::make_unique<vx_text_layout>();
+    return guarded([&]() -> mv_result {
+        auto layout = std::make_unique<mv_text_layout>();
         layout->context = context;
         layout->font = desc->font;
         if (desc->utf8_length > 0) {
@@ -250,34 +250,34 @@ vx_result vx_text_layout_create(vx_text_context *context, const vx_text_layout_d
         layout->max_width = std::max(0.0f, desc->max_width);
         layout->align = desc->align;
         layout->line_spacing = desc->line_spacing > 0.0f ? desc->line_spacing : 1.0f;
-        const vx_result r = vexel::text::build_layout(*layout, desc->direction);
-        if (r != VX_OK) {
+        const mv_result r = miyov::text::build_layout(*layout, desc->direction);
+        if (r != MV_OK) {
             return r;
         }
         *out_layout = layout.release(); // ownership passes to the caller
-        return VX_OK;
+        return MV_OK;
     });
 }
 
-void vx_text_layout_destroy(vx_text_layout *layout) {
-    std::unique_ptr<vx_text_layout> owner(layout);
+void mv_text_layout_destroy(mv_text_layout *layout) {
+    std::unique_ptr<mv_text_layout> owner(layout);
 }
 
-vx_result vx_text_layout_get_metrics(const vx_text_layout *layout, vx_text_metrics *out_metrics) {
+mv_result mv_text_layout_get_metrics(const mv_text_layout *layout, mv_text_metrics *out_metrics) {
     if (layout == nullptr || out_metrics == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     *out_metrics = layout->metrics;
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_text_layout_get_line(const vx_text_layout *layout, uint32_t index,
-                                  vx_text_line *out_line) {
+mv_result mv_text_layout_get_line(const mv_text_layout *layout, uint32_t index,
+                                  mv_text_line *out_line) {
     if (layout == nullptr || out_line == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (index >= layout->lines.size()) {
-        return VX_ERROR_NOT_FOUND;
+        return MV_ERROR_NOT_FOUND;
     }
     const auto &l = layout->lines[index];
     out_line->byte_start = l.start;
@@ -288,32 +288,32 @@ vx_result vx_text_layout_get_line(const vx_text_layout *layout, uint32_t index,
     out_line->height = l.height;
     out_line->baseline = l.baseline;
     out_line->direction =
-        (l.para_level & 1U) != 0U ? VX_TEXT_DIRECTION_RTL : VX_TEXT_DIRECTION_LTR;
-    return VX_OK;
+        (l.para_level & 1U) != 0U ? MV_TEXT_DIRECTION_RTL : MV_TEXT_DIRECTION_LTR;
+    return MV_OK;
 }
 
-vx_result vx_text_layout_hit_test(const vx_text_layout *layout, vx_point point,
+mv_result mv_text_layout_hit_test(const mv_text_layout *layout, mv_point point,
                                   size_t *out_byte_offset) {
     if (layout == nullptr || out_byte_offset == nullptr || !finite_point(point)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return vexel::text::layout_hit_test(*layout, point, *out_byte_offset);
+    return miyov::text::layout_hit_test(*layout, point, *out_byte_offset);
 }
 
-vx_result vx_text_layout_get_line_clusters(const vx_text_layout *layout, uint32_t line_index,
-                                          vx_text_cluster *clusters, size_t capacity, size_t *out_count) {
+mv_result mv_text_layout_get_line_clusters(const mv_text_layout *layout, uint32_t line_index,
+                                          mv_text_cluster *clusters, size_t capacity, size_t *out_count) {
     if (layout == nullptr || out_count == nullptr || (clusters == nullptr && capacity != 0)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     *out_count = 0;
     if (line_index >= layout->lines.size()) {
-        return VX_ERROR_NOT_FOUND;
+        return MV_ERROR_NOT_FOUND;
     }
     const auto &units = layout->lines[line_index].units; // visual order
     const size_t n = units.size();
     *out_count = n;
     if (clusters == nullptr || capacity == 0) {
-        return n == 0 ? VX_OK : VX_ERROR_LIMIT_REACHED;
+        return n == 0 ? MV_OK : MV_ERROR_LIMIT_REACHED;
     }
     // Logical order: sort the unit indexes by their first byte. Units of a
     // left-to-right line are already in order, so check before sorting.
@@ -321,7 +321,7 @@ vx_result vx_text_layout_get_line_clusters(const vx_text_layout *layout, uint32_
     try {
         order.resize(n);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     bool sorted = true;
     for (size_t i = 0; i < n; ++i) {
@@ -341,50 +341,50 @@ vx_result vx_text_layout_get_line_clusters(const vx_text_layout *layout, uint32_
         clusters[i].byte_end = u.end;
         clusters[i].x = std::min(u.x0, u.x1);
         clusters[i].width = std::fabs(u.x1 - u.x0);
-        clusters[i].direction = u.rtl ? VX_TEXT_DIRECTION_RTL : VX_TEXT_DIRECTION_LTR;
+        clusters[i].direction = u.rtl ? MV_TEXT_DIRECTION_RTL : MV_TEXT_DIRECTION_LTR;
     }
-    return m < n ? VX_ERROR_LIMIT_REACHED : VX_OK;
+    return m < n ? MV_ERROR_LIMIT_REACHED : MV_OK;
 }
 
-vx_result vx_text_layout_caret_rect(const vx_text_layout *layout, size_t byte_offset,
-                                    vx_rect *out_rect) {
+mv_result mv_text_layout_caret_rect(const mv_text_layout *layout, size_t byte_offset,
+                                    mv_rect *out_rect) {
     if (layout == nullptr || out_rect == nullptr) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return vexel::text::layout_caret_rect(*layout, byte_offset, *out_rect);
+    return miyov::text::layout_caret_rect(*layout, byte_offset, *out_rect);
 }
 
-vx_result vx_text_layout_selection_rects(const vx_text_layout *layout, size_t start, size_t end,
-                                         vx_rect *rects, size_t capacity, size_t *out_count) {
+mv_result mv_text_layout_selection_rects(const mv_text_layout *layout, size_t start, size_t end,
+                                         mv_rect *rects, size_t capacity, size_t *out_count) {
     if (layout == nullptr || out_count == nullptr || (rects == nullptr && capacity != 0)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    return vexel::text::layout_selection_rects(*layout, start, end, rects, capacity, *out_count);
+    return miyov::text::layout_selection_rects(*layout, start, end, rects, capacity, *out_count);
 }
 
-vx_result vx_text_layout_move_caret(const vx_text_layout *layout, size_t byte_offset,
+mv_result mv_text_layout_move_caret(const mv_text_layout *layout, size_t byte_offset,
                                     uint32_t motion, size_t *out_byte_offset) {
-    if (layout == nullptr || out_byte_offset == nullptr || motion > VX_CARET_VISUAL_RIGHT) {
-        return VX_ERROR_INVALID_ARGUMENT;
+    if (layout == nullptr || out_byte_offset == nullptr || motion > MV_CARET_VISUAL_RIGHT) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     return guarded([&]() {
-        return vexel::text::layout_move_caret(*layout, byte_offset, motion, *out_byte_offset);
+        return miyov::text::layout_move_caret(*layout, byte_offset, motion, *out_byte_offset);
     });
 }
 
-vx_result vx_text_layout_draw(const vx_text_layout *layout, vx_point origin, float scale,
-                              const vx_rect *clip, vx_glyph_batch_fn callback, void *userdata) {
+mv_result mv_text_layout_draw(const mv_text_layout *layout, mv_point origin, float scale,
+                              const mv_rect *clip, mv_glyph_batch_fn callback, void *userdata) {
     if (layout == nullptr || callback == nullptr || !finite_point(origin) ||
         !std::isfinite(scale) || scale <= 0.0f || scale > kMaxScale ||
         (clip != nullptr && (!std::isfinite(clip->x) || !std::isfinite(clip->y) ||
                              !std::isfinite(clip->width) || !std::isfinite(clip->height)))) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (std::fabs(origin.x) > 1.0e7f || std::fabs(origin.y) > 1.0e7f) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     return guarded(
-        [&]() { return vexel::text::layout_draw(*layout, origin, scale, clip, callback, userdata); });
+        [&]() { return miyov::text::layout_draw(*layout, origin, scale, clip, callback, userdata); });
 }
 
 namespace {
@@ -442,7 +442,7 @@ bool always_breaks(char32_t cp) {
 
 } // namespace
 
-size_t vx_utf8_next_grapheme(const char *utf8, size_t length, size_t byte_offset) {
+size_t mv_utf8_next_grapheme(const char *utf8, size_t length, size_t byte_offset) {
     if (utf8 == nullptr || byte_offset >= length) {
         return length;
     }
@@ -466,7 +466,7 @@ size_t vx_utf8_next_grapheme(const char *utf8, size_t length, size_t byte_offset
         // at a window around the offset instead of the whole string.
         const size_t from = byte_offset > 256 ? byte_offset - 256 : 0;
         const size_t to = std::min(length, byte_offset + 256);
-        vexel::text::compute_graphemes(std::string(utf8 + from, to - from), flags);
+        miyov::text::compute_graphemes(std::string(utf8 + from, to - from), flags);
         for (size_t i = byte_offset - from + 1; i < flags.size(); ++i) {
             if (flags[i] != 0U) {
                 return std::min(from + i, length);
@@ -477,7 +477,7 @@ size_t vx_utf8_next_grapheme(const char *utf8, size_t length, size_t byte_offset
     return length;
 }
 
-size_t vx_utf8_prev_grapheme(const char *utf8, size_t length, size_t byte_offset) {
+size_t mv_utf8_prev_grapheme(const char *utf8, size_t length, size_t byte_offset) {
     if (utf8 == nullptr || byte_offset == 0) {
         return 0;
     }
@@ -486,7 +486,7 @@ size_t vx_utf8_prev_grapheme(const char *utf8, size_t length, size_t byte_offset
         std::vector<uint8_t> flags;
         const size_t from = byte_offset > 256 ? byte_offset - 256 : 0;
         const size_t to = std::min(length, byte_offset + 256);
-        vexel::text::compute_graphemes(std::string(utf8 + from, to - from), flags);
+        miyov::text::compute_graphemes(std::string(utf8 + from, to - from), flags);
         for (size_t i = byte_offset - from; i-- > 0;) {
             if (flags[i] != 0U) {
                 return from + i;

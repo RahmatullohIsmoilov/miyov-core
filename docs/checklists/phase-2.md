@@ -8,8 +8,8 @@ reader speaking, a person typing with a real input method).
 Reference machines:
 
 - **Windows 11**, Visual Studio 2026 Developer Command Prompt, repository at
-  `D:\hppppppp\My_Projects\vexelcore\vexel-core`.
-- **Ubuntu 24.04 in VirtualBox**, X11 session, repository at `~/vexel-core`.
+  `D:\hppppppp\My_Projects\miyovcore\miyov-core`.
+- **Ubuntu 24.04 in VirtualBox**, X11 session, repository at `~/miyov-core`.
 
 ## Get the code and build
 
@@ -23,7 +23,7 @@ SHA-256), so it needs network access once per build directory.
 **Windows 11** (x64 Native Tools / Developer Command Prompt for VS 2026):
 
 ```bat
-cd /d D:\hppppppp\My_Projects\vexelcore\vexel-core
+cd /d D:\hppppppp\My_Projects\miyovcore\miyov-core
 git fetch origin
 git checkout claude/project-thread-wm5lfz
 git pull
@@ -49,7 +49,7 @@ sudo apt install build-essential cmake ninja-build git pkg-config \
 # For the native tests (each runs in its own private display and D-Bus):
 sudo apt install xvfb openbox sway grim weston ibus ibus-libpinyin \
     fcitx5 fcitx5-chinese-addons at-spi2-core python3-pyatspi libglib2.0-bin dbus-daemon
-cd ~/vexel-core
+cd ~/miyov-core
 git fetch origin && git checkout claude/project-thread-wm5lfz && git pull
 cmake --preset linux-release && cmake --build --preset linux-release
 ctest --preset linux-release
@@ -81,7 +81,7 @@ input is posted only to the test's own window.
 
 | Test | What it checks |
 |---|---|
-| `native.text_input.win32` | `WM_CHAR` text (Latin, Cyrillic, CJK, an emoji surrogate pair), no text for control keys, IME attach/detach with text input, an IMM32 composition string shown as `VX_EVENT_IME_COMPOSITION` and committed as text (Japanese IME loaded for the test thread in CI) |
+| `native.text_input.win32` | `WM_CHAR` text (Latin, Cyrillic, CJK, an emoji surrogate pair), no text for control keys, IME attach/detach with text input, an IMM32 composition string shown as `MV_EVENT_IME_COMPOSITION` and committed as text (Japanese IME loaded for the test thread in CI) |
 | `native.text_input.x11` | XIM: Shift, Cyrillic and Katakana keysyms, dead key composition, no text for control keys |
 | `native.ime.ibus.x11` | a private `ibus-daemon` (with its own panel) and the libpinyin engine over XIM: typing `nihao` shows a composition, the candidate popup opens just under the caret, Space commits 你好, Escape commits nothing, disabling text input ends the composition |
 | `native.ime.fcitx5.x11` | the same steps through a private Fcitx 5 with its Pinyin engine (`fcitx5-chinese-addons`) over XIM, including the candidate popup under the caret |
@@ -92,12 +92,12 @@ input is posted only to the test's own window.
 | `native.a11y.uia.win32` | AccessKit to UI Automation, read by an IUIAutomation client thread like Narrator: control types, FullDescription, toggle state, IsEnabled, bounding rectangle at the window's DPI, per-monitor DPI awareness of the threads UI Automation calls the provider on, the Invoke pattern, an incremental update, and the bounding rectangle again after a `WM_DPICHANGED` to another scale and back (what Windows sends when the window moves to another monitor) |
 | `native.editor.uia.win32` | the real `text_editor`, read from another process like Narrator: window name, the "Clear", "Minimize", "Maximize", "Close" buttons and the "Document" edit with the sample text, the reading order Narrator's Caps+Right walks, highlight boxes at the display's scale, keyboard focus in the document, the document's Text pattern (whole text, caret at the end, the first line and word as Narrator reads them, the first line's box on screen, and Select moving the editor's real selection), and Invoke on Clear (empties the document), Maximize (maximizes, renamed "Restore") and Close (exits) |
 | `native.editor.axe.win32` | Axe.Windows, the rules engine behind Accessibility Insights FastPass, on the running editor; every error is printed and fails the test. Uses a .NET 8 SDK when one is installed, else the newest SDK; the first run downloads the Axe.Windows package. Skipped, with the reason, when there is no SDK or when the SDK's compiler cannot start because Windows lacks the CET fixes .NET 9 and later need ("Your Windows doesn't fully support CET": install the .NET 8 SDK or Windows updates) |
-| `native.ime_keys.win32` | the installed Microsoft Japanese IME and Microsoft Pinyin, typed with real key presses: `nihongo` composes にほんご inline at the caret, Space converts to 日本語, a second Space opens the candidate list next to the caret, Enter commits; `nihao` then `1` commits 你好. Keys go only to the test's own foreground window. Runs where Japanese or Chinese (Simplified) is installed as a keyboard language and skips elsewhere. CI runs it for real in the "Windows IME typing (Japanese, Pinyin)" job, which installs both keyboards and sets `VEXEL_TEST_REQUIRE_IME=1` so that a missing IME, a window that cannot reach the foreground, or a candidate list that never appears fails the job. This is where the test lives for machines that cannot download language features |
+| `native.ime_keys.win32` | the installed Microsoft Japanese IME and Microsoft Pinyin, typed with real key presses: `nihongo` composes にほんご inline at the caret, Space converts to 日本語, a second Space opens the candidate list next to the caret, Enter commits; `nihao` then `1` commits 你好. Keys go only to the test's own foreground window. Runs where Japanese or Chinese (Simplified) is installed as a keyboard language and skips elsewhere. CI runs it for real in the "Windows IME typing (Japanese, Pinyin)" job, which installs both keyboards and sets `MIYOV_TEST_REQUIRE_IME=1` so that a missing IME, a window that cannot reach the foreground, or a candidate list that never appears fails the job. This is where the test lives for machines that cannot download language features |
 
 **Frame-time budget:** `bench_long_document` scrolls and edits a
 2,000-paragraph multi-script document (about 450 KB of UTF-8 cycled from
-`tests/data/multiscript.txt`) headless: shaping with vexel-text, layout with
-vexel-layout (a scroll view with one measured node per paragraph), and
+`tests/data/multiscript.txt`) headless: shaping with miyov-text, layout with
+miyov-layout (a scroll view with one measured node per paragraph), and
 painting the whole 1280x800 frame on the software renderer, at scale 1 and
 2. Every frame after the first must take at most 16.7 ms, and the first
 frame (cold glyph atlas, font fallback) at most 100 ms. CI writes p50, p95
@@ -129,7 +129,7 @@ the minute it takes. Real Japanese and Pinyin typing runs in CI (the
 where they are installed, and skips otherwise. What is left needs a person:
 
 - [ ] **Narrator speech** (Ctrl+Win+Enter): focus the editor. Narrator says
-      "VexelUI text editor", then "Clear, button" and "Document, edit";
+      "MiyovUI text editor", then "Clear, button" and "Document, edit";
       Caps+Right walks Clear, Document, Minimize, Maximize, Close; with
       "Clear" in focus, Caps+Enter clears the text. (The test checks the
       tree, order and actions Narrator reads, not what it says aloud.)
@@ -158,7 +158,7 @@ dead keys and idle with a screen reader client connected are automated
 session on a real GNOME/KDE desktop (the tests use sway, with a stand-in
 input method and with Fcitx 5), the on-screen position of accessibility
 boxes in a Wayland session (Wayland does not tell clients where their
-windows are, so vx_window_get_screen_bounds reports it as unknown and
+windows are, so mv_window_get_screen_bounds reports it as unknown and
 AT-SPI positions there stay window-relative, as with GTK 4; on X11 they are
 screen-correct, see `native.a11y.atspi.x11.*`), and the colors of emoji on Linux need a color emoji font
 installed (`fonts-noto-color-emoji`, present on Ubuntu desktops by default).

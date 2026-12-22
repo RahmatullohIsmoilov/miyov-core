@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2), Phase 4 widget pack: ProgressBar, Tooltip, Image,
+// miyov-ui (Layer 2), Phase 4 widget pack: ProgressBar, Tooltip, Image,
 // Splitter and TabView.
 //
 //   ProgressBar  value in a range, published as PROGRESS_BAR with its
@@ -27,11 +27,11 @@
 #include <cstring>
 #include <new>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
-vx_size ceil_size(vx_size s) { return vx_size{std::ceil(s.width), std::ceil(s.height)}; }
+mv_size ceil_size(mv_size s) { return mv_size{std::ceil(s.width), std::ceil(s.height)}; }
 
 uint64_t next_image_id() {
     static std::atomic<uint64_t> counter{0x1A6E000000000000ULL}; // apart from glyph atlas and icon ids
@@ -40,14 +40,14 @@ uint64_t next_image_id() {
 
 // ---- ProgressBar -------------------------------------------------------------------
 
-class ProgressBar final : public vx_widget {
+class ProgressBar final : public mv_widget {
   public:
-    explicit ProgressBar(UiWindow *w) : vx_widget(VX_WIDGET_PROGRESS_BAR, w) {}
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_PROGRESS_BAR; }
+    explicit ProgressBar(UiWindow *w) : mv_widget(MV_WIDGET_PROGRESS_BAR, w) {}
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_PROGRESS_BAR; }
     bool measures() const override { return true; }
-    vx_size measure(vx_size available) override {
+    mv_size measure(mv_size available) override {
         (void)available;
-        return vx_size{200.0f, 8.0f};
+        return mv_size{200.0f, 8.0f};
     }
     bool has_value() const override { return true; }
     double get_value() const override { return value_; }
@@ -69,29 +69,29 @@ class ProgressBar final : public vx_widget {
         invalidate();
         update_a11y();
         notify_value_binding();
-        emit(VX_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_ON_CHANGE);
     }
     void paint(Painter &p) override {
         const Theme &t = theme();
-        const vx_rect track{frame.x, frame.y + std::round((frame.height - 6.0f) * 0.5f), frame.width, 6.0f};
+        const mv_rect track{frame.x, frame.y + std::round((frame.height - 6.0f) * 0.5f), frame.width, 6.0f};
         p.round(track, 3.0f, mix(t.control_border, t.window_bg, 0.35f));
         const double span = max_ - min_;
         const float frac = span > 0.0 ? static_cast<float>((value_ - min_) / span) : 0.0f;
         if (frac > 0.0f) {
-            p.round(vx_rect{track.x, track.y, std::max(6.0f, track.width * frac), track.height}, 3.0f,
+            p.round(mv_rect{track.x, track.y, std::max(6.0f, track.width * frac), track.height}, 3.0f,
                     is_enabled_in_tree() ? t.accent : t.text_disabled);
         }
     }
     void update_a11y() override {
-        vx_widget::update_a11y();
+        mv_widget::update_a11y();
         if (a11y == nullptr) {
             return;
         }
-        vx_a11y_node_set_numeric_value(a11y, value_, min_, max_, 0.0);
+        mv_a11y_node_set_numeric_value(a11y, value_, min_, max_, 0.0);
         const double span = max_ - min_;
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%.0f%%", span > 0.0 ? (value_ - min_) * 100.0 / span : 0.0);
-        vx_a11y_node_set_value(a11y, buf);
+        mv_a11y_node_set_value(a11y, buf);
     }
 
   private:
@@ -102,20 +102,20 @@ class ProgressBar final : public vx_widget {
 
 // ---- Tooltip -----------------------------------------------------------------------
 
-class Tooltip final : public vx_widget {
+class Tooltip final : public mv_widget {
   public:
-    explicit Tooltip(UiWindow *w) : vx_widget(VX_WIDGET_TOOLTIP, w) { overlay = true; }
+    explicit Tooltip(UiWindow *w) : mv_widget(MV_WIDGET_TOOLTIP, w) { overlay = true; }
     ~Tooltip() override {
         if (parent != nullptr && parent->a11y != nullptr) {
-            vx_a11y_node_set_description(parent->a11y, "");
+            mv_a11y_node_set_description(parent->a11y, "");
         }
     }
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_TOOLTIP; }
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_TOOLTIP; }
     void on_theme_changed() override { block_.reset(); }
     void text_changed(bool from_user) override {
         (void)from_user;
         if (parent != nullptr && parent->a11y != nullptr) {
-            vx_a11y_node_set_description(parent->a11y, text.c_str());
+            mv_a11y_node_set_description(parent->a11y, text.c_str());
         }
         if (open_) {
             window->damage(inset(frame, -12.0f, -12.0f));
@@ -123,7 +123,7 @@ class Tooltip final : public vx_widget {
         }
         update_a11y();
     }
-    bool open(const vx_point *at) override {
+    bool open(const mv_point *at) override {
         (void)at;
         if (text.empty() || parent == nullptr || !parent->placed || !parent->is_shown_in_tree()) {
             return false;
@@ -146,7 +146,7 @@ class Tooltip final : public vx_widget {
         return true;
     }
     bool is_open() const override { return open_; }
-    vx_widget *hit_test(vx_point p) override {
+    mv_widget *hit_test(mv_point p) override {
         (void)p;
         return nullptr; // the pointer goes through to what is below
     }
@@ -157,21 +157,21 @@ class Tooltip final : public vx_widget {
         }
         const Theme &t = theme();
         const float r = std::max(4.0f, t.control_radius);
-        p.shadow(frame, r, 6.0f, vx_point{0.0f, 2.0f}, t.shadow);
+        p.shadow(frame, r, 6.0f, mv_point{0.0f, 2.0f}, t.shadow);
         p.bordered(frame, r, t.surface, t.surface_border);
-        const vx_color saved = p.bg;
+        const mv_color saved = p.bg;
         p.bg = t.surface;
-        p.text(block_, vx_point{frame.x + 8.0f, frame.y + 5.0f}, t.text, &frame);
+        p.text(block_, mv_point{frame.x + 8.0f, frame.y + 5.0f}, t.text, &frame);
         p.bg = saved;
     }
 
   private:
     void place() {
         block_.update(text_context(), font(0.93f), text, 320.0f);
-        const vx_size s = ceil_size(block_.size());
+        const mv_size s = ceil_size(block_.size());
         const float w = s.width + 16.0f;
         const float h = s.height + 10.0f;
-        const vx_rect &pf = parent->frame;
+        const mv_rect &pf = parent->frame;
         float x = pf.x;
         float y = pf.y + pf.height + 6.0f;
         if (y + h > window->height - 4.0f) {
@@ -179,12 +179,12 @@ class Tooltip final : public vx_widget {
         }
         x = std::clamp(x, 4.0f, std::max(4.0f, window->width - w - 4.0f));
         y = std::max(y, window->titlebar_height() + 2.0f);
-        frame = vx_rect{std::round(x), std::round(y), w, h};
+        frame = mv_rect{std::round(x), std::round(y), w, h};
         visible = frame;
         placed = true;
         window->damage(inset(frame, -12.0f, -12.0f));
         if (a11y != nullptr) {
-            vx_a11y_node_set_bounds(a11y, &frame);
+            mv_a11y_node_set_bounds(a11y, &frame);
         }
     }
     bool open_ = false;
@@ -193,26 +193,26 @@ class Tooltip final : public vx_widget {
 
 // ---- Image -------------------------------------------------------------------------
 
-class Image final : public vx_widget {
+class Image final : public mv_widget {
   public:
-    explicit Image(UiWindow *w) : vx_widget(VX_WIDGET_IMAGE, w) {}
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_IMAGE; }
+    explicit Image(UiWindow *w) : mv_widget(MV_WIDGET_IMAGE, w) {}
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_IMAGE; }
     bool measures() const override { return true; }
-    vx_size measure(vx_size available) override {
+    mv_size measure(mv_size available) override {
         (void)available;
-        return vx_size{static_cast<float>(width_), static_cast<float>(height_)};
+        return mv_size{static_cast<float>(width_), static_cast<float>(height_)};
     }
     void text_changed(bool from_user) override {
         (void)from_user;
         update_a11y(); // alternative text only: nothing to draw or measure
     }
 
-    vx_result set_pixels(int32_t w, int32_t h, int32_t stride, const void *pixels, bool premultiplied) {
+    mv_result set_pixels(int32_t w, int32_t h, int32_t stride, const void *pixels, bool premultiplied) {
         std::vector<uint8_t> next;
         try {
             next.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4U);
         } catch (const std::bad_alloc &) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         const auto *src = static_cast<const uint8_t *>(pixels);
         for (int32_t y = 0; y < h; ++y) {
@@ -238,23 +238,23 @@ class Image final : public vx_widget {
         } else {
             invalidate();
         }
-        return VX_OK;
+        return MV_OK;
     }
-    vx_result set_fit(uint32_t fit) {
+    mv_result set_fit(uint32_t fit) {
         if (fit != fit_) {
             fit_ = fit;
             ++source_version_;
             invalidate();
         }
-        return VX_OK;
+        return MV_OK;
     }
 
     void paint(Painter &p) override {
         if (width_ <= 0 || height_ <= 0 || empty(visible)) {
             return;
         }
-        const vx_rect dst = fitted();
-        const vx_rect shown_part = intersect(dst, visible);
+        const mv_rect dst = fitted();
+        const mv_rect shown_part = intersect(dst, visible);
         if (empty(shown_part)) {
             return;
         }
@@ -279,33 +279,33 @@ class Image final : public vx_widget {
                 return;
             }
         }
-        vx_image_quad q{};
+        mv_image_quad q{};
         q.dst_x = px0 + static_cast<int32_t>(std::lround(p.offset.x * p.scale));
         q.dst_y = py0 + static_cast<int32_t>(std::lround(p.offset.y * p.scale));
         q.width = cw;
         q.height = ch;
-        vx_canvas_draw_image_quads(p.canvas, &view_, &q, 1,
-                                   p.ink(vx_color{1.0f, 1.0f, 1.0f, is_enabled_in_tree() ? 1.0f : 0.5f}));
+        mv_canvas_draw_image_quads(p.canvas, &view_, &q, 1,
+                                   p.ink(mv_color{1.0f, 1.0f, 1.0f, is_enabled_in_tree() ? 1.0f : 0.5f}));
     }
 
   private:
     // The image's rectangle in window coordinates for the fit mode.
-    vx_rect fitted() const {
+    mv_rect fitted() const {
         const float iw = static_cast<float>(width_);
         const float ih = static_cast<float>(height_);
         switch (fit_) {
-        case VX_IMAGE_FIT_STRETCH:
+        case MV_IMAGE_FIT_STRETCH:
             return frame;
-        case VX_IMAGE_FIT_NONE:
-            return vx_rect{std::round(frame.x + (frame.width - iw) * 0.5f),
+        case MV_IMAGE_FIT_NONE:
+            return mv_rect{std::round(frame.x + (frame.width - iw) * 0.5f),
                            std::round(frame.y + (frame.height - ih) * 0.5f), iw, ih};
         default: {
             const float kx = frame.width / iw;
             const float ky = frame.height / ih;
-            const float k = fit_ == VX_IMAGE_FIT_COVER ? std::max(kx, ky) : std::min(kx, ky);
+            const float k = fit_ == MV_IMAGE_FIT_COVER ? std::max(kx, ky) : std::min(kx, ky);
             const float w = iw * k;
             const float h = ih * k;
-            return vx_rect{frame.x + (frame.width - w) * 0.5f, frame.y + (frame.height - h) * 0.5f, w, h};
+            return mv_rect{frame.x + (frame.width - w) * 0.5f, frame.y + (frame.height - h) * 0.5f, w, h};
         }
         }
     }
@@ -416,9 +416,9 @@ class Image final : public vx_widget {
         cache_oy_ = oy;
         cache_sx_ = sx;
         cache_sy_ = sy;
-        view_ = vx_image_view{};
+        view_ = mv_image_view{};
         view_.struct_size = sizeof(view_);
-        view_.format = VX_PIXEL_RGBA8_PREMUL;
+        view_.format = MV_PIXEL_RGBA8_PREMUL;
         view_.width = cw;
         view_.height = ch;
         view_.stride = cw * 4;
@@ -426,14 +426,14 @@ class Image final : public vx_widget {
         view_.id = next_image_id(); // a new texture for GPU renderers
         view_.version = 1;
         view_.dirty_base_version = 0;
-        view_.dirty = vx_irect{0, 0, cw, ch};
+        view_.dirty = mv_irect{0, 0, cw, ch};
         return true;
     }
 
     std::vector<uint8_t> source_; // premultiplied RGBA8
     int32_t width_ = 0;
     int32_t height_ = 0;
-    uint32_t fit_ = VX_IMAGE_FIT_CONTAIN;
+    uint32_t fit_ = MV_IMAGE_FIT_CONTAIN;
     uint64_t source_version_ = 1;
     std::vector<uint8_t> cache_; // the visible part, at the display scale
     uint64_t cache_version_ = 0;
@@ -443,7 +443,7 @@ class Image final : public vx_widget {
     float cache_oy_ = 0.0f;
     float cache_sx_ = 0.0f;
     float cache_sy_ = 0.0f;
-    vx_image_view view_{};
+    mv_image_view view_{};
 };
 
 // ---- Splitter -----------------------------------------------------------------------
@@ -451,11 +451,11 @@ class Image final : public vx_widget {
 constexpr float kDivider = 6.0f;
 constexpr float kMinPane = 24.0f;
 
-class Splitter final : public vx_widget {
+class Splitter final : public mv_widget {
   public:
-    explicit Splitter(UiWindow *w) : vx_widget(VX_WIDGET_SPLITTER, w) {
-        vx_layout_node *n = nullptr;
-        if (vx_layout_node_create(&n) == VX_OK) {
+    explicit Splitter(UiWindow *w) : mv_widget(MV_WIDGET_SPLITTER, w) {
+        mv_layout_node *n = nullptr;
+        if (mv_layout_node_create(&n) == MV_OK) {
             content_.reset(n);
         }
     }
@@ -466,16 +466,16 @@ class Splitter final : public vx_widget {
         }
         if (divider_ != nullptr) {
             window->unregister_node(divider_);
-            vx_a11y_node_remove(divider_);
+            mv_a11y_node_remove(divider_);
         }
     }
-    vx_layout_node *content_node() override { return content_.get(); }
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_GROUP; }
+    mv_layout_node *content_node() override { return content_.get(); }
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_GROUP; }
     bool focusable() const override { return true; }
     bool clips_children() const override { return true; }
-    void default_style(vx_layout_style &st) override {
-        st.width = vx_dimension{100.0f, VX_UNIT_PERCENT};
-        st.height = vx_dimension{240.0f, VX_UNIT_POINTS};
+    void default_style(mv_layout_style &st) override {
+        st.width = mv_dimension{100.0f, MV_UNIT_PERCENT};
+        st.height = mv_dimension{240.0f, MV_UNIT_POINTS};
         st.flex_shrink = 1.0f;
     }
 
@@ -494,44 +494,44 @@ class Splitter final : public vx_widget {
         move_to(static_cast<float>(v));
     }
 
-    vx_result set_vertical(bool vertical) {
+    mv_result set_vertical(bool vertical) {
         if (vertical != vertical_) {
             vertical_ = vertical;
             relayout();
             update_a11y();
         }
-        return VX_OK;
+        return MV_OK;
     }
 
-    void placed_self(vx_point &offset) override {
-        offset = vx_point{0.0f, 0.0f};
+    void placed_self(mv_point &offset) override {
+        offset = mv_point{0.0f, 0.0f};
         if (!content_) {
             return;
         }
         const float total = span();
         const float first = std::round(clamp_pos(pos_ < 0.0f ? total * 0.5f : pos_));
-        vx_layout_style cs{};
-        vx_layout_style_init(&cs);
-        cs.direction = vertical_ ? VX_FLEX_COLUMN : VX_FLEX_ROW;
-        cs.align_items = VX_ALIGN_STRETCH;
+        mv_layout_style cs{};
+        mv_layout_style_init(&cs);
+        cs.direction = vertical_ ? MV_FLEX_COLUMN : MV_FLEX_ROW;
+        cs.align_items = MV_ALIGN_STRETCH;
         cs.column_gap = vertical_ ? 0.0f : kDivider;
         cs.row_gap = vertical_ ? kDivider : 0.0f;
-        cs.width = vx_dimension{frame.width, VX_UNIT_POINTS};
-        cs.height = vx_dimension{frame.height, VX_UNIT_POINTS};
-        vx_layout_node_set_style(content_.get(), &cs);
+        cs.width = mv_dimension{frame.width, MV_UNIT_POINTS};
+        cs.height = mv_dimension{frame.height, MV_UNIT_POINTS};
+        mv_layout_node_set_style(content_.get(), &cs);
         size_t pane = 0;
         for (auto &c : children) {
             if (c->overlay) {
                 continue;
             }
-            vx_layout_style st{};
-            vx_layout_node_get_style(c->node, &st);
+            mv_layout_style st{};
+            mv_layout_node_get_style(c->node, &st);
             const bool first_pane = pane == 0;
-            const vx_dimension basis = first_pane ? vx_dimension{first, VX_UNIT_POINTS}
-                                                  : vx_dimension{0.0f, VX_UNIT_POINTS};
+            const mv_dimension basis = first_pane ? mv_dimension{first, MV_UNIT_POINTS}
+                                                  : mv_dimension{0.0f, MV_UNIT_POINTS};
             const float grow = first_pane ? 0.0f : 1.0f;
-            const uint32_t display = pane < 2 && c->shown ? static_cast<uint32_t>(VX_DISPLAY_FLEX)
-                                                          : static_cast<uint32_t>(VX_DISPLAY_NONE);
+            const uint32_t display = pane < 2 && c->shown ? static_cast<uint32_t>(MV_DISPLAY_FLEX)
+                                                          : static_cast<uint32_t>(MV_DISPLAY_NONE);
             if (st.flex_basis.value != basis.value || st.flex_basis.unit != basis.unit || st.flex_grow != grow ||
                 st.flex_shrink != (first_pane ? 0.0f : 1.0f) || st.display != display) {
                 st.flex_basis = basis;
@@ -539,30 +539,30 @@ class Splitter final : public vx_widget {
                 st.flex_shrink = first_pane ? 0.0f : 1.0f;
                 st.display = display;
                 if (vertical_) {
-                    st.height = vx_dimension{0.0f, VX_UNIT_AUTO};
+                    st.height = mv_dimension{0.0f, MV_UNIT_AUTO};
                 } else {
-                    st.width = vx_dimension{0.0f, VX_UNIT_AUTO};
+                    st.width = mv_dimension{0.0f, MV_UNIT_AUTO};
                 }
-                vx_layout_node_set_style(c->node, &st);
+                mv_layout_node_set_style(c->node, &st);
             }
             ++pane;
         }
-        vx_layout_compute(content_.get(), vx_size{frame.width, frame.height});
+        mv_layout_compute(content_.get(), mv_size{frame.width, frame.height});
         shown_pos_ = first;
         update_divider_node();
     }
 
-    vx_widget *hit_test(vx_point p) override {
+    mv_widget *hit_test(mv_point p) override {
         if (!shown || !contains(visible, p)) {
             return nullptr;
         }
         if (contains(inset(divider_rect(), vertical_ ? 0.0f : -2.0f, vertical_ ? -2.0f : 0.0f), p)) {
             return this;
         }
-        return vx_widget::hit_test(p);
+        return mv_widget::hit_test(p);
     }
     bool on_mouse_down(const MouseEvent &e) override {
-        if (e.button != VX_MOUSE_LEFT ||
+        if (e.button != MV_MOUSE_LEFT ||
             !contains(inset(divider_rect(), vertical_ ? 0.0f : -2.0f, vertical_ ? -2.0f : 0.0f), e.pos)) {
             return false;
         }
@@ -586,28 +586,28 @@ class Splitter final : public vx_widget {
         invalidate(inset(divider_rect(), -4.0f, -4.0f));
     }
 
-    bool on_key(const vx_event_key &k) override {
-        if ((k.modifiers & (VX_MOD_CTRL | VX_MOD_ALT | VX_MOD_SUPER)) != 0U) {
+    bool on_key(const mv_event_key &k) override {
+        if ((k.modifiers & (MV_MOD_CTRL | MV_MOD_ALT | MV_MOD_SUPER)) != 0U) {
             return false;
         }
-        const float step = (k.modifiers & VX_MOD_SHIFT) != 0U ? 1.0f : 10.0f;
+        const float step = (k.modifiers & MV_MOD_SHIFT) != 0U ? 1.0f : 10.0f;
         switch (k.keycode) {
-        case VX_KEY_LEFT:
-        case VX_KEY_UP:
+        case MV_KEY_LEFT:
+        case MV_KEY_UP:
             move_to(shown_pos_ - step);
             return true;
-        case VX_KEY_RIGHT:
-        case VX_KEY_DOWN:
+        case MV_KEY_RIGHT:
+        case MV_KEY_DOWN:
             move_to(shown_pos_ + step);
             return true;
-        case VX_KEY_HOME:
+        case MV_KEY_HOME:
             move_to(0.0f);
             return true;
-        case VX_KEY_END:
+        case MV_KEY_END:
             move_to(span());
             return true;
-        case VX_KEY_ENTER:
-        case VX_KEY_KP_ENTER:
+        case MV_KEY_ENTER:
+        case MV_KEY_KP_ENTER:
             // Collapse the first pane, or bring it back.
             if (shown_pos_ > kMinPane + 0.5f) {
                 restore_ = shown_pos_;
@@ -623,54 +623,54 @@ class Splitter final : public vx_widget {
 
     void paint(Painter &p) override {
         const Theme &t = theme();
-        const vx_rect d = divider_rect();
+        const mv_rect d = divider_rect();
         const bool hot = (hovered || dragging_) && is_enabled_in_tree();
         const bool focused = has_focus() && window->focus_visible;
         if (focused) {
             p.focus_ring(inset(d, vertical_ ? 2.0f : 0.0f, vertical_ ? 0.0f : 2.0f), 2.0f);
         }
-        const vx_rect line = vertical_ ? vx_rect{d.x, d.y + std::floor(d.height * 0.5f), d.width, 1.0f}
-                                       : vx_rect{d.x + std::floor(d.width * 0.5f), d.y, 1.0f, d.height};
+        const mv_rect line = vertical_ ? mv_rect{d.x, d.y + std::floor(d.height * 0.5f), d.width, 1.0f}
+                                       : mv_rect{d.x + std::floor(d.width * 0.5f), d.y, 1.0f, d.height};
         p.fill(line, hot || has_focus() ? t.accent : t.surface_border);
         // Grip: three dots in the middle.
-        const vx_point c{d.x + d.width * 0.5f, d.y + d.height * 0.5f};
+        const mv_point c{d.x + d.width * 0.5f, d.y + d.height * 0.5f};
         for (int i = -1; i <= 1; ++i) {
             const float o = static_cast<float>(i) * 5.0f;
-            const vx_rect dot = vertical_ ? vx_rect{c.x + o - 1.5f, c.y - 1.5f, 3.0f, 3.0f}
-                                          : vx_rect{c.x - 1.5f, c.y + o - 1.5f, 3.0f, 3.0f};
+            const mv_rect dot = vertical_ ? mv_rect{c.x + o - 1.5f, c.y - 1.5f, 3.0f, 3.0f}
+                                          : mv_rect{c.x - 1.5f, c.y + o - 1.5f, 3.0f, 3.0f};
             p.round(dot, 1.5f, hot ? t.accent : t.text_secondary);
         }
     }
 
     void update_a11y() override {
-        vx_widget::update_a11y();
+        mv_widget::update_a11y();
         if (a11y == nullptr) {
             return;
         }
-        if (divider_ == nullptr && vx_a11y_node_add_child(a11y, VX_A11Y_ROLE_SPLITTER, &divider_) == VX_OK) {
-            vx_a11y_node_add_action(divider_, VX_A11Y_ACTION_INCREMENT);
-            vx_a11y_node_add_action(divider_, VX_A11Y_ACTION_DECREMENT);
-            vx_a11y_node_add_action(divider_, VX_A11Y_ACTION_SET_VALUE);
+        if (divider_ == nullptr && mv_a11y_node_add_child(a11y, MV_A11Y_ROLE_SPLITTER, &divider_) == MV_OK) {
+            mv_a11y_node_add_action(divider_, MV_A11Y_ACTION_INCREMENT);
+            mv_a11y_node_add_action(divider_, MV_A11Y_ACTION_DECREMENT);
+            mv_a11y_node_add_action(divider_, MV_A11Y_ACTION_SET_VALUE);
             window->register_node(this, divider_);
         }
         update_divider_node();
     }
-    vx_a11y_node *a11y_focus_node() override { return divider_ != nullptr ? divider_ : a11y; }
-    bool owns_a11y_node(vx_a11y_node_id id) const override {
-        return vx_widget::owns_a11y_node(id) || (divider_ != nullptr && vx_a11y_node_get_id(divider_) == id);
+    mv_a11y_node *a11y_focus_node() override { return divider_ != nullptr ? divider_ : a11y; }
+    bool owns_a11y_node(mv_a11y_node_id id) const override {
+        return mv_widget::owns_a11y_node(id) || (divider_ != nullptr && mv_a11y_node_get_id(divider_) == id);
     }
     bool on_a11y_action(const A11yAction &a) override {
         if (!is_enabled_in_tree()) {
             return false;
         }
         switch (a.action) {
-        case VX_A11Y_ACTION_INCREMENT:
+        case MV_A11Y_ACTION_INCREMENT:
             move_to(shown_pos_ + 10.0f);
             return true;
-        case VX_A11Y_ACTION_DECREMENT:
+        case MV_A11Y_ACTION_DECREMENT:
             move_to(shown_pos_ - 10.0f);
             return true;
-        case VX_A11Y_ACTION_SET_VALUE: {
+        case MV_A11Y_ACTION_SET_VALUE: {
             char *end = nullptr;
             const double v = std::strtod(a.value.c_str(), &end);
             if (end != a.value.c_str() && std::isfinite(v)) {
@@ -679,14 +679,14 @@ class Splitter final : public vx_widget {
             }
             return false;
         }
-        case VX_A11Y_ACTION_FOCUS:
+        case MV_A11Y_ACTION_FOCUS:
             if (can_focus()) {
                 window->set_focus(this, true);
                 return true;
             }
             return false;
         default:
-            return vx_widget::on_a11y_action(a);
+            return mv_widget::on_a11y_action(a);
         }
     }
 
@@ -704,9 +704,9 @@ class Splitter final : public vx_widget {
         }
         return std::clamp(v, std::min(kMinPane, total), std::max(0.0f, total - kMinPane));
     }
-    vx_rect divider_rect() const {
-        return vertical_ ? vx_rect{frame.x, frame.y + shown_pos_, frame.width, kDivider}
-                         : vx_rect{frame.x + shown_pos_, frame.y, kDivider, frame.height};
+    mv_rect divider_rect() const {
+        return vertical_ ? mv_rect{frame.x, frame.y + shown_pos_, frame.width, kDivider}
+                         : mv_rect{frame.x + shown_pos_, frame.y, kDivider, frame.height};
     }
     void move_to(float v) {
         // Before the first layout there is no size to clamp to: keep the
@@ -718,37 +718,37 @@ class Splitter final : public vx_widget {
         pos_ = c;
         relayout();
         notify_value_binding();
-        emit(VX_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_ON_CHANGE);
     }
     void update_divider_node() {
         if (divider_ == nullptr) {
             return;
         }
-        vx_a11y_node_set_label(divider_, a11y_label().empty() ? "Splitter" : a11y_label().c_str());
-        uint32_t st = VX_A11Y_STATE_FOCUSABLE;
+        mv_a11y_node_set_label(divider_, a11y_label().empty() ? "Splitter" : a11y_label().c_str());
+        uint32_t st = MV_A11Y_STATE_FOCUSABLE;
         if (!is_enabled_in_tree()) {
-            st |= VX_A11Y_STATE_DISABLED;
+            st |= MV_A11Y_STATE_DISABLED;
         }
         if (!is_shown_in_tree()) {
-            st |= VX_A11Y_STATE_HIDDEN;
+            st |= MV_A11Y_STATE_HIDDEN;
         }
-        vx_a11y_node_set_state(divider_, st);
-        vx_a11y_node_set_numeric_value(divider_, shown_pos_, 0.0, std::max(0.0f, span()), 1.0);
+        mv_a11y_node_set_state(divider_, st);
+        mv_a11y_node_set_numeric_value(divider_, shown_pos_, 0.0, std::max(0.0f, span()), 1.0);
         char buf[48];
         std::snprintf(buf, sizeof(buf), "%.0f", static_cast<double>(shown_pos_));
-        vx_a11y_node_set_value(divider_, buf);
+        mv_a11y_node_set_value(divider_, buf);
         // A divider between panes side by side is itself vertical.
-        vx_a11y_node_set_orientation(divider_, vertical_ ? VX_A11Y_ORIENTATION_HORIZONTAL
-                                                         : VX_A11Y_ORIENTATION_VERTICAL);
+        mv_a11y_node_set_orientation(divider_, vertical_ ? MV_A11Y_ORIENTATION_HORIZONTAL
+                                                         : MV_A11Y_ORIENTATION_VERTICAL);
         if (placed) {
-            const vx_rect d = divider_rect();
-            vx_a11y_node_set_bounds(divider_, &d);
+            const mv_rect d = divider_rect();
+            mv_a11y_node_set_bounds(divider_, &d);
         }
         window->a11y_dirty = true;
     }
 
     LayoutPtr content_;
-    vx_a11y_node *divider_ = nullptr;
+    mv_a11y_node *divider_ = nullptr;
     bool vertical_ = false;
     bool dragging_ = false;
     float pos_ = -1.0f;      // requested size of the first pane; < 0: half
@@ -759,45 +759,45 @@ class Splitter final : public vx_widget {
 
 // ---- TabView ------------------------------------------------------------------------
 
-class TabPage final : public vx_widget {
+class TabPage final : public mv_widget {
   public:
-    explicit TabPage(UiWindow *w) : vx_widget(VX_WIDGET_COLUMN, w) {}
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_TAB_PANEL; }
-    void default_style(vx_layout_style &st) override {
-        st.padding = vx_edges{10.0f, 10.0f, 10.0f, 10.0f}; // room for focus rings and the divider
+    explicit TabPage(UiWindow *w) : mv_widget(MV_WIDGET_COLUMN, w) {}
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_TAB_PANEL; }
+    void default_style(mv_layout_style &st) override {
+        st.padding = mv_edges{10.0f, 10.0f, 10.0f, 10.0f}; // room for focus rings and the divider
         st.flex_grow = 1.0f;
     }
     void text_changed(bool from_user) override {
-        vx_widget::text_changed(from_user);
+        mv_widget::text_changed(from_user);
         if (parent != nullptr) {
             parent->items_changed(); // the tab's title
         }
     }
 };
 
-class TabView final : public vx_widget {
+class TabView final : public mv_widget {
   public:
-    explicit TabView(UiWindow *w) : vx_widget(VX_WIDGET_TAB_VIEW, w) {}
+    explicit TabView(UiWindow *w) : mv_widget(MV_WIDGET_TAB_VIEW, w) {}
     ~TabView() override { drop_tab_nodes(); }
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_GROUP; }
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_GROUP; }
     bool focusable() const override { return !pages().empty(); }
-    void default_style(vx_layout_style &st) override {
-        st.direction = VX_FLEX_COLUMN;
-        st.align_items = VX_ALIGN_STRETCH;
-        st.align_self = VX_ALIGN_STRETCH;
+    void default_style(mv_layout_style &st) override {
+        st.direction = MV_FLEX_COLUMN;
+        st.align_items = MV_ALIGN_STRETCH;
+        st.align_self = MV_ALIGN_STRETCH;
     }
     void on_theme_changed() override {
         titles_.clear();
-        vx_layout_style st{};
-        vx_layout_node_get_style(node, &st);
+        mv_layout_style st{};
+        mv_layout_node_get_style(node, &st);
         st.padding.top = strip_height() + 10.0f;
-        vx_layout_node_set_style(node, &st);
+        mv_layout_node_set_style(node, &st);
     }
 
     bool has_value() const override { return true; }
     double get_value() const override { return static_cast<double>(selected_); }
     void set_value(double v, bool from_user) override {
-        const std::vector<vx_widget *> ps = pages();
+        const std::vector<mv_widget *> ps = pages();
         long n = std::isfinite(v) ? std::lround(v) : -1;
         if (ps.empty()) {
             n = -1;
@@ -809,7 +809,7 @@ class TabView final : public vx_widget {
         }
         // Focus inside the page that hides goes to the tab strip.
         bool focus_inside = false;
-        for (vx_widget *f = window->focus; f != nullptr; f = f->parent) {
+        for (mv_widget *f = window->focus; f != nullptr; f = f->parent) {
             if (f->parent == this && f != this) {
                 focus_inside = true;
             }
@@ -825,16 +825,16 @@ class TabView final : public vx_widget {
             window->sync_a11y_focus();
         }
         notify_value_binding();
-        emit(VX_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_ON_CHANGE);
         (void)from_user;
     }
 
-    void page_added(vx_widget *page) {
-        const std::vector<vx_widget *> ps = pages();
+    void page_added(mv_widget *page) {
+        const std::vector<mv_widget *> ps = pages();
         if (selected_ < 0) {
             selected_ = 0;
         }
-        vx_widget_set_visible(page, static_cast<long>(ps.size()) - 1 == selected_);
+        mv_widget_set_visible(page, static_cast<long>(ps.size()) - 1 == selected_);
         items_changed();
     }
     void items_changed() override {
@@ -843,9 +843,9 @@ class TabView final : public vx_widget {
         relayout();
     }
 
-    void placed_self(vx_point &offset) override {
+    void placed_self(mv_point &offset) override {
         (void)offset;
-        const std::vector<vx_widget *> ps = pages();
+        const std::vector<mv_widget *> ps = pages();
         if (selected_ >= static_cast<long>(ps.size())) {
             selected_ = ps.empty() ? -1 : static_cast<long>(ps.size()) - 1; // a page was destroyed
             show_selected();
@@ -856,7 +856,7 @@ class TabView final : public vx_widget {
         update_tab_bounds();
     }
 
-    bool on_key(const vx_event_key &k) override {
+    bool on_key(const mv_event_key &k) override {
         const uint32_t mods = k.modifiers & kModMask;
         const long n = static_cast<long>(pages().size());
         if (n == 0) {
@@ -864,16 +864,16 @@ class TabView final : public vx_widget {
         }
         if (mods == 0U) {
             switch (k.keycode) {
-            case VX_KEY_LEFT:
+            case MV_KEY_LEFT:
                 set_value(static_cast<double>((selected_ + n - 1) % n), true);
                 return true;
-            case VX_KEY_RIGHT:
+            case MV_KEY_RIGHT:
                 set_value(static_cast<double>((selected_ + 1) % n), true);
                 return true;
-            case VX_KEY_HOME:
+            case MV_KEY_HOME:
                 set_value(0.0, true);
                 return true;
-            case VX_KEY_END:
+            case MV_KEY_END:
                 set_value(static_cast<double>(n - 1), true);
                 return true;
             default:
@@ -883,18 +883,18 @@ class TabView final : public vx_widget {
         return on_ancestor_key(k);
     }
     // Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+PageDown, Ctrl+PageUp: from inside a page too.
-    bool on_ancestor_key(const vx_event_key &k) override {
+    bool on_ancestor_key(const mv_event_key &k) override {
         const uint32_t mods = k.modifiers & kModMask;
         const long n = static_cast<long>(pages().size());
-        if (n == 0 || (mods & VX_MOD_CTRL) == 0U || (mods & (VX_MOD_ALT | VX_MOD_SUPER)) != 0U) {
+        if (n == 0 || (mods & MV_MOD_CTRL) == 0U || (mods & (MV_MOD_ALT | MV_MOD_SUPER)) != 0U) {
             return false;
         }
-        const bool shift = (mods & VX_MOD_SHIFT) != 0U;
-        if ((k.keycode == VX_KEY_TAB && !shift) || (k.keycode == VX_KEY_PAGE_DOWN && !shift)) {
+        const bool shift = (mods & MV_MOD_SHIFT) != 0U;
+        if ((k.keycode == MV_KEY_TAB && !shift) || (k.keycode == MV_KEY_PAGE_DOWN && !shift)) {
             set_value(static_cast<double>((selected_ + 1) % n), true);
             return true;
         }
-        if ((k.keycode == VX_KEY_TAB && shift) || (k.keycode == VX_KEY_PAGE_UP && !shift)) {
+        if ((k.keycode == MV_KEY_TAB && shift) || (k.keycode == MV_KEY_PAGE_UP && !shift)) {
             set_value(static_cast<double>((selected_ + n - 1) % n), true);
             return true;
         }
@@ -902,7 +902,7 @@ class TabView final : public vx_widget {
     }
 
     bool on_mouse_down(const MouseEvent &e) override {
-        if (e.button != VX_MOUSE_LEFT) {
+        if (e.button != MV_MOUSE_LEFT) {
             return false;
         }
         const long i = tab_at(e.pos);
@@ -911,7 +911,7 @@ class TabView final : public vx_widget {
         }
         return false;
     }
-    void on_mouse_move(vx_point p) override {
+    void on_mouse_move(mv_point p) override {
         const long i = tab_at(p);
         if (i != hot_) {
             hot_ = i;
@@ -928,14 +928,14 @@ class TabView final : public vx_widget {
 
     void paint(Painter &p) override {
         const Theme &t = theme();
-        const std::vector<vx_widget *> ps = pages();
+        const std::vector<mv_widget *> ps = pages();
         ensure_titles(ps);
-        const vx_rect strip = strip_rect();
-        p.fill(vx_rect{strip.x, strip.y + strip.height - 1.0f, strip.width, 1.0f}, t.surface_border);
-        const std::vector<vx_rect> rects = tab_rects(ps);
-        const vx_color saved = p.bg;
+        const mv_rect strip = strip_rect();
+        p.fill(mv_rect{strip.x, strip.y + strip.height - 1.0f, strip.width, 1.0f}, t.surface_border);
+        const std::vector<mv_rect> rects = tab_rects(ps);
+        const mv_color saved = p.bg;
         for (size_t i = 0; i < ps.size(); ++i) {
-            const vx_rect &r = rects[i];
+            const mv_rect &r = rects[i];
             const bool sel = static_cast<long>(i) == selected_;
             p.bg = t.window_bg;
             if (sel && has_focus() && window->focus_visible) {
@@ -945,13 +945,13 @@ class TabView final : public vx_widget {
                 p.round(inset(r, 1.0f, 3.0f), t.control_radius, t.control_hover);
                 p.bg = t.control_hover;
             }
-            const vx_size s = titles_[i].size();
-            const vx_color fg = !is_enabled_in_tree() ? t.text_disabled : sel ? t.text : t.text_secondary;
-            const vx_rect clip = intersect(r, visible);
-            p.text(titles_[i], vx_point{r.x + (r.width - s.width) * 0.5f, r.y + std::round((r.height - s.height) * 0.5f)},
+            const mv_size s = titles_[i].size();
+            const mv_color fg = !is_enabled_in_tree() ? t.text_disabled : sel ? t.text : t.text_secondary;
+            const mv_rect clip = intersect(r, visible);
+            p.text(titles_[i], mv_point{r.x + (r.width - s.width) * 0.5f, r.y + std::round((r.height - s.height) * 0.5f)},
                    fg, &clip);
             if (sel) {
-                p.round(vx_rect{r.x + 8.0f, r.y + r.height - 3.0f, r.width - 16.0f, 3.0f}, 1.5f,
+                p.round(mv_rect{r.x + 8.0f, r.y + r.height - 3.0f, r.width - 16.0f, 3.0f}, 1.5f,
                         is_enabled_in_tree() ? t.accent : t.text_disabled);
             }
         }
@@ -959,42 +959,42 @@ class TabView final : public vx_widget {
     }
 
     void update_a11y() override {
-        vx_widget::update_a11y();
+        mv_widget::update_a11y();
         if (a11y == nullptr) {
             return;
         }
-        if (list_ == nullptr && vx_a11y_node_add_child(a11y, VX_A11Y_ROLE_TAB_LIST, &list_) == VX_OK) {
-            vx_a11y_node_set_orientation(list_, VX_A11Y_ORIENTATION_HORIZONTAL);
+        if (list_ == nullptr && mv_a11y_node_add_child(a11y, MV_A11Y_ROLE_TAB_LIST, &list_) == MV_OK) {
+            mv_a11y_node_set_orientation(list_, MV_A11Y_ORIENTATION_HORIZONTAL);
             window->register_node(this, list_);
         }
         if (list_ != nullptr) {
-            vx_a11y_node_set_label(list_, a11y_label().c_str());
+            mv_a11y_node_set_label(list_, a11y_label().c_str());
         }
         update_tab_states();
     }
-    vx_a11y_node *a11y_focus_node() override {
+    mv_a11y_node *a11y_focus_node() override {
         if (selected_ >= 0 && static_cast<size_t>(selected_) < tab_nodes_.size()) {
             return tab_nodes_[static_cast<size_t>(selected_)];
         }
         return a11y;
     }
-    bool owns_a11y_node(vx_a11y_node_id id) const override {
-        if (vx_widget::owns_a11y_node(id) || (list_ != nullptr && vx_a11y_node_get_id(list_) == id)) {
+    bool owns_a11y_node(mv_a11y_node_id id) const override {
+        if (mv_widget::owns_a11y_node(id) || (list_ != nullptr && mv_a11y_node_get_id(list_) == id)) {
             return true;
         }
         return std::any_of(tab_nodes_.begin(), tab_nodes_.end(),
-                           [id](vx_a11y_node *n) { return vx_a11y_node_get_id(n) == id; });
+                           [id](mv_a11y_node *n) { return mv_a11y_node_get_id(n) == id; });
     }
     bool on_a11y_action(const A11yAction &a) override {
         for (size_t i = 0; i < tab_nodes_.size(); ++i) {
-            if (vx_a11y_node_get_id(tab_nodes_[i]) != a.target) {
+            if (mv_a11y_node_get_id(tab_nodes_[i]) != a.target) {
                 continue;
             }
-            if (a.action == VX_A11Y_ACTION_CLICK && is_enabled_in_tree()) {
+            if (a.action == MV_A11Y_ACTION_CLICK && is_enabled_in_tree()) {
                 set_value(static_cast<double>(i), true);
                 return true;
             }
-            if (a.action == VX_A11Y_ACTION_FOCUS && can_focus()) {
+            if (a.action == MV_A11Y_ACTION_FOCUS && can_focus()) {
                 set_value(static_cast<double>(i), true);
                 window->set_focus(this, true);
                 window->sync_a11y_focus();
@@ -1002,22 +1002,22 @@ class TabView final : public vx_widget {
             }
             return false;
         }
-        return vx_widget::on_a11y_action(a);
+        return mv_widget::on_a11y_action(a);
     }
 
   private:
-    std::vector<vx_widget *> pages() const {
-        std::vector<vx_widget *> out;
+    std::vector<mv_widget *> pages() const {
+        std::vector<mv_widget *> out;
         for (const auto &c : children) {
-            if (!c->overlay && c->a11y_role() == VX_A11Y_ROLE_TAB_PANEL) {
+            if (!c->overlay && c->a11y_role() == MV_A11Y_ROLE_TAB_PANEL) {
                 out.push_back(c.get());
             }
         }
         return out;
     }
     float strip_height() const { return std::round(theme().font_size * 2.6f); }
-    vx_rect strip_rect() const { return vx_rect{frame.x, frame.y, frame.width, strip_height()}; }
-    void ensure_titles(const std::vector<vx_widget *> &ps) {
+    mv_rect strip_rect() const { return mv_rect{frame.x, frame.y, frame.width, strip_height()}; }
+    void ensure_titles(const std::vector<mv_widget *> &ps) {
         if (titles_.size() != ps.size()) {
             titles_.clear();
             titles_.resize(ps.size());
@@ -1026,21 +1026,21 @@ class TabView final : public vx_widget {
             titles_[i].update(text_context(), font(), ps[i]->text, -1.0f);
         }
     }
-    std::vector<vx_rect> tab_rects(const std::vector<vx_widget *> &ps) {
+    std::vector<mv_rect> tab_rects(const std::vector<mv_widget *> &ps) {
         ensure_titles(ps);
-        std::vector<vx_rect> out;
+        std::vector<mv_rect> out;
         float x = frame.x;
         const float h = strip_height();
         for (size_t i = 0; i < ps.size(); ++i) {
             const float w = std::ceil(std::max(titles_[i].size().width + 28.0f, 64.0f));
-            out.push_back(vx_rect{x, frame.y, w, h});
+            out.push_back(mv_rect{x, frame.y, w, h});
             x += w + 2.0f;
         }
         return out;
     }
-    long tab_at(vx_point p) {
-        const std::vector<vx_widget *> ps = pages();
-        const std::vector<vx_rect> rects = tab_rects(ps);
+    long tab_at(mv_point p) {
+        const std::vector<mv_widget *> ps = pages();
+        const std::vector<mv_rect> rects = tab_rects(ps);
         for (size_t i = 0; i < rects.size(); ++i) {
             if (contains(rects[i], p)) {
                 return static_cast<long>(i);
@@ -1049,48 +1049,48 @@ class TabView final : public vx_widget {
         return -1;
     }
     void show_selected() {
-        const std::vector<vx_widget *> ps = pages();
+        const std::vector<mv_widget *> ps = pages();
         for (size_t i = 0; i < ps.size(); ++i) {
-            vx_widget_set_visible(ps[i], static_cast<long>(i) == selected_);
+            mv_widget_set_visible(ps[i], static_cast<long>(i) == selected_);
         }
     }
     void sync_tab_nodes() {
         if (list_ == nullptr) {
             return;
         }
-        const std::vector<vx_widget *> ps = pages();
+        const std::vector<mv_widget *> ps = pages();
         while (tab_nodes_.size() > ps.size()) {
             window->unregister_node(tab_nodes_.back());
-            vx_a11y_node_remove(tab_nodes_.back());
+            mv_a11y_node_remove(tab_nodes_.back());
             tab_nodes_.pop_back();
         }
         while (tab_nodes_.size() < ps.size()) {
-            vx_a11y_node *n = nullptr;
-            if (vx_a11y_node_add_child(list_, VX_A11Y_ROLE_TAB, &n) != VX_OK) {
+            mv_a11y_node *n = nullptr;
+            if (mv_a11y_node_add_child(list_, MV_A11Y_ROLE_TAB, &n) != MV_OK) {
                 break;
             }
-            vx_a11y_node_add_action(n, VX_A11Y_ACTION_CLICK);
+            mv_a11y_node_add_action(n, MV_A11Y_ACTION_CLICK);
             tab_nodes_.push_back(n);
             window->register_node(this, n);
         }
         update_tab_states();
     }
     void update_tab_states() {
-        const std::vector<vx_widget *> ps = pages();
+        const std::vector<mv_widget *> ps = pages();
         for (size_t i = 0; i < tab_nodes_.size() && i < ps.size(); ++i) {
-            vx_a11y_node_set_label(tab_nodes_[i], ps[i]->text.c_str());
-            uint32_t st = VX_A11Y_STATE_FOCUSABLE;
+            mv_a11y_node_set_label(tab_nodes_[i], ps[i]->text.c_str());
+            uint32_t st = MV_A11Y_STATE_FOCUSABLE;
             if (static_cast<long>(i) == selected_) {
-                st |= VX_A11Y_STATE_SELECTED;
+                st |= MV_A11Y_STATE_SELECTED;
             }
             if (!is_enabled_in_tree()) {
-                st |= VX_A11Y_STATE_DISABLED;
+                st |= MV_A11Y_STATE_DISABLED;
             }
             if (!is_shown_in_tree()) {
-                st |= VX_A11Y_STATE_HIDDEN;
+                st |= MV_A11Y_STATE_HIDDEN;
             }
-            vx_a11y_node_set_state(tab_nodes_[i], st);
-            vx_a11y_node_set_position_in_set(tab_nodes_[i], static_cast<uint32_t>(i + 1),
+            mv_a11y_node_set_state(tab_nodes_[i], st);
+            mv_a11y_node_set_position_in_set(tab_nodes_[i], static_cast<uint32_t>(i + 1),
                                              static_cast<uint32_t>(ps.size()));
         }
         update_tab_bounds();
@@ -1100,23 +1100,23 @@ class TabView final : public vx_widget {
         if (!placed || list_ == nullptr) {
             return;
         }
-        const vx_rect strip = strip_rect();
-        vx_a11y_node_set_bounds(list_, &strip);
-        const std::vector<vx_widget *> ps = pages();
-        const std::vector<vx_rect> rects = tab_rects(ps);
+        const mv_rect strip = strip_rect();
+        mv_a11y_node_set_bounds(list_, &strip);
+        const std::vector<mv_widget *> ps = pages();
+        const std::vector<mv_rect> rects = tab_rects(ps);
         for (size_t i = 0; i < tab_nodes_.size() && i < rects.size(); ++i) {
-            vx_a11y_node_set_bounds(tab_nodes_[i], &rects[i]);
+            mv_a11y_node_set_bounds(tab_nodes_[i], &rects[i]);
         }
     }
     void drop_tab_nodes() {
-        for (vx_a11y_node *n : tab_nodes_) {
+        for (mv_a11y_node *n : tab_nodes_) {
             window->unregister_node(n);
-            vx_a11y_node_remove(n);
+            mv_a11y_node_remove(n);
         }
         tab_nodes_.clear();
         if (list_ != nullptr) {
             window->unregister_node(list_);
-            vx_a11y_node_remove(list_);
+            mv_a11y_node_remove(list_);
             list_ = nullptr;
         }
     }
@@ -1124,47 +1124,47 @@ class TabView final : public vx_widget {
     long selected_ = -1;
     long hot_ = -1;
     std::vector<TextBlock> titles_;
-    vx_a11y_node *list_ = nullptr;
-    std::vector<vx_a11y_node *> tab_nodes_;
+    mv_a11y_node *list_ = nullptr;
+    std::vector<mv_a11y_node *> tab_nodes_;
 };
 
 } // namespace
 
-std::unique_ptr<vx_widget> make_progress_bar(UiWindow *window) { return std::make_unique<ProgressBar>(window); }
-std::unique_ptr<vx_widget> make_tooltip(UiWindow *window) { return std::make_unique<Tooltip>(window); }
-std::unique_ptr<vx_widget> make_image(UiWindow *window) { return std::make_unique<Image>(window); }
-std::unique_ptr<vx_widget> make_splitter(UiWindow *window) { return std::make_unique<Splitter>(window); }
-std::unique_ptr<vx_widget> make_tab_view(UiWindow *window) { return std::make_unique<TabView>(window); }
-std::unique_ptr<vx_widget> make_tab_page(UiWindow *window) { return std::make_unique<TabPage>(window); }
+std::unique_ptr<mv_widget> make_progress_bar(UiWindow *window) { return std::make_unique<ProgressBar>(window); }
+std::unique_ptr<mv_widget> make_tooltip(UiWindow *window) { return std::make_unique<Tooltip>(window); }
+std::unique_ptr<mv_widget> make_image(UiWindow *window) { return std::make_unique<Image>(window); }
+std::unique_ptr<mv_widget> make_splitter(UiWindow *window) { return std::make_unique<Splitter>(window); }
+std::unique_ptr<mv_widget> make_tab_view(UiWindow *window) { return std::make_unique<TabView>(window); }
+std::unique_ptr<mv_widget> make_tab_page(UiWindow *window) { return std::make_unique<TabPage>(window); }
 
-vx_result tab_view_add_page(vx_widget *tabs, const char *title, vx_widget **out_page) {
-    std::unique_ptr<vx_widget> page;
+mv_result tab_view_add_page(mv_widget *tabs, const char *title, mv_widget **out_page) {
+    std::unique_ptr<mv_widget> page;
     try {
         page = make_tab_page(tabs->window);
         page->text = title;
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    vx_widget *raw = nullptr;
-    if (const vx_result r = attach_widget(tabs, std::move(page), &raw); r != VX_OK) {
+    mv_widget *raw = nullptr;
+    if (const mv_result r = attach_widget(tabs, std::move(page), &raw); r != MV_OK) {
         return r;
     }
     static_cast<TabView *>(tabs)->page_added(raw);
     if (out_page != nullptr) {
         *out_page = raw;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result splitter_set_vertical(vx_widget *splitter, bool vertical) {
+mv_result splitter_set_vertical(mv_widget *splitter, bool vertical) {
     return static_cast<Splitter *>(splitter)->set_vertical(vertical);
 }
 
-vx_result image_set_pixels(vx_widget *image, int32_t width, int32_t height, int32_t stride, const void *pixels,
+mv_result image_set_pixels(mv_widget *image, int32_t width, int32_t height, int32_t stride, const void *pixels,
                            bool premultiplied) {
     return static_cast<Image *>(image)->set_pixels(width, height, stride, pixels, premultiplied);
 }
 
-vx_result image_set_fit(vx_widget *image, uint32_t fit) { return static_cast<Image *>(image)->set_fit(fit); }
+mv_result image_set_fit(mv_widget *image, uint32_t fit) { return static_cast<Image *>(image)->set_fit(fit); }
 
-} // namespace vexel::ui
+} // namespace miyov::ui

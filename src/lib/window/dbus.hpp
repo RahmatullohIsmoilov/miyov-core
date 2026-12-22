@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// Private to vexel-window (Linux). A small D-Bus client: the wire protocol
+// Private to miyov-window (Linux). A small D-Bus client: the wire protocol
 // (marshalling, messages, SASL EXTERNAL authentication) and one connection
 // to the session bus served by its own thread.
 //
@@ -27,7 +27,7 @@
 #include <thread>
 #include <vector>
 
-namespace vexel::window::dbus {
+namespace miyov::window::dbus {
 
 // ---- values ------------------------------------------------------------------
 
@@ -282,4 +282,4 @@ class Bus {
 // Milliseconds on the steady clock.
 uint64_t now_ms();
 
-} // namespace vexel::window::dbus
+} // namespace miyov::window::dbus

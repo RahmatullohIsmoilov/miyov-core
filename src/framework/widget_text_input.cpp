@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2): TextInput, a single-line editor.
+// miyov-ui (Layer 2): TextInput, a single-line editor.
 //
 //   caret       bidi-aware visual Left/Right, Ctrl+Left/Right by word,
 //               Home/End, mouse click; no blinking (a blinking caret would
 //               wake the loop twice a second and break the idle budget)
 //   selection   Shift+motion, Ctrl+A, mouse drag, double-click selects a word
 //   clipboard   Ctrl+C/X/V, Ctrl+Insert, Shift+Insert, Shift+Delete
-//               (vx_clipboard_*: the system clipboard)
+//               (mv_clipboard_*: the system clipboard)
 //   undo/redo   Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z; typing coalesces per word
 //   IME         text input is enabled while focused; the composition is
 //               shown underlined at the caret, the candidate window is
@@ -22,28 +22,28 @@
 #include <cmath>
 #include <new>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
 constexpr float kPadX = 8.0f;
 constexpr size_t kMaxUndo = 200;
 
-class TextInput final : public vx_widget {
+class TextInput final : public mv_widget {
   public:
-    explicit TextInput(UiWindow *w) : vx_widget(VX_WIDGET_TEXT_INPUT, w) {}
+    explicit TextInput(UiWindow *w) : mv_widget(MV_WIDGET_TEXT_INPUT, w) {}
     ~TextInput() override {
         if (has_focus() && window->window != nullptr) {
-            vx_window_set_text_input_enabled(window->window, false);
+            mv_window_set_text_input_enabled(window->window, false);
         }
     }
 
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_TEXT_INPUT; }
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_TEXT_INPUT; }
     bool focusable() const override { return true; }
     bool measures() const override { return true; }
-    vx_size measure(vx_size available) override {
+    mv_size measure(mv_size available) override {
         (void)available;
-        return vx_size{220.0f, control_height()};
+        return mv_size{220.0f, control_height()};
     }
 
     // ---- text model -------------------------------------------------------------
@@ -58,7 +58,7 @@ class TextInput final : public vx_widget {
         anchor_ = std::min(anchor_, text.size());
         invalidate();
         update_a11y();
-        emit(VX_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_ON_CHANGE);
     }
 
     // ---- painting -----------------------------------------------------------------
@@ -73,46 +73,46 @@ class TextInput final : public vx_widget {
         const bool on = is_enabled_in_tree();
         p.bordered(frame, r, on ? t.surface : t.control_bg, focused ? t.accent : t.control_border,
                    focused ? 1.5f : 1.0f);
-        const vx_rect inner = inner_rect();
+        const mv_rect inner = inner_rect();
         refresh_display();
-        const vx_size s = display_.size();
+        const mv_size s = display_.size();
         const float ty = frame.y + std::round((frame.height - s.height) * 0.5f);
         const float tx = inner.x - scroll_x_;
-        const vx_rect clip = intersect(inner, visible);
+        const mv_rect clip = intersect(inner, visible);
         p.push_clip(clip);
         if (text.empty() && preedit_.empty() && !placeholder.empty()) {
             placeholder_block_.update(text_context(), font(), placeholder, -1.0f);
-            p.text(placeholder_block_, vx_point{inner.x, ty}, t.text_secondary, &clip);
+            p.text(placeholder_block_, mv_point{inner.x, ty}, t.text_secondary, &clip);
         }
         const size_t a = std::min(caret_, anchor_);
         const size_t b = std::max(caret_, anchor_);
         if (a != b && display_.layout() != nullptr) {
-            vx_rect rects[8];
+            mv_rect rects[8];
             size_t n = 0;
-            const vx_result rr = vx_text_layout_selection_rects(display_.layout(), shown(a), shown(b), rects, 8, &n);
-            if (rr == VX_OK || rr == VX_ERROR_LIMIT_REACHED) {
+            const mv_result rr = mv_text_layout_selection_rects(display_.layout(), shown(a), shown(b), rects, 8, &n);
+            if (rr == MV_OK || rr == MV_ERROR_LIMIT_REACHED) {
                 for (size_t i = 0; i < std::min<size_t>(n, 8); ++i) {
-                    p.fill(vx_rect{tx + rects[i].x, ty + rects[i].y, rects[i].width, rects[i].height},
+                    p.fill(mv_rect{tx + rects[i].x, ty + rects[i].y, rects[i].width, rects[i].height},
                            focused ? t.selection : mix(t.selection, t.control_border, 0.6f));
                 }
             }
         }
-        p.text(display_, vx_point{tx, ty}, on ? t.text : t.text_disabled, &clip);
+        p.text(display_, mv_point{tx, ty}, on ? t.text : t.text_disabled, &clip);
         if (!preedit_.empty() && display_.layout() != nullptr) {
-            vx_rect rects[8];
+            mv_rect rects[8];
             size_t n = 0;
-            const vx_result rr = vx_text_layout_selection_rects(display_.layout(), caret_, caret_ + preedit_.size(),
+            const mv_result rr = mv_text_layout_selection_rects(display_.layout(), caret_, caret_ + preedit_.size(),
                                                                 rects, 8, &n);
-            if (rr == VX_OK || rr == VX_ERROR_LIMIT_REACHED) {
+            if (rr == MV_OK || rr == MV_ERROR_LIMIT_REACHED) {
                 for (size_t i = 0; i < std::min<size_t>(n, 8); ++i) {
-                    p.fill(vx_rect{tx + rects[i].x, ty + rects[i].y + rects[i].height - 1.0f, rects[i].width, 1.0f},
+                    p.fill(mv_rect{tx + rects[i].x, ty + rects[i].y + rects[i].height - 1.0f, rects[i].width, 1.0f},
                            t.text);
                 }
             }
         }
         if (focused && window->active && on) {
-            const vx_rect c = caret_rect();
-            p.fill(vx_rect{std::round(c.x * p.scale) / p.scale, c.y, std::max(1.0f, 1.0f / p.scale) * 1.5f,
+            const mv_rect c = caret_rect();
+            p.fill(mv_rect{std::round(c.x * p.scale) / p.scale, c.y, std::max(1.0f, 1.0f / p.scale) * 1.5f,
                            c.height},
                    t.text);
         }
@@ -121,46 +121,46 @@ class TextInput final : public vx_widget {
 
     // ---- keyboard -------------------------------------------------------------------
 
-    bool on_key(const vx_event_key &k) override {
+    bool on_key(const mv_event_key &k) override {
         if (!preedit_.empty()) {
             return true; // the input method owns the keys while composing
         }
-        const bool shift = (k.modifiers & VX_MOD_SHIFT) != 0U;
-        const bool ctrl = (k.modifiers & VX_MOD_CTRL) != 0U;
-        const bool alt = (k.modifiers & (VX_MOD_ALT | VX_MOD_SUPER)) != 0U;
+        const bool shift = (k.modifiers & MV_MOD_SHIFT) != 0U;
+        const bool ctrl = (k.modifiers & MV_MOD_CTRL) != 0U;
+        const bool alt = (k.modifiers & (MV_MOD_ALT | MV_MOD_SUPER)) != 0U;
         if (alt) {
             return false;
         }
         switch (k.keycode) {
-        case VX_KEY_LEFT:
-            move(ctrl ? VX_CARET_PREV_WORD : VX_CARET_VISUAL_LEFT, shift);
+        case MV_KEY_LEFT:
+            move(ctrl ? MV_CARET_PREV_WORD : MV_CARET_VISUAL_LEFT, shift);
             return true;
-        case VX_KEY_RIGHT:
-            move(ctrl ? VX_CARET_NEXT_WORD : VX_CARET_VISUAL_RIGHT, shift);
+        case MV_KEY_RIGHT:
+            move(ctrl ? MV_CARET_NEXT_WORD : MV_CARET_VISUAL_RIGHT, shift);
             return true;
-        case VX_KEY_HOME:
+        case MV_KEY_HOME:
             set_caret(0, shift);
             return true;
-        case VX_KEY_END:
+        case MV_KEY_END:
             set_caret(text.size(), shift);
             return true;
-        case VX_KEY_BACKSPACE:
+        case MV_KEY_BACKSPACE:
             if (!delete_selection()) {
-                const size_t to = ctrl ? motion(VX_CARET_PREV_WORD) : prev_grapheme(caret_);
+                const size_t to = ctrl ? motion(MV_CARET_PREV_WORD) : prev_grapheme(caret_);
                 erase(to, caret_, Edit::Delete);
             }
             return true;
-        case VX_KEY_DELETE:
+        case MV_KEY_DELETE:
             if (shift && !ctrl) {
                 cut();
                 return true;
             }
             if (!delete_selection()) {
-                const size_t to = ctrl ? motion(VX_CARET_NEXT_WORD) : next_grapheme(caret_);
+                const size_t to = ctrl ? motion(MV_CARET_NEXT_WORD) : next_grapheme(caret_);
                 erase(caret_, to, Edit::Delete);
             }
             return true;
-        case VX_KEY_INSERT:
+        case MV_KEY_INSERT:
             if (ctrl && !shift) {
                 copy();
                 return true;
@@ -170,37 +170,37 @@ class TextInput final : public vx_widget {
                 return true;
             }
             return false;
-        case VX_KEY_ENTER:
-        case VX_KEY_KP_ENTER:
-            emit(VX_WIDGET_ON_SUBMIT);
+        case MV_KEY_ENTER:
+        case MV_KEY_KP_ENTER:
+            emit(MV_WIDGET_ON_SUBMIT);
             return true;
         default:
             break;
         }
         if (ctrl) {
             switch (k.keycode) {
-            case VX_KEY_A:
+            case MV_KEY_A:
                 anchor_ = 0;
                 caret_ = text.size();
                 selection_changed();
                 return true;
-            case VX_KEY_C:
+            case MV_KEY_C:
                 copy();
                 return true;
-            case VX_KEY_X:
+            case MV_KEY_X:
                 cut();
                 return true;
-            case VX_KEY_V:
+            case MV_KEY_V:
                 paste();
                 return true;
-            case VX_KEY_Z:
+            case MV_KEY_Z:
                 if (shift) {
                     redo();
                 } else {
                     undo();
                 }
                 return true;
-            case VX_KEY_Y:
+            case MV_KEY_Y:
                 redo();
                 return true;
             default:
@@ -227,7 +227,7 @@ class TextInput final : public vx_widget {
     void on_composition() override {
         char buf[512];
         int32_t cursor = -1;
-        const size_t n = vx_window_get_ime_composition(window->window, buf, sizeof(buf), &cursor);
+        const size_t n = mv_window_get_ime_composition(window->window, buf, sizeof(buf), &cursor);
         std::string next(buf, std::min(n, sizeof(buf) - 1));
         if (next == preedit_ && cursor == preedit_cursor_) {
             return;
@@ -245,7 +245,7 @@ class TextInput final : public vx_widget {
     // ---- mouse ----------------------------------------------------------------------
 
     bool on_mouse_down(const MouseEvent &e) override {
-        if (e.button != VX_MOUSE_LEFT) {
+        if (e.button != MV_MOUSE_LEFT) {
             return false;
         }
         const size_t at = hit(e.pos);
@@ -254,15 +254,15 @@ class TextInput final : public vx_widget {
             size_t a = at;
             size_t b = at;
             if (display_.layout() != nullptr) {
-                vx_text_layout_move_caret(display_.layout(), std::min(at + 1, text.size()), VX_CARET_PREV_WORD, &a);
-                vx_text_layout_move_caret(display_.layout(), a, VX_CARET_NEXT_WORD, &b);
+                mv_text_layout_move_caret(display_.layout(), std::min(at + 1, text.size()), MV_CARET_PREV_WORD, &a);
+                mv_text_layout_move_caret(display_.layout(), a, MV_CARET_NEXT_WORD, &b);
             }
             anchor_ = std::min(a, text.size());
             caret_ = std::min(b, text.size());
             selection_changed();
             return true;
         }
-        set_caret(at, (e.modifiers & VX_MOD_SHIFT) != 0U);
+        set_caret(at, (e.modifiers & MV_MOD_SHIFT) != 0U);
         return true;
     }
     void on_mouse_drag(const MouseEvent &e) override { set_caret(hit(e.pos), true); }
@@ -271,7 +271,7 @@ class TextInput final : public vx_widget {
 
     void on_focus(bool focused) override {
         if (window->window != nullptr) {
-            vx_window_set_text_input_enabled(window->window, focused);
+            mv_window_set_text_input_enabled(window->window, focused);
         }
         if (focused) {
             update_ime_rect();
@@ -279,10 +279,10 @@ class TextInput final : public vx_widget {
             preedit_.clear();
             last_edit_ = Edit::None;
         }
-        vx_widget::on_focus(focused);
+        mv_widget::on_focus(focused);
     }
 
-    void placed_self(vx_point &offset) override {
+    void placed_self(mv_point &offset) override {
         (void)offset;
         if (has_focus()) {
             update_ime_rect();
@@ -293,22 +293,22 @@ class TextInput final : public vx_widget {
     // ---- accessibility ----------------------------------------------------------------
 
     void update_a11y() override {
-        vx_widget::update_a11y();
+        mv_widget::update_a11y();
         if (a11y == nullptr) {
             return;
         }
-        vx_a11y_node_set_value(a11y, text.c_str());
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_SET_VALUE);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_SET_TEXT_SELECTION);
-        vx_a11y_node_add_action(a11y, VX_A11Y_ACTION_FOCUS);
+        mv_a11y_node_set_value(a11y, text.c_str());
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_SET_VALUE);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_SET_TEXT_SELECTION);
+        mv_a11y_node_add_action(a11y, MV_A11Y_ACTION_FOCUS);
         if (!placeholder.empty()) {
-            vx_a11y_node_set_description(a11y, placeholder.c_str());
+            mv_a11y_node_set_description(a11y, placeholder.c_str());
         }
         update_text_runs();
     }
 
     bool on_a11y_action(const A11yAction &a) override {
-        if (a.action == VX_A11Y_ACTION_SET_VALUE && is_enabled_in_tree()) {
+        if (a.action == MV_A11Y_ACTION_SET_VALUE && is_enabled_in_tree()) {
             push_undo();
             text = a.value;
             text.erase(std::remove_if(text.begin(), text.end(), [](char c) { return c == '\n' || c == '\r'; }),
@@ -317,13 +317,13 @@ class TextInput final : public vx_widget {
             changed();
             return true;
         }
-        if (a.action == VX_A11Y_ACTION_SET_TEXT_SELECTION) {
+        if (a.action == MV_A11Y_ACTION_SET_TEXT_SELECTION) {
             anchor_ = char_to_byte(a.anchor.character);
             caret_ = char_to_byte(a.focus.character);
             selection_changed();
             return true;
         }
-        return vx_widget::on_a11y_action(a);
+        return mv_widget::on_a11y_action(a);
     }
 
   private:
@@ -334,7 +334,7 @@ class TextInput final : public vx_widget {
         size_t anchor = 0;
     };
 
-    vx_rect inner_rect() const { return vx_rect{frame.x + kPadX, frame.y, std::max(0.0f, frame.width - 2.0f * kPadX), frame.height}; }
+    mv_rect inner_rect() const { return mv_rect{frame.x + kPadX, frame.y, std::max(0.0f, frame.width - 2.0f * kPadX), frame.height}; }
 
     // The laid-out text: the document with the composition at the caret.
     void refresh_display() {
@@ -354,22 +354,22 @@ class TextInput final : public vx_widget {
     }
 
     // Caret in window coordinates.
-    vx_rect caret_rect() {
+    mv_rect caret_rect() {
         refresh_display();
-        vx_rect r{0.0f, 0.0f, 0.0f, display_.size().height};
+        mv_rect r{0.0f, 0.0f, 0.0f, display_.size().height};
         if (display_.layout() != nullptr) {
-            vx_text_layout_caret_rect(display_.layout(), shown_caret(), &r);
+            mv_text_layout_caret_rect(display_.layout(), shown_caret(), &r);
         }
-        const vx_rect inner = inner_rect();
+        const mv_rect inner = inner_rect();
         const float ty = frame.y + std::round((frame.height - display_.size().height) * 0.5f);
-        return vx_rect{inner.x - scroll_x_ + r.x, ty + r.y, 1.0f, r.height};
+        return mv_rect{inner.x - scroll_x_ + r.x, ty + r.y, 1.0f, r.height};
     }
 
     void keep_caret_visible() {
         refresh_display();
-        vx_rect r{0.0f, 0.0f, 0.0f, 0.0f};
+        mv_rect r{0.0f, 0.0f, 0.0f, 0.0f};
         if (display_.layout() != nullptr) {
-            vx_text_layout_caret_rect(display_.layout(), shown_caret(), &r);
+            mv_text_layout_caret_rect(display_.layout(), shown_caret(), &r);
         }
         const float w = inner_rect().width - 2.0f;
         if (r.x - scroll_x_ > w) {
@@ -385,16 +385,16 @@ class TextInput final : public vx_widget {
         if (window->window == nullptr || !has_focus()) {
             return;
         }
-        const vx_rect c = caret_rect();
-        vx_window_set_text_input_rect(window->window, &c);
+        const mv_rect c = caret_rect();
+        mv_window_set_text_input_rect(window->window, &c);
     }
 
-    size_t hit(vx_point p) {
+    size_t hit(mv_point p) {
         refresh_display();
         size_t out = 0;
         if (display_.layout() != nullptr) {
-            const vx_rect inner = inner_rect();
-            vx_text_layout_hit_test(display_.layout(), vx_point{p.x - inner.x + scroll_x_, 1.0f}, &out);
+            const mv_rect inner = inner_rect();
+            mv_text_layout_hit_test(display_.layout(), mv_point{p.x - inner.x + scroll_x_, 1.0f}, &out);
         }
         return std::min(out, text.size());
     }
@@ -403,17 +403,17 @@ class TextInput final : public vx_widget {
         refresh_display();
         size_t out = caret_;
         if (display_.layout() != nullptr) {
-            vx_text_layout_move_caret(display_.layout(), caret_, m, &out);
+            mv_text_layout_move_caret(display_.layout(), caret_, m, &out);
         }
         return std::min(out, text.size());
     }
-    size_t prev_grapheme(size_t at) const { return vx_utf8_prev_grapheme(text.data(), text.size(), at); }
-    size_t next_grapheme(size_t at) const { return vx_utf8_next_grapheme(text.data(), text.size(), at); }
+    size_t prev_grapheme(size_t at) const { return mv_utf8_prev_grapheme(text.data(), text.size(), at); }
+    size_t next_grapheme(size_t at) const { return mv_utf8_next_grapheme(text.data(), text.size(), at); }
 
     void move(uint32_t m, bool extend) {
-        if (!extend && caret_ != anchor_ && (m == VX_CARET_VISUAL_LEFT || m == VX_CARET_VISUAL_RIGHT)) {
+        if (!extend && caret_ != anchor_ && (m == MV_CARET_VISUAL_LEFT || m == MV_CARET_VISUAL_RIGHT)) {
             // Collapse the selection to the side the arrow points to.
-            const size_t edge = m == VX_CARET_VISUAL_LEFT ? std::min(caret_, anchor_) : std::max(caret_, anchor_);
+            const size_t edge = m == MV_CARET_VISUAL_LEFT ? std::min(caret_, anchor_) : std::max(caret_, anchor_);
             set_caret(edge, false);
             return;
         }
@@ -453,7 +453,7 @@ class TextInput final : public vx_widget {
         invalidate();
         update_a11y();
         notify_text_binding();
-        emit(VX_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_ON_CHANGE);
     }
 
     void insert(const std::string &s, Edit edit) {
@@ -501,7 +501,7 @@ class TextInput final : public vx_widget {
         }
         const size_t a = std::min(caret_, anchor_);
         const size_t b = std::max(caret_, anchor_);
-        vx_clipboard_set_text(window->window, text.data() + a, b - a);
+        mv_clipboard_set_text(window->window, text.data() + a, b - a);
     }
 
     void cut() {
@@ -517,10 +517,10 @@ class TextInput final : public vx_widget {
             return;
         }
         std::string buf(64 * 1024, '\0');
-        size_t n = vx_clipboard_get_text(window->window, buf.data(), buf.size());
+        size_t n = mv_clipboard_get_text(window->window, buf.data(), buf.size());
         if (n >= buf.size()) {
             buf.assign(n + 1, '\0');
-            n = vx_clipboard_get_text(window->window, buf.data(), buf.size());
+            n = mv_clipboard_get_text(window->window, buf.data(), buf.size());
         }
         buf.resize(std::min(n, buf.size() - 1));
         for (char &c : buf) {
@@ -628,13 +628,13 @@ class TextInput final : public vx_widget {
         }
         float prev_x = 0.0f;
         for (size_t i = 0; i < char_starts_.size(); ++i) {
-            vx_rect r0{};
-            vx_rect r1{};
+            mv_rect r0{};
+            mv_rect r1{};
             const size_t s0 = char_starts_[i];
             const size_t s1 = i + 1 < char_starts_.size() ? char_starts_[i + 1] : text.size();
             if (preedit_.empty() && display_.layout() != nullptr) {
-                vx_text_layout_caret_rect(display_.layout(), s0, &r0);
-                vx_text_layout_caret_rect(display_.layout(), s1, &r1);
+                mv_text_layout_caret_rect(display_.layout(), s0, &r0);
+                mv_text_layout_caret_rect(display_.layout(), s1, &r1);
             }
             const float x0 = std::min(r0.x, r1.x);
             positions.push_back(std::max(prev_x, x0));
@@ -648,28 +648,28 @@ class TextInput final : public vx_widget {
             }
         }
         const bool with_words = char_starts_.size() <= 255;
-        const vx_rect inner = inner_rect();
+        const mv_rect inner = inner_rect();
         const float ty = frame.y + std::round((frame.height - display_.size().height) * 0.5f);
-        vx_a11y_text_run run{};
+        mv_a11y_text_run run{};
         run.struct_size = sizeof(run);
-        run.direction = VX_A11Y_TEXT_LTR;
+        run.direction = MV_A11Y_TEXT_LTR;
         if (display_.layout() != nullptr) {
-            vx_text_line line{};
-            if (vx_text_layout_get_line(display_.layout(), 0, &line) == VX_OK && line.direction == VX_TEXT_DIRECTION_RTL) {
-                run.direction = VX_A11Y_TEXT_RTL;
+            mv_text_line line{};
+            if (mv_text_layout_get_line(display_.layout(), 0, &line) == MV_OK && line.direction == MV_TEXT_DIRECTION_RTL) {
+                run.direction = MV_A11Y_TEXT_RTL;
             }
         }
         run.text_utf8 = text.data();
         run.text_length = text.size();
-        run.bounds = vx_rect{inner.x - scroll_x_, ty, std::max(1.0f, display_.size().width),
+        run.bounds = mv_rect{inner.x - scroll_x_, ty, std::max(1.0f, display_.size().width),
                              std::max(1.0f, display_.size().height)};
         run.char_lengths = lengths.data();
-        run.char_positions = run.direction == VX_A11Y_TEXT_LTR && !positions.empty() ? positions.data() : nullptr;
-        run.char_widths = run.direction == VX_A11Y_TEXT_LTR && !widths.empty() ? widths.data() : nullptr;
+        run.char_positions = run.direction == MV_A11Y_TEXT_LTR && !positions.empty() ? positions.data() : nullptr;
+        run.char_widths = run.direction == MV_A11Y_TEXT_LTR && !widths.empty() ? widths.data() : nullptr;
         run.word_starts = with_words && !words.empty() ? words.data() : nullptr;
         run.char_count = static_cast<uint32_t>(lengths.size());
         run.word_count = with_words ? static_cast<uint32_t>(words.size()) : 0U;
-        vx_a11y_node_set_text_runs(a11y, &run, 1);
+        mv_a11y_node_set_text_runs(a11y, &run, 1);
         update_text_selection();
     }
 
@@ -677,9 +677,9 @@ class TextInput final : public vx_widget {
         if (a11y == nullptr) {
             return;
         }
-        const vx_a11y_text_position anchor{0, byte_to_char(anchor_)};
-        const vx_a11y_text_position focus{0, byte_to_char(caret_)};
-        vx_a11y_node_set_text_selection(a11y, anchor, focus);
+        const mv_a11y_text_position anchor{0, byte_to_char(anchor_)};
+        const mv_a11y_text_position focus{0, byte_to_char(caret_)};
+        mv_a11y_node_set_text_selection(a11y, anchor, focus);
         window->a11y_dirty = true;
     }
 
@@ -693,9 +693,9 @@ class TextInput final : public vx_widget {
     std::vector<Snapshot> redo_;
     std::vector<size_t> char_starts_;
     // What the published text run was built from.
-    const vx_text_layout *runs_layout_ = nullptr;
+    const mv_text_layout *runs_layout_ = nullptr;
     std::string runs_text_;
-    vx_rect runs_frame_{0.0f, 0.0f, 0.0f, 0.0f};
+    mv_rect runs_frame_{0.0f, 0.0f, 0.0f, 0.0f};
     float runs_scroll_ = 0.0f;
     std::string runs_preedit_;
     TextBlock display_;
@@ -704,6 +704,6 @@ class TextInput final : public vx_widget {
 
 } // namespace
 
-std::unique_ptr<vx_widget> make_text_input(UiWindow *window) { return std::make_unique<TextInput>(window); }
+std::unique_ptr<mv_widget> make_text_input(UiWindow *window) { return std::make_unique<TextInput>(window); }
 
-} // namespace vexel::ui
+} // namespace miyov::ui

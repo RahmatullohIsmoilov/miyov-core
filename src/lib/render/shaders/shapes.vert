@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-render Vulkan backend: one instanced quad per shape. Positions are
+// miyov-render Vulkan backend: one instanced quad per shape. Positions are
 // physical pixels; the quad covers the shape's antialiasing / blur reach.
 // Regenerate shapes_spv.h with tools/compile_shaders.sh after editing.
 #version 450

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel/desktop.h on Windows.
+// miyov/desktop.h on Windows.
 //
 // Dialogs run on their own short-lived thread (a single-threaded COM
 // apartment), so the UI thread keeps pumping its own loop and the app keeps
@@ -51,7 +51,7 @@
 #include <new>
 #include <thread>
 
-namespace vexel::window::desktop {
+namespace miyov::window::desktop {
 
 namespace {
 
@@ -74,13 +74,13 @@ std::string narrow(const wchar_t *text) {
     return utf16_to_utf8(reinterpret_cast<const char16_t *>(text), std::wcslen(text));
 }
 
-HWND hwnd_of(vx_window *w) {
+HWND hwnd_of(mv_window *w) {
     if (w == nullptr) {
         return nullptr;
     }
-    vx_surface_desc s{};
+    mv_surface_desc s{};
     s.struct_size = sizeof(s);
-    if (vx_window_get_surface(w, &s) != VX_OK || s.kind != VX_SURFACE_WIN32) {
+    if (mv_window_get_surface(w, &s) != MV_OK || s.kind != MV_SURFACE_WIN32) {
         return nullptr;
     }
     return static_cast<HWND>(s.native_window);
@@ -153,26 +153,26 @@ std::string item_path(IShellItem *item) {
 DialogOutcome run_file_dialog(const FileDialogRequest &req, HWND owner) {
     DialogOutcome out;
     out.backend = "ifiledialog";
-    const bool save = req.kind == VX_FILE_DIALOG_SAVE;
+    const bool save = req.kind == MV_FILE_DIALOG_SAVE;
     Com<IFileDialog> dialog;
     HRESULT hr = save ? CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_IFileSaveDialog,
                                          dialog.put_void())
                       : CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_IFileOpenDialog,
                                          dialog.put_void());
     if (FAILED(hr)) {
-        out.status = VX_ERROR_UNSUPPORTED;
+        out.status = MV_ERROR_UNSUPPORTED;
         return out;
     }
     FILEOPENDIALOGOPTIONS options = 0;
     dialog->GetOptions(&options);
     options |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
-    if (req.kind == VX_FILE_DIALOG_FOLDER) {
+    if (req.kind == MV_FILE_DIALOG_FOLDER) {
         options |= FOS_PICKFOLDERS;
     } else if (save) {
         options |= FOS_OVERWRITEPROMPT;
     } else {
         options |= FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST;
-        if ((req.flags & VX_FILE_DIALOG_MULTIPLE) != 0U) {
+        if ((req.flags & MV_FILE_DIALOG_MULTIPLE) != 0U) {
             options |= FOS_ALLOWMULTISELECT;
         }
     }
@@ -186,7 +186,7 @@ DialogOutcome run_file_dialog(const FileDialogRequest &req, HWND owner) {
     std::vector<std::wstring> names;
     std::vector<std::wstring> specs;
     std::vector<COMDLG_FILTERSPEC> filters;
-    if (req.kind != VX_FILE_DIALOG_FOLDER && !req.filters.empty()) {
+    if (req.kind != MV_FILE_DIALOG_FOLDER && !req.filters.empty()) {
         for (const auto &f : req.filters) {
             names.push_back(wide(f.first));
             specs.push_back(wide(f.second));
@@ -218,17 +218,17 @@ DialogOutcome run_file_dialog(const FileDialogRequest &req, HWND owner) {
             dialog->SetFolder(item.get());
         }
     }
-    if (!req.file_name.empty() && req.kind != VX_FILE_DIALOG_FOLDER) {
+    if (!req.file_name.empty() && req.kind != MV_FILE_DIALOG_FOLDER) {
         dialog->SetFileName(wide(req.file_name).c_str());
     }
 
     hr = dialog->Show(owner);
     if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
-        out.status = VX_ERROR_CANCELLED;
+        out.status = MV_ERROR_CANCELLED;
         return out;
     }
     if (FAILED(hr)) {
-        out.status = VX_ERROR_PLATFORM;
+        out.status = MV_ERROR_PLATFORM;
         return out;
     }
     if (!filters.empty()) {
@@ -262,7 +262,7 @@ DialogOutcome run_file_dialog(const FileDialogRequest &req, HWND owner) {
             }
         }
     }
-    out.status = out.paths.empty() ? VX_ERROR_PLATFORM : VX_OK;
+    out.status = out.paths.empty() ? MV_ERROR_PLATFORM : MV_OK;
     return out;
 }
 
@@ -279,7 +279,7 @@ class CommonControls6 {
         if (n == 0 || n >= MAX_PATH - 40) {
             return;
         }
-        const std::wstring path = std::wstring(dir) + L"vexelui-comctl6.manifest";
+        const std::wstring path = std::wstring(dir) + L"miyovui-comctl6.manifest";
         static const char kManifest[] =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n"
             "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">"
@@ -343,23 +343,23 @@ class CommonControls6 {
 
 uint32_t button_from_id(int id, uint32_t buttons) {
     switch (id) {
-    case IDOK: return VX_MESSAGE_BUTTON_OK;
-    case IDYES: return VX_MESSAGE_BUTTON_YES;
-    case IDNO: return VX_MESSAGE_BUTTON_NO;
+    case IDOK: return MV_MESSAGE_BUTTON_OK;
+    case IDYES: return MV_MESSAGE_BUTTON_YES;
+    case IDNO: return MV_MESSAGE_BUTTON_NO;
     case IDCANCEL:
         // Escape or the close button on a box with only OK means OK.
-        return buttons == VX_MESSAGE_BUTTONS_OK ? static_cast<uint32_t>(VX_MESSAGE_BUTTON_OK)
-                                                : static_cast<uint32_t>(VX_MESSAGE_BUTTON_CANCEL);
-    default: return VX_MESSAGE_BUTTON_NONE;
+        return buttons == MV_MESSAGE_BUTTONS_OK ? static_cast<uint32_t>(MV_MESSAGE_BUTTON_OK)
+                                                : static_cast<uint32_t>(MV_MESSAGE_BUTTON_CANCEL);
+    default: return MV_MESSAGE_BUTTON_NONE;
     }
 }
 
 int id_from_button(uint32_t button) {
     switch (button) {
-    case VX_MESSAGE_BUTTON_OK: return IDOK;
-    case VX_MESSAGE_BUTTON_CANCEL: return IDCANCEL;
-    case VX_MESSAGE_BUTTON_YES: return IDYES;
-    case VX_MESSAGE_BUTTON_NO: return IDNO;
+    case MV_MESSAGE_BUTTON_OK: return IDOK;
+    case MV_MESSAGE_BUTTON_CANCEL: return IDCANCEL;
+    case MV_MESSAGE_BUTTON_YES: return IDYES;
+    case MV_MESSAGE_BUTTON_NO: return IDNO;
     default: return 0;
     }
 }
@@ -369,10 +369,10 @@ DialogOutcome run_message_box(const MessageBoxRequest &req, HWND owner) {
     const std::wstring title = wide(req.title.empty() ? app_info().display_name : req.title);
     const std::wstring message = wide(req.message);
     const std::wstring detail = wide(req.detail);
-    const bool has_cancel = req.buttons == VX_MESSAGE_BUTTONS_OK_CANCEL ||
-                            req.buttons == VX_MESSAGE_BUTTONS_YES_NO_CANCEL || req.buttons == VX_MESSAGE_BUTTONS_OK;
-    // VEXEL_TASKDIALOG=0 forces the MessageBoxW path (tests).
-    if (get_env("VEXEL_TASKDIALOG") != "0") {
+    const bool has_cancel = req.buttons == MV_MESSAGE_BUTTONS_OK_CANCEL ||
+                            req.buttons == MV_MESSAGE_BUTTONS_YES_NO_CANCEL || req.buttons == MV_MESSAGE_BUTTONS_OK;
+    // MIYOV_TASKDIALOG=0 forces the MessageBoxW path (tests).
+    if (get_env("MIYOV_TASKDIALOG") != "0") {
         const CommonControls6 cc6;
         if (auto task_dialog = cc6.task_dialog()) {
             TASKDIALOGCONFIG cfg{};
@@ -383,9 +383,9 @@ DialogOutcome run_message_box(const MessageBoxRequest &req, HWND owner) {
                 cfg.dwFlags |= TDF_ALLOW_DIALOG_CANCELLATION;
             }
             switch (req.buttons) {
-            case VX_MESSAGE_BUTTONS_OK_CANCEL: cfg.dwCommonButtons = TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON; break;
-            case VX_MESSAGE_BUTTONS_YES_NO: cfg.dwCommonButtons = TDCBF_YES_BUTTON | TDCBF_NO_BUTTON; break;
-            case VX_MESSAGE_BUTTONS_YES_NO_CANCEL:
+            case MV_MESSAGE_BUTTONS_OK_CANCEL: cfg.dwCommonButtons = TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON; break;
+            case MV_MESSAGE_BUTTONS_YES_NO: cfg.dwCommonButtons = TDCBF_YES_BUTTON | TDCBF_NO_BUTTON; break;
+            case MV_MESSAGE_BUTTONS_YES_NO_CANCEL:
                 cfg.dwCommonButtons = TDCBF_YES_BUTTON | TDCBF_NO_BUTTON | TDCBF_CANCEL_BUTTON;
                 break;
             default: cfg.dwCommonButtons = TDCBF_OK_BUTTON; break;
@@ -394,9 +394,9 @@ DialogOutcome run_message_box(const MessageBoxRequest &req, HWND owner) {
             cfg.pszMainInstruction = message.c_str();
             cfg.pszContent = detail.empty() ? nullptr : detail.c_str();
             switch (req.icon) {
-            case VX_MESSAGE_WARNING: cfg.pszMainIcon = TD_WARNING_ICON; break;
-            case VX_MESSAGE_ERROR: cfg.pszMainIcon = TD_ERROR_ICON; break;
-            case VX_MESSAGE_QUESTION:
+            case MV_MESSAGE_WARNING: cfg.pszMainIcon = TD_WARNING_ICON; break;
+            case MV_MESSAGE_ERROR: cfg.pszMainIcon = TD_ERROR_ICON; break;
+            case MV_MESSAGE_QUESTION:
                 // No stock question icon in task dialogs: the system one.
                 cfg.dwFlags |= TDF_USE_HICON_MAIN;
                 cfg.hMainIcon = LoadIconW(nullptr, IDI_QUESTION);
@@ -408,22 +408,22 @@ DialogOutcome run_message_box(const MessageBoxRequest &req, HWND owner) {
             if (SUCCEEDED(task_dialog(&cfg, &pressed, nullptr, nullptr))) {
                 out.backend = "taskdialog";
                 out.button = button_from_id(pressed, req.buttons);
-                out.status = VX_OK;
+                out.status = MV_OK;
                 return out;
             }
         }
     }
     UINT type = MB_SETFOREGROUND;
     switch (req.buttons) {
-    case VX_MESSAGE_BUTTONS_OK_CANCEL: type |= MB_OKCANCEL; break;
-    case VX_MESSAGE_BUTTONS_YES_NO: type |= MB_YESNO; break;
-    case VX_MESSAGE_BUTTONS_YES_NO_CANCEL: type |= MB_YESNOCANCEL; break;
+    case MV_MESSAGE_BUTTONS_OK_CANCEL: type |= MB_OKCANCEL; break;
+    case MV_MESSAGE_BUTTONS_YES_NO: type |= MB_YESNO; break;
+    case MV_MESSAGE_BUTTONS_YES_NO_CANCEL: type |= MB_YESNOCANCEL; break;
     default: type |= MB_OK; break;
     }
     switch (req.icon) {
-    case VX_MESSAGE_WARNING: type |= MB_ICONWARNING; break;
-    case VX_MESSAGE_ERROR: type |= MB_ICONERROR; break;
-    case VX_MESSAGE_QUESTION: type |= MB_ICONQUESTION; break;
+    case MV_MESSAGE_WARNING: type |= MB_ICONWARNING; break;
+    case MV_MESSAGE_ERROR: type |= MB_ICONERROR; break;
+    case MV_MESSAGE_QUESTION: type |= MB_ICONQUESTION; break;
     default: type |= MB_ICONINFORMATION; break;
     }
     const int ids_ok_cancel[] = {IDOK, IDCANCEL};
@@ -437,28 +437,28 @@ DialogOutcome run_message_box(const MessageBoxRequest &req, HWND owner) {
             }
         }
     };
-    if (req.buttons == VX_MESSAGE_BUTTONS_OK_CANCEL) {
+    if (req.buttons == MV_MESSAGE_BUTTONS_OK_CANCEL) {
         pick_default(ids_ok_cancel, 2);
-    } else if (req.buttons == VX_MESSAGE_BUTTONS_YES_NO) {
+    } else if (req.buttons == MV_MESSAGE_BUTTONS_YES_NO) {
         pick_default(ids_yes_no, 2);
-    } else if (req.buttons == VX_MESSAGE_BUTTONS_YES_NO_CANCEL) {
+    } else if (req.buttons == MV_MESSAGE_BUTTONS_YES_NO_CANCEL) {
         pick_default(ids_ync, 3);
     }
     const std::wstring text = detail.empty() ? message : message + L"\n\n" + detail;
     const int pressed = MessageBoxW(owner, text.c_str(), title.c_str(), type);
     out.backend = "messagebox";
     if (pressed == 0) {
-        out.status = VX_ERROR_PLATFORM;
+        out.status = MV_ERROR_PLATFORM;
         return out;
     }
     out.button = button_from_id(pressed, req.buttons);
-    out.status = VX_OK;
+    out.status = MV_OK;
     return out;
 }
 
 // One thread per open dialog: STA, per-monitor DPI aware, ends when the
 // dialog is answered.
-template <typename Fn> vx_result run_on_dialog_thread(Fn fn) {
+template <typename Fn> mv_result run_on_dialog_thread(Fn fn) {
     try {
         std::thread([fn = std::move(fn)]() mutable {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -466,48 +466,48 @@ template <typename Fn> vx_result run_on_dialog_thread(Fn fn) {
             fn(com.ok());
         }).detach();
     } catch (const std::system_error &) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-// VEXEL_DIALOG_BACKEND=none: every dialog reports VX_ERROR_UNSUPPORTED (as on
+// MIYOV_DIALOG_BACKEND=none: every dialog reports MV_ERROR_UNSUPPORTED (as on
 // Linux), so tests and CI can check the Framework fallback without a desktop.
-bool dialogs_disabled() { return get_env("VEXEL_DIALOG_BACKEND") == "none"; }
+bool dialogs_disabled() { return get_env("MIYOV_DIALOG_BACKEND") == "none"; }
 
 } // namespace
 
-vx_result platform_file_dialog(FileDialogRequest request, DialogDone done) {
+mv_result platform_file_dialog(FileDialogRequest request, DialogDone done) {
     HWND owner = hwnd_of(request.parent);
     const bool disabled = dialogs_disabled();
     return run_on_dialog_thread([request = std::move(request), done = std::move(done), owner, disabled](bool com_ok) {
         DialogOutcome out;
         if (disabled) {
-            out.status = VX_ERROR_UNSUPPORTED;
+            out.status = MV_ERROR_UNSUPPORTED;
         } else if (!com_ok) {
-            out.status = VX_ERROR_PLATFORM;
+            out.status = MV_ERROR_PLATFORM;
         } else {
             try {
                 out = run_file_dialog(request, owner);
             } catch (const std::bad_alloc &) {
                 out = DialogOutcome{};
-                out.status = VX_ERROR_OUT_OF_MEMORY;
+                out.status = MV_ERROR_OUT_OF_MEMORY;
             }
         }
         done(std::move(out));
     });
 }
 
-vx_result platform_message_box(MessageBoxRequest request, DialogDone done) {
+mv_result platform_message_box(MessageBoxRequest request, DialogDone done) {
     HWND owner = hwnd_of(request.parent);
     (void)app_info(); // fill the defaults on the UI thread
     const bool disabled = dialogs_disabled();
     return run_on_dialog_thread([request = std::move(request), done = std::move(done), owner, disabled](bool) {
         DialogOutcome out;
         if (disabled) {
-            out.status = VX_ERROR_UNSUPPORTED;
+            out.status = MV_ERROR_UNSUPPORTED;
             done(std::move(out));
             return;
         }
@@ -515,13 +515,13 @@ vx_result platform_message_box(MessageBoxRequest request, DialogDone done) {
             out = run_message_box(request, owner);
         } catch (const std::bad_alloc &) {
             out = DialogOutcome{};
-            out.status = VX_ERROR_OUT_OF_MEMORY;
+            out.status = MV_ERROR_OUT_OF_MEMORY;
         }
         done(std::move(out));
     });
 }
 
-void platform_dialog_parent(vx_window *parent, bool dialog_open) {
+void platform_dialog_parent(mv_window *parent, bool dialog_open) {
     HWND hwnd = hwnd_of(parent);
     if (hwnd == nullptr) {
         return;
@@ -584,7 +584,7 @@ HICON make_icon(const IconData &icon) {
 
 // ---- tray ---------------------------------------------------------------------------
 
-constexpr wchar_t kTrayClass[] = L"VexelUITrayWindow";
+constexpr wchar_t kTrayClass[] = L"MiyovUITrayWindow";
 constexpr UINT kTrayCallback = WM_APP + 1;
 constexpr UINT kTraySimulateMenu = WM_APP + 2;
 constexpr UINT kTrayIconId = 1;
@@ -619,9 +619,9 @@ class Win32Tray final : public TrayImpl {
         }
     }
 
-    vx_result create(const IconData &icon, const std::string &tooltip) {
+    mv_result create(const IconData &icon, const std::string &tooltip) {
         if (!register_tray_class()) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
         // A hidden top-level window (not HWND_MESSAGE): only top-level
@@ -629,7 +629,7 @@ class Win32Tray final : public TrayImpl {
         hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, kTrayClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
                                 GetModuleHandleW(nullptr), nullptr);
         if (hwnd_ == nullptr) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         // Explorer runs at medium integrity; let its broadcast through
@@ -638,13 +638,13 @@ class Win32Tray final : public TrayImpl {
         icon_ = make_icon(icon);
         tooltip_ = wide(tooltip);
         add();
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result set_icon(const IconData &icon) override {
+    mv_result set_icon(const IconData &icon) override {
         HICON next = make_icon(icon);
         if (next == nullptr) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         if (icon_ != nullptr) {
             DestroyIcon(icon_);
@@ -654,55 +654,55 @@ class Win32Tray final : public TrayImpl {
         nid.uFlags = NIF_ICON;
         nid.hIcon = icon_;
         Shell_NotifyIconW(NIM_MODIFY, &nid);
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result set_tooltip(const std::string &tooltip) override {
+    mv_result set_tooltip(const std::string &tooltip) override {
         tooltip_ = wide(tooltip);
         NOTIFYICONDATAW nid = base();
         nid.uFlags = NIF_TIP | NIF_SHOWTIP;
         copy_tip(nid);
         Shell_NotifyIconW(NIM_MODIFY, &nid);
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result set_menu(const std::vector<TrayItem> &items) override {
+    mv_result set_menu(const std::vector<TrayItem> &items) override {
         items_ = items;
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result set_item_flags(uint32_t id, uint32_t flags) override {
+    mv_result set_item_flags(uint32_t id, uint32_t flags) override {
         for (TrayItem &i : items_) {
             if (i.id == id) {
                 i.flags = flags;
             }
         }
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result simulate(uint32_t type, uint32_t item_id) override {
+    mv_result simulate(uint32_t type, uint32_t item_id) override {
         switch (type) {
-        case VX_TRAY_EVENT_ACTIVATE:
+        case MV_TRAY_EVENT_ACTIVATE:
             SendMessageW(hwnd_, kTrayCallback, 0, MAKELPARAM(NIN_SELECT, kTrayIconId));
-            return VX_OK;
-        case VX_TRAY_EVENT_SECONDARY:
+            return MV_OK;
+        case MV_TRAY_EVENT_SECONDARY:
             if (!items_.empty()) {
-                return VX_ERROR_INVALID_STATE; // a secondary click opens the menu
+                return MV_ERROR_INVALID_STATE; // a secondary click opens the menu
             }
             SendMessageW(hwnd_, kTrayCallback, 0, MAKELPARAM(WM_CONTEXTMENU, kTrayIconId));
-            return VX_OK;
-        case VX_TRAY_EVENT_MENU_ITEM:
+            return MV_OK;
+        case MV_TRAY_EVENT_MENU_ITEM:
             for (const TrayItem &i : items_) {
                 if (i.id == item_id) {
-                    if ((i.flags & (VX_TRAY_ITEM_DISABLED | VX_TRAY_ITEM_SEPARATOR)) != 0U) {
-                        return VX_ERROR_INVALID_STATE;
+                    if ((i.flags & (MV_TRAY_ITEM_DISABLED | MV_TRAY_ITEM_SEPARATOR)) != 0U) {
+                        return MV_ERROR_INVALID_STATE;
                     }
                     SendMessageW(hwnd_, kTraySimulateMenu, item_id, 0);
-                    return VX_OK;
+                    return MV_OK;
                 }
             }
-            return VX_ERROR_INVALID_ARGUMENT;
-        default: return VX_ERROR_INVALID_ARGUMENT;
+            return MV_ERROR_INVALID_ARGUMENT;
+        default: return MV_ERROR_INVALID_ARGUMENT;
         }
     }
 
@@ -720,15 +720,15 @@ class Win32Tray final : public TrayImpl {
             const int y = GET_Y_LPARAM(wp);
             switch (LOWORD(lp)) {
             case NIN_SELECT:
-            case NIN_KEYSELECT: tray_emit(serial_, VX_TRAY_EVENT_ACTIVATE, 0, x, y); break;
+            case NIN_KEYSELECT: tray_emit(serial_, MV_TRAY_EVENT_ACTIVATE, 0, x, y); break;
             case WM_CONTEXTMENU:
                 if (items_.empty()) {
-                    tray_emit(serial_, VX_TRAY_EVENT_SECONDARY, 0, x, y);
+                    tray_emit(serial_, MV_TRAY_EVENT_SECONDARY, 0, x, y);
                 } else {
                     show_menu(x, y);
                 }
                 break;
-            case WM_MBUTTONUP: tray_emit(serial_, VX_TRAY_EVENT_SECONDARY, 0, x, y); break;
+            case WM_MBUTTONUP: tray_emit(serial_, MV_TRAY_EVENT_SECONDARY, 0, x, y); break;
             default: break;
             }
             return 0;
@@ -761,9 +761,9 @@ class Win32Tray final : public TrayImpl {
         if (Shell_NotifyIconW(NIM_ADD, &nid) != FALSE) {
             nid.uVersion = NOTIFYICON_VERSION_4;
             Shell_NotifyIconW(NIM_SETVERSION, &nid);
-            tray_set_status(serial_, VX_TRAY_STATUS_VISIBLE);
+            tray_set_status(serial_, MV_TRAY_STATUS_VISIBLE);
         } else {
-            tray_set_status(serial_, VX_TRAY_STATUS_UNAVAILABLE); // no taskbar (yet)
+            tray_set_status(serial_, MV_TRAY_STATUS_UNAVAILABLE); // no taskbar (yet)
         }
     }
 
@@ -777,15 +777,15 @@ class Win32Tray final : public TrayImpl {
             if (item.parent_id != parent) {
                 continue;
             }
-            if ((item.flags & VX_TRAY_ITEM_SEPARATOR) != 0U) {
+            if ((item.flags & MV_TRAY_ITEM_SEPARATOR) != 0U) {
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 continue;
             }
             UINT flags = MF_STRING;
-            if ((item.flags & VX_TRAY_ITEM_DISABLED) != 0U) {
+            if ((item.flags & MV_TRAY_ITEM_DISABLED) != 0U) {
                 flags |= MF_GRAYED;
             }
-            if ((item.flags & VX_TRAY_ITEM_CHECKED) != 0U) {
+            if ((item.flags & MV_TRAY_ITEM_CHECKED) != 0U) {
                 flags |= MF_CHECKED;
             }
             const std::wstring label = wide(item.label);
@@ -819,7 +819,7 @@ class Win32Tray final : public TrayImpl {
         }
     }
 
-    void choose(uint32_t id) { tray_emit(serial_, VX_TRAY_EVENT_MENU_ITEM, id, 0, 0); }
+    void choose(uint32_t id) { tray_emit(serial_, MV_TRAY_EVENT_MENU_ITEM, id, 0, 0); }
 
     uint64_t serial_;
     HWND hwnd_ = nullptr;
@@ -840,16 +840,16 @@ LRESULT CALLBACK tray_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 std::unique_ptr<TrayImpl> platform_tray_create(uint64_t serial, const IconData &icon, const std::string &tooltip,
-                                               vx_result *out_result) {
+                                               mv_result *out_result) {
     std::unique_ptr<Win32Tray> tray;
     try {
         tray = std::make_unique<Win32Tray>(serial);
     } catch (const std::bad_alloc &) {
-        *out_result = VX_ERROR_OUT_OF_MEMORY;
+        *out_result = MV_ERROR_OUT_OF_MEMORY;
         return nullptr;
     }
     *out_result = tray->create(icon, tooltip);
-    if (*out_result != VX_OK) {
+    if (*out_result != MV_OK) {
         return nullptr;
     }
     return tray;
@@ -1010,8 +1010,8 @@ std::wstring xml_escape(const std::string &utf8) {
 }
 
 std::wstring toast_xml(const NotificationRequest &req) {
-    std::wstring xml = L"<toast launch=\"vx:default\"";
-    if (req.urgency == VX_NOTIFICATION_CRITICAL) {
+    std::wstring xml = L"<toast launch=\"mv:default\"";
+    if (req.urgency == MV_NOTIFICATION_CRITICAL) {
         xml += L" duration=\"long\" scenario=\"urgent\"";
     }
     xml += L"><visual><binding template=\"ToastGeneric\"><text>";
@@ -1024,12 +1024,12 @@ std::wstring toast_xml(const NotificationRequest &req) {
     if (!req.actions.empty()) {
         xml += L"<actions>";
         for (size_t i = 0; i < req.actions.size(); ++i) {
-            xml += L"<action content=\"" + xml_escape(strip_access_keys(req.actions[i])) + L"\" arguments=\"vx:a" +
+            xml += L"<action content=\"" + xml_escape(strip_access_keys(req.actions[i])) + L"\" arguments=\"mv:a" +
                    std::to_wstring(i) + L"\" activationType=\"foreground\"/>";
         }
         xml += L"</actions>";
     }
-    if (req.urgency == VX_NOTIFICATION_LOW) {
+    if (req.urgency == MV_NOTIFICATION_LOW) {
         xml += L"<audio silent=\"true\"/>";
     }
     xml += L"</toast>";
@@ -1071,7 +1071,7 @@ class ToastHandler final : public ITypedHandler_ {
     HRESULT STDMETHODCALLTYPE Invoke(IInspectable_ *, IInspectable_ *args) override {
         switch (kind_) {
         case Activated: {
-            uint32_t type = VX_NOTIFICATION_EVENT_ACTIVATED;
+            uint32_t type = MV_NOTIFICATION_EVENT_ACTIVATED;
             uint32_t index = 0;
             Com<IToastActivatedEventArgs_> a;
             HSTRING_ h = nullptr;
@@ -1080,8 +1080,8 @@ class ToastHandler final : public ITypedHandler_ {
                 UINT32 len = 0;
                 const wchar_t *s = rt_.raw_buffer(h, &len);
                 const std::wstring arg = s != nullptr ? std::wstring(s, len) : std::wstring();
-                if (arg.size() == 5 && arg.compare(0, 4, L"vx:a") == 0 && arg[4] >= L'0' && arg[4] <= L'2') {
-                    type = VX_NOTIFICATION_EVENT_ACTION;
+                if (arg.size() == 5 && arg.compare(0, 4, L"mv:a") == 0 && arg[4] >= L'0' && arg[4] <= L'2') {
+                    type = MV_NOTIFICATION_EVENT_ACTION;
                     index = static_cast<uint32_t>(arg[4] - L'0');
                 }
                 rt_.delete_string(h);
@@ -1091,8 +1091,8 @@ class ToastHandler final : public ITypedHandler_ {
         }
         case Dismissed:
         case Failed:
-            notification_emit(id_, kind_ == Dismissed ? VX_NOTIFICATION_EVENT_DISMISSED
-                                                      : VX_NOTIFICATION_EVENT_FAILED,
+            notification_emit(id_, kind_ == Dismissed ? MV_NOTIFICATION_EVENT_DISMISSED
+                                                      : MV_NOTIFICATION_EVENT_FAILED,
                               0);
             forget_toast(id_);
             break;
@@ -1221,7 +1221,7 @@ void forget_toast(uint32_t id) {
 
 void show_toast(ToastWorker &w, const NotificationRequest &req) {
     if (!w.ready()) {
-        notification_emit(req.id, VX_NOTIFICATION_EVENT_FAILED, 0);
+        notification_emit(req.id, MV_NOTIFICATION_EVENT_FAILED, 0);
         return;
     }
     const HString doc_name(w.rt, L"Windows.Data.Xml.Dom.XmlDocument");
@@ -1234,7 +1234,7 @@ void show_toast(ToastWorker &w, const NotificationRequest &req) {
         FAILED(doc->QueryInterface(kIID_IXmlDocumentIO, io.put_void())) || FAILED(io->LoadXml(xml.get())) ||
         FAILED(doc->QueryInterface(kIID_IXmlDocument, content.put_void())) ||
         FAILED(w.factory->CreateToastNotification(content.get(), toast.put()))) {
-        notification_emit(req.id, VX_NOTIFICATION_EVENT_FAILED, 0);
+        notification_emit(req.id, MV_NOTIFICATION_EVENT_FAILED, 0);
         return;
     }
     EventToken token{};
@@ -1254,7 +1254,7 @@ void show_toast(ToastWorker &w, const NotificationRequest &req) {
     }
     if (FAILED(w.notifier->Show(toast.get()))) {
         // Notifications turned off for the app or the system.
-        notification_emit(req.id, VX_NOTIFICATION_EVENT_FAILED, 0);
+        notification_emit(req.id, MV_NOTIFICATION_EVENT_FAILED, 0);
         return;
     }
     w.shown[req.id] = std::move(toast);
@@ -1262,7 +1262,7 @@ void show_toast(ToastWorker &w, const NotificationRequest &req) {
 
 } // namespace
 
-vx_result platform_notification_show(const NotificationRequest &request) {
+mv_result platform_notification_show(const NotificationRequest &request) {
     ToastWorker &w = ToastWorker::instance();
     try {
         const AppInfo info = app_info(); // UI thread
@@ -1273,38 +1273,38 @@ vx_result platform_notification_show(const NotificationRequest &request) {
             try {
                 show_toast(w, request);
             } catch (const std::bad_alloc &) {
-                notification_emit(request.id, VX_NOTIFICATION_EVENT_FAILED, 0);
+                notification_emit(request.id, MV_NOTIFICATION_EVENT_FAILED, 0);
             }
         });
     } catch (const std::system_error &) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result platform_notification_close(uint32_t id) {
+mv_result platform_notification_close(uint32_t id) {
     ToastWorker &w = ToastWorker::instance();
     try {
         w.submit([&w, id] {
             auto it = w.shown.find(id);
             if (it == w.shown.end()) {
-                notification_emit(id, VX_NOTIFICATION_EVENT_DISMISSED, 0);
+                notification_emit(id, MV_NOTIFICATION_EVENT_DISMISSED, 0);
                 return;
             }
             // Hide raises Dismissed (ApplicationHidden); report it in case
             // the toast had already left the screen.
             w.notifier->Hide(it->second.get());
             w.shown.erase(it);
-            notification_emit(id, VX_NOTIFICATION_EVENT_DISMISSED, 0);
+            notification_emit(id, MV_NOTIFICATION_EVENT_DISMISSED, 0);
         });
     } catch (const std::system_error &) {
-        return VX_ERROR_PLATFORM;
+        return MV_ERROR_PLATFORM;
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
 // ---- Phase 6: appearance and links ------------------------------------------------------
@@ -1318,19 +1318,19 @@ bool read_dword(const wchar_t *key, const wchar_t *value, DWORD &out) {
 
 } // namespace
 
-bool platform_read_appearance(vx_appearance &out) {
+bool platform_read_appearance(mv_appearance &out) {
     bool any = false;
     DWORD abgr = 0;
     if (read_dword(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent", L"AccentColorMenu", abgr)) {
         out.has_accent = true;
-        out.accent = vx_color{static_cast<float>(abgr & 0xFFU) / 255.0f, static_cast<float>((abgr >> 8) & 0xFFU) / 255.0f,
+        out.accent = mv_color{static_cast<float>(abgr & 0xFFU) / 255.0f, static_cast<float>((abgr >> 8) & 0xFFU) / 255.0f,
                               static_cast<float>((abgr >> 16) & 0xFFU) / 255.0f, 1.0f};
         any = true;
     } else {
         DWORD argb = 0;
         if (read_dword(L"Software\\Microsoft\\Windows\\DWM", L"ColorizationColor", argb)) {
             out.has_accent = true;
-            out.accent = vx_color{static_cast<float>((argb >> 16) & 0xFFU) / 255.0f,
+            out.accent = mv_color{static_cast<float>((argb >> 16) & 0xFFU) / 255.0f,
                                   static_cast<float>((argb >> 8) & 0xFFU) / 255.0f,
                                   static_cast<float>(argb & 0xFFU) / 255.0f, 1.0f};
             any = true;
@@ -1338,7 +1338,7 @@ bool platform_read_appearance(vx_appearance &out) {
     }
     DWORD light = 1;
     if (read_dword(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", light)) {
-        out.color_scheme = light != 0 ? VX_APPEARANCE_SCHEME_LIGHT : VX_APPEARANCE_SCHEME_DARK;
+        out.color_scheme = light != 0 ? MV_APPEARANCE_SCHEME_LIGHT : MV_APPEARANCE_SCHEME_DARK;
         any = true;
     }
     BOOL animations = TRUE;
@@ -1353,7 +1353,7 @@ bool platform_read_appearance(vx_appearance &out) {
 // window; backend_win32.cpp forwards them to appearance_changed().
 void platform_watch_appearance() {}
 
-vx_result platform_open_url(const std::string &url) {
+mv_result platform_open_url(const std::string &url) {
     // ShellExecuteW may block (it can start the browser): its own thread,
     // in a single-threaded COM apartment as the Shell requires.
     try {
@@ -1365,11 +1365,11 @@ vx_result platform_open_url(const std::string &url) {
             }
         }).detach();
     } catch (const std::exception &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-} // namespace vexel::window::desktop
+} // namespace miyov::window::desktop
 
 #endif // _WIN32

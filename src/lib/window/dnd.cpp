@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-window drag and drop: the state every backend shares and the public
+// miyov-window drag and drop: the state every backend shares and the public
 // C API. Backends translate their protocol (OLE, XDND, wl_data_device) into
 // post_drag() / post_drop() calls and read the app's answer
-// (vx_window_set_drop_action) back from the returned action.
+// (mv_window_set_drop_action) back from the returned action.
 //
-// A drag started by this process (vx_window_start_drag) is remembered in
+// A drag started by this process (mv_window_start_drag) is remembered in
 // SelfDrag so that drops on the process's own windows are marked
-// `from_self` and the source learns the outcome (VX_EVENT_DRAG_FINISHED).
+// `from_self` and the source learns the outcome (MV_EVENT_DRAG_FINISHED).
 // Headless windows have no OS drag: their drags stay inside the process and
-// are driven by vx_window_simulate_drop().
+// are driven by mv_window_simulate_drop().
 
 #include "window_impl.hpp"
 
@@ -18,23 +18,23 @@
 #include <cstring>
 #include <new>
 
-namespace vexel::window {
+namespace miyov::window {
 
 namespace {
 
-bool known_window(const vx_window *w) {
+bool known_window(const mv_window *w) {
     EventLoop &loop = EventLoop::instance();
     std::lock_guard<std::mutex> lock(loop.mutex);
     return is_registered_locked(w) && !w->closed;
 }
 
-void deliver(vx_window *w, const vx_event &ev) {
+void deliver(mv_window *w, const mv_event &ev) {
     EventLoop &loop = EventLoop::instance();
     post_event(w, ev);
     if (loop.modal_drag_depth > 0) {
         // Win32 DoDragDrop started by this process: the OS loop owns the
         // thread until the drag ends, so deliver now (the app's callback
-        // runs nested inside vx_window_start_drag).
+        // runs nested inside mv_window_start_drag).
         dispatch_nested();
     }
 }
@@ -64,12 +64,12 @@ size_t copy_out(const std::string &text, char *buffer, size_t size) {
     return text.size();
 }
 
-bool payload_from(const vx_drag_data *data, DragPayload &out) {
+bool payload_from(const mv_drag_data *data, DragPayload &out) {
     out = DragPayload{};
     if (data == nullptr) {
         return true;
     }
-    if (data->struct_size < sizeof(vx_drag_data)) {
+    if (data->struct_size < sizeof(mv_drag_data)) {
         return false;
     }
     if (data->text != nullptr) {
@@ -98,67 +98,67 @@ SelfDrag &self_drag() {
     return drag;
 }
 
-void window_destroyed_dnd(vx_window *w) {
+void window_destroyed_dnd(mv_window *w) {
     SelfDrag &d = self_drag();
     if (d.active && d.source == w) {
         d = SelfDrag{};
     }
 }
 
-uint32_t effective_drop_action(const vx_window &w) {
+uint32_t effective_drop_action(const mv_window &w) {
     if (!w.drag_inside) {
-        return VX_DRAG_ACTION_NONE;
+        return MV_DRAG_ACTION_NONE;
     }
-    const uint32_t allowed = w.drag_allowed != 0U ? w.drag_allowed : static_cast<uint32_t>(VX_DRAG_ACTION_COPY);
-    return (w.drop_action & allowed) != 0U ? w.drop_action : static_cast<uint32_t>(VX_DRAG_ACTION_NONE);
+    const uint32_t allowed = w.drag_allowed != 0U ? w.drag_allowed : static_cast<uint32_t>(MV_DRAG_ACTION_COPY);
+    return (w.drop_action & allowed) != 0U ? w.drop_action : static_cast<uint32_t>(MV_DRAG_ACTION_NONE);
 }
 
-uint32_t post_drag(vx_window *w, uint32_t type, vx_point logical, uint32_t formats, uint32_t allowed,
+uint32_t post_drag(mv_window *w, uint32_t type, mv_point logical, uint32_t formats, uint32_t allowed,
                    uint32_t modifiers) {
     if (w == nullptr || w->closed) {
-        return VX_DRAG_ACTION_NONE;
+        return MV_DRAG_ACTION_NONE;
     }
     const bool accepts = (formats & w->drop_formats) != 0U;
-    if (type == VX_EVENT_DRAG_ENTER) {
+    if (type == MV_EVENT_DRAG_ENTER) {
         if (!accepts) {
-            return VX_DRAG_ACTION_NONE;
+            return MV_DRAG_ACTION_NONE;
         }
         w->drag_inside = true;
-        w->drop_action = VX_DRAG_ACTION_NONE;
+        w->drop_action = MV_DRAG_ACTION_NONE;
         w->drag_allowed = allowed;
     } else if (!w->drag_inside) {
-        return VX_DRAG_ACTION_NONE;
+        return MV_DRAG_ACTION_NONE;
     }
-    vx_event ev = make_event(w, type);
+    mv_event ev = make_event(w, type);
     ev.data.drag.position = logical;
     ev.data.drag.formats = formats;
     ev.data.drag.actions = allowed;
     ev.data.drag.modifiers = modifiers;
     ev.data.drag.from_self = self_drag().active;
-    if (type == VX_EVENT_DRAG_LEAVE) {
+    if (type == MV_EVENT_DRAG_LEAVE) {
         w->drag_inside = false;
     }
     deliver(w, ev);
     return effective_drop_action(*w);
 }
 
-uint32_t post_drop(vx_window *w, vx_point logical, DragPayload &&data, uint32_t allowed, uint32_t modifiers) {
+uint32_t post_drop(mv_window *w, mv_point logical, DragPayload &&data, uint32_t allowed, uint32_t modifiers) {
     if (w == nullptr || w->closed || !w->drag_inside) {
-        return VX_DRAG_ACTION_NONE;
+        return MV_DRAG_ACTION_NONE;
     }
     w->drag_allowed = allowed;
     const uint32_t action = effective_drop_action(*w);
     const uint32_t formats = data.formats();
     w->drop_data = std::move(data);
     w->drag_inside = false;
-    if (action == VX_DRAG_ACTION_NONE) {
+    if (action == MV_DRAG_ACTION_NONE) {
         // Refused: the app sees the drag leave instead.
-        vx_event ev = make_event(w, VX_EVENT_DRAG_LEAVE);
+        mv_event ev = make_event(w, MV_EVENT_DRAG_LEAVE);
         ev.data.drag.from_self = self_drag().active;
         deliver(w, ev);
         return action;
     }
-    vx_event ev = make_event(w, VX_EVENT_DROP);
+    mv_event ev = make_event(w, MV_EVENT_DROP);
     ev.data.drag.position = logical;
     ev.data.drag.formats = formats;
     ev.data.drag.actions = allowed;
@@ -174,10 +174,10 @@ void finish_self_drag(uint32_t action) {
     if (!d.active) {
         return;
     }
-    vx_window *source = d.source;
+    mv_window *source = d.source;
     d = SelfDrag{};
     if (source != nullptr && known_window(source)) {
-        vx_event ev = make_event(source, VX_EVENT_DRAG_FINISHED);
+        mv_event ev = make_event(source, MV_EVENT_DRAG_FINISHED);
         ev.data.drag.action = action;
         ev.data.drag.from_self = true;
         post_event(source, ev);
@@ -255,22 +255,22 @@ std::string uri_list_from_paths(const std::vector<std::string> &paths) {
     return out;
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
-using vexel::window::DragPayload;
+using miyov::window::DragPayload;
 
 extern "C" {
 
-vx_result vx_window_set_drop_target(vx_window *window, uint32_t formats) {
-    if (window == nullptr || (formats & ~static_cast<uint32_t>(VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES)) != 0U) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_window_set_drop_target(mv_window *window, uint32_t formats) {
+    if (window == nullptr || (formats & ~static_cast<uint32_t>(MV_DRAG_FORMAT_TEXT | MV_DRAG_FORMAT_FILES)) != 0U) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (window->closed) {
-        return VX_ERROR_INVALID_STATE;
+        return MV_ERROR_INVALID_STATE;
     }
     if (window->native) {
-        const vx_result r = window->native->set_drop_target(formats);
-        if (VX_FAILED(r)) {
+        const mv_result r = window->native->set_drop_target(formats);
+        if (MV_FAILED(r)) {
             return r;
         }
     }
@@ -278,149 +278,149 @@ vx_result vx_window_set_drop_target(vx_window *window, uint32_t formats) {
     if (formats == 0U) {
         window->drag_inside = false;
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result vx_window_set_drop_action(vx_window *window, uint32_t action) {
-    if (window == nullptr || (action != VX_DRAG_ACTION_NONE && action != VX_DRAG_ACTION_COPY &&
-                              action != VX_DRAG_ACTION_MOVE && action != VX_DRAG_ACTION_LINK)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+mv_result mv_window_set_drop_action(mv_window *window, uint32_t action) {
+    if (window == nullptr || (action != MV_DRAG_ACTION_NONE && action != MV_DRAG_ACTION_COPY &&
+                              action != MV_DRAG_ACTION_MOVE && action != MV_DRAG_ACTION_LINK)) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     const bool changed = window->drop_action != action;
     window->drop_action = action;
     if (changed && window->drag_inside && window->native) {
         window->native->drop_action_changed();
     }
-    return VX_OK;
+    return MV_OK;
 }
 
-uint32_t vx_window_get_drop_action(const vx_window *window) {
-    return window != nullptr ? vexel::window::effective_drop_action(*window)
-                             : static_cast<uint32_t>(VX_DRAG_ACTION_NONE);
+uint32_t mv_window_get_drop_action(const mv_window *window) {
+    return window != nullptr ? miyov::window::effective_drop_action(*window)
+                             : static_cast<uint32_t>(MV_DRAG_ACTION_NONE);
 }
 
-size_t vx_drag_get_text(const vx_window *window, char *buffer, size_t buffer_size) {
+size_t mv_drag_get_text(const mv_window *window, char *buffer, size_t buffer_size) {
     if (buffer != nullptr && buffer_size > 0) {
         buffer[0] = '\0';
     }
     if (window == nullptr || !window->drop_data.has_text) {
         return 0;
     }
-    return vexel::window::copy_out(window->drop_data.text, buffer, buffer_size);
+    return miyov::window::copy_out(window->drop_data.text, buffer, buffer_size);
 }
 
-uint32_t vx_drag_get_file_count(const vx_window *window) {
+uint32_t mv_drag_get_file_count(const mv_window *window) {
     return window != nullptr ? static_cast<uint32_t>(window->drop_data.files.size()) : 0U;
 }
 
-size_t vx_drag_get_file(const vx_window *window, uint32_t index, char *buffer, size_t buffer_size) {
+size_t mv_drag_get_file(const mv_window *window, uint32_t index, char *buffer, size_t buffer_size) {
     if (buffer != nullptr && buffer_size > 0) {
         buffer[0] = '\0';
     }
     if (window == nullptr || index >= window->drop_data.files.size()) {
         return 0;
     }
-    return vexel::window::copy_out(window->drop_data.files[index], buffer, buffer_size);
+    return miyov::window::copy_out(window->drop_data.files[index], buffer, buffer_size);
 }
 
-vx_result vx_window_start_drag(vx_window *window, const vx_drag_data *data, uint32_t allowed_actions) {
-    constexpr uint32_t all = VX_DRAG_ACTION_COPY | VX_DRAG_ACTION_MOVE | VX_DRAG_ACTION_LINK;
+mv_result mv_window_start_drag(mv_window *window, const mv_drag_data *data, uint32_t allowed_actions) {
+    constexpr uint32_t all = MV_DRAG_ACTION_COPY | MV_DRAG_ACTION_MOVE | MV_DRAG_ACTION_LINK;
     if (window == nullptr || data == nullptr || allowed_actions == 0U || (allowed_actions & ~all) != 0U) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     DragPayload payload;
     try {
-        if (!vexel::window::payload_from(data, payload)) {
-            return VX_ERROR_INVALID_ARGUMENT;
+        if (!miyov::window::payload_from(data, payload)) {
+            return MV_ERROR_INVALID_ARGUMENT;
         }
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     if (payload.formats() == 0U) {
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
     if (window->closed) {
-        return VX_ERROR_INVALID_STATE;
+        return MV_ERROR_INVALID_STATE;
     }
-    vexel::window::SelfDrag &drag = vexel::window::self_drag();
+    miyov::window::SelfDrag &drag = miyov::window::self_drag();
     if (drag.active) {
-        return VX_ERROR_INVALID_STATE;
+        return MV_ERROR_INVALID_STATE;
     }
     try {
         drag.payload = payload;
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     drag.active = true;
     drag.source = window;
     drag.allowed = allowed_actions;
-    vx_result r = VX_ERROR_UNSUPPORTED;
+    mv_result r = MV_ERROR_UNSUPPORTED;
     if (window->native) {
         r = window->native->start_drag(payload, allowed_actions);
     }
-    if (r == VX_ERROR_UNSUPPORTED) {
-        // Headless: the drag stays in the process; vx_window_simulate_drop
+    if (r == MV_ERROR_UNSUPPORTED) {
+        // Headless: the drag stays in the process; mv_window_simulate_drop
         // moves it over this process's windows.
-        return VX_OK;
+        return MV_OK;
     }
-    if (VX_FAILED(r)) {
-        drag = vexel::window::SelfDrag{};
+    if (MV_FAILED(r)) {
+        drag = miyov::window::SelfDrag{};
     }
     return r;
 }
 
-vx_result vx_window_simulate_drop(vx_window *window, uint32_t type, vx_point position, const vx_drag_data *data,
+mv_result mv_window_simulate_drop(mv_window *window, uint32_t type, mv_point position, const mv_drag_data *data,
                                   uint32_t allowed_actions) {
-    if (window == nullptr || (type != VX_EVENT_DRAG_ENTER && type != VX_EVENT_DRAG_OVER &&
-                              type != VX_EVENT_DRAG_LEAVE && type != VX_EVENT_DROP)) {
-        return VX_ERROR_INVALID_ARGUMENT;
+    if (window == nullptr || (type != MV_EVENT_DRAG_ENTER && type != MV_EVENT_DRAG_OVER &&
+                              type != MV_EVENT_DRAG_LEAVE && type != MV_EVENT_DROP)) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    if (!vexel::window::known_window(window)) {
-        return VX_ERROR_INVALID_STATE;
+    if (!miyov::window::known_window(window)) {
+        return MV_ERROR_INVALID_STATE;
     }
     DragPayload payload;
-    vexel::window::SelfDrag &self = vexel::window::self_drag();
+    miyov::window::SelfDrag &self = miyov::window::self_drag();
     try {
         if (data != nullptr) {
-            if (!vexel::window::payload_from(data, payload)) {
-                return VX_ERROR_INVALID_ARGUMENT;
+            if (!miyov::window::payload_from(data, payload)) {
+                return MV_ERROR_INVALID_ARGUMENT;
             }
         } else if (self.active) {
             payload = self.payload; // a drag this process started
         }
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     if (allowed_actions == 0U) {
-        allowed_actions = self.active ? self.allowed : static_cast<uint32_t>(VX_DRAG_ACTION_COPY);
+        allowed_actions = self.active ? self.allowed : static_cast<uint32_t>(MV_DRAG_ACTION_COPY);
     }
     uint32_t formats = payload.formats();
-    if (data != nullptr && type == VX_EVENT_DRAG_ENTER) {
+    if (data != nullptr && type == MV_EVENT_DRAG_ENTER) {
         window->simulated_formats = formats;
-    } else if (data == nullptr && !self.active && type != VX_EVENT_DRAG_ENTER) {
+    } else if (data == nullptr && !self.active && type != MV_EVENT_DRAG_ENTER) {
         formats = window->simulated_formats; // OVER / LEAVE of a simulated drag: the ENTER's data
     }
-    if (type == VX_EVENT_DRAG_ENTER || type == VX_EVENT_DROP) {
+    if (type == MV_EVENT_DRAG_ENTER || type == MV_EVENT_DROP) {
         if ((formats & window->drop_formats) == 0U) {
-            return VX_ERROR_INVALID_STATE;
+            return MV_ERROR_INVALID_STATE;
         }
     }
-    if ((type == VX_EVENT_DRAG_OVER || type == VX_EVENT_DRAG_LEAVE) && !window->drag_inside) {
-        return VX_ERROR_INVALID_STATE;
+    if ((type == MV_EVENT_DRAG_OVER || type == MV_EVENT_DRAG_LEAVE) && !window->drag_inside) {
+        return MV_ERROR_INVALID_STATE;
     }
-    if (type == VX_EVENT_DROP) {
+    if (type == MV_EVENT_DROP) {
         if (!window->drag_inside) {
-            return VX_ERROR_INVALID_STATE; // simulate DRAG_ENTER (and let the app answer) first
+            return MV_ERROR_INVALID_STATE; // simulate DRAG_ENTER (and let the app answer) first
         }
-        const uint32_t action = vexel::window::post_drop(window, position, std::move(payload), allowed_actions, 0);
+        const uint32_t action = miyov::window::post_drop(window, position, std::move(payload), allowed_actions, 0);
         if (self.active) {
-            vexel::window::finish_self_drag(action);
+            miyov::window::finish_self_drag(action);
         }
     } else {
-        vexel::window::post_drag(window, type, position, formats, allowed_actions, 0);
+        miyov::window::post_drag(window, type, position, formats, allowed_actions, 0);
     }
-    vexel::window::wake_platform();
-    return VX_OK;
+    miyov::window::wake_platform();
+    return MV_OK;
 }
 
 } // extern "C"

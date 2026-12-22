@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vx_window_get_screen_bounds on Windows: a read-only query of the HWND,
+// mv_window_get_screen_bounds on Windows: a read-only query of the HWND,
 // computed on each call. Kept apart from backend_win32.cpp on purpose: the
 // window procedure and its message handling do not call it, so the Win32
-// window code is unchanged by it. No VX_EVENT_MOVE is sent on Windows (UI
+// window code is unchanged by it. No MV_EVENT_MOVE is sent on Windows (UI
 // Automation computes screen positions itself and does not need one).
 
 #include "window_impl.hpp"
@@ -20,16 +20,16 @@
 #include <windows.h>
 #include <dwmapi.h>
 
-namespace vexel::window {
+namespace miyov::window {
 
-bool query_screen_bounds_win32(const vx_window &window, vx_irect &client, vx_irect &frame) {
+bool query_screen_bounds_win32(const mv_window &window, mv_irect &client, mv_irect &frame) {
     if (!window.native) {
         return false;
     }
-    vx_surface_desc surface{};
+    mv_surface_desc surface{};
     surface.struct_size = sizeof(surface);
     window.native->describe_surface(surface);
-    if (surface.kind != VX_SURFACE_WIN32 || surface.native_window == nullptr) {
+    if (surface.kind != MV_SURFACE_WIN32 || surface.native_window == nullptr) {
         return false;
     }
     HWND hwnd = static_cast<HWND>(surface.native_window);
@@ -40,17 +40,17 @@ bool query_screen_bounds_win32(const vx_window &window, vx_irect &client, vx_ire
     POINT origin{0, 0};
     bool ok = GetClientRect(hwnd, &rc) != FALSE && ClientToScreen(hwnd, &origin) != FALSE;
     if (ok) {
-        client = vx_irect{static_cast<int32_t>(origin.x), static_cast<int32_t>(origin.y),
+        client = mv_irect{static_cast<int32_t>(origin.x), static_cast<int32_t>(origin.y),
                           static_cast<int32_t>(rc.right - rc.left), static_cast<int32_t>(rc.bottom - rc.top)};
         frame = client;
-        if ((window.flags & VX_WINDOW_BORDERLESS) == 0U) {
+        if ((window.flags & MV_WINDOW_BORDERLESS) == 0U) {
             // The visible frame (DWM), without the invisible resize borders
             // that GetWindowRect includes on Windows 10 and 11.
             constexpr DWORD kDwmaExtendedFrameBounds = 9; // DWMWA_EXTENDED_FRAME_BOUNDS
             RECT fr{};
             if (DwmGetWindowAttribute(hwnd, kDwmaExtendedFrameBounds, &fr, sizeof(fr)) == S_OK ||
                 GetWindowRect(hwnd, &fr) != FALSE) {
-                frame = vx_irect{static_cast<int32_t>(fr.left), static_cast<int32_t>(fr.top),
+                frame = mv_irect{static_cast<int32_t>(fr.left), static_cast<int32_t>(fr.top),
                                  static_cast<int32_t>(fr.right - fr.left), static_cast<int32_t>(fr.bottom - fr.top)};
             }
         }
@@ -61,19 +61,19 @@ bool query_screen_bounds_win32(const vx_window &window, vx_irect &client, vx_ire
     return ok;
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
 #else
 
-namespace vexel::window {
+namespace miyov::window {
 
-bool query_screen_bounds_win32(const vx_window &window, vx_irect &client, vx_irect &frame) {
+bool query_screen_bounds_win32(const mv_window &window, mv_irect &client, mv_irect &frame) {
     (void)window;
     (void)client;
     (void)frame;
     return false;
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
 #endif

@@ -1,9 +1,9 @@
-VexelUI Core (vexel-core)
-Copyright (c) 2026 The VexelUI Authors
+MiyovUI Core (miyov-core)
+Copyright (c) 2026 The MiyovUI Authors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-Third-party components linked into vexel-core builds (fetched at pinned
+Third-party components linked into miyov-core builds (fetched at pinned
 versions by CMake; their licenses apply to those parts):
 
   Blend2D        zlib License                     https://blend2d.com

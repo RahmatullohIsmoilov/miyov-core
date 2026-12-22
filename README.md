@@ -1,13 +1,13 @@
-# vexel-core
+# miyov-core
 
-The open-source core of **VexelUI**: a dual-mode GUI engine with a C++20
+The open-source core of **MiyovUI**: a dual-mode GUI engine with a C++20
 engine behind a strict C11 ABI. Licensed under [Apache-2.0](LICENSE).
 
 Current state: **Phase 6** of the master plan, the last phase before the
-v0.1 ABI freeze. Both layers are complete: Layer 1 (`libvexel`: window,
-render, text, layout, a11y) and Layer 2, the VexelUI framework (`vexel-ui`),
+v0.1 ABI freeze. Both layers are complete: Layer 1 (`libmiyov`: window,
+render, text, layout, a11y) and Layer 2, the MiyovUI framework (`miyov-ui`),
 built only on Layer 1's public C11 headers, both usable from C, C++20 and
-Python (`import vexel.core`, `import vexel`).
+Python (`import miyov.core`, `import miyov`).
 
 Phase 6, widget pack 2 and app features
 ([docs/checklists/phase-6.md](docs/checklists/phase-6.md)):
@@ -17,21 +17,21 @@ Phase 6, widget pack 2 and app features
   ComboBox with autocomplete and a Calendar, each with its accessibility
   node and full keyboard navigation.
 - **Animations and transitions:** property animations with easing curves,
-  enter and exit transitions, `vx_widget_destroy_animated`. The frame timer
+  enter and exit transitions, `mv_widget_destroy_animated`. The frame timer
   runs only while something animates, so idle stays at 0% CPU and no
   wakeups; reduced motion on the desktop is honored.
 - **Theming:** named styles, fonts and font size, accent colors following
   the OS accent by default.
-- **Model/view:** `vx_model` lists, trees and tables on reactive signals,
+- **Model/view:** `mv_model` lists, trees and tables on reactive signals,
   bound to List, Tree, Table and ComboBox, with sorting and live filtering.
-- **Localization** ([`include/vexel/i18n.h`](include/vexel/i18n.h)):
+- **Localization** ([`include/miyov/i18n.h`](include/miyov/i18n.h)):
   gettext `.po` catalogs, CLDR 46 plural rules, locale-aware numbers,
   currencies, dates and times.
-- **Printing** ([`include/vexel/print.h`](include/vexel/print.h)): printers
+- **Printing** ([`include/miyov/print.h`](include/miyov/print.h)): printers
   and the system print dialog on Windows and Linux, a built-in PDF writer,
   and a print preview window in Framework mode.
 - **Developer tools:** a widget inspector (Ctrl+Shift+I: tree, bounds,
-  properties) and hot reload for Python apps (`python -m vexel.reload app.py`).
+  properties) and hot reload for Python apps (`python -m miyov.reload app.py`).
 - **Budgets:** `bench_widget_pack2` keeps every frame < 16.7 ms and input to
   present <= 16.7 ms for each new widget, animations, the 5,000-row model and
   language and theme switches; `examples/framework_mode/app_features_gallery.cpp`
@@ -42,7 +42,7 @@ Phase 5, desktop integration
 ([docs/checklists/phase-5.md](docs/checklists/phase-5.md)): native file and
 folder dialogs and message boxes, a tray icon with a menu, OS notifications,
 drag and drop to, from and inside the app, several windows, owned windows
-and pop-outs ([`include/vexel/desktop.h`](include/vexel/desktop.h),
+and pop-outs ([`include/miyov/desktop.h`](include/miyov/desktop.h),
 `examples/framework_mode/desktop_demo.cpp`).
 
 Phase 4, the core widget pack
@@ -51,26 +51,26 @@ ProgressBar, Tooltip, TreeView, Menu/MenuBar, SpinBox, TextArea, Splitter,
 Image, Table, DatePicker and ColorPicker, plus the Python bindings for both
 layers (`examples/framework_mode/widget_pack_gallery.cpp`).
 
-Phase 3 recap: Layer 2, the VexelUI framework (`vexel-ui`,
-[`include/vexel/ui.h`](include/vexel/ui.h)), runs on top of the Layer 1
+Phase 3 recap: Layer 2, the MiyovUI framework (`miyov-ui`,
+[`include/miyov/ui.h`](include/miyov/ui.h)), runs on top of the Layer 1
 modules, using only their public C11 headers:
 
-- **Framework:** a retained widget tree laid out by `vexel-layout`,
+- **Framework:** a retained widget tree laid out by `miyov-layout`,
   reactive signals (number, text, computed, batched, bound two-way to widget
   properties), a Tab / Shift+Tab focus ring, window and app shortcuts, timers
-  and thread-safe posted tasks, and `vx_app_run()`, which paints only damaged
+  and thread-safe posted tasks, and `mv_app_run()`, which paints only damaged
   rectangles and sleeps in the OS between frames (0% CPU when idle).
-- **Chrome presets:** `VX_CHROME_MACOS`, `VX_CHROME_WIN11` and
-  `VX_CHROME_LINUX` draw the title bar, traffic lights or caption buttons,
+- **Chrome presets:** `MV_CHROME_MACOS`, `MV_CHROME_WIN11` and
+  `MV_CHROME_LINUX` draw the title bar, traffic lights or caption buttons,
   set the drag regions and hit testing, and pick matching light and dark
-  theme tokens. `vx_ui_window_set_chrome()` switches them at runtime on the
+  theme tokens. `mv_ui_window_set_chrome()` switches them at runtime on the
   next frame.
 - **12 widgets:** Button, Label, TextInput (caret, selection, clipboard,
   undo/redo, IME), ScrollView, ListView (only visible rows are shaped,
   painted and published to screen readers), Checkbox, Toggle, RadioGroup,
   Slider, Dropdown, Modal and ContextMenu. Each one publishes its
   accessibility node (role, name, state, value, actions) and works with
-  the keyboard alone. Plugins add more through `vx_register_widget_class`.
+  the keyboard alone. Plugins add more through `mv_register_widget_class`.
 - **Budgets (Section 5.1, CI):** every frame < 16.7 ms with about 550
   widgets, long multi-script text and a 10,000-row list; input to presented
   frame <= 16.7 ms (headless, and from a real XTest or SendInput key press);
@@ -83,17 +83,17 @@ modules, using only their public C11 headers:
 
 Phase 2 recap: Layer 1 has text, layout and accessibility:
 
-- **vexel-text:** HarfBuzz shaping, FreeType glyph atlas (grayscale,
+- **miyov-text:** HarfBuzz shaping, FreeType glyph atlas (grayscale,
   subpixel and color), font fallback chains (registered fonts, then
   fontconfig or DirectWrite per character), Unicode bidi and line breaking,
   multi-line layout, caret hit testing and movement, selection rects.
 - **IME:** typed text and input method composition on every backend:
   IMM32 on Windows, XIM (IBus, Fcitx) on X11, text-input-v3 plus
-  xkbcommon on Wayland (`vx_window_set_text_input_enabled`,
-  `VX_EVENT_IME_COMPOSITION`).
-- **vexel-layout:** a standalone Flexbox and Grid solver with incremental
+  xkbcommon on Wayland (`mv_window_set_text_input_enabled`,
+  `MV_EVENT_IME_COMPOSITION`).
+- **miyov-layout:** a standalone Flexbox and Grid solver with incremental
   relayout and a measure cache, no dependency on widgets or rendering.
-- **vexel-a11y:** an accessibility tree published through AccessKit to
+- **miyov-a11y:** an accessibility tree published through AccessKit to
   Windows UI Automation (Narrator) and Linux AT-SPI (Orca).
 - **Frame budget:** a 2,000-paragraph multi-script document scrolls and
   edits in under 16.7 ms per frame on the software renderer (CI gate).
@@ -103,47 +103,47 @@ Phase 2 recap: Layer 1 has text, layout and accessibility:
 
 Phase 1 recap:
 
-- **vexel-window:** Win32 borderless windows with Windows 11 DWM rounded
+- **miyov-window:** Win32 borderless windows with Windows 11 DWM rounded
   corners, DWM drop shadow, a blurred backdrop for translucent windows
   (system acrylic on Windows 11 22H2+, accent blur on Windows 11 21H2 and
   Windows 10 before 1803, accent acrylic on Windows 10 1803+;
-  `vx_window_backdrop_description()` says which), Aero Snap and snap layouts,
+  `mv_window_backdrop_description()` says which), Aero Snap and snap layouts,
   custom `WM_NCHITTEST` (drag regions, 8-way resize, caption buttons) and
   per-monitor DPI v2 (`WM_DPICHANGED`). Linux: Wayland (xdg-shell,
   client-side decorations, fractional scale) and X11 (Motif hints, EWMH
   move/resize, live scale from XSETTINGS Xft/DPI or Xft.dpi), falling back Wayland -> X11 -> headless. No desktop-specific code: tested on Xvfb with openbox, mutter (GNOME's window manager) and no window manager, and on headless sway and weston.
-- **vexel-render:** rounded rects, Gaussian drop shadows, linear gradients,
+- **miyov-render:** rounded rects, Gaussian drop shadows, linear gradients,
   clip stack and dirty-rect frames over Direct2D 1.1 (Windows), Blend2D
   (Linux without a GPU, and the fallback everywhere) and Vulkan (Linux with a
   hardware GPU).
 - **examples/library_mode/hello_window.cpp:** a macOS-style borderless window
   (traffic lights, translucent sidebar, draggable title bar) on a
-  caller-owned `while (vx_poll_events())` loop, 120 Hz while animating and
+  caller-owned `while (mv_poll_events())` loop, 120 Hz while animating and
   0% CPU and at most 1 wakeup per second (all threads) when idle.
 
 > **Placeholders:** every entry point whose real implementation belongs to a
 > later phase is tagged `PHASE 0 PLACEHOLDER` in its header and source, with
-> the phase that implements it. Most return `VX_ERROR_NOT_IMPLEMENTED`; a few
+> the phase that implements it. Most return `MV_ERROR_NOT_IMPLEMENTED`; a few
 > (headless window backend, CPU canvas, stored-but-unused callbacks) are
 > stand-ins. Search for that tag before relying on any behavior:
 > `grep -rn "PHASE 0 PLACEHOLDER" include src`.
 
-> **ABI status: unfrozen.** The C11 ABI (`VX_API_VERSION` 0.0.x) may change
+> **ABI status: unfrozen.** The C11 ABI (`MV_API_VERSION` 0.0.x) may change
 > in any way until the v0.1 freeze, which follows Phase 6.
 
 ## Layout
 
 ```
-include/vexel/          Public C11 ABI (the only thing consumers and vexel-pro see)
-  base.h                export macros, vx_api_version(), vx_result error codes, POD types
+include/miyov/          Public C11 ABI (the only thing consumers and miyov-pro see)
+  base.h                export macros, mv_api_version(), mv_result error codes, POD types
   window.h  render.h  text.h  layout.h
-  desktop.h             dialogs, tray icon, notifications (vexel-window)
+  desktop.h             dialogs, tray icon, notifications (miyov-window)
   a11y.h                accessibility tree, published through AccessKit (UIA / AT-SPI)
-  ui.h                  Layer 2: vx_app_run, windows with chrome presets, widgets, signals
-  vexel.h               master header: includes all of the above + plugin hooks
-src/lib/<module>/       Layer 1 (libvexel), C++20, private *_impl.hpp per module
-src/framework/          Layer 2 (vexel-ui), includes only <vexel/*.h>
-bindings/python/        nanobind bindings: import vexel (Layer 2), import vexel.core (Layer 1)
+  ui.h                  Layer 2: mv_app_run, windows with chrome presets, widgets, signals
+  miyov.h               master header: includes all of the above + plugin hooks
+src/lib/<module>/       Layer 1 (libmiyov), C++20, private *_impl.hpp per module
+src/framework/          Layer 2 (miyov-ui), includes only <miyov/*.h>
+bindings/python/        nanobind bindings: import miyov (Layer 2), import miyov.core (Layer 1)
 examples/library_mode/hello_window.cpp, text_editor.cpp
 examples/framework_mode/hello_app.cpp, widget_gallery.cpp, widget_pack_gallery.cpp, desktop_demo.cpp
 tests/                  unit tests + generated C11/C++20 header checks
@@ -153,28 +153,28 @@ cmake/                  warnings/sanitizers, size gate, layering gate
 
 `base.h` and `a11y.h` go beyond the five headers the plan lists: `base.h`
 holds the error codes and types every module shares, and `a11y.h` is the
-public header for the `vexel-a11y` target. `vexel.h` includes both.
+public header for the `miyov-a11y` target. `miyov.h` includes both.
 
 ## Targets
 
 | Target | Layer | Links | State |
 |---|---|---|---|
-| `vexel-base` | 1 | nothing | version + error strings, shared by all modules |
-| `vexel-window` | 1 | base (+ user32/dwmapi, libX11, libwayland-client) | Win32, Wayland, X11 and headless backends, caller-owned loop, dirty-rect invalidation, hit testing, DPI |
-| `vexel-render` | 1 | base (+ Blend2D, d2d1/d3d11/dxgi/dcomp) | Direct2D, Blend2D and Vulkan canvases, `vx_register_render_pass` |
-| `vexel-text` | 1 | base (+ FreeType, HarfBuzz, SheenBidi, libunibreak, libpng/zlib; fontconfig or dwrite) | shaping, fallback, wrapping, bidi carets, selections, glyph atlas |
-| `vexel-layout` | 1 | base | Flexbox and Grid solver, incremental, measure callbacks |
-| `vexel-a11y` | 1 | base (+ AccessKit C, prebuilt static) | node tree published to UI Automation and AT-SPI |
-| `vexel-ui` | 2 | all Layer 1 | `vx_app_run` loop, widget tree, signals, focus and shortcuts, chrome presets, 12 widgets, `vx_register_widget_class`, `vx_register_theme` |
+| `miyov-base` | 1 | nothing | version + error strings, shared by all modules |
+| `miyov-window` | 1 | base (+ user32/dwmapi, libX11, libwayland-client) | Win32, Wayland, X11 and headless backends, caller-owned loop, dirty-rect invalidation, hit testing, DPI |
+| `miyov-render` | 1 | base (+ Blend2D, d2d1/d3d11/dxgi/dcomp) | Direct2D, Blend2D and Vulkan canvases, `mv_register_render_pass` |
+| `miyov-text` | 1 | base (+ FreeType, HarfBuzz, SheenBidi, libunibreak, libpng/zlib; fontconfig or dwrite) | shaping, fallback, wrapping, bidi carets, selections, glyph atlas |
+| `miyov-layout` | 1 | base | Flexbox and Grid solver, incremental, measure callbacks |
+| `miyov-a11y` | 1 | base (+ AccessKit C, prebuilt static) | node tree published to UI Automation and AT-SPI |
+| `miyov-ui` | 2 | all Layer 1 | `mv_app_run` loop, widget tree, signals, focus and shortcuts, chrome presets, 12 widgets, `mv_register_widget_class`, `mv_register_theme` |
 
-Layer 1 modules never link each other (render consumes a `vx_surface_desc`
+Layer 1 modules never link each other (render consumes a `mv_surface_desc`
 instead of a window).
 
 ## Backends and runtime overrides
 
 | Surface | Window backend | Default renderer | Other renderers |
 |---|---|---|---|
-| Windows | `win32` | `direct2d` (hardware, WARP fallback; DirectComposition for `VX_WINDOW_TRANSPARENT`) | `software` (Blend2D + GDI) |
+| Windows | `win32` | `direct2d` (hardware, WARP fallback; DirectComposition for `MV_WINDOW_TRANSPARENT`) | `software` (Blend2D + GDI) |
 | Linux Wayland | `wayland` | `vulkan` on a hardware GPU, else `software` (Blend2D + wl_shm) | either, forced |
 | Linux X11 | `x11` | `vulkan` on a hardware GPU, else `software` (Blend2D + XPutImage) | either, forced |
 | none | `headless` | `software` | |
@@ -188,7 +188,7 @@ How Linux `AUTO` picks the renderer:
 2. Otherwise it starts Vulkan and rejects CPU devices (lavapipe, llvmpipe,
    SwiftShader). If no hardware device is usable, it uses Blend2D.
 
-`VEXEL_RENDER_BACKEND=vulkan` or `=software` forces either one.
+`MIYOV_RENDER_BACKEND=vulkan` or `=software` forces either one.
 
 Why software Vulkan is never picked: measured as private memory (the same
 measure as Task Manager on Windows), the Mesa lavapipe driver holds
@@ -200,12 +200,12 @@ measured in CI, because CI has no GPU.
 
 | Environment variable | Effect |
 |---|---|
-| `VEXEL_WINDOW_BACKEND=win32\|wayland\|x11\|headless` | Force the window backend (tests use `headless`). |
-| `VEXEL_RENDER_BACKEND=software\|vulkan\|direct2d` | Force the renderer when the app asks for `AUTO`. |
-| `VEXEL_SCALE=<float>` | DPI scale for X11 (overrides `Xft.dpi`) and headless windows. |
+| `MIYOV_WINDOW_BACKEND=win32\|wayland\|x11\|headless` | Force the window backend (tests use `headless`). |
+| `MIYOV_RENDER_BACKEND=software\|vulkan\|direct2d` | Force the renderer when the app asks for `AUTO`. |
+| `MIYOV_SCALE=<float>` | DPI scale for X11 (overrides `Xft.dpi`) and headless windows. |
 
 Blend2D (zlib license) is fetched at a pinned commit by CMake
-(`VEXEL_BLEND2D_COMMIT`) unless an installed `blend2d` CMake package is
+(`MIYOV_BLEND2D_COMMIT`) unless an installed `blend2d` CMake package is
 found. It is built static and without its JIT.
 
 Phase 2 dependencies, all fetched at pinned versions and linked statically:
@@ -213,29 +213,29 @@ FreeType 2.14.1 (FreeType License), HarfBuzz 15.2.0 (MIT), SheenBidi 3.1.0
 (Apache-2.0), libunibreak 8.0.1 (zlib), libpng 1.6.59 (libpng License) with
 zlib 1.3.2 (zlib) for bitmap color emoji, and the AccessKit C 0.24.0 release
 archive (MIT or Apache-2.0, prebuilt libraries checked against a pinned
-SHA-256; `VEXEL_WITH_ACCESSKIT=OFF` leaves it out). Offline builds: set
+SHA-256; `MIYOV_WITH_ACCESSKIT=OFF` leaves it out). Offline builds: set
 `FETCHCONTENT_SOURCE_DIR_<NAME>` to a local copy. See [NOTICE](NOTICE).
 
 ## Options
 
 | Option | Default | Effect |
 |---|---|---|
-| `VEXEL_ENABLE_SANITIZERS` | OFF | GCC/Clang: ASan + UBSan (+ LeakSanitizer on Linux). MSVC: ASan only. |
-| `VEXEL_BUILD_PYTHON` | OFF | Builds the nanobind module skeleton (`pip install nanobind` first). |
-| `VEXEL_BUILD_FRAMEWORK` | ON | Build `vexel-ui`. OFF proves Layer 1 stands alone. |
-| `VEXEL_BUILD_EXAMPLES` / `VEXEL_BUILD_TESTS` | ON at top level | |
-| `VEXEL_WARNINGS_AS_ERRORS` | ON | `-Werror` / `/WX` |
-| `VEXEL_MAX_BINARY_BYTES` | 5000000 | size gate for stripped `hello_window` |
-| `VEXEL_WITH_X11` / `VEXEL_WITH_WAYLAND` / `VEXEL_WITH_VULKAN` | ON | Linux backends; each is skipped with a message if its headers are missing. |
-| `VEXEL_REQUIRE_LINUX_BACKENDS` | OFF | Fail configuration unless X11, Wayland and Vulkan are all found (CI). |
-| `VEXEL_WITH_FONTCONFIG` | ON | Linux system font lookup for fallback (libfontconfig-dev). |
-| `VEXEL_WITH_PNG_GLYPHS` | ON | Bitmap color emoji fonts (CBDT/sbix PNG strikes such as Noto Color Emoji) through libpng. Off: those fonts are skipped and emoji fall back to monochrome fonts. |
-| `VEXEL_WITH_ACCESSKIT` | ON | Publish accessibility trees through AccessKit (downloads the 72 MB release archive once). |
+| `MIYOV_ENABLE_SANITIZERS` | OFF | GCC/Clang: ASan + UBSan (+ LeakSanitizer on Linux). MSVC: ASan only. |
+| `MIYOV_BUILD_PYTHON` | OFF | Builds the nanobind module skeleton (`pip install nanobind` first). |
+| `MIYOV_BUILD_FRAMEWORK` | ON | Build `miyov-ui`. OFF proves Layer 1 stands alone. |
+| `MIYOV_BUILD_EXAMPLES` / `MIYOV_BUILD_TESTS` | ON at top level | |
+| `MIYOV_WARNINGS_AS_ERRORS` | ON | `-Werror` / `/WX` |
+| `MIYOV_MAX_BINARY_BYTES` | 5000000 | size gate for stripped `hello_window` |
+| `MIYOV_WITH_X11` / `MIYOV_WITH_WAYLAND` / `MIYOV_WITH_VULKAN` | ON | Linux backends; each is skipped with a message if its headers are missing. |
+| `MIYOV_REQUIRE_LINUX_BACKENDS` | OFF | Fail configuration unless X11, Wayland and Vulkan are all found (CI). |
+| `MIYOV_WITH_FONTCONFIG` | ON | Linux system font lookup for fallback (libfontconfig-dev). |
+| `MIYOV_WITH_PNG_GLYPHS` | ON | Bitmap color emoji fonts (CBDT/sbix PNG strikes such as Noto Color Emoji) through libpng. Off: those fonts are skipped and emoji fall back to monochrome fonts. |
+| `MIYOV_WITH_ACCESSKIT` | ON | Publish accessibility trees through AccessKit (downloads the 72 MB release archive once). |
 
 ### Sanitizer split between Windows and Linux
 
 MSVC has no UndefinedBehaviorSanitizer, and LeakSanitizer isn't available
-with MSVC either. So `VEXEL_ENABLE_SANITIZERS=ON` gives:
+with MSVC either. So `MIYOV_ENABLE_SANITIZERS=ON` gives:
 
 - **Linux, GCC and Clang:** ASan + UBSan + LeakSanitizer, no recovery.
 - **Windows, MSVC:** ASan only.
@@ -246,15 +246,15 @@ ASan only.
 
 ## CI gates (`.github/workflows/ci.yml`)
 
-1. Every public header compiles standalone with `-std=c11 -Wpedantic -pedantic-errors -Werror` (GCC and Clang) and as C++20. The same check runs inside every CMake build (`vexel-c11-header-check`), MSVC included.
-2. `vexel-window` builds and passes its tests in a build where `vexel-ui` doesn't exist.
+1. Every public header compiles standalone with `-std=c11 -Wpedantic -pedantic-errors -Werror` (GCC and Clang) and as C++20. The same check runs inside every CMake build (`miyov-c11-header-check`), MSVC included.
+2. `miyov-window` builds and passes its tests in a build where `miyov-ui` doesn't exist.
 3. Linux GCC, Linux Clang and Windows MSVC builds with warnings as errors; Linux must find all three Linux backends.
 4. Sanitizers: GCC and Clang ASan+UBSan (also running `hello_window` on Xvfb and weston), MSVC ASan (see above).
 5. Stripped `hello_window` (Library mode) must be under 5 MB (about 2 MB with Blend2D linked in). The minimal Framework-mode app `hello_app` is reported against the same budget but not gated: AccessKit's screen-reader stack makes it about 7 MB on Linux and 3.8 MB on Windows.
-6. Idle budget: `hello_window --measure-idle` (at startup) and `hello_window --exercise --measure-idle` (after maximize, sidebar animation and restore, twice) must report **< 20 MB private working set when idle** (the Task Manager "Memory" column on Windows; Private_Dirty, its equivalent, on Linux; shared library pages are not counted) ~0% CPU and at most 1 wakeup per second counted over every thread in the process (frequent wakeups keep the CPU out of deep sleep even at 0% CPU; the output lists any thread that woke) on headless (ctest), X11 (Xvfb), Wayland (weston headless) and a real Win32 window with Direct2D. On Windows the 20 MB includes the GPU driver's memory in the process: an idle window releases its GPU device after 10 s, or at once when minimized or in the background, and draws the next frame on the CPU while the GPU comes back on a background thread (no stall; `--verbose` prints the measured times); ctest `budget.own_memory.*` repeats the run on WARP (`VEXEL_D3D_DRIVER=warp`) to show VexelUI's own share, and `tools\mem_matrix.cmd` compares the GPU settings on one machine. Numbers go to the job summary. Budgets planned for later phases (frame time, input latency, startup, memory under load, and a comparison with Win32, Dear ImGui, Qt, Tauri and Electron) are in [docs/roadmap-performance.md](docs/roadmap-performance.md).
+6. Idle budget: `hello_window --measure-idle` (at startup) and `hello_window --exercise --measure-idle` (after maximize, sidebar animation and restore, twice) must report **< 20 MB private working set when idle** (the Task Manager "Memory" column on Windows; Private_Dirty, its equivalent, on Linux; shared library pages are not counted) ~0% CPU and at most 1 wakeup per second counted over every thread in the process (frequent wakeups keep the CPU out of deep sleep even at 0% CPU; the output lists any thread that woke) on headless (ctest), X11 (Xvfb), Wayland (weston headless) and a real Win32 window with Direct2D. On Windows the 20 MB includes the GPU driver's memory in the process: an idle window releases its GPU device after 10 s, or at once when minimized or in the background, and draws the next frame on the CPU while the GPU comes back on a background thread (no stall; `--verbose` prints the measured times); ctest `budget.own_memory.*` repeats the run on WARP (`MIYOV_D3D_DRIVER=warp`) to show MiyovUI's own share, and `tools\mem_matrix.cmd` compares the GPU settings on one machine. Numbers go to the job summary. Budgets planned for later phases (frame time, input latency, startup, memory under load, and a comparison with Win32, Dear ImGui, Qt, Tauri and Electron) are in [docs/roadmap-performance.md](docs/roadmap-performance.md).
 7. Vulkan renderer on lavapipe with `VK_LAYER_KHRONOS_validation`: any validation message fails the job.
-8. `layering` test: `src/framework` may include only `<vexel/*.h>`.
-9. `VEXEL_BUILD_PYTHON` builds and imports on Windows and Linux.
+8. `layering` test: `src/framework` may include only `<miyov/*.h>`.
+9. `MIYOV_BUILD_PYTHON` builds and imports on Windows and Linux.
 10. Phase 2: text, layout (with a fuzz test) and accessibility unit tests;
     IME tests on Win32 (IMM32), X11 (XIM and a real IBus pinyin engine) and
     Wayland (sway with a stand-in input method); AccessKit read back through
@@ -289,7 +289,7 @@ Needs Visual Studio 2022 or 2026 with "Desktop development with C++"
 and git (CMake fetches Blend2D). Open the **x64 Native Tools Command Prompt**:
 
 ```bat
-cd path\to\vexel-core
+cd path\to\miyov-core
 cmake --preset windows-release
 cmake --build --preset windows-release
 ctest --preset windows-release
@@ -323,15 +323,15 @@ cmake --preset linux-asan && cmake --build --preset linux-asan && ctest --preset
 
 `libclang-rt-18-dev` is only needed for Clang sanitizer builds.
 
-## Plugin hooks (for vexel-pro)
+## Plugin hooks (for miyov-pro)
 
-`vexel.h` declares three registration entry points. Each takes a vtable that
+`miyov.h` declares three registration entry points. Each takes a vtable that
 starts with `struct_size` and `abi_version`, so the host rejects plugins built
-for an incompatible ABI (`VX_ERROR_ABI_MISMATCH`):
+for an incompatible ABI (`MV_ERROR_ABI_MISMATCH`):
 
-- `vx_register_widget_class(const vx_widget_class_vtable*, vx_widget_class_id*)`
-- `vx_register_render_pass(const vx_render_pass_vtable*, vx_render_pass_id*)`
-- `vx_register_theme(const vx_theme_vtable*, vx_theme_id*)`
+- `mv_register_widget_class(const mv_widget_class_vtable*, mv_widget_class_id*)`
+- `mv_register_render_pass(const mv_render_pass_vtable*, mv_render_pass_id*)`
+- `mv_register_theme(const mv_theme_vtable*, mv_theme_id*)`
 
-Dynamic plugin loading and `find_package(VexelCore)` packaging come with
-vexel-pro in Phase 5.
+Dynamic plugin loading and `find_package(MiyovCore)` packaging come with
+miyov-pro in Phase 5.

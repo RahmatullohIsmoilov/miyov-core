@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2), Phase 4 widget pack: Table.
+// miyov-ui (Layer 2), Phase 4 widget pack: Table.
 //
 // A header row of column titles over virtualized rows whose cells come
 // from a callback, like ListView: only the rows on screen are asked for
@@ -18,7 +18,7 @@
 #include <map>
 #include <new>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
@@ -30,28 +30,28 @@ struct Column {
     float x = 0.0f;      // laid out, relative to the table's inner left
     float w = 0.0f;
     TextBlock block;
-    vx_a11y_node *node = nullptr; // COLUMN_HEADER
+    mv_a11y_node *node = nullptr; // COLUMN_HEADER
 };
 
 struct RowNodes {
-    vx_a11y_node *row = nullptr;
-    std::vector<vx_a11y_node *> cells;
+    mv_a11y_node *row = nullptr;
+    std::vector<mv_a11y_node *> cells;
 };
 
-class Table final : public vx_widget {
+class Table final : public mv_widget {
   public:
-    explicit Table(UiWindow *w) : vx_widget(VX_WIDGET_TABLE, w) {}
+    explicit Table(UiWindow *w) : mv_widget(MV_WIDGET_TABLE, w) {}
     ~Table() override {
         drop_pool();
         drop_header();
     }
 
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_TABLE; }
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_TABLE; }
     bool focusable() const override { return true; }
     bool is_scroller() const override { return true; }
-    void default_style(vx_layout_style &st) override {
-        st.width = vx_dimension{100.0f, VX_UNIT_PERCENT};
-        st.height = vx_dimension{280.0f, VX_UNIT_POINTS};
+    void default_style(mv_layout_style &st) override {
+        st.width = mv_dimension{100.0f, MV_UNIT_PERCENT};
+        st.height = mv_dimension{280.0f, MV_UNIT_POINTS};
         st.flex_shrink = 1.0f;
     }
     void on_theme_changed() override {
@@ -73,24 +73,24 @@ class Table final : public vx_widget {
 
     // ---- API ------------------------------------------------------------------
 
-    vx_result add_column(const char *title, float width) {
+    mv_result add_column(const char *title, float width) {
         try {
             Column c;
             c.title = title;
             c.width = std::isfinite(width) ? width : 0.0f;
             columns_.push_back(std::move(c));
         } catch (const std::bad_alloc &) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         cache_.clear();
         drop_pool(); // rows now have one more cell
         sync_header();
         relayout();
-        return VX_OK;
+        return MV_OK;
     }
     size_t column_count() const { return columns_.size(); }
     size_t current_column() const { return col_; }
-    vx_result set_source(size_t rows, vx_table_text_fn fn, void *userdata) {
+    mv_result set_source(size_t rows, mv_table_text_fn fn, void *userdata) {
         count_ = rows;
         fn_ = fn;
         userdata_ = userdata;
@@ -98,25 +98,25 @@ class Table final : public vx_widget {
         if (selected_ >= static_cast<long>(count_)) {
             selected_ = -1;
             notify_value_binding();
-            emit(VX_WIDGET_ON_CHANGE);
+            emit(MV_WIDGET_ON_CHANGE);
         }
         s_.content = static_cast<float>(count_) * row_height();
         s_.clamp();
         invalidate();
         update_a11y();
-        return VX_OK;
+        return MV_OK;
     }
-    vx_result scroll_to_row(size_t row) {
+    mv_result scroll_to_row(size_t row) {
         if (row >= count_) {
-            return VX_ERROR_INVALID_ARGUMENT;
+            return MV_ERROR_INVALID_ARGUMENT;
         }
         ensure_visible(static_cast<long>(row));
-        return VX_OK;
+        return MV_OK;
     }
 
     // ---- layout and input ------------------------------------------------------
 
-    void placed_self(vx_point &offset) override {
+    void placed_self(mv_point &offset) override {
         (void)offset;
         layout_columns();
         s_.viewport = std::max(0.0f, frame.height - 2.0f - header_height());
@@ -128,7 +128,7 @@ class Table final : public vx_widget {
         sync_rows();
     }
 
-    bool on_wheel(const vx_event_wheel &w, vx_point p) override {
+    bool on_wheel(const mv_event_wheel &w, mv_point p) override {
         (void)p;
         if (!s_.can_scroll() || w.delta_y == 0.0f) {
             return false;
@@ -137,57 +137,57 @@ class Table final : public vx_widget {
         return true;
     }
 
-    bool on_key(const vx_event_key &k) override {
-        if ((k.modifiers & (VX_MOD_ALT | VX_MOD_SUPER | VX_MOD_SHIFT)) != 0U || count_ == 0) {
+    bool on_key(const mv_event_key &k) override {
+        if ((k.modifiers & (MV_MOD_ALT | MV_MOD_SUPER | MV_MOD_SHIFT)) != 0U || count_ == 0) {
             return false;
         }
-        const bool ctrl = (k.modifiers & VX_MOD_CTRL) != 0U;
+        const bool ctrl = (k.modifiers & MV_MOD_CTRL) != 0U;
         const long page = std::max(1L, static_cast<long>(std::floor(s_.viewport / row_height())) - 1);
         const long last = static_cast<long>(count_) - 1;
         const long cur = selected_;
         if (ctrl) {
             // Ctrl+Home / Ctrl+End: first / last row (Home and End are the
             // first and last cell of the row, as in spreadsheets and grids).
-            if (k.keycode == VX_KEY_HOME) {
+            if (k.keycode == MV_KEY_HOME) {
                 select(0, true);
                 return true;
             }
-            if (k.keycode == VX_KEY_END) {
+            if (k.keycode == MV_KEY_END) {
                 select(last, true);
                 return true;
             }
             return false;
         }
         switch (k.keycode) {
-        case VX_KEY_UP:
+        case MV_KEY_UP:
             select(cur < 0 ? 0 : std::max(0L, cur - 1), true);
             return true;
-        case VX_KEY_DOWN:
+        case MV_KEY_DOWN:
             select(cur < 0 ? 0 : std::min(last, cur + 1), true);
             return true;
-        case VX_KEY_PAGE_UP:
+        case MV_KEY_PAGE_UP:
             select(std::max(0L, (cur < 0 ? 0 : cur) - page), true);
             return true;
-        case VX_KEY_PAGE_DOWN:
+        case MV_KEY_PAGE_DOWN:
             select(std::min(last, (cur < 0 ? 0 : cur) + page), true);
             return true;
-        case VX_KEY_HOME:
+        case MV_KEY_HOME:
             set_column(0);
             return true;
-        case VX_KEY_END:
+        case MV_KEY_END:
             set_column(columns_.empty() ? 0 : columns_.size() - 1);
             return true;
-        case VX_KEY_LEFT:
+        case MV_KEY_LEFT:
             set_column(col_ > 0 ? col_ - 1 : 0);
             return true;
-        case VX_KEY_RIGHT:
+        case MV_KEY_RIGHT:
             set_column(col_ + 1 < columns_.size() ? col_ + 1 : col_);
             return true;
-        case VX_KEY_ENTER:
-        case VX_KEY_KP_ENTER:
-        case VX_KEY_SPACE:
+        case MV_KEY_ENTER:
+        case MV_KEY_KP_ENTER:
+        case MV_KEY_SPACE:
             if (selected_ >= 0) {
-                emit(VX_WIDGET_ON_ACTIVATE);
+                emit(MV_WIDGET_ON_ACTIVATE);
             } else {
                 select(0, true);
             }
@@ -198,7 +198,7 @@ class Table final : public vx_widget {
     }
 
     bool on_mouse_down(const MouseEvent &e) override {
-        if (e.button != VX_MOUSE_LEFT) {
+        if (e.button != MV_MOUSE_LEFT) {
             return false;
         }
         if (s_.over_bar(body(), e.pos)) {
@@ -218,7 +218,7 @@ class Table final : public vx_widget {
                 window->sync_a11y_focus();
             }
             if (e.clicks >= 2) {
-                emit(VX_WIDGET_ON_ACTIVATE);
+                emit(MV_WIDGET_ON_ACTIVATE);
             }
         }
         return false;
@@ -237,7 +237,7 @@ class Table final : public vx_widget {
         s_.dragging = false;
         invalidate();
     }
-    void on_mouse_move(vx_point p) override {
+    void on_mouse_move(mv_point p) override {
         const bool bar = s_.over_bar(body(), p);
         const long row = bar ? -1 : row_at(p);
         if (row != hot_ || bar != bar_hot_) {
@@ -245,7 +245,7 @@ class Table final : public vx_widget {
             hot_ = row;
             bar_hot_ = bar;
             invalidate_row(hot_);
-            invalidate(vx_rect{frame.x + frame.width - kScrollBarHit, frame.y, kScrollBarHit, frame.height});
+            invalidate(mv_rect{frame.x + frame.width - kScrollBarHit, frame.y, kScrollBarHit, frame.height});
         }
     }
     void on_hover(bool inside) override {
@@ -265,54 +265,54 @@ class Table final : public vx_widget {
             p.focus_ring(frame, r);
         }
         p.bordered(frame, r, t.surface, t.control_border);
-        const vx_rect in = inset(frame, 1.0f, 1.0f);
-        const vx_color saved = p.bg;
+        const mv_rect in = inset(frame, 1.0f, 1.0f);
+        const mv_color saved = p.bg;
         // Header.
-        const vx_rect head{in.x, in.y, in.width, header_height()};
-        const vx_rect head_clip = intersect(head, visible);
+        const mv_rect head{in.x, in.y, in.width, header_height()};
+        const mv_rect head_clip = intersect(head, visible);
         if (!empty(head_clip)) {
             p.push_clip(head_clip);
             p.fill(head, t.control_bg);
-            p.fill(vx_rect{head.x, head.y + head.height - 1.0f, head.width, 1.0f}, t.control_border);
+            p.fill(mv_rect{head.x, head.y + head.height - 1.0f, head.width, 1.0f}, t.control_border);
             p.bg = t.control_bg;
             for (size_t c = 0; c < columns_.size(); ++c) {
                 Column &col = columns_[c];
-                col.block.update(text_context(), font(1.0f, VX_FONT_WEIGHT_SEMIBOLD), col.title, -1.0f);
-                const vx_rect cell{in.x + col.x, head.y, col.w, head.height - 1.0f};
-                const vx_rect clip = intersect(inset(cell, kCellPad * 0.5f, 0.0f), head_clip);
+                col.block.update(text_context(), font(1.0f, MV_FONT_WEIGHT_SEMIBOLD), col.title, -1.0f);
+                const mv_rect cell{in.x + col.x, head.y, col.w, head.height - 1.0f};
+                const mv_rect clip = intersect(inset(cell, kCellPad * 0.5f, 0.0f), head_clip);
                 p.text(col.block,
-                       vx_point{cell.x + kCellPad, cell.y + std::round((cell.height - col.block.size().height) * 0.5f)},
+                       mv_point{cell.x + kCellPad, cell.y + std::round((cell.height - col.block.size().height) * 0.5f)},
                        on ? t.text_secondary : t.text_disabled, &clip);
                 if (c + 1 < columns_.size()) {
-                    p.fill(vx_rect{cell.x + cell.width - 1.0f, cell.y + 6.0f, 1.0f, cell.height - 12.0f},
+                    p.fill(mv_rect{cell.x + cell.width - 1.0f, cell.y + 6.0f, 1.0f, cell.height - 12.0f},
                            t.control_border);
                 }
             }
             p.pop_clip();
         }
         // Rows.
-        const vx_rect b = body();
-        const vx_rect clip = intersect(b, visible);
+        const mv_rect b = body();
+        const mv_rect clip = intersect(b, visible);
         if (empty(clip)) {
             p.bg = saved;
             return;
         }
         p.push_clip(clip);
         const float rh = row_height();
-        vx_font *f = font();
-        const vx_rect area = intersect(clip, p.damage);
+        mv_font *f = font();
+        const mv_rect area = intersect(clip, p.damage);
         const long first = std::max(0L, static_cast<long>(std::floor((area.y - b.y + s_.offset) / rh)));
         const long last = std::min(static_cast<long>(count_),
                                    static_cast<long>(std::ceil((area.y + area.height - b.y + s_.offset) / rh)));
         char small[256];
         std::string big;
         for (long i = first; i < last; ++i) {
-            const vx_rect row = row_rect(i);
+            const mv_rect row = row_rect(i);
             const bool sel = i == selected_;
-            vx_color fg = on ? t.text : t.text_disabled;
+            mv_color fg = on ? t.text : t.text_disabled;
             p.bg = t.surface;
             if (sel) {
-                const vx_color fill = has_focus() ? t.selection : mix(t.selection, t.control_pressed, 0.6f);
+                const mv_color fill = has_focus() ? t.selection : mix(t.selection, t.control_pressed, 0.6f);
                 p.round(inset(row, 3.0f, 1.0f), r, fill);
                 p.bg = fill;
                 if (has_focus()) {
@@ -322,7 +322,7 @@ class Table final : public vx_widget {
                 p.round(inset(row, 3.0f, 1.0f), r, t.control_hover);
                 p.bg = t.control_hover;
             } else if ((i & 1) == 1) {
-                const vx_color stripe = mix(t.surface, t.control_bg, 0.5f);
+                const mv_color stripe = mix(t.surface, t.control_bg, 0.5f);
                 p.fill(row, stripe);
                 p.bg = stripe;
             }
@@ -333,12 +333,12 @@ class Table final : public vx_widget {
             }
             for (size_t c = 0; c < columns_.size(); ++c) {
                 const Column &col = columns_[c];
-                const vx_rect cell{b.x + col.x, row.y, col.w, rh};
+                const mv_rect cell{b.x + col.x, row.y, col.w, rh};
                 const char *txt = cell_text(static_cast<size_t>(i), c, small, sizeof(small), big);
                 cells[c].update(text_context(), f, txt, -1.0f);
-                const vx_rect text_clip = intersect(inset(cell, kCellPad * 0.5f, 0.0f), clip);
+                const mv_rect text_clip = intersect(inset(cell, kCellPad * 0.5f, 0.0f), clip);
                 p.text(cells[c],
-                       vx_point{cell.x + kCellPad, cell.y + std::round((rh - cells[c].size().height) * 0.5f)}, fg,
+                       mv_point{cell.x + kCellPad, cell.y + std::round((rh - cells[c].size().height) * 0.5f)}, fg,
                        &text_clip);
                 if (sel && c == col_ && has_focus() && window->focus_visible && columns_.size() > 1) {
                     p.outline(inset(cell, 2.0f, 2.0f), fg, 1.0f); // the current cell
@@ -364,16 +364,16 @@ class Table final : public vx_widget {
     // ---- accessibility ----------------------------------------------------------
 
     void update_a11y() override {
-        vx_widget::update_a11y();
+        mv_widget::update_a11y();
         if (a11y == nullptr) {
             return;
         }
-        vx_a11y_node_set_table_size(a11y, static_cast<uint32_t>(std::min<size_t>(count_ + 1, UINT32_MAX - 1)),
+        mv_a11y_node_set_table_size(a11y, static_cast<uint32_t>(std::min<size_t>(count_ + 1, UINT32_MAX - 1)),
                                     static_cast<uint32_t>(columns_.size()));
         sync_header();
         sync_rows();
     }
-    vx_a11y_node *a11y_focus_node() override {
+    mv_a11y_node *a11y_focus_node() override {
         const long first = first_visible();
         if (selected_ >= first && selected_ - first < static_cast<long>(pool_.size())) {
             const RowNodes &rn = pool_[static_cast<size_t>(selected_ - first)];
@@ -384,12 +384,12 @@ class Table final : public vx_widget {
         }
         return a11y;
     }
-    bool owns_a11y_node(vx_a11y_node_id id) const override {
-        if (vx_widget::owns_a11y_node(id) || (header_ != nullptr && vx_a11y_node_get_id(header_) == id)) {
+    bool owns_a11y_node(mv_a11y_node_id id) const override {
+        if (mv_widget::owns_a11y_node(id) || (header_ != nullptr && mv_a11y_node_get_id(header_) == id)) {
             return true;
         }
         for (const Column &c : columns_) {
-            if (c.node != nullptr && vx_a11y_node_get_id(c.node) == id) {
+            if (c.node != nullptr && mv_a11y_node_get_id(c.node) == id) {
                 return true;
             }
         }
@@ -401,13 +401,13 @@ class Table final : public vx_widget {
         long rel = 0;
         size_t col = 0;
         if (!find(a.target, rel, col)) {
-            return vx_widget::on_a11y_action(a);
+            return mv_widget::on_a11y_action(a);
         }
         const long row = first_visible() + rel;
         switch (a.action) {
-        case VX_A11Y_ACTION_CLICK:
-        case VX_A11Y_ACTION_FOCUS:
-            if (a.action == VX_A11Y_ACTION_FOCUS) {
+        case MV_A11Y_ACTION_CLICK:
+        case MV_A11Y_ACTION_FOCUS:
+            if (a.action == MV_A11Y_ACTION_FOCUS) {
                 if (!can_focus()) {
                     return false;
                 }
@@ -422,7 +422,7 @@ class Table final : public vx_widget {
                 window->sync_a11y_focus();
             }
             return true;
-        case VX_A11Y_ACTION_SCROLL_INTO_VIEW:
+        case MV_A11Y_ACTION_SCROLL_INTO_VIEW:
             ensure_visible(row);
             return true;
         default:
@@ -432,27 +432,27 @@ class Table final : public vx_widget {
 
   private:
     float row_height() const {
-        vx_font *f = font();
-        vx_font_metrics m{};
+        mv_font *f = font();
+        mv_font_metrics m{};
         if (f != nullptr) {
-            vx_font_get_metrics(f, &m);
+            mv_font_get_metrics(f, &m);
         }
         return std::round(std::max(m.line_height, theme().font_size * 1.2f) + 10.0f);
     }
     float header_height() const { return row_height() + 2.0f; }
-    vx_rect body() const {
-        const vx_rect in = inset(frame, 1.0f, 1.0f);
+    mv_rect body() const {
+        const mv_rect in = inset(frame, 1.0f, 1.0f);
         const float hh = header_height();
-        return vx_rect{in.x, in.y + hh, in.width, std::max(0.0f, in.height - hh)};
+        return mv_rect{in.x, in.y + hh, in.width, std::max(0.0f, in.height - hh)};
     }
-    vx_rect row_rect(long row) const {
-        const vx_rect b = body();
+    mv_rect row_rect(long row) const {
+        const mv_rect b = body();
         const float rh = row_height();
-        return vx_rect{b.x, b.y + static_cast<float>(row) * rh - s_.offset, b.width, rh};
+        return mv_rect{b.x, b.y + static_cast<float>(row) * rh - s_.offset, b.width, rh};
     }
     long first_visible() const { return static_cast<long>(std::floor(s_.offset / row_height())); }
-    long row_at(vx_point p) const {
-        const vx_rect b = body();
+    long row_at(mv_point p) const {
+        const mv_rect b = body();
         if (!contains(b, p)) {
             return -1;
         }
@@ -539,7 +539,7 @@ class Table final : public vx_widget {
             window->sync_a11y_focus();
         }
         notify_value_binding();
-        emit(VX_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_ON_CHANGE);
     }
     void ensure_visible(long row) {
         if (s_.viewport <= 0.0f) {
@@ -570,15 +570,15 @@ class Table final : public vx_widget {
     }
 
     // pool_ index and column of a row or cell node (column SIZE_MAX: the row).
-    bool find(vx_a11y_node_id id, long &rel, size_t &col) const {
+    bool find(mv_a11y_node_id id, long &rel, size_t &col) const {
         for (size_t j = 0; j < pool_.size(); ++j) {
-            if (vx_a11y_node_get_id(pool_[j].row) == id) {
+            if (mv_a11y_node_get_id(pool_[j].row) == id) {
                 rel = static_cast<long>(j);
                 col = SIZE_MAX;
                 return true;
             }
             for (size_t c = 0; c < pool_[j].cells.size(); ++c) {
-                if (vx_a11y_node_get_id(pool_[j].cells[c]) == id) {
+                if (mv_a11y_node_get_id(pool_[j].cells[c]) == id) {
                     rel = static_cast<long>(j);
                     col = c;
                     return true;
@@ -592,32 +592,32 @@ class Table final : public vx_widget {
             return;
         }
         if (header_ == nullptr) {
-            if (vx_a11y_node_add_child(a11y, VX_A11Y_ROLE_ROW, &header_) != VX_OK) {
+            if (mv_a11y_node_add_child(a11y, MV_A11Y_ROLE_ROW, &header_) != MV_OK) {
                 return;
             }
             window->register_node(this, header_);
         }
-        vx_a11y_node_set_table_index(header_, 0, VX_A11Y_NO_INDEX);
-        const vx_rect in = inset(frame, 1.0f, 1.0f);
+        mv_a11y_node_set_table_index(header_, 0, MV_A11Y_NO_INDEX);
+        const mv_rect in = inset(frame, 1.0f, 1.0f);
         const float hh = header_height();
         if (placed) {
-            const vx_rect hb{in.x, in.y, in.width, hh};
-            vx_a11y_node_set_bounds(header_, &hb);
+            const mv_rect hb{in.x, in.y, in.width, hh};
+            mv_a11y_node_set_bounds(header_, &hb);
         }
         for (size_t c = 0; c < columns_.size(); ++c) {
             Column &col = columns_[c];
             if (col.node == nullptr) {
-                if (vx_a11y_node_add_child(header_, VX_A11Y_ROLE_COLUMN_HEADER, &col.node) != VX_OK) {
+                if (mv_a11y_node_add_child(header_, MV_A11Y_ROLE_COLUMN_HEADER, &col.node) != MV_OK) {
                     break;
                 }
                 window->register_node(this, col.node);
             }
-            vx_a11y_node_set_label(col.node, col.title.c_str());
-            vx_a11y_node_set_table_index(col.node, 0, static_cast<uint32_t>(c));
-            vx_a11y_node_set_state(col.node, is_shown_in_tree() ? 0U : static_cast<uint32_t>(VX_A11Y_STATE_HIDDEN));
+            mv_a11y_node_set_label(col.node, col.title.c_str());
+            mv_a11y_node_set_table_index(col.node, 0, static_cast<uint32_t>(c));
+            mv_a11y_node_set_state(col.node, is_shown_in_tree() ? 0U : static_cast<uint32_t>(MV_A11Y_STATE_HIDDEN));
             if (placed) {
-                const vx_rect cb{in.x + col.x, in.y, col.w, hh};
-                vx_a11y_node_set_bounds(col.node, &cb);
+                const mv_rect cb{in.x + col.x, in.y, col.w, hh};
+                mv_a11y_node_set_bounds(col.node, &cb);
             }
         }
         window->a11y_dirty = true;
@@ -638,24 +638,24 @@ class Table final : public vx_widget {
         }
         while (pool_.size() < want) {
             RowNodes rn;
-            if (vx_a11y_node_add_child(a11y, VX_A11Y_ROLE_ROW, &rn.row) != VX_OK) {
+            if (mv_a11y_node_add_child(a11y, MV_A11Y_ROLE_ROW, &rn.row) != MV_OK) {
                 break;
             }
-            vx_a11y_node_add_action(rn.row, VX_A11Y_ACTION_CLICK);
-            vx_a11y_node_add_action(rn.row, VX_A11Y_ACTION_SCROLL_INTO_VIEW);
+            mv_a11y_node_add_action(rn.row, MV_A11Y_ACTION_CLICK);
+            mv_a11y_node_add_action(rn.row, MV_A11Y_ACTION_SCROLL_INTO_VIEW);
             window->register_node(this, rn.row);
             for (size_t c = 0; c < columns_.size(); ++c) {
-                vx_a11y_node *cell = nullptr;
-                if (vx_a11y_node_add_child(rn.row, VX_A11Y_ROLE_CELL, &cell) != VX_OK) {
+                mv_a11y_node *cell = nullptr;
+                if (mv_a11y_node_add_child(rn.row, MV_A11Y_ROLE_CELL, &cell) != MV_OK) {
                     break;
                 }
-                vx_a11y_node_add_action(cell, VX_A11Y_ACTION_CLICK);
+                mv_a11y_node_add_action(cell, MV_A11Y_ACTION_CLICK);
                 window->register_node(this, cell);
                 rn.cells.push_back(cell);
             }
             pool_.push_back(std::move(rn));
         }
-        const vx_rect b = body();
+        const mv_rect b = body();
         char small[256];
         std::string big;
         std::string row_label;
@@ -666,45 +666,45 @@ class Table final : public vx_widget {
             row_label.clear();
             for (size_t c = 0; c < rn.cells.size(); ++c) {
                 const char *txt = cell_text(row, c, small, sizeof(small), big);
-                vx_a11y_node_set_label(rn.cells[c], txt);
-                vx_a11y_node_set_table_index(rn.cells[c], row_index, static_cast<uint32_t>(c));
-                uint32_t cst = VX_A11Y_STATE_FOCUSABLE;
+                mv_a11y_node_set_label(rn.cells[c], txt);
+                mv_a11y_node_set_table_index(rn.cells[c], row_index, static_cast<uint32_t>(c));
+                uint32_t cst = MV_A11Y_STATE_FOCUSABLE;
                 if (static_cast<long>(row) == selected_ && c == col_) {
-                    cst |= VX_A11Y_STATE_SELECTED;
+                    cst |= MV_A11Y_STATE_SELECTED;
                 }
                 if (!is_shown_in_tree()) {
-                    cst |= VX_A11Y_STATE_HIDDEN;
+                    cst |= MV_A11Y_STATE_HIDDEN;
                 }
-                vx_a11y_node_set_state(rn.cells[c], cst);
+                mv_a11y_node_set_state(rn.cells[c], cst);
                 const Column &col = columns_[c];
-                const vx_rect cb = intersect(vx_rect{b.x + col.x, b.y + static_cast<float>(row) * rh - s_.offset, col.w, rh}, b);
-                vx_a11y_node_set_bounds(rn.cells[c], &cb);
+                const mv_rect cb = intersect(mv_rect{b.x + col.x, b.y + static_cast<float>(row) * rh - s_.offset, col.w, rh}, b);
+                mv_a11y_node_set_bounds(rn.cells[c], &cb);
                 if (c > 0) {
                     row_label += ", ";
                 }
                 row_label += txt;
             }
-            vx_a11y_node_set_label(rn.row, row_label.c_str());
-            vx_a11y_node_set_table_index(rn.row, row_index, VX_A11Y_NO_INDEX);
-            const vx_rect rb = intersect(row_rect(static_cast<long>(row)), b);
-            vx_a11y_node_set_bounds(rn.row, &rb);
-            uint32_t st = VX_A11Y_STATE_FOCUSABLE;
+            mv_a11y_node_set_label(rn.row, row_label.c_str());
+            mv_a11y_node_set_table_index(rn.row, row_index, MV_A11Y_NO_INDEX);
+            const mv_rect rb = intersect(row_rect(static_cast<long>(row)), b);
+            mv_a11y_node_set_bounds(rn.row, &rb);
+            uint32_t st = MV_A11Y_STATE_FOCUSABLE;
             if (static_cast<long>(row) == selected_) {
-                st |= VX_A11Y_STATE_SELECTED;
+                st |= MV_A11Y_STATE_SELECTED;
             }
             if (!is_shown_in_tree()) {
-                st |= VX_A11Y_STATE_HIDDEN;
+                st |= MV_A11Y_STATE_HIDDEN;
             }
-            vx_a11y_node_set_state(rn.row, st);
+            mv_a11y_node_set_state(rn.row, st);
         }
         window->a11y_dirty = true;
     }
     void drop_row(RowNodes &rn) {
-        for (vx_a11y_node *c : rn.cells) {
+        for (mv_a11y_node *c : rn.cells) {
             window->unregister_node(c);
         }
         window->unregister_node(rn.row);
-        vx_a11y_node_remove(rn.row); // and its cells
+        mv_a11y_node_remove(rn.row); // and its cells
         rn.cells.clear();
     }
     void drop_pool() {
@@ -725,14 +725,14 @@ class Table final : public vx_widget {
         }
         if (header_ != nullptr) {
             window->unregister_node(header_);
-            vx_a11y_node_remove(header_);
+            mv_a11y_node_remove(header_);
             header_ = nullptr;
         }
     }
 
     std::vector<Column> columns_;
     size_t count_ = 0;
-    vx_table_text_fn fn_ = nullptr;
+    mv_table_text_fn fn_ = nullptr;
     void *userdata_ = nullptr;
     long selected_ = -1;
     size_t col_ = 0;
@@ -740,22 +740,22 @@ class Table final : public vx_widget {
     bool bar_hot_ = false;
     Scroller s_;
     std::map<size_t, std::vector<TextBlock>> cache_;
-    vx_a11y_node *header_ = nullptr;
+    mv_a11y_node *header_ = nullptr;
     std::vector<RowNodes> pool_;
 };
 
 } // namespace
 
-std::unique_ptr<vx_widget> make_table(UiWindow *window) { return std::make_unique<Table>(window); }
+std::unique_ptr<mv_widget> make_table(UiWindow *window) { return std::make_unique<Table>(window); }
 
-vx_result table_add_column(vx_widget *table, const char *title, float width) {
+mv_result table_add_column(mv_widget *table, const char *title, float width) {
     return static_cast<Table *>(table)->add_column(title, width);
 }
-size_t table_column_count(const vx_widget *table) { return static_cast<const Table *>(table)->column_count(); }
-vx_result table_set_source(vx_widget *table, size_t rows, vx_table_text_fn fn, void *userdata) {
+size_t table_column_count(const mv_widget *table) { return static_cast<const Table *>(table)->column_count(); }
+mv_result table_set_source(mv_widget *table, size_t rows, mv_table_text_fn fn, void *userdata) {
     return static_cast<Table *>(table)->set_source(rows, fn, userdata);
 }
-vx_result table_scroll_to(vx_widget *table, size_t row) { return static_cast<Table *>(table)->scroll_to_row(row); }
-size_t table_current_column(const vx_widget *table) { return static_cast<const Table *>(table)->current_column(); }
+mv_result table_scroll_to(mv_widget *table, size_t row) { return static_cast<Table *>(table)->scroll_to_row(row); }
+size_t table_current_column(const mv_widget *table) { return static_cast<const Table *>(table)->current_column(); }
 
-} // namespace vexel::ui
+} // namespace miyov::ui

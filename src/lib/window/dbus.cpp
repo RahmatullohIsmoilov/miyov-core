@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-window D-Bus client (Linux). See dbus.hpp.
+// miyov-window D-Bus client (Linux). See dbus.hpp.
 //
 // Specification: https://dbus.freedesktop.org/doc/dbus-specification.html
 // (marshalling, message format, SASL EXTERNAL, match rules). Messages are
@@ -27,7 +27,7 @@
 #include <cstring>
 #include <new>
 
-namespace vexel::window::dbus {
+namespace miyov::window::dbus {
 
 uint64_t now_ms() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1290,6 +1290,6 @@ void Bus::handle_call(const Message &m) {
     reply_error(m, "org.freedesktop.DBus.Error.UnknownObject", "no such object");
 }
 
-} // namespace vexel::window::dbus
+} // namespace miyov::window::dbus
 
 #endif // __linux__

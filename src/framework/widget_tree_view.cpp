@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-ui (Layer 2), Phase 4 widget pack: TreeView.
+// miyov-ui (Layer 2), Phase 4 widget pack: TreeView.
 //
 // Nodes live in a flat table keyed by id; the rows on screen come from a
 // flattened list of the visible (expanded) nodes, rebuilt only when the
@@ -18,7 +18,7 @@
 #include <new>
 #include <unordered_map>
 
-namespace vexel::ui {
+namespace miyov::ui {
 
 namespace {
 
@@ -39,17 +39,17 @@ struct Row {
     uint32_t setsize = 1;
 };
 
-class TreeView final : public vx_widget {
+class TreeView final : public mv_widget {
   public:
-    explicit TreeView(UiWindow *w) : vx_widget(VX_WIDGET_TREE_VIEW, w) {}
+    explicit TreeView(UiWindow *w) : mv_widget(MV_WIDGET_TREE_VIEW, w) {}
     ~TreeView() override { drop_pool(); }
 
-    uint32_t a11y_role() const override { return VX_A11Y_ROLE_TREE; }
+    uint32_t a11y_role() const override { return MV_A11Y_ROLE_TREE; }
     bool focusable() const override { return true; }
     bool is_scroller() const override { return true; }
-    void default_style(vx_layout_style &st) override {
-        st.width = vx_dimension{320.0f, VX_UNIT_POINTS};
-        st.height = vx_dimension{280.0f, VX_UNIT_POINTS};
+    void default_style(mv_layout_style &st) override {
+        st.width = mv_dimension{320.0f, MV_UNIT_POINTS};
+        st.height = mv_dimension{280.0f, MV_UNIT_POINTS};
         st.flex_shrink = 1.0f;
     }
     void on_theme_changed() override { cache_.clear(); }
@@ -69,12 +69,12 @@ class TreeView final : public vx_widget {
 
     // ---- API ------------------------------------------------------------------
 
-    vx_result add(uint32_t parent_id, const char *label, uint32_t *out_id) {
+    mv_result add(uint32_t parent_id, const char *label, uint32_t *out_id) {
         if (parent_id != 0U && nodes_.count(parent_id) == 0U) {
-            return VX_ERROR_NOT_FOUND;
+            return MV_ERROR_NOT_FOUND;
         }
         if (next_id_ == 0U) {
-            return VX_ERROR_LIMIT_REACHED; // ids are never reused
+            return MV_ERROR_LIMIT_REACHED; // ids are never reused
         }
         try {
             TreeNode n;
@@ -84,7 +84,7 @@ class TreeView final : public vx_widget {
             (parent_id == 0U ? top_ : nodes_[parent_id].children).push_back(n.id);
             nodes_.emplace(n.id, std::move(n));
         } catch (const std::bad_alloc &) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         if (out_id != nullptr) {
             *out_id = next_id_;
@@ -95,12 +95,12 @@ class TreeView final : public vx_widget {
         } else {
             sync_rows(); // a collapsed parent's EXPANDABLE state may change
         }
-        return VX_OK;
+        return MV_OK;
     }
-    vx_result remove(uint32_t id) {
+    mv_result remove(uint32_t id) {
         auto it = nodes_.find(id);
         if (it == nodes_.end()) {
-            return VX_ERROR_NOT_FOUND;
+            return MV_ERROR_NOT_FOUND;
         }
         const uint32_t owner = it->second.parent;
         std::vector<uint32_t> &siblings = owner == 0U ? top_ : nodes_[owner].children;
@@ -112,9 +112,9 @@ class TreeView final : public vx_widget {
             select(owner, false);
         }
         shape_changed();
-        return VX_OK;
+        return MV_OK;
     }
-    vx_result clear() {
+    mv_result clear() {
         nodes_.clear();
         top_.clear();
         rows_dirty_ = true;
@@ -124,20 +124,20 @@ class TreeView final : public vx_widget {
         shape_changed();
         if (had) {
             notify_value_binding();
-            emit(VX_WIDGET_ON_CHANGE);
+            emit(MV_WIDGET_ON_CHANGE);
         }
-        return VX_OK;
+        return MV_OK;
     }
-    vx_result set_text(uint32_t id, const char *label) {
+    mv_result set_text(uint32_t id, const char *label) {
         auto it = nodes_.find(id);
         if (it == nodes_.end()) {
-            return VX_ERROR_NOT_FOUND;
+            return MV_ERROR_NOT_FOUND;
         }
         it->second.text = label;
         cache_.erase(id);
         invalidate();
         sync_rows();
-        return VX_OK;
+        return MV_OK;
     }
     size_t get_text(uint32_t id, char *buffer, size_t size) const {
         auto it = nodes_.find(id);
@@ -149,10 +149,10 @@ class TreeView final : public vx_widget {
         }
         return copy_out(it->second.text, buffer, size);
     }
-    vx_result set_expanded(uint32_t id, bool expanded) {
+    mv_result set_expanded(uint32_t id, bool expanded) {
         auto it = nodes_.find(id);
         if (it == nodes_.end()) {
-            return VX_ERROR_NOT_FOUND;
+            return MV_ERROR_NOT_FOUND;
         }
         if (it->second.expanded != expanded) {
             it->second.expanded = expanded;
@@ -162,25 +162,25 @@ class TreeView final : public vx_widget {
             }
             shape_changed();
         }
-        return VX_OK;
+        return MV_OK;
     }
     bool is_expanded(uint32_t id) const {
         auto it = nodes_.find(id);
         return it != nodes_.end() && it->second.expanded;
     }
     size_t count() const { return nodes_.size(); }
-    vx_result scroll_to(uint32_t id) {
+    mv_result scroll_to(uint32_t id) {
         if (nodes_.count(id) == 0U) {
-            return VX_ERROR_NOT_FOUND;
+            return MV_ERROR_NOT_FOUND;
         }
         reveal(id);
         ensure_visible(row_of(id));
-        return VX_OK;
+        return MV_OK;
     }
 
     // ---- layout and input ------------------------------------------------------
 
-    void placed_self(vx_point &offset) override {
+    void placed_self(mv_point &offset) override {
         (void)offset;
         rebuild_rows();
         s_.viewport = frame.height - 2.0f;
@@ -191,7 +191,7 @@ class TreeView final : public vx_widget {
         sync_rows();
     }
 
-    bool on_wheel(const vx_event_wheel &w, vx_point p) override {
+    bool on_wheel(const mv_event_wheel &w, mv_point p) override {
         (void)p;
         if (!s_.can_scroll() || w.delta_y == 0.0f) {
             return false;
@@ -200,8 +200,8 @@ class TreeView final : public vx_widget {
         return true;
     }
 
-    bool on_key(const vx_event_key &k) override {
-        if ((k.modifiers & (VX_MOD_CTRL | VX_MOD_ALT | VX_MOD_SUPER)) != 0U) {
+    bool on_key(const mv_event_key &k) override {
+        if ((k.modifiers & (MV_MOD_CTRL | MV_MOD_ALT | MV_MOD_SUPER)) != 0U) {
             return false;
         }
         rebuild_rows();
@@ -213,57 +213,57 @@ class TreeView final : public vx_widget {
         const long page = std::max(1L, static_cast<long>(std::floor(s_.viewport / row_height())) - 1);
         auto go = [&](long r) { select(rows_[static_cast<size_t>(std::clamp(r, 0L, last))].id, true); };
         switch (k.keycode) {
-        case VX_KEY_UP:
+        case MV_KEY_UP:
             go(cur < 0 ? 0 : cur - 1);
             return true;
-        case VX_KEY_DOWN:
+        case MV_KEY_DOWN:
             go(cur < 0 ? 0 : cur + 1);
             return true;
-        case VX_KEY_PAGE_UP:
+        case MV_KEY_PAGE_UP:
             go((cur < 0 ? 0 : cur) - page);
             return true;
-        case VX_KEY_PAGE_DOWN:
+        case MV_KEY_PAGE_DOWN:
             go((cur < 0 ? 0 : cur) + page);
             return true;
-        case VX_KEY_HOME:
+        case MV_KEY_HOME:
             go(0);
             return true;
-        case VX_KEY_END:
+        case MV_KEY_END:
             go(last);
             return true;
-        case VX_KEY_RIGHT:
-        case VX_KEY_KP_ADD:
+        case MV_KEY_RIGHT:
+        case MV_KEY_KP_ADD:
             if (cur < 0) {
                 go(0);
             } else if (const TreeNode &n = nodes_.at(selected_); !n.children.empty()) {
                 if (!n.expanded) {
                     toggle(selected_, true);
-                } else if (k.keycode == VX_KEY_RIGHT) {
+                } else if (k.keycode == MV_KEY_RIGHT) {
                     select(n.children.front(), true);
                 }
             }
             return true;
-        case VX_KEY_LEFT:
-        case VX_KEY_KP_SUBTRACT:
+        case MV_KEY_LEFT:
+        case MV_KEY_KP_SUBTRACT:
             if (cur < 0) {
                 go(0);
             } else if (const TreeNode &n = nodes_.at(selected_); n.expanded && !n.children.empty()) {
                 toggle(selected_, true);
-            } else if (n.parent != 0U && k.keycode == VX_KEY_LEFT) {
+            } else if (n.parent != 0U && k.keycode == MV_KEY_LEFT) {
                 select(n.parent, true);
             }
             return true;
-        case VX_KEY_KP_MULTIPLY:
+        case MV_KEY_KP_MULTIPLY:
             expand_siblings();
             return true;
-        case VX_KEY_ENTER:
-        case VX_KEY_KP_ENTER:
-        case VX_KEY_SPACE:
+        case MV_KEY_ENTER:
+        case MV_KEY_KP_ENTER:
+        case MV_KEY_SPACE:
             if (cur >= 0) {
-                if (k.keycode == VX_KEY_SPACE && !nodes_.at(selected_).children.empty()) {
+                if (k.keycode == MV_KEY_SPACE && !nodes_.at(selected_).children.empty()) {
                     toggle(selected_, true);
                 } else {
-                    emit(VX_WIDGET_ON_ACTIVATE);
+                    emit(MV_WIDGET_ON_ACTIVATE);
                 }
             } else {
                 go(0);
@@ -284,7 +284,7 @@ class TreeView final : public vx_widget {
     }
 
     bool on_mouse_down(const MouseEvent &e) override {
-        if (e.button != VX_MOUSE_LEFT) {
+        if (e.button != MV_MOUSE_LEFT) {
             return false;
         }
         if (s_.over_bar(inner(), e.pos)) {
@@ -298,7 +298,7 @@ class TreeView final : public vx_widget {
         }
         const Row &r = rows_[static_cast<size_t>(row)];
         const TreeNode &n = nodes_.at(r.id);
-        const vx_rect rr = row_rect(row);
+        const mv_rect rr = row_rect(row);
         const float chevron_x = rr.x + 4.0f + static_cast<float>(r.level - 1) * kIndent;
         const bool on_chevron = !n.children.empty() && e.pos.x >= chevron_x && e.pos.x < chevron_x + kIndent;
         const uint32_t id = r.id;
@@ -306,7 +306,7 @@ class TreeView final : public vx_widget {
         if (on_chevron || (e.clicks >= 2 && !n.children.empty())) {
             toggle(id, true);
         } else if (e.clicks >= 2) {
-            emit(VX_WIDGET_ON_ACTIVATE);
+            emit(MV_WIDGET_ON_ACTIVATE);
         }
         return false;
     }
@@ -324,7 +324,7 @@ class TreeView final : public vx_widget {
         s_.dragging = false;
         invalidate();
     }
-    void on_mouse_move(vx_point p) override {
+    void on_mouse_move(mv_point p) override {
         const bool bar = s_.over_bar(inner(), p);
         const long row = bar ? -1 : row_at(p);
         if (row != hot_ || bar != bar_hot_) {
@@ -332,7 +332,7 @@ class TreeView final : public vx_widget {
             hot_ = row;
             bar_hot_ = bar;
             invalidate_row(hot_);
-            invalidate(vx_rect{frame.x + frame.width - kScrollBarHit, frame.y, kScrollBarHit, frame.height});
+            invalidate(mv_rect{frame.x + frame.width - kScrollBarHit, frame.y, kScrollBarHit, frame.height});
         }
     }
     void on_hover(bool inside) override {
@@ -352,15 +352,15 @@ class TreeView final : public vx_widget {
             p.focus_ring(frame, r);
         }
         p.bordered(frame, r, t.surface, t.control_border);
-        const vx_rect in = inner();
-        const vx_rect clip = intersect(in, visible);
+        const mv_rect in = inner();
+        const mv_rect clip = intersect(in, visible);
         if (empty(clip)) {
             return;
         }
         p.push_clip(clip);
-        const vx_color saved = p.bg;
+        const mv_color saved = p.bg;
         const float rh = row_height();
-        const vx_rect area = intersect(clip, p.damage);
+        const mv_rect area = intersect(clip, p.damage);
         const long first = std::max(0L, static_cast<long>(std::floor((area.y - in.y + s_.offset) / rh)));
         const long last = std::min(static_cast<long>(rows_.size()),
                                    static_cast<long>(std::ceil((area.y + area.height - in.y + s_.offset) / rh)));
@@ -368,13 +368,13 @@ class TreeView final : public vx_widget {
         for (long i = first; i < last; ++i) {
             const Row &row = rows_[static_cast<size_t>(i)];
             const TreeNode &n = nodes_.at(row.id);
-            const vx_rect rr = row_rect(i);
+            const mv_rect rr = row_rect(i);
             const bool sel = row.id == selected_;
-            vx_color fg = on ? t.text : t.text_disabled;
-            vx_color fg2 = on ? t.text_secondary : t.text_disabled;
+            mv_color fg = on ? t.text : t.text_disabled;
+            mv_color fg2 = on ? t.text_secondary : t.text_disabled;
             p.bg = t.surface;
             if (sel) {
-                const vx_color fill = has_focus() ? t.selection : mix(t.selection, t.control_pressed, 0.6f);
+                const mv_color fill = has_focus() ? t.selection : mix(t.selection, t.control_pressed, 0.6f);
                 p.round(inset(rr, 3.0f, 1.0f), r, fill);
                 p.bg = fill;
                 if (has_focus()) {
@@ -388,13 +388,13 @@ class TreeView final : public vx_widget {
             const float x = rr.x + 4.0f + static_cast<float>(row.level - 1) * kIndent;
             if (!n.children.empty()) {
                 p.icon(n.expanded ? Icon::ChevronDown : Icon::ChevronRight,
-                       vx_point{x + kIndent * 0.5f, rr.y + rh * 0.5f}, fg2);
+                       mv_point{x + kIndent * 0.5f, rr.y + rh * 0.5f}, fg2);
             }
             TextBlock &block = cache_[row.id];
             block.update(text_context(), font(), n.text, -1.0f);
-            const vx_size s = block.size();
-            const vx_rect text_clip = intersect(inset(rr, 4.0f, 0.0f), clip);
-            p.text(block, vx_point{x + kIndent + 4.0f, rr.y + std::round((rh - s.height) * 0.5f)}, fg, &text_clip);
+            const mv_size s = block.size();
+            const mv_rect text_clip = intersect(inset(rr, 4.0f, 0.0f), clip);
+            p.text(block, mv_point{x + kIndent + 4.0f, rr.y + std::round((rh - s.height) * 0.5f)}, fg, &text_clip);
         }
         p.bg = saved;
         p.pop_clip();
@@ -417,10 +417,10 @@ class TreeView final : public vx_widget {
     // ---- accessibility ----------------------------------------------------------
 
     void update_a11y() override {
-        vx_widget::update_a11y();
+        mv_widget::update_a11y();
         sync_rows();
     }
-    vx_a11y_node *a11y_focus_node() override {
+    mv_a11y_node *a11y_focus_node() override {
         const long row = selected_ != 0U ? row_of(selected_) : -1;
         const long first = first_visible();
         if (row >= first && row - first < static_cast<long>(pool_.size())) {
@@ -428,16 +428,16 @@ class TreeView final : public vx_widget {
         }
         return a11y;
     }
-    bool owns_a11y_node(vx_a11y_node_id id) const override {
-        if (vx_widget::owns_a11y_node(id)) {
+    bool owns_a11y_node(mv_a11y_node_id id) const override {
+        if (mv_widget::owns_a11y_node(id)) {
             return true;
         }
-        return std::any_of(pool_.begin(), pool_.end(), [id](vx_a11y_node *n) { return vx_a11y_node_get_id(n) == id; });
+        return std::any_of(pool_.begin(), pool_.end(), [id](mv_a11y_node *n) { return mv_a11y_node_get_id(n) == id; });
     }
     bool on_a11y_action(const A11yAction &a) override {
         const long first = first_visible();
         for (size_t j = 0; j < pool_.size(); ++j) {
-            if (vx_a11y_node_get_id(pool_[j]) != a.target) {
+            if (mv_a11y_node_get_id(pool_[j]) != a.target) {
                 continue;
             }
             const auto row = static_cast<size_t>(first) + j;
@@ -446,54 +446,54 @@ class TreeView final : public vx_widget {
             }
             const uint32_t id = rows_[row].id;
             switch (a.action) {
-            case VX_A11Y_ACTION_CLICK:
+            case MV_A11Y_ACTION_CLICK:
                 select(id, true);
                 return true;
-            case VX_A11Y_ACTION_FOCUS:
+            case MV_A11Y_ACTION_FOCUS:
                 if (can_focus()) {
                     window->set_focus(this, true);
                     select(id, true);
                     return true;
                 }
                 return false;
-            case VX_A11Y_ACTION_EXPAND:
-            case VX_A11Y_ACTION_COLLAPSE:
+            case MV_A11Y_ACTION_EXPAND:
+            case MV_A11Y_ACTION_COLLAPSE:
                 if (!nodes_.at(id).children.empty()) {
-                    if (nodes_.at(id).expanded != (a.action == VX_A11Y_ACTION_EXPAND)) {
+                    if (nodes_.at(id).expanded != (a.action == MV_A11Y_ACTION_EXPAND)) {
                         toggle(id, true);
                     }
                     return true;
                 }
                 return false;
-            case VX_A11Y_ACTION_SCROLL_INTO_VIEW:
+            case MV_A11Y_ACTION_SCROLL_INTO_VIEW:
                 ensure_visible(static_cast<long>(row));
                 return true;
             default:
                 return false;
             }
         }
-        return vx_widget::on_a11y_action(a);
+        return mv_widget::on_a11y_action(a);
     }
 
   private:
-    vx_rect inner() const { return inset(frame, 1.0f, 1.0f); }
+    mv_rect inner() const { return inset(frame, 1.0f, 1.0f); }
     float row_height() const {
-        vx_font *f = font();
-        vx_font_metrics m{};
+        mv_font *f = font();
+        mv_font_metrics m{};
         if (f != nullptr) {
-            vx_font_get_metrics(f, &m);
+            mv_font_get_metrics(f, &m);
         }
         return std::round(std::max(m.line_height, theme().font_size * 1.2f) + 10.0f);
     }
-    vx_rect row_rect(long row) const {
-        const vx_rect in = inner();
+    mv_rect row_rect(long row) const {
+        const mv_rect in = inner();
         const float rh = row_height();
-        return vx_rect{in.x, in.y + static_cast<float>(row) * rh - s_.offset, in.width, rh};
+        return mv_rect{in.x, in.y + static_cast<float>(row) * rh - s_.offset, in.width, rh};
     }
     long first_visible() const { return static_cast<long>(std::floor(s_.offset / row_height())); }
-    long row_at(vx_point p) {
+    long row_at(mv_point p) {
         rebuild_rows();
-        const vx_rect in = inner();
+        const mv_rect in = inner();
         if (!contains(in, p)) {
             return -1;
         }
@@ -656,7 +656,7 @@ class TreeView final : public vx_widget {
             window->sync_a11y_focus();
         }
         notify_value_binding();
-        emit(VX_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_ON_CHANGE);
     }
     void ensure_visible(long row) {
         if (row < 0) {
@@ -703,56 +703,56 @@ class TreeView final : public vx_widget {
         const size_t want = static_cast<size_t>(std::max(0L, vis));
         while (pool_.size() > want) {
             window->unregister_node(pool_.back());
-            vx_a11y_node_remove(pool_.back());
+            mv_a11y_node_remove(pool_.back());
             pool_.pop_back();
         }
         while (pool_.size() < want) {
-            vx_a11y_node *n = nullptr;
-            if (vx_a11y_node_add_child(a11y, VX_A11Y_ROLE_TREE_ITEM, &n) != VX_OK) {
+            mv_a11y_node *n = nullptr;
+            if (mv_a11y_node_add_child(a11y, MV_A11Y_ROLE_TREE_ITEM, &n) != MV_OK) {
                 break;
             }
-            vx_a11y_node_add_action(n, VX_A11Y_ACTION_CLICK);
-            vx_a11y_node_add_action(n, VX_A11Y_ACTION_SCROLL_INTO_VIEW);
+            mv_a11y_node_add_action(n, MV_A11Y_ACTION_CLICK);
+            mv_a11y_node_add_action(n, MV_A11Y_ACTION_SCROLL_INTO_VIEW);
             // Rows are reused as the tree scrolls: leaves ignore these.
-            vx_a11y_node_add_action(n, VX_A11Y_ACTION_EXPAND);
-            vx_a11y_node_add_action(n, VX_A11Y_ACTION_COLLAPSE);
+            mv_a11y_node_add_action(n, MV_A11Y_ACTION_EXPAND);
+            mv_a11y_node_add_action(n, MV_A11Y_ACTION_COLLAPSE);
             pool_.push_back(n);
             window->register_node(this, n);
         }
-        const vx_rect in = inner();
+        const mv_rect in = inner();
         for (size_t j = 0; j < pool_.size(); ++j) {
             const Row &r = rows_[static_cast<size_t>(first) + j];
             const TreeNode &tn = nodes_.at(r.id);
-            vx_a11y_node *n = pool_[j];
-            vx_a11y_node_set_label(n, tn.text.c_str());
-            const vx_rect b = intersect(row_rect(first + static_cast<long>(j)), in);
-            vx_a11y_node_set_bounds(n, &b);
-            uint32_t st = VX_A11Y_STATE_FOCUSABLE;
+            mv_a11y_node *n = pool_[j];
+            mv_a11y_node_set_label(n, tn.text.c_str());
+            const mv_rect b = intersect(row_rect(first + static_cast<long>(j)), in);
+            mv_a11y_node_set_bounds(n, &b);
+            uint32_t st = MV_A11Y_STATE_FOCUSABLE;
             if (r.id == selected_) {
-                st |= VX_A11Y_STATE_SELECTED;
+                st |= MV_A11Y_STATE_SELECTED;
             }
             if (!tn.children.empty()) {
-                st |= VX_A11Y_STATE_EXPANDABLE;
+                st |= MV_A11Y_STATE_EXPANDABLE;
                 if (tn.expanded) {
-                    st |= VX_A11Y_STATE_EXPANDED;
+                    st |= MV_A11Y_STATE_EXPANDED;
                 }
             }
             if (!is_enabled_in_tree()) {
-                st |= VX_A11Y_STATE_DISABLED;
+                st |= MV_A11Y_STATE_DISABLED;
             }
             if (!is_shown_in_tree()) {
-                st |= VX_A11Y_STATE_HIDDEN;
+                st |= MV_A11Y_STATE_HIDDEN;
             }
-            vx_a11y_node_set_state(n, st);
-            vx_a11y_node_set_level(n, r.level);
-            vx_a11y_node_set_position_in_set(n, r.pos, r.setsize);
+            mv_a11y_node_set_state(n, st);
+            mv_a11y_node_set_level(n, r.level);
+            mv_a11y_node_set_position_in_set(n, r.pos, r.setsize);
         }
         window->a11y_dirty = true;
     }
     void drop_pool() {
-        for (vx_a11y_node *n : pool_) {
+        for (mv_a11y_node *n : pool_) {
             window->unregister_node(n);
-            vx_a11y_node_remove(n);
+            mv_a11y_node_remove(n);
         }
         pool_.clear();
     }
@@ -768,31 +768,31 @@ class TreeView final : public vx_widget {
     bool bar_hot_ = false;
     Scroller s_;
     std::unordered_map<uint32_t, TextBlock> cache_;
-    std::vector<vx_a11y_node *> pool_;
+    std::vector<mv_a11y_node *> pool_;
 };
 
 } // namespace
 
-std::unique_ptr<vx_widget> make_tree_view(UiWindow *window) { return std::make_unique<TreeView>(window); }
+std::unique_ptr<mv_widget> make_tree_view(UiWindow *window) { return std::make_unique<TreeView>(window); }
 
-vx_result tree_view_add_node(vx_widget *tree, uint32_t parent, const char *text, uint32_t *out_id) {
+mv_result tree_view_add_node(mv_widget *tree, uint32_t parent, const char *text, uint32_t *out_id) {
     return static_cast<TreeView *>(tree)->add(parent, text, out_id);
 }
-vx_result tree_view_remove_node(vx_widget *tree, uint32_t id) { return static_cast<TreeView *>(tree)->remove(id); }
-vx_result tree_view_clear(vx_widget *tree) { return static_cast<TreeView *>(tree)->clear(); }
-vx_result tree_view_set_node_text(vx_widget *tree, uint32_t id, const char *text) {
+mv_result tree_view_remove_node(mv_widget *tree, uint32_t id) { return static_cast<TreeView *>(tree)->remove(id); }
+mv_result tree_view_clear(mv_widget *tree) { return static_cast<TreeView *>(tree)->clear(); }
+mv_result tree_view_set_node_text(mv_widget *tree, uint32_t id, const char *text) {
     return static_cast<TreeView *>(tree)->set_text(id, text);
 }
-size_t tree_view_get_node_text(const vx_widget *tree, uint32_t id, char *buffer, size_t size) {
+size_t tree_view_get_node_text(const mv_widget *tree, uint32_t id, char *buffer, size_t size) {
     return static_cast<const TreeView *>(tree)->get_text(id, buffer, size);
 }
-vx_result tree_view_set_expanded(vx_widget *tree, uint32_t id, bool expanded) {
+mv_result tree_view_set_expanded(mv_widget *tree, uint32_t id, bool expanded) {
     return static_cast<TreeView *>(tree)->set_expanded(id, expanded);
 }
-bool tree_view_is_expanded(const vx_widget *tree, uint32_t id) {
+bool tree_view_is_expanded(const mv_widget *tree, uint32_t id) {
     return static_cast<const TreeView *>(tree)->is_expanded(id);
 }
-size_t tree_view_node_count(const vx_widget *tree) { return static_cast<const TreeView *>(tree)->count(); }
-vx_result tree_view_scroll_to(vx_widget *tree, uint32_t id) { return static_cast<TreeView *>(tree)->scroll_to(id); }
+size_t tree_view_node_count(const mv_widget *tree) { return static_cast<const TreeView *>(tree)->count(); }
+mv_result tree_view_scroll_to(mv_widget *tree, uint32_t id) { return static_cast<TreeView *>(tree)->scroll_to(id); }
 
-} // namespace vexel::ui
+} // namespace miyov::ui

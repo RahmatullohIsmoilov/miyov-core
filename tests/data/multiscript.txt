@@ -1,8 +1,8 @@
-VexelUI lays out long documents that mix scripts, directions and fonts in one paragraph, wraps them at Unicode line break opportunities and keeps every caret position on a grapheme boundary.
+MiyovUI lays out long documents that mix scripts, directions and fonts in one paragraph, wraps them at Unicode line break opportunities and keeps every caret position on a grapheme boundary.
 Каждая строка этого абзаца написана по-русски, чтобы проверить кириллицу, переносы слов и ширину строк при прокрутке длинного документа.
 Το κείμενο αυτό είναι γραμμένο στα ελληνικά και ελέγχει τόνους, συνδυαστικά σημάδια και αναδίπλωση γραμμών.
 هذا النص مكتوب باللغة العربية لاختبار الاتجاه من اليمين إلى اليسار وتشكيل الحروف المتصلة مع أرقام مثل 2026 وكلمات English داخل الجملة.
-הטקסט הזה כתוב בעברית ובודק כיווניות דו־כיוונית, מספרים כמו 3.14 ומילים באנגלית כמו VexelUI באמצע השורה.
+הטקסט הזה כתוב בעברית ובודק כיווניות דו־כיוונית, מספרים כמו 3.14 ומילים באנגלית כמו MiyovUI באמצע השורה.
 यह अनुच्छेद हिन्दी में लिखा गया है ताकि देवनागरी के संयुक्ताक्षर, मात्राएँ और पंक्ति विभाजन सही ढंग से जाँचे जा सकें।
 这一段中文用来测试汉字的换行规则、标点符号的处理以及在长文档中滚动和编辑时的排版速度。
 この段落は日本語で書かれていて、ひらがなとカタカナと漢字が混ざった文章の改行と描画を確認します。

@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 """Phase 5 from Python, on the headless window backend:
 
-vexel.core (Library mode): owned windows, drops from "outside", a drag
+miyov.core (Library mode): owned windows, drops from "outside", a drag
 between two windows, loop_post from another thread, callback errors,
 dialogs / tray / notifications with no desktop services (Linux), tray
 events (Windows).
 
-vexel (Framework mode): reparenting, pop-out and dock, widget drag and
+miyov (Framework mode): reparenting, pop-out and dock, widget drag and
 drop with the keyboard and files dropped from the OS, the built-in
 dialogs driven by keys.
 
@@ -20,37 +20,37 @@ import tempfile
 import threading
 
 sys.path.insert(0, sys.argv[1])
-os.environ.setdefault("VEXEL_WINDOW_BACKEND", "headless")
-os.environ.setdefault("VEXEL_RENDER_BACKEND", "software")
+os.environ.setdefault("MIYOV_WINDOW_BACKEND", "headless")
+os.environ.setdefault("MIYOV_RENDER_BACKEND", "software")
 if sys.platform.startswith("linux"):
     # No session bus and no dialog helper: every service reports, nothing hangs.
     os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
-    os.environ["XDG_RUNTIME_DIR"] = "/nonexistent-vexel-python-test"
+    os.environ["XDG_RUNTIME_DIR"] = "/nonexistent-miyov-python-test"
 # No native dialog may open (nobody would answer it): they all report UNSUPPORTED.
-os.environ["VEXEL_DIALOG_BACKEND"] = "none"
+os.environ["MIYOV_DIALOG_BACKEND"] = "none"
 
-import vexel  # noqa: E402
-import vexel.core as vxc  # noqa: E402
-from vexel import Key, Kind, Mod  # noqa: E402
+import miyov  # noqa: E402
+import miyov.core as mvc  # noqa: E402
+from miyov import Key, Kind, Mod  # noqa: E402
 
-DragAction = vxc.DragAction
-DragFormat = vxc.DragFormat
-Event = vxc.Event
+DragAction = mvc.DragAction
+DragFormat = mvc.DragFormat
+Event = mvc.Event
 
 
 def pump(until=lambda: False, rounds=200):
     for _ in range(rounds):
         if until():
             return True
-        vxc.wait_events(10)
+        mvc.wait_events(10)
     return until()
 
 
-# ---- vexel.core ---------------------------------------------------------------------------
+# ---- miyov.core ---------------------------------------------------------------------------
 
-main = vxc.Window("Main", 320, 240)
-assert vxc.backend_name() == "headless", vxc.backend_name()
-tool = vxc.Window("Tool", 200, 100, owner=main)
+main = mvc.Window("Main", 320, 240)
+assert mvc.backend_name() == "headless", mvc.backend_name()
+tool = mvc.Window("Tool", 200, 100, owner=main)
 assert tool.is_owned_by(main) and tool.has_owner
 tool.set_owner(None)
 assert not tool.has_owner
@@ -71,11 +71,11 @@ main.on_event(on_main)
 main.set_drop_target(DragFormat.TEXT | DragFormat.FILES)
 main.simulate_drop(Event.DRAG_ENTER, 10, 20, text="hello", files=["/tmp/a b.txt", "/tmp/c.png"],
                    actions=DragAction.COPY | DragAction.MOVE)
-vxc.poll_events()
+mvc.poll_events()
 main.simulate_drop(Event.DRAG_OVER, 30, 40)
-vxc.poll_events()
+mvc.poll_events()
 main.simulate_drop(Event.DROP, 30, 40, text="hello", files=["/tmp/a b.txt", "/tmp/c.png"])
-vxc.poll_events()
+mvc.poll_events()
 types = [e["type"] for e in events if e["type"] >= Event.DRAG_ENTER]
 assert types == [Event.DRAG_ENTER, Event.DRAG_OVER, Event.DROP], types
 drop = [e for e in events if e["type"] == Event.DROP][0]
@@ -98,18 +98,18 @@ tool.set_drop_target(DragFormat.TEXT)
 events.clear()
 main.start_drag(text="moved text", actions=DragAction.COPY | DragAction.MOVE)
 tool.simulate_drop(Event.DRAG_ENTER, 5, 5)
-vxc.poll_events()
+mvc.poll_events()
 enter = [e for e in tool_events if e["type"] == Event.DRAG_ENTER][0]
 assert enter["from_self"] and enter["formats"] == DragFormat.TEXT, enter
 tool.simulate_drop(Event.DROP, 5, 5)
-vxc.poll_events()
+mvc.poll_events()
 assert tool.drop_text() == "moved text"
 finished = [e for e in events if e["type"] == Event.DRAG_FINISHED]
 assert finished and finished[0]["action"] == DragAction.MOVE, finished
 
 # loop_post from another thread runs on this one.
 ran = []
-t = threading.Thread(target=lambda: vxc.loop_post(lambda: ran.append(threading.get_ident())))
+t = threading.Thread(target=lambda: mvc.loop_post(lambda: ran.append(threading.get_ident())))
 t.start()
 t.join()
 assert pump(lambda: bool(ran))
@@ -119,57 +119,57 @@ assert ran == [threading.get_ident()]
 main.on_event(lambda e: 1 / 0)
 main.simulate_drop(Event.DRAG_ENTER, 1, 1, text="x")
 try:
-    vxc.poll_events()
+    mvc.poll_events()
     raise AssertionError("expected ZeroDivisionError")
 except ZeroDivisionError:
     pass
 main.on_event(None)
-vxc.poll_events()
+mvc.poll_events()
 
 # Desktop services.
-vxc.set_app_info("dev.vexelui.PythonTest", "Python Test")
+mvc.set_app_info("dev.miyovui.PythonTest", "Python Test")
 icon = bytes([0x20, 0x90, 0xE0, 0xFF]) * (16 * 16)
 results = []
-vxc.file_dialog(results.append, kind=vxc.FileDialog.OPEN, title="Open", filters=[("Text", "*.txt")],
+mvc.file_dialog(results.append, kind=mvc.FileDialog.OPEN, title="Open", filters=[("Text", "*.txt")],
                 multiple=True, parent=main)
-vxc.message_box(results.append, "Hello", title="Python", buttons=vxc.MessageButtons.YES_NO)
-assert vxc.dialog_pending_count() == 2
+mvc.message_box(results.append, "Hello", title="Python", buttons=mvc.MessageButtons.YES_NO)
+assert mvc.dialog_pending_count() == 2
 assert pump(lambda: len(results) == 2)
-assert vxc.dialog_pending_count() == 0
+assert mvc.dialog_pending_count() == 0
 note = []
-nid = vxc.notify("Hi", "from Python", actions=["Open"], callback=note.append, icon=icon, icon_width=16,
+nid = mvc.notify("Hi", "from Python", actions=["Open"], callback=note.append, icon=icon, icon_width=16,
                  icon_height=16)
 assert nid != 0
-assert all(r["status"] == vxc.Result.UNSUPPORTED and r["backend"] == "none" for r in results), results
+assert all(r["status"] == mvc.Result.UNSUPPORTED and r["backend"] == "none" for r in results), results
 if sys.platform.startswith("linux"):
     try:
-        vxc.Tray(icon, 16, 16, "tray")
+        mvc.Tray(icon, 16, 16, "tray")
         raise AssertionError("no session bus: no tray")
     except ValueError:
         pass
     assert pump(lambda: bool(note))
-    assert note[0]["type"] == vxc.Notification.FAILED and note[0]["id"] == nid, note
+    assert note[0]["type"] == mvc.Notification.FAILED and note[0]["id"] == nid, note
 elif sys.platform == "win32":
     tray_events = []
-    tray = vxc.Tray(icon, 16, 16, "VexelUI Python test", tray_events.append)
-    tray.set_menu([(1, 0, "&Open", 0), (2, 0, None, vxc.TrayItem.SEPARATOR), (3, 0, "&Quit", 0)])
-    tray.simulate(vxc.TrayEvent.ACTIVATE)
-    tray.simulate(vxc.TrayEvent.MENU_ITEM, 3)
-    assert pump(lambda: len([e for e in tray_events if e["type"] != vxc.TrayEvent.STATUS]) >= 2), tray_events
-    assert vxc.tray_count() == 1
+    tray = mvc.Tray(icon, 16, 16, "MiyovUI Python test", tray_events.append)
+    tray.set_menu([(1, 0, "&Open", 0), (2, 0, None, mvc.TrayItem.SEPARATOR), (3, 0, "&Quit", 0)])
+    tray.simulate(mvc.TrayEvent.ACTIVATE)
+    tray.simulate(mvc.TrayEvent.MENU_ITEM, 3)
+    assert pump(lambda: len([e for e in tray_events if e["type"] != mvc.TrayEvent.STATUS]) >= 2), tray_events
+    assert mvc.tray_count() == 1
     tray.destroy()
-    assert vxc.tray_count() == 0
-    vxc.close_notification(nid)
+    assert mvc.tray_count() == 0
+    mvc.close_notification(nid)
     pump(rounds=50)
 tool.destroy()
 main.destroy()
-vxc.poll_events()
+mvc.poll_events()
 
-# ---- vexel (Framework mode) ---------------------------------------------------------------
+# ---- miyov (Framework mode) ---------------------------------------------------------------
 
-app = vexel.App("test_desktop", chrome=vexel.Chrome.WIN11)
-w1 = vexel.Window(app, "One", 480, 360)
-w2 = vexel.Window(app, "Two", 480, 360)
+app = miyov.App("test_desktop", chrome=miyov.Chrome.WIN11)
+w1 = miyov.Window(app, "One", 480, 360)
+w2 = miyov.Window(app, "Two", 480, 360)
 assert app.windows == [w1, w2]
 w2.owner = w1
 assert w2.owner == w1
@@ -250,18 +250,18 @@ w1.simulate_drop(Event.DROP, fx + fw / 2, fy + fh / 2, files=["/tmp/photo.png"],
 assert [e["files"] for e in got if e["type"] == Event.DROP] == [["/tmp/photo.png"]], got
 
 # Built-in dialogs, driven by keys.
-os.environ["VEXEL_DIALOG_BACKEND"] = "builtin"
+os.environ["MIYOV_DIALOG_BACKEND"] = "builtin"
 answers = []
-app.message_box(answers.append, "Save changes?", parent=w1, buttons=vxc.MessageButtons.YES_NO_CANCEL)
+app.message_box(answers.append, "Save changes?", parent=w1, buttons=mvc.MessageButtons.YES_NO_CANCEL)
 dialog = app.windows[-1]
 assert dialog.owner == w1
 dialog.key(Key.ENTER)
-assert answers and answers[0]["button"] == vxc.MessageButton.YES and answers[0]["backend"] == "builtin", answers
+assert answers and answers[0]["button"] == mvc.MessageButton.YES and answers[0]["backend"] == "builtin", answers
 
 with tempfile.TemporaryDirectory() as d:
     open(os.path.join(d, "notes.txt"), "w").close()
     picked = []
-    app.file_dialog(picked.append, kind=vxc.FileDialog.OPEN, parent=w1, folder=d)
+    app.file_dialog(picked.append, kind=mvc.FileDialog.OPEN, parent=w1, folder=d)
     dialog = app.windows[-1]
     dialog.type_text("notes.txt")
     dialog.key(Key.ENTER)
@@ -269,9 +269,9 @@ with tempfile.TemporaryDirectory() as d:
     assert os.path.basename(picked[0]["paths"][0]) == "notes.txt", picked
 
     picked.clear()
-    app.file_dialog(picked.append, kind=vxc.FileDialog.SAVE, parent=w1, folder=d, file_name="new.txt")
+    app.file_dialog(picked.append, kind=mvc.FileDialog.SAVE, parent=w1, folder=d, file_name="new.txt")
     app.windows[-1].key(Key.ESCAPE)
-    assert picked and picked[0]["status"] == vxc.Result.CANCELLED, picked
+    assert picked and picked[0]["status"] == mvc.Result.CANCELLED, picked
 
 app.destroy()
 print("all checks passed")

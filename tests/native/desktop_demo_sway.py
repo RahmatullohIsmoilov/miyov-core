@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # docs/checklists/phase-5.md items 3 and 4 on Linux (Wayland), done by a
 # program: the desktop_demo's tray icon in a real waybar tray
@@ -80,7 +80,7 @@ class VirtualPointer:
     reach no client while the seat has no pointer device)."""
 
     def __init__(self):
-        self.p = subprocess.Popen([os.environ["VEXEL_VPOINTER"], str(OUTPUT[0]), str(OUTPUT[1])],
+        self.p = subprocess.Popen([os.environ["MIYOV_VPOINTER"], str(OUTPUT[0]), str(OUTPUT[1])],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.ok = self.p.stdout.readline().strip() == "ok"
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-render Vulkan backend: analytic coverage for rounded rectangles,
+// miyov-render Vulkan backend: analytic coverage for rounded rectangles,
 // Gaussian rounded-rect shadows (same formula as shadow.hpp on the CPU) and
 // linear gradients, and image blocks (glyphs). Output is premultiplied alpha.
 // Regenerate shapes_spv.h with tools/compile_shaders.sh after editing.

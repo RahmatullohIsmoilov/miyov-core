@@ -1,31 +1,31 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
-"""Hot reload for VexelUI apps written in Python.
+# Copyright (c) 2026 The MiyovUI Authors
+"""Hot reload for MiyovUI apps written in Python.
 
 Put the UI in a function of its own module, ``build(root)``, and let
 :func:`hot_reload` rebuild it whenever you save the file::
 
     # ui.py
-    import vexel
+    import miyov
 
     def build(root):
-        root.add(vexel.Kind.LABEL, "Hello")
-        root.add(vexel.Kind.BUTTON, "Click me")
+        root.add(miyov.Kind.LABEL, "Hello")
+        root.add(miyov.Kind.BUTTON, "Click me")
 
     # main.py
-    import vexel, vexel.reload, ui
+    import miyov, miyov.reload, ui
 
-    app = vexel.App("Demo")
-    win = vexel.Window(app, "Demo", 640, 480)
+    app = miyov.App("Demo")
+    win = miyov.Window(app, "Demo", 640, 480)
     ui.build(win.root)
-    vexel.reload.hot_reload(app, win, ui)   # edit ui.py and save
+    miyov.reload.hot_reload(app, win, ui)   # edit ui.py and save
     app.run()
 
-Or without a main.py: ``python -m vexel.reload ui.py`` opens a window and
+Or without a main.py: ``python -m miyov.reload ui.py`` opens a window and
 calls ``ui.build(root)`` (and ``ui.setup(app, window)`` first, if the
 module has one).
 
-Files are watched with ``vexel.core.file_watch_add`` (inotify on Linux,
+Files are watched with ``miyov.core.file_watch_add`` (inotify on Linux,
 ReadDirectoryChangesW on Windows: one helper thread asleep in the kernel,
 so watching costs no wakeups while nothing changes). Saves are coalesced
 over 100 ms. A reload that fails (a syntax error, an exception in
@@ -45,7 +45,7 @@ import types
 from typing import Callable, Iterable, Optional, Union
 
 from . import core as _core
-from ._vexel import App, Kind, Widget, Window
+from ._miyov import App, Kind, Widget, Window
 
 __all__ = ["HotReloader", "hot_reload", "main"]
 
@@ -109,7 +109,7 @@ class HotReloader:
         if not callable(build):
             self.last_error = f"{self.module.__name__} has no {self.build_name}(root)"
             self.failures += 1
-            print("vexel.reload: " + self.last_error, file=sys.stderr)
+            print("miyov.reload: " + self.last_error, file=sys.stderr)
             return False
         root = self.window.root
         focus_path = _focus_path(self.window)
@@ -134,7 +134,7 @@ class HotReloader:
     def _failed(self, what: str) -> None:
         self.failures += 1
         self.last_error = traceback.format_exc()
-        print(f"vexel.reload: {what} failed:\n{self.last_error}", file=sys.stderr)
+        print(f"miyov.reload: {what} failed:\n{self.last_error}", file=sys.stderr)
 
 
 def _focus_path(window: Window):
@@ -196,7 +196,7 @@ def _import_path(path: str) -> types.ModuleType:
 
 
 def main(argv=None) -> int:
-    """``python -m vexel.reload app.py [title]``: run app.build(root) with hot reload."""
+    """``python -m miyov.reload app.py [title]``: run app.build(root) with hot reload."""
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help"):
         print(main.__doc__)

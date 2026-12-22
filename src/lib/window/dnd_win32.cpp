@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-window drag and drop on Win32 (OLE).
+// miyov-window drag and drop on Win32 (OLE).
 //
-// Target: each window with vx_window_set_drop_target() registers an
-// IDropTarget. DragEnter/DragOver/DragLeave/Drop become VX_EVENT_DRAG_* and
+// Target: each window with mv_window_set_drop_target() registers an
+// IDropTarget. DragEnter/DragOver/DragLeave/Drop become MV_EVENT_DRAG_* and
 // the effect returned to OLE is the app's latest answer
-// (vx_window_set_drop_action). When another process drives the drag, OLE
+// (mv_window_set_drop_action). When another process drives the drag, OLE
 // calls us from our own message loop; the answer to one DragOver is seen at
 // the next one, exactly like XDND status messages.
 //
-// Source: vx_window_start_drag() runs DoDragDrop, which owns the thread until
+// Source: mv_window_start_drag() runs DoDragDrop, which owns the thread until
 // the drag ends. While it runs, EventLoop::modal_drag_depth > 0 and every
 // queued event is dispatched right away (dispatch_nested), so the app's
 // callback keeps answering drags over its own windows and keeps painting.
@@ -40,7 +40,7 @@
 #include <string>
 #include <vector>
 
-namespace vexel::window {
+namespace miyov::window {
 
 namespace {
 
@@ -75,31 +75,31 @@ std::string from_wide(const wchar_t *text, size_t length) {
 uint32_t key_modifiers(DWORD key_state) {
     uint32_t m = 0;
     if ((key_state & MK_SHIFT) != 0U) {
-        m |= VX_MOD_SHIFT;
+        m |= MV_MOD_SHIFT;
     }
     if ((key_state & MK_CONTROL) != 0U) {
-        m |= VX_MOD_CTRL;
+        m |= MV_MOD_CTRL;
     }
     if ((key_state & MK_ALT) != 0U) {
-        m |= VX_MOD_ALT;
+        m |= MV_MOD_ALT;
     }
     return m;
 }
 
-// DROPEFFECT_COPY/MOVE/LINK have the same bit values as VX_DRAG_ACTION_*.
+// DROPEFFECT_COPY/MOVE/LINK have the same bit values as MV_DRAG_ACTION_*.
 uint32_t actions_from_effect(DWORD effect) {
-    return static_cast<uint32_t>(effect) & (VX_DRAG_ACTION_COPY | VX_DRAG_ACTION_MOVE | VX_DRAG_ACTION_LINK);
+    return static_cast<uint32_t>(effect) & (MV_DRAG_ACTION_COPY | MV_DRAG_ACTION_MOVE | MV_DRAG_ACTION_LINK);
 }
 
 uint32_t formats_of(IDataObject *data) {
     uint32_t formats = 0;
     FORMATETC fe{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
     if (data->QueryGetData(&fe) == S_OK) {
-        formats |= VX_DRAG_FORMAT_FILES;
+        formats |= MV_DRAG_FORMAT_FILES;
     }
     fe.cfFormat = CF_UNICODETEXT;
     if (data->QueryGetData(&fe) == S_OK) {
-        formats |= VX_DRAG_FORMAT_TEXT;
+        formats |= MV_DRAG_FORMAT_TEXT;
     }
     return formats;
 }
@@ -107,7 +107,7 @@ uint32_t formats_of(IDataObject *data) {
 void read_data(IDataObject *data, uint32_t formats, DragPayload &out) {
     STGMEDIUM medium{};
     FORMATETC fe{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    if ((formats & VX_DRAG_FORMAT_FILES) != 0U && SUCCEEDED(data->GetData(&fe, &medium))) {
+    if ((formats & MV_DRAG_FORMAT_FILES) != 0U && SUCCEEDED(data->GetData(&fe, &medium))) {
         if (auto drop = static_cast<HDROP>(GlobalLock(medium.hGlobal)); drop != nullptr) {
             const UINT count = DragQueryFileW(drop, 0xFFFFFFFFU, nullptr, 0);
             for (UINT i = 0; i < count; ++i) {
@@ -125,7 +125,7 @@ void read_data(IDataObject *data, uint32_t formats, DragPayload &out) {
     }
     fe.cfFormat = CF_UNICODETEXT;
     medium = STGMEDIUM{};
-    if ((formats & VX_DRAG_FORMAT_TEXT) != 0U && SUCCEEDED(data->GetData(&fe, &medium))) {
+    if ((formats & MV_DRAG_FORMAT_TEXT) != 0U && SUCCEEDED(data->GetData(&fe, &medium))) {
         if (auto *text = static_cast<const wchar_t *>(GlobalLock(medium.hGlobal)); text != nullptr) {
             const size_t cap = GlobalSize(medium.hGlobal) / sizeof(wchar_t);
             size_t len = 0;
@@ -148,7 +148,7 @@ void read_data(IDataObject *data, uint32_t formats, DragPayload &out) {
 
 class DropTarget final : public IDropTarget {
   public:
-    DropTarget(HWND hwnd, vx_window *window) : hwnd_(hwnd), window_(window) {}
+    DropTarget(HWND hwnd, mv_window *window) : hwnd_(hwnd), window_(window) {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **out) override {
         if (out == nullptr) {
@@ -177,7 +177,7 @@ class DropTarget final : public IDropTarget {
         }
         formats_ = formats_of(data);
         allowed_ = actions_from_effect(*effect);
-        *effect = post_drag(window_, VX_EVENT_DRAG_ENTER, to_client(pt), formats_, allowed_,
+        *effect = post_drag(window_, MV_EVENT_DRAG_ENTER, to_client(pt), formats_, allowed_,
                             key_modifiers(key_state));
         return S_OK;
     }
@@ -188,13 +188,13 @@ class DropTarget final : public IDropTarget {
         }
         allowed_ = actions_from_effect(*effect);
         window_->drag_allowed = allowed_;
-        *effect = post_drag(window_, VX_EVENT_DRAG_OVER, to_client(pt), formats_, allowed_,
+        *effect = post_drag(window_, MV_EVENT_DRAG_OVER, to_client(pt), formats_, allowed_,
                             key_modifiers(key_state));
         return S_OK;
     }
 
     HRESULT STDMETHODCALLTYPE DragLeave() override {
-        post_drag(window_, VX_EVENT_DRAG_LEAVE, vx_point{0.0f, 0.0f}, formats_, allowed_, 0);
+        post_drag(window_, MV_EVENT_DRAG_LEAVE, mv_point{0.0f, 0.0f}, formats_, allowed_, 0);
         return S_OK;
     }
 
@@ -205,7 +205,7 @@ class DropTarget final : public IDropTarget {
         allowed_ = actions_from_effect(*effect);
         DragPayload payload;
         const uint32_t usable = formats_ & window_->drop_formats;
-        if (effective_drop_action(*window_) != VX_DRAG_ACTION_NONE) {
+        if (effective_drop_action(*window_) != MV_DRAG_ACTION_NONE) {
             try {
                 read_data(data, usable, payload);
             } catch (const std::bad_alloc &) {
@@ -217,16 +217,16 @@ class DropTarget final : public IDropTarget {
     }
 
   private:
-    vx_point to_client(POINTL pt) const {
+    mv_point to_client(POINTL pt) const {
         POINT p{pt.x, pt.y};
         ScreenToClient(hwnd_, &p);
         const float s = window_->dpi_scale > 0.0f ? window_->dpi_scale : 1.0f;
-        return vx_point{static_cast<float>(p.x) / s, static_cast<float>(p.y) / s};
+        return mv_point{static_cast<float>(p.x) / s, static_cast<float>(p.y) / s};
     }
 
     std::atomic<ULONG> refs_{1};
     HWND hwnd_;
-    vx_window *window_;
+    mv_window *window_;
     uint32_t formats_ = 0;
     uint32_t allowed_ = 0;
 };
@@ -440,48 +440,48 @@ DropSource *g_active_source = nullptr; // the running DoDragDrop (UI thread)
 
 } // namespace
 
-vx_result win32_set_drop_target(void *hwnd_ptr, vx_window *window, bool enabled) {
+mv_result win32_set_drop_target(void *hwnd_ptr, mv_window *window, bool enabled) {
     HWND hwnd = static_cast<HWND>(hwnd_ptr);
     if (!enabled) {
         if (g_ole_ready) {
             RevokeDragDrop(hwnd); // releases the target
         }
-        return VX_OK;
+        return MV_OK;
     }
     if (!ensure_ole()) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     auto *target = new (std::nothrow) DropTarget(hwnd, window);
     if (target == nullptr) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     ComRef<DropTarget> hold(target);
     const HRESULT hr = RegisterDragDrop(hwnd, target);
     if (hr == DRAGDROP_E_ALREADYREGISTERED) {
-        return VX_OK;
+        return MV_OK;
     }
-    return SUCCEEDED(hr) ? VX_OK : VX_ERROR_PLATFORM;
+    return SUCCEEDED(hr) ? MV_OK : MV_ERROR_PLATFORM;
 }
 
-vx_result win32_do_drag(const DragPayload &payload, uint32_t actions, uint32_t &out_action) {
-    out_action = VX_DRAG_ACTION_NONE;
+mv_result win32_do_drag(const DragPayload &payload, uint32_t actions, uint32_t &out_action) {
+    out_action = MV_DRAG_ACTION_NONE;
     if (!ensure_ole()) {
-        return VX_ERROR_UNSUPPORTED;
+        return MV_ERROR_UNSUPPORTED;
     }
     if ((GetKeyState(VK_LBUTTON) & 0x8000) == 0 && (GetKeyState(VK_RBUTTON) & 0x8000) == 0 &&
         (GetKeyState(VK_MBUTTON) & 0x8000) == 0) {
-        return VX_ERROR_INVALID_STATE; // a drag needs the button that is still held
+        return MV_ERROR_INVALID_STATE; // a drag needs the button that is still held
     }
     DataObject *data = nullptr;
     try {
         data = new DataObject(payload);
     } catch (const std::bad_alloc &) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     ComRef<DataObject> hold_data(data);
     auto *source = new (std::nothrow) DropSource();
     if (source == nullptr) {
-        return VX_ERROR_OUT_OF_MEMORY;
+        return MV_ERROR_OUT_OF_MEMORY;
     }
     ComRef<DropSource> hold_source(source);
     EventLoop &loop = EventLoop::instance();
@@ -496,7 +496,7 @@ vx_result win32_do_drag(const DragPayload &payload, uint32_t actions, uint32_t &
         // shell moved the files itself, so the source must not delete them.
         out_action = actions_from_effect(effect);
     }
-    return SUCCEEDED(hr) ? VX_OK : VX_ERROR_PLATFORM;
+    return SUCCEEDED(hr) ? MV_OK : MV_ERROR_PLATFORM;
 }
 
 void win32_cancel_drag() {
@@ -512,6 +512,6 @@ void win32_ole_shutdown() {
     }
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
 #endif // _WIN32

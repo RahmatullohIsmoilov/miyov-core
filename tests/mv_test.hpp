@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Minimal dependency-free test harness for Phase 0.
 
@@ -9,7 +9,7 @@
 #include <cstdlib>
 #include <string>
 
-namespace vx_test {
+namespace mv_test {
 // Environment variable or "" (MSVC rejects std::getenv as unsafe).
 inline std::string test_env(const char *name) {
 #if defined(_MSC_VER)
@@ -31,22 +31,22 @@ inline int &failures() {
     static int count = 0;
     return count;
 }
-} // namespace vx_test
+} // namespace mv_test
 
-#define VX_CHECK(cond)                                                                             \
+#define MV_CHECK(cond)                                                                             \
     do {                                                                                           \
         if (!(cond)) {                                                                             \
             std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);          \
-            ++vx_test::failures();                                                                 \
+            ++mv_test::failures();                                                                 \
         }                                                                                          \
     } while (0)
 
-#define VX_CHECK_EQ(a, b) VX_CHECK((a) == (b))
+#define MV_CHECK_EQ(a, b) MV_CHECK((a) == (b))
 
-#define VX_TEST_MAIN_END()                                                                         \
+#define MV_TEST_MAIN_END()                                                                         \
     do {                                                                                           \
-        if (vx_test::failures() != 0) {                                                            \
-            std::fprintf(stderr, "%d check(s) failed\n", vx_test::failures());                     \
+        if (mv_test::failures() != 0) {                                                            \
+            std::fprintf(stderr, "%d check(s) failed\n", mv_test::failures());                     \
             return EXIT_FAILURE;                                                                   \
         }                                                                                          \
         std::puts("all checks passed");                                                            \

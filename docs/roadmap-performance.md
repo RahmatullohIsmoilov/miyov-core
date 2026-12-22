@@ -28,11 +28,11 @@ when each wakeup does almost nothing.
 | Idle wakeups with the accessibility adapter attached and a screen reader bus active | at most 1 per second, all threads | `native.a11y.atspi.x11.*` |
 
 What a frame is: input handling, shaping of changed or newly visible
-paragraphs (vexel-text, HarfBuzz), layout (vexel-layout: a scroll view with
+paragraphs (miyov-text, HarfBuzz), layout (miyov-layout: a scroll view with
 one measured node per paragraph, 2,000 paragraphs), and painting the whole
 1280x800 window on the **software renderer** (no damage culling, the worst
 case), including selection rects, caret and glyph upload, until
-`vx_canvas_end_frame` returns. The document is about 450 KB of UTF-8 in nine
+`mv_canvas_end_frame` returns. The document is about 450 KB of UTF-8 in nine
 scripts with bidi paragraphs. Phases: first frame, slow scroll, page jumps,
 a fast fling back up, then 600 frames of typing, deleting, selecting and
 moving the caret in a mixed-script paragraph.
@@ -42,7 +42,7 @@ is its fastest of the three: shared CI machines preempt processes at random,
 and a frame that is really slow is slow in every run. The raw worst frame is
 printed too. The gate applies to optimized builds without sanitizers; debug
 and sanitizer builds run a script one fifth as long, once, and report the
-numbers only (`VEXEL_BENCH_FULL=1` runs the full script there). CI puts p50, p95 and the worst
+numbers only (`MIYOV_BENCH_FULL=1` runs the full script there). CI puts p50, p95 and the worst
 frame for Linux GCC, Linux Clang and Windows MSVC in the job summary.
 
 Measured on the development machine (4 cores, Linux, GCC, Release): worst
@@ -69,7 +69,7 @@ and frame time with a real window and compositor (present and vsync).
 The same small window (sidebar, title bar, a list of rows) built with:
 
 - plain Win32 + Direct2D (the baseline),
-- VexelUI,
+- MiyovUI,
 - Dear ImGui,
 - Qt,
 - Tauri,

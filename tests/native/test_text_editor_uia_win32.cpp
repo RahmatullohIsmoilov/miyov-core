@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // The text_editor example, read from another process through UI Automation,
 // the way Narrator and Accessibility Insights read it. The test starts
 // text_editor.exe (path in argv[1]) and checks:
-//   - the window's name ("VexelUI text editor") and its children with
+//   - the window's name ("MiyovUI text editor") and its children with
 //     their roles: buttons "Clear", "Minimize", "Maximize", "Close" and the
 //     edit "Document" holding the sample text;
 //   - the order Narrator's Caps+Right walks them in;
@@ -265,7 +265,7 @@ int main(int argc, char **argv) {
         }
         check(static_cast<bool>(window), "UI Automation element for the editor window");
         if (window) {
-            check(name_of(window.p) == L"VexelUI text editor", "window name is \"VexelUI text editor\"");
+            check(name_of(window.p) == L"MiyovUI text editor", "window name is \"MiyovUI text editor\"");
             Com<IUIAutomationElement> clear, doc, minimize, maximize, close;
             check(find_by_name(uia.p, window.p, L"Clear", clear), "finds button \"Clear\"");
             check(find_by_name(uia.p, window.p, L"Document", doc), "finds edit \"Document\"");
@@ -276,7 +276,7 @@ int main(int argc, char **argv) {
                 check(type_of(clear.p) == UIA_ButtonControlTypeId, "\"Clear\" is a button");
                 check(type_of(doc.p) == UIA_EditControlTypeId, "\"Document\" is an edit");
                 check(type_of(close.p) == UIA_ButtonControlTypeId, "\"Close\" is a button");
-                check(value_of(doc.p).rfind(L"VexelUI text editor: type", 0) == 0,
+                check(value_of(doc.p).rfind(L"MiyovUI text editor: type", 0) == 0,
                       "the document's value is the sample text");
 
                 // The order Narrator's Caps+Right (next item) walks.
@@ -349,7 +349,7 @@ int main(int argc, char **argv) {
                                                   TextPatternRangeEndpoint_Start);
                         line->ExpandToEnclosingUnit(TextUnit_Line);
                         const std::wstring first = text_of(line.p);
-                        check(trim(first) == L"VexelUI text editor: type, select, and use your input method here.",
+                        check(trim(first) == L"MiyovUI text editor: type, select, and use your input method here.",
                               "the first line reads as one line (\"" + narrow(trim(first)) + "\")");
                         // Its box: x 16, y 32 + 44 + 16 logical, inside the document.
                         RECT lr{};
@@ -372,8 +372,8 @@ int main(int argc, char **argv) {
                         word->MoveEndpointByRange(TextPatternRangeEndpoint_End, word.p,
                                                   TextPatternRangeEndpoint_Start);
                         word->ExpandToEnclosingUnit(TextUnit_Word);
-                        check(trim(text_of(word.p)) == L"VexelUI",
-                              "the first word is \"VexelUI\" (\"" + narrow(text_of(word.p)) + "\")");
+                        check(trim(text_of(word.p)) == L"MiyovUI",
+                              "the first word is \"MiyovUI\" (\"" + narrow(text_of(word.p)) + "\")");
                         // Select moves the editor's own selection there.
                         check(SUCCEEDED(word->Select()), "Select on the first word");
                         const std::wstring want_sel = text_of(word.p);

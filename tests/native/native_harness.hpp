@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // Shared harness for the native chrome tests (test_chrome_win32.cpp,
 // test_chrome_x11.cpp). They open a real OS window through the public API,
@@ -9,7 +9,7 @@
 
 #pragma once
 
-#include <vexel/vexel.h>
+#include <miyov/miyov.h>
 
 #include <chrono>
 #include <cmath>
@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-namespace vx_native {
+namespace mv_native {
 
 // Layout shared with hello_window, in logical pixels.
 constexpr int32_t kWidth = 800;
@@ -34,9 +34,9 @@ constexpr int32_t kMinWidth = 160;
 constexpr int32_t kMinHeight = 100;
 
 // Distinct colors so captured pixels are unambiguous.
-constexpr vx_color kSidebar{0.80f, 0.10f, 0.60f, 1.0f}; // magenta
-constexpr vx_color kContent{0.10f, 0.70f, 0.30f, 1.0f}; // green
-constexpr vx_color kTitle{0.15f, 0.35f, 0.85f, 1.0f};   // blue
+constexpr mv_color kSidebar{0.80f, 0.10f, 0.60f, 1.0f}; // magenta
+constexpr mv_color kContent{0.10f, 0.70f, 0.30f, 1.0f}; // green
+constexpr mv_color kTitle{0.15f, 0.35f, 0.85f, 1.0f};   // blue
 
 struct Rgb {
     int r = 0;
@@ -44,12 +44,12 @@ struct Rgb {
     int b = 0;
 };
 
-inline Rgb to_rgb(const vx_color &c) {
+inline Rgb to_rgb(const mv_color &c) {
     return Rgb{static_cast<int>(std::lround(c.r * 255.0f)), static_cast<int>(std::lround(c.g * 255.0f)),
                static_cast<int>(std::lround(c.b * 255.0f))};
 }
 
-inline bool near_color(const Rgb &a, const vx_color &b, int tolerance = 12) {
+inline bool near_color(const Rgb &a, const mv_color &b, int tolerance = 12) {
     const Rgb e = to_rgb(b);
     return std::abs(a.r - e.r) <= tolerance && std::abs(a.g - e.g) <= tolerance &&
            std::abs(a.b - e.b) <= tolerance;
@@ -85,33 +85,33 @@ inline std::string fmt(const char *format, double a, double b = 0.0, double c = 
 
 // App side: window + canvas, traffic-light hit test, title bar drag region.
 struct App {
-    vx_window *window = nullptr;
-    vx_canvas *canvas = nullptr;
+    mv_window *window = nullptr;
+    mv_canvas *canvas = nullptr;
     bool close_requested = false;
     int paints = 0;
-    int moves = 0; // VX_EVENT_MOVE received
+    int moves = 0; // MV_EVENT_MOVE received
     bool failed = false;
     // Below 1, the sidebar is see-through (transparent windows only): the
     // backdrop test looks through it at what is behind the window.
     float sidebar_alpha = 1.0f;
 
-    static vx_rect light_rect(int i) {
+    static mv_rect light_rect(int i) {
         const float cx = kLightX0 + kLightSpacing * static_cast<float>(i);
-        return vx_rect{cx - kLightRadius, kLightY - kLightRadius, 2.0f * kLightRadius, 2.0f * kLightRadius};
+        return mv_rect{cx - kLightRadius, kLightY - kLightRadius, 2.0f * kLightRadius, 2.0f * kLightRadius};
     }
 
-    static bool contains(const vx_rect &r, vx_point p) {
+    static bool contains(const mv_rect &r, mv_point p) {
         return p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
     }
 
-    static uint32_t hit_test(vx_window *w, vx_point p, void *) {
-        static const uint32_t kRegions[3] = {VX_HIT_CLOSE, VX_HIT_MINIMIZE, VX_HIT_MAXIMIZE};
+    static uint32_t hit_test(mv_window *w, mv_point p, void *) {
+        static const uint32_t kRegions[3] = {MV_HIT_CLOSE, MV_HIT_MINIMIZE, MV_HIT_MAXIMIZE};
         for (int i = 0; i < 3; ++i) {
             if (contains(light_rect(i), p)) {
                 return kRegions[i];
             }
         }
-        return vx_window_default_hit_test(w, p);
+        return mv_window_default_hit_test(w, p);
     }
 
     double last_paint_ms = 0.0; // begin_frame to end_frame, window thread
@@ -119,7 +119,7 @@ struct App {
     // The last paints, for a test that must explain an unexpected frame.
     struct PaintNote {
         double at_ms; // steady clock
-        vx_irect damage;
+        mv_irect damage;
     };
     std::vector<PaintNote> paint_log;
 
@@ -127,32 +127,32 @@ struct App {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
-    void paint(const vx_irect &damage) {
+    void paint(const mv_irect &damage) {
         const auto paint_start = std::chrono::steady_clock::now();
-        if (vx_canvas_begin_frame(canvas, &damage) != VX_OK) {
+        if (mv_canvas_begin_frame(canvas, &damage) != MV_OK) {
             failed = true;
             return;
         }
         int32_t w = 0;
         int32_t h = 0;
-        vx_window_get_size(window, &w, &h);
-        vx_canvas_clear(canvas, kContent);
-        const vx_rect sidebar{0.0f, 0.0f, kSidebarWidth, static_cast<float>(h)};
+        mv_window_get_size(window, &w, &h);
+        mv_canvas_clear(canvas, kContent);
+        const mv_rect sidebar{0.0f, 0.0f, kSidebarWidth, static_cast<float>(h)};
         if (sidebar_alpha < 1.0f) {
-            vx_canvas_push_clip(canvas, &sidebar);
-            vx_canvas_clear(canvas, vx_color{0.0f, 0.0f, 0.0f, 0.0f});
-            vx_canvas_pop_clip(canvas);
+            mv_canvas_push_clip(canvas, &sidebar);
+            mv_canvas_clear(canvas, mv_color{0.0f, 0.0f, 0.0f, 0.0f});
+            mv_canvas_pop_clip(canvas);
         }
-        vx_canvas_fill_rect(canvas, &sidebar,
-                            vx_color{kSidebar.r, kSidebar.g, kSidebar.b, kSidebar.a * sidebar_alpha});
-        const vx_rect title{kSidebarWidth, 0.0f, static_cast<float>(w) - kSidebarWidth, kTitleBarHeight};
-        vx_canvas_fill_rect(canvas, &title, kTitle);
-        const vx_corner_radii round{kLightRadius, kLightRadius, kLightRadius, kLightRadius};
+        mv_canvas_fill_rect(canvas, &sidebar,
+                            mv_color{kSidebar.r, kSidebar.g, kSidebar.b, kSidebar.a * sidebar_alpha});
+        const mv_rect title{kSidebarWidth, 0.0f, static_cast<float>(w) - kSidebarWidth, kTitleBarHeight};
+        mv_canvas_fill_rect(canvas, &title, kTitle);
+        const mv_corner_radii round{kLightRadius, kLightRadius, kLightRadius, kLightRadius};
         for (int i = 0; i < 3; ++i) {
-            const vx_rect r = light_rect(i);
-            vx_canvas_fill_rounded_rect(canvas, &r, &round, vx_color{1.0f, 0.8f, 0.2f, 1.0f});
+            const mv_rect r = light_rect(i);
+            mv_canvas_fill_rounded_rect(canvas, &r, &round, mv_color{1.0f, 0.8f, 0.2f, 1.0f});
         }
-        if (vx_canvas_end_frame(canvas) != VX_OK) {
+        if (mv_canvas_end_frame(canvas) != MV_OK) {
             failed = true;
         }
         last_paint_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paint_start).count();
@@ -163,26 +163,26 @@ struct App {
         paint_log.push_back(PaintNote{steady_ms(), damage});
     }
 
-    static bool on_event(const vx_event *ev, void *userdata) {
+    static bool on_event(const mv_event *ev, void *userdata) {
         App &app = *static_cast<App *>(userdata);
         switch (ev->type) {
-        case VX_EVENT_RESIZE: {
-            vx_surface_desc surface{};
-            vx_window_get_surface(app.window, &surface);
-            if (vx_canvas_resize(app.canvas, &surface) != VX_OK) {
+        case MV_EVENT_RESIZE: {
+            mv_surface_desc surface{};
+            mv_window_get_surface(app.window, &surface);
+            if (mv_canvas_resize(app.canvas, &surface) != MV_OK) {
                 app.failed = true;
             }
-            const vx_rect bar{0.0f, 0.0f, static_cast<float>(ev->data.resize.width), kTitleBarHeight};
-            vx_window_set_drag_regions(app.window, &bar, 1);
+            const mv_rect bar{0.0f, 0.0f, static_cast<float>(ev->data.resize.width), kTitleBarHeight};
+            mv_window_set_drag_regions(app.window, &bar, 1);
             break;
         }
-        case VX_EVENT_PAINT:
+        case MV_EVENT_PAINT:
             app.paint(ev->data.paint.damage);
             break;
-        case VX_EVENT_CLOSE_REQUESTED:
+        case MV_EVENT_CLOSE_REQUESTED:
             app.close_requested = true;
             break;
-        case VX_EVENT_MOVE:
+        case MV_EVENT_MOVE:
             ++app.moves;
             break;
         default:
@@ -192,31 +192,31 @@ struct App {
     }
 
     bool open(uint32_t extra_flags = 0) {
-        vx_window_desc desc{};
+        mv_window_desc desc{};
         desc.struct_size = sizeof(desc);
-        desc.title = "VexelUI native chrome test";
+        desc.title = "MiyovUI native chrome test";
         desc.width = kWidth;
         desc.height = kHeight;
-        desc.flags = VX_WINDOW_BORDERLESS | VX_WINDOW_RESIZABLE | VX_WINDOW_ROUNDED | VX_WINDOW_SHADOW |
+        desc.flags = MV_WINDOW_BORDERLESS | MV_WINDOW_RESIZABLE | MV_WINDOW_ROUNDED | MV_WINDOW_SHADOW |
                      extra_flags;
-        desc.chrome = VX_CHROME_MACOS;
-        if (vx_window_create(&desc, &window) != VX_OK) {
+        desc.chrome = MV_CHROME_MACOS;
+        if (mv_window_create(&desc, &window) != MV_OK) {
             return false;
         }
-        vx_window_set_hit_test_callback(window, hit_test, nullptr);
-        vx_window_set_resize_border(window, kResizeBorder);
-        vx_window_set_event_callback(window, on_event, this);
-        vx_canvas_desc cdesc{};
+        mv_window_set_hit_test_callback(window, hit_test, nullptr);
+        mv_window_set_resize_border(window, kResizeBorder);
+        mv_window_set_event_callback(window, on_event, this);
+        mv_canvas_desc cdesc{};
         cdesc.struct_size = sizeof(cdesc);
-        cdesc.backend = VX_RENDER_BACKEND_AUTO;
-        vx_window_get_surface(window, &cdesc.surface);
-        return vx_canvas_create(&cdesc, &canvas) == VX_OK;
+        cdesc.backend = MV_RENDER_BACKEND_AUTO;
+        mv_window_get_surface(window, &cdesc.surface);
+        return mv_canvas_create(&cdesc, &canvas) == MV_OK;
     }
 
     void close() {
-        vx_canvas_destroy(canvas);
+        mv_canvas_destroy(canvas);
         canvas = nullptr;
-        vx_window_destroy(window);
+        mv_window_destroy(window);
         window = nullptr;
     }
 
@@ -224,11 +224,11 @@ struct App {
     void pump(int ms) const {
         const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
         while (std::chrono::steady_clock::now() < end) {
-            vx_wait_events(5);
+            mv_wait_events(5);
         }
     }
 
-    float scale() const { return vx_window_get_dpi_scale(window); }
+    float scale() const { return mv_window_get_dpi_scale(window); }
 };
 
-} // namespace vx_native
+} // namespace mv_native

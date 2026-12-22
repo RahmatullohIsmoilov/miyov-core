@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
 // docs/checklists/phase-6.md ("What still needs a person", steps 1-7) on
 // Windows, done by a program: the test starts app_features_gallery.exe
@@ -28,7 +28,7 @@
 //   then the idle budget with the UI Automation client connected, and Close.
 //
 //   test_features_win32 --hot-reload <python.exe> <PYTHONPATH>
-//   7. Python hot reload: `python -m vexel.reload ui.py` on a real window;
+//   7. Python hot reload: `python -m miyov.reload ui.py` on a real window;
 //      ui.py is edited and saved: the window rebuilds in place and keeps
 //      the focus; a syntax error prints the traceback and the app keeps
 //      running.
@@ -43,7 +43,7 @@
 // (SPI_SETCLIENTAREAANIMATION). Both are put back right after their step,
 // and also when the test fails, aborts, is stopped with Ctrl+C or the
 // console is closed. Their old values are kept in
-// %TEMP%\vexel-features-settings.txt until they are restored, so if the
+// %TEMP%\miyov-features-settings.txt until they are restored, so if the
 // test is killed (a ctest timeout), the next run puts them back first.
 //
 // Printing goes only to "Microsoft Print to PDF", chosen in the print
@@ -198,7 +198,7 @@ Saved g_saved;
 std::atomic<bool> g_changed{false};
 std::mutex g_settings_mutex;
 
-std::wstring backup_path() { return temp_dir() + L"vexel-features-settings.txt"; }
+std::wstring backup_path() { return temp_dir() + L"miyov-features-settings.txt"; }
 
 void announce_colors() {
     SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"),
@@ -1639,7 +1639,7 @@ void step_print(Gallery &g) {
             print_button = b;
         }
     }
-    const std::wstring out = temp_dir() + L"vexel-features-" + std::to_wstring(GetCurrentProcessId()) + L".pdf";
+    const std::wstring out = temp_dir() + L"miyov-features-" + std::to_wstring(GetCurrentProcessId()) + L".pdf";
     DeleteFileW(out.c_str());
     if (!check(static_cast<bool>(print_button) && is_selected(pdf_printer) && invoke(print_button),
                "Print in the dialog")) {
@@ -2108,7 +2108,7 @@ double private_mb(HANDLE process) {
 void step_idle(Gallery &g) {
     double release = 10.0;
     char value[32] = {};
-    if (GetEnvironmentVariableA("VEXEL_GPU_IDLE_RELEASE_SECONDS", value, sizeof(value)) > 0) {
+    if (GetEnvironmentVariableA("MIYOV_GPU_IDLE_RELEASE_SECONDS", value, sizeof(value)) > 0) {
         release = std::strtod(value, nullptr);
     }
     const double settle = std::max(2.0, release + 1.5);
@@ -2140,9 +2140,9 @@ void step_idle(Gallery &g) {
 
 // ---- 7. Python hot reload --------------------------------------------------------------
 
-const char *const kUi = "import vexel\n\ndef build(root):\n    root.add(vexel.Kind.LABEL, \"%s\")\n"
-                        "    root.add(vexel.Kind.BUTTON, \"Click me\")\n";
-const char *const kBroken = "import vexel\n\ndef build(root)\n    root.add(vexel.Kind.LABEL, \"never shown\")\n";
+const char *const kUi = "import miyov\n\ndef build(root):\n    root.add(miyov.Kind.LABEL, \"%s\")\n"
+                        "    root.add(miyov.Kind.BUTTON, \"Click me\")\n";
+const char *const kBroken = "import miyov\n\ndef build(root)\n    root.add(miyov.Kind.LABEL, \"never shown\")\n";
 
 // What an editor does on save: a new file moved over the old one.
 bool save_file(const std::wstring &path, const std::string &text) {
@@ -2169,8 +2169,8 @@ std::string joined(const std::vector<std::string> &v) {
 }
 
 int hot_reload(const char *python, const char *pythonpath) {
-    std::puts("---- 7. Python hot reload: python -m vexel.reload ui.py on a real window");
-    const std::wstring folder = temp_dir() + L"vexel-reload-" + std::to_wstring(GetCurrentProcessId());
+    std::puts("---- 7. Python hot reload: python -m miyov.reload ui.py on a real window");
+    const std::wstring folder = temp_dir() + L"miyov-reload-" + std::to_wstring(GetCurrentProcessId());
     CreateDirectoryW(folder.c_str(), nullptr);
     const std::wstring ui = folder + L"\\ui.py";
     const std::wstring err = folder + L"\\stderr.txt";
@@ -2184,7 +2184,7 @@ int hot_reload(const char *python, const char *pythonpath) {
     SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
     SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
     const std::wstring title = L"Hot reload check";
-    std::wstring cmd = L"\"" + widen(python) + L"\" -m vexel.reload \"" + ui + L"\" \"" + title + L"\"";
+    std::wstring cmd = L"\"" + widen(python) + L"\" -m miyov.reload \"" + ui + L"\" \"" + title + L"\"";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
@@ -2203,7 +2203,7 @@ int hot_reload(const char *python, const char *pythonpath) {
         s.hwnd = window_titled(s.pi.dwProcessId, title);
         return s.hwnd != nullptr || WaitForSingleObject(s.pi.hProcess, 0) == WAIT_OBJECT_0;
     }, 20000) && s.hwnd != nullptr,
-          "python -m vexel.reload ui.py opens its window");
+          "python -m miyov.reload ui.py opens its window");
     std::string errors;
     if (s.hwnd == nullptr) {
         read_file(err, errors);

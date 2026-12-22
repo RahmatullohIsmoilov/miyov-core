@@ -1,51 +1,51 @@
 # Phase 5 checklist: desktop integration
 
-Phase 5 connects VexelUI to the desktop around it:
+Phase 5 connects MiyovUI to the desktop around it:
 
 1. **Native dialogs**: file open/save, folder picker and message boxes
-   (`include/vexel/desktop.h`). Windows uses `IFileDialog` and
+   (`include/miyov/desktop.h`). Windows uses `IFileDialog` and
    `TaskDialogIndirect` (MessageBoxW as fallback) on their own STA thread.
    Linux uses the XDG Desktop Portal over D-Bus, then `kdialog` or `zenity`.
    It needs no GTK in-process. Where none of them exists, Framework mode
-   shows its own built-in dialogs (`vx_ui_file_dialog`, `vx_ui_message_box`).
+   shows its own built-in dialogs (`mv_ui_file_dialog`, `mv_ui_message_box`).
 2. **Tray icon with a menu** (`Shell_NotifyIconW` on Windows,
    StatusNotifierItem + `com.canonical.dbusmenu` on Linux) and **OS
    notifications** (WinRT toasts on Windows, `org.freedesktop.Notifications`
    on Linux), with actions and click events.
 3. **Drag and drop**: files and text from the OS into the app (OLE
    `IDropTarget`, XDND v5, `wl_data_device`), out of the app
-   (`vx_window_start_drag`), and between widgets and windows
-   (`vx_widget_set_drag_source` / `vx_widget_set_drop_target`). Accepting
+   (`mv_window_start_drag`), and between widgets and windows
+   (`mv_widget_set_drag_source` / `mv_widget_set_drop_target`). Accepting
    targets get a highlight. The keyboard alternative is
    Ctrl+Shift+D, Tab / Shift+Tab, Enter, Escape.
 4. **Several windows**: several top-level windows per app, owned windows
-   (`vx_window_set_owner`, `vx_ui_window_set_owner`), reparenting a widget
-   subtree between windows (`vx_widget_reparent`) and pop-outs
-   (`vx_widget_pop_out` / `vx_widget_dock`, the close button docks).
+   (`mv_window_set_owner`, `mv_ui_window_set_owner`), reparenting a widget
+   subtree between windows (`mv_widget_reparent`) and pop-outs
+   (`mv_widget_pop_out` / `mv_widget_dock`, the close button docks).
 5. **Budgets**: the idle budgets hold with a tray icon and three windows
    open (`desktop_demo --measure-idle`).
 
-Everything is a C11 API in Layer 1 (`vexel-window`) or Layer 2 (`vexel-ui`,
+Everything is a C11 API in Layer 1 (`miyov-window`) or Layer 2 (`miyov-ui`,
 built only on the public headers), and is reachable from Python:
-`import vexel.core` (dialogs, tray, notifications, windows, OS drag and
-drop) and `import vexel` (windows, owners, pop-outs, widget drag and drop,
+`import miyov.core` (dialogs, tray, notifications, windows, OS drag and
+drop) and `import miyov` (windows, owners, pop-outs, widget drag and drop,
 built-in dialogs).
 
 Reference machines:
 
 - **Windows 11**, Visual Studio Developer Command Prompt, repository at
-  `D:\hppppppp\My_Projects\vexelcore\vexel-core`.
-- **Ubuntu 24.04 in VirtualBox**, GNOME, repository at `~/vexel-core`.
+  `D:\hppppppp\My_Projects\miyovcore\miyov-core`.
+- **Ubuntu 24.04 in VirtualBox**, GNOME, repository at `~/miyov-core`.
 
 ## What runs automatically
 
 | Check | Where | What it proves |
 |---|---|---|
-| `test_desktop_window` | ctest, every OS, ASan/UBSan | Layer 1: owned windows, the loop's tasks and retain count, drops from outside (simulated), drags between two windows of the process (copy, move, refused, cancelled), argument checks for every dialog, tray and notification call, and that every service reports `VX_ERROR_UNSUPPORTED` instead of hanging when the desktop has none |
+| `test_desktop_window` | ctest, every OS, ASan/UBSan | Layer 1: owned windows, the loop's tasks and retain count, drops from outside (simulated), drags between two windows of the process (copy, move, refused, cancelled), argument checks for every dialog, tray and notification call, and that every service reports `MV_ERROR_UNSUPPORTED` instead of hanging when the desktop has none |
 | `test_desktop_dbus` | ctest, Linux, private `dbus-run-session` | the real D-Bus paths against fake services (`tests/tools/mock_desktop`): portal file chooser (open, save, cancel), a fake `zenity` on `PATH`, tray registration with a watcher, Activate and a dbusmenu click, notifications clicked, answered with a button, expired and closed |
 | `test_desktop_ui` | ctest, every OS, ASan/UBSan | Layer 2: windows and owners, reparenting (focus, a11y nodes and connections move with the subtree), pop-out and dock both ways, pointer drags (4 px threshold, highlight, refusal, Escape, leaving the window becomes an OS drag), keyboard drags across windows, files from the OS, built-in dialogs driven by keys, dialogs dismissed when the app goes |
-| `python.desktop` | ctest with `VEXEL_BUILD_PYTHON`, CI Python job (Ubuntu and Windows) | the same features from Python, in `vexel.core` and `vexel`, with the GIL released while dialogs, drags and layout run |
-| `native.dnd.x11` | `-L native`, Linux | real XDND between two VexelUI windows and a foreign Xlib client in both directions (copy, move, refused, Escape, leave, files only), `WM_TRANSIENT_FOR` for owned windows |
+| `python.desktop` | ctest with `MIYOV_BUILD_PYTHON`, CI Python job (Ubuntu and Windows) | the same features from Python, in `miyov.core` and `miyov`, with the GIL released while dialogs, drags and layout run |
+| `native.dnd.x11` | `-L native`, Linux | real XDND between two MiyovUI windows and a foreign Xlib client in both directions (copy, move, refused, Escape, leave, files only), `WM_TRANSIENT_FOR` for owned windows |
 | `native.dnd.wayland.sway` | `-L native`, Linux with sway | real `wl_data_device` drags between two windows and another process in both directions |
 | `native.desktop.win32` | `-L native`, Windows | real dialogs found by title and answered (IFileDialog, TaskDialog, MessageBoxW), the parent disabled meanwhile, the tray icon's window messages, a toast, owned windows (`GWLP_HWNDPARENT`), OLE drag and drop with SendInput between two windows and a foreign window in both directions |
 | `run.desktop_demo`, `budget.idle.desktop_demo` | ctest | the demo runs. After keyboard drags between windows and a pop-out round trip, three windows open and a tray icon idle under 20 MB private, at 0% CPU and at most 1 wakeup per second across all threads |
@@ -63,7 +63,7 @@ Until the Phase 5 PR is merged, the code is on the branch
 **Windows 11** (Developer Command Prompt):
 
 ```bat
-cd /d D:\hppppppp\My_Projects\vexelcore\vexel-core
+cd /d D:\hppppppp\My_Projects\miyovcore\miyov-core
 git fetch origin
 git checkout claude/project-thread-n1u2o5
 git pull
@@ -91,7 +91,7 @@ ctest --preset windows-python -R python --output-on-failure
 **Ubuntu 24.04:**
 
 ```bash
-cd ~/vexel-core
+cd ~/miyov-core
 git fetch origin && git checkout claude/project-thread-n1u2o5 && git pull
 cmake --preset linux-release && cmake --build --preset linux-release
 ctest --preset linux-release --output-on-failure
@@ -128,7 +128,7 @@ Once per release, start `desktop_demo` (above) and check:
    line ends with "(portal)".
 2. **The tray icon in the shell.** The blue square is in the notification
    area (Windows) or in Ubuntu's top bar (the AppIndicator extension, on by
-   default), and its tooltip reads "VexelUI desktop demo". On Windows the
+   default), and its tooltip reads "MiyovUI desktop demo". On Windows the
    menu also opens from the keyboard: Win+B, arrows to the icon, Shift+F10.
 3. **Toasts and GNOME notifications.** "Notify" shows a Windows toast or a
    GNOME notification with the icon and the "Open basket" and "Dismiss"
@@ -146,17 +146,17 @@ Once per release, start `desktop_demo` (above) and check:
   already exists, so `basket.txt` is not pre-filled there (the portal and
   kdialog fill it in), and Escape in its Yes / No / Cancel box answers No.
 - A keyboard drag whose target is in another window activates that window
-  (`vx_window_activate`), because screen readers only follow the focus of
+  (`mv_window_activate`), because screen readers only follow the focus of
   the active window. Enter or Escape returns to the window it started in.
 - Linux dialog backend order: portal, then `kdialog` on KDE (otherwise
   `zenity`), then the other helper, then Framework mode's built-in dialogs.
-  `VEXEL_DIALOG_BACKEND=portal|kdialog|zenity|none` forces one (`none` also
-  on Windows: every dialog reports `VX_ERROR_UNSUPPORTED`). In Framework
+  `MIYOV_DIALOG_BACKEND=portal|kdialog|zenity|none` forces one (`none` also
+  on Windows: every dialog reports `MV_ERROR_UNSUPPORTED`). In Framework
   mode `builtin` forces the built-in dialogs.
-- `VEXEL_TASKDIALOG=0` makes Windows message boxes use `MessageBoxW`.
+- `MIYOV_TASKDIALOG=0` makes Windows message boxes use `MessageBoxW`.
 - GNOME shows tray icons only with the AppIndicator extension (on by
   default in Ubuntu). Without a tray host the icon reports
-  `VX_TRAY_STATUS_UNAVAILABLE` and appears when a host starts.
-- Windows toasts need an app id with a Start menu shortcut. VexelUI
-  registers the app id given to `vx_desktop_set_app_info` for the current
+  `MV_TRAY_STATUS_UNAVAILABLE` and appears when a host starts.
+- Windows toasts need an app id with a Start menu shortcut. MiyovUI
+  registers the app id given to `mv_desktop_set_app_info` for the current
   user, so toasts work for unpackaged apps.

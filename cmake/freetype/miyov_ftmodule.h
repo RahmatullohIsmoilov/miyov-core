@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2026 The VexelUI Authors
+ * Copyright (c) 2026 The MiyovUI Authors
  *
- * FreeType module list for vexel-text: scalable OpenType fonts only
+ * FreeType module list for miyov-text: scalable OpenType fonts only
  * (TrueType and CFF outlines, embedded bitmaps, COLR color glyphs).
  */
 FT_USE_MODULE( FT_Module_Class, autofit_module_class )

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vx_clipboard_set_text / vx_clipboard_get_text on Windows: CF_UNICODETEXT
+// mv_clipboard_set_text / mv_clipboard_get_text on Windows: CF_UNICODETEXT
 // through OpenClipboard(NULL). Kept apart from backend_win32.cpp on purpose:
 // the window procedure and its message handling do not take part (no
 // clipboard owner window, no delayed rendering), so the Win32 window code
@@ -22,7 +22,7 @@
 #include <cstring>
 #include <string>
 
-namespace vexel::window {
+namespace miyov::window {
 
 namespace {
 
@@ -95,11 +95,11 @@ bool get_clipboard_win32(std::string &out_utf8) {
     return ok;
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
 #else
 
-namespace vexel::window {
+namespace miyov::window {
 
 bool set_clipboard_win32(const std::string &utf8) {
     (void)utf8;
@@ -111,6 +111,6 @@ bool get_clipboard_win32(std::string &out_utf8) {
     return false;
 }
 
-} // namespace vexel::window
+} // namespace miyov::window
 
 #endif

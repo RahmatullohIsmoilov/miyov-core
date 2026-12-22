@@ -1,12 +1,12 @@
 # Phase 4 checklist: the core widget pack
 
 Phase 4 adds 12 more Layer 2 widgets in `src/framework/`, built only on the
-public `include/vexel/*.h` headers: TabView, ProgressBar, Tooltip,
+public `include/miyov/*.h` headers: TabView, ProgressBar, Tooltip,
 TreeView (virtualized, expand/collapse), Menu/MenuBar (mnemonics and
 shortcuts), SpinBox/NumberInput, multi-line TextArea (selection, clipboard,
 undo/redo, IME), Splitter, Image, a basic Table, DatePicker and a basic
 ColorPicker. Each one publishes its accessibility node and works from the
-keyboard alone, in C++ and in Python (`import vexel`). Most of it is
+keyboard alone, in C++ and in Python (`import miyov`). Most of it is
 checked by programs. This page lists what runs automatically, the exact
 commands for the two reference machines, and the short list that needs a
 person.
@@ -14,22 +14,22 @@ person.
 Reference machines:
 
 - **Windows 11**, Visual Studio Developer Command Prompt, repository at
-  `D:\hppppppp\My_Projects\vexelcore\vexel-core`, display at 125%.
-- **Ubuntu 24.04 in VirtualBox**, GNOME on X11, repository at `~/vexel-core`.
+  `D:\hppppppp\My_Projects\miyovcore\miyov-core`, display at 125%.
+- **Ubuntu 24.04 in VirtualBox**, GNOME on X11, repository at `~/miyov-core`.
 
 ## What runs automatically
 
 | Check | Where | What it proves |
 |---|---|---|
 | `test_widget_pack` | ctest, every OS, ASan/UBSan | every pack widget's keys, mouse, signals, a11y node (role, name, value, states, levels, positions, shortcuts, table indexes), the Tab ring through all 12, TextArea clipboard/undo/redo/IME composition on a 2,000-paragraph document |
-| `test_text` (`test_line_clusters`) | ctest | the new public `vx_text_layout_get_line_clusters()` the TextArea uses for screen-reader text positions |
-| `test_bindings.py` | CI Python job | all 12 widgets created and driven from Python (`import vexel`), GIL released during layout and rendering |
+| `test_text` (`test_line_clusters`) | ctest | the new public `mv_text_layout_get_line_clusters()` the TextArea uses for screen-reader text positions |
+| `test_bindings.py` | CI Python job | all 12 widgets created and driven from Python (`import miyov`), GIL released during layout and rendering |
 | `bench_widget_pack` (+ `.scale1_5`) | ctest label `bench` | every widget exercised in its own phase (2,040-node tree, 100,000-row table, 20 KB multi-script TextArea, 512x512 image, menus, pickers, theme switch): every frame < 16.7 ms and input to present <= 16.7 ms, per widget |
 | `bench.startup.widget_pack` | ctest label `bench` | process start to first presented frame of the pack gallery < 100 ms warm |
 | `run.widget_pack_gallery`, `budget.idle.widget_pack_gallery`, `budget.load.widget_pack_gallery` | ctest | the gallery runs; idle < 20 MB private, 0% CPU, <= 1 wakeup/s across all threads; and the same budgets right after every widget was used (memory under load < 30 MB) |
 | `native.pack.x11` | `-L native`, Linux | all 12 widgets read and operated through AT-SPI with real key presses (XTest), the way Orca does, then the idle budget from `/proc` |
 | `native.pack.win32` | `-L native`, Windows | all 12 widgets read and operated through UI Automation with SendInput, the way Narrator does (names, control types, values, ranges, expand/collapse, tree level and "1 of 40", menu access keys and "Ctrl+N", tooltips as descriptions, text), then the idle budget from the process counters |
-| `layering` | ctest | `src/framework` includes only `<vexel/*.h>` |
+| `layering` | ctest | `src/framework` includes only `<miyov/*.h>` |
 | CI only | GitHub Actions | the pack gallery on Xvfb, weston and a Win32 window (idle and under-load budgets), under ASan on X11 and Wayland |
 
 ## Get the code and build
@@ -40,7 +40,7 @@ Until the Phase 4 PR is merged, the code is on the branch
 **Windows 11** (Developer Command Prompt):
 
 ```bat
-cd /d D:\hppppppp\My_Projects\vexelcore\vexel-core
+cd /d D:\hppppppp\My_Projects\miyovcore\miyov-core
 git fetch origin
 git checkout claude/project-thread-otn9j0
 git pull
@@ -61,7 +61,7 @@ plain keyboard for the test and back.
 **Ubuntu 24.04:**
 
 ```bash
-cd ~/vexel-core
+cd ~/miyov-core
 git fetch origin && git checkout claude/project-thread-otn9j0 && git pull
 cmake --preset linux-release && cmake --build --preset linux-release
 ctest --preset linux-release
@@ -125,7 +125,7 @@ Close the gallery with Ctrl+Q or its close button.
 
 ## Screen-reader support and AccessKit
 
-VexelUI builds AccessKit 0.24 with its own patches
+MiyovUI builds AccessKit 0.24 with its own patches
 (`third_party/accesskit`), downloaded by CMake as a pinned release of this
 repository. They add what the released AccessKit does not publish yet:
 menu access keys and shortcuts (Narrator: "File, Alt+F", "New, Ctrl+N";

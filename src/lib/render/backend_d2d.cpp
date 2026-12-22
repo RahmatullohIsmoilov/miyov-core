@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-render Direct2D backend (Windows).
+// miyov-render Direct2D backend (Windows).
 //
 // Device: D3D11 with BGRA support, hardware first and WARP as the fallback,
 // shared by a Direct2D 1.1 device context.
 //
 // Presentation: a DXGI flip-sequential swap chain made with
 // CreateSwapChainForComposition and attached to the HWND through
-// DirectComposition: premultiplied alpha for VX_SURFACE_FLAG_TRANSPARENT
+// DirectComposition: premultiplied alpha for MV_SURFACE_FLAG_TRANSPARENT
 // windows (the DWM backdrop shows through translucent pixels), alpha ignored
 // for opaque ones. DirectComposition is what lets the backend swap devices
 // without a blank frame (see "GPU release" below).
@@ -37,7 +37,7 @@
 // Masks are A8 (1 byte per pixel) where the driver allows it, and the cache
 // is capped at kShadowCacheSize entries and kShadowCacheBytes.
 //
-// Memory: trim() (vx_canvas_trim, called by the app once it goes idle)
+// Memory: trim() (mv_canvas_trim, called by the app once it goes idle)
 // drops the shadow cache, Direct2D's internal caches and the driver's
 // staging memory (IDXGIDevice3::Trim). Without it, a maximize or a live
 // resize left the private working set at 30+ MB long after the window went
@@ -47,7 +47,7 @@
 // D3D11 device exists (Intel iGPU: ~20 MB that no device flag reduces).
 // trim() therefore moves the window onto a WARP (CPU) device when it is
 // minimized, in the background, or idle in the foreground for
-// VEXEL_GPU_IDLE_RELEASE_SECONDS (default 10; "off" disables), and never
+// MIYOV_GPU_IDLE_RELEASE_SECONDS (default 10; "off" disables), and never
 // sooner: the last frame is read back, shown through a new WARP swap chain,
 // swapped in by one DirectComposition commit, and then the GPU device is
 // released. When drawing resumes, the first frames draw on WARP at once (no
@@ -56,7 +56,7 @@
 // The description reports the GPU restart time and that block.
 //
 // Device loss (driver update, TDR, adapter removal) recreates every resource
-// and invalidates the HWND so vexel-window posts a full repaint.
+// and invalidates the HWND so miyov-window posts a full repaint.
 
 #include "render_impl.hpp"
 
@@ -93,7 +93,7 @@
 #include <unordered_map>
 #include <new>
 
-namespace vexel::render {
+namespace miyov::render {
 namespace {
 
 using Microsoft::WRL::ComPtr;
@@ -115,7 +115,7 @@ bool env_is(const char *name, const char *value) {
 // Seconds of foreground idle before trim() releases the GPU; < 0 = never.
 double gpu_release_after_seconds() {
     char buffer[32] = {};
-    const DWORD len = GetEnvironmentVariableA("VEXEL_GPU_IDLE_RELEASE_SECONDS", buffer, sizeof(buffer));
+    const DWORD len = GetEnvironmentVariableA("MIYOV_GPU_IDLE_RELEASE_SECONDS", buffer, sizeof(buffer));
     if (len == 0 || len >= sizeof(buffer)) {
         return 10.0;
     }
@@ -128,21 +128,21 @@ double gpu_release_after_seconds() {
 }
 
 // A D3D11 device for Direct2D: hardware unless want_warp (or forced by
-// VEXEL_D3D_DRIVER=warp), WARP as the fallback. Safe on any thread.
+// MIYOV_D3D_DRIVER=warp), WARP as the fallback. Safe on any thread.
 HRESULT create_d3d(bool want_warp, ComPtr<ID3D11Device> &out, bool &is_warp) {
     // No driver worker threads: an idle window gains nothing from them.
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
-    if (env_is("VEXEL_D3D_SINGLETHREADED", "1")) {
+    if (env_is("MIYOV_D3D_SINGLETHREADED", "1")) {
         flags |= D3D11_CREATE_DEVICE_SINGLETHREADED;
     }
     static const D3D_FEATURE_LEVEL all_levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
                                                    D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0,
                                                    D3D_FEATURE_LEVEL_9_3};
-    // VEXEL_D3D_LEVEL=10 or 9 caps the feature level (diagnostics).
+    // MIYOV_D3D_LEVEL=10 or 9 caps the feature level (diagnostics).
     size_t first_level = 0;
-    if (env_is("VEXEL_D3D_LEVEL", "10")) {
+    if (env_is("MIYOV_D3D_LEVEL", "10")) {
         first_level = 2;
-    } else if (env_is("VEXEL_D3D_LEVEL", "9")) {
+    } else if (env_is("MIYOV_D3D_LEVEL", "9")) {
         first_level = 4;
     }
     const D3D_FEATURE_LEVEL *levels = all_levels + first_level;
@@ -150,7 +150,7 @@ HRESULT create_d3d(bool want_warp, ComPtr<ID3D11Device> &out, bool &is_warp) {
     out.Reset();
     HRESULT hr = E_FAIL;
     is_warp = false;
-    if (!want_warp && !env_is("VEXEL_D3D_DRIVER", "warp")) {
+    if (!want_warp && !env_is("MIYOV_D3D_DRIVER", "warp")) {
         hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels, level_count,
                                D3D11_SDK_VERSION, out.GetAddressOf(), nullptr, nullptr);
     }
@@ -166,22 +166,22 @@ HRESULT create_d3d(bool want_warp, ComPtr<ID3D11Device> &out, bool &is_warp) {
 constexpr size_t kShadowCacheSize = 16;
 constexpr size_t kShadowCacheBytes = size_t{4} << 20;
 
-D2D1_COLOR_F to_d2d(const vx_color &c) { return D2D1_COLOR_F{c.r, c.g, c.b, c.a}; }
+D2D1_COLOR_F to_d2d(const mv_color &c) { return D2D1_COLOR_F{c.r, c.g, c.b, c.a}; }
 
-D2D1_RECT_F to_rectf(const vx_irect &r) {
+D2D1_RECT_F to_rectf(const mv_irect &r) {
     return D2D1_RECT_F{static_cast<float>(r.x), static_cast<float>(r.y),
                        static_cast<float>(r.x + r.width), static_cast<float>(r.y + r.height)};
 }
 
-vx_irect intersect(const vx_irect &a, const vx_irect &b) {
+mv_irect intersect(const mv_irect &a, const mv_irect &b) {
     const int32_t x0 = std::max(a.x, b.x);
     const int32_t y0 = std::max(a.y, b.y);
     const int32_t x1 = std::min(a.x + a.width, b.x + b.width);
     const int32_t y1 = std::min(a.y + a.height, b.y + b.height);
     if (x1 <= x0 || y1 <= y0) {
-        return vx_irect{0, 0, 0, 0};
+        return mv_irect{0, 0, 0, 0};
     }
-    return vx_irect{x0, y0, x1 - x0, y1 - y0};
+    return mv_irect{x0, y0, x1 - x0, y1 - y0};
 }
 
 bool is_device_lost(HRESULT hr) {
@@ -212,7 +212,7 @@ struct ShadowEntry {
     size_t bytes = 0;
 };
 
-// A vx_image_view uploaded to the current device (glyph atlas pages).
+// A mv_image_view uploaded to the current device (glyph atlas pages).
 // LCD pages are stored as A8 (their max channel): Direct2D has no
 // per-channel opacity masks, so subpixel atlases draw as grayscale here.
 struct D2DImage {
@@ -227,21 +227,21 @@ constexpr size_t kImageCacheBudget = 32U * 1024U * 1024U;
 
 class D2DBackend final : public Backend {
   public:
-    explicit D2DBackend(const vx_surface_desc &s)
+    explicit D2DBackend(const mv_surface_desc &s)
         : surface_(s), hwnd_(static_cast<HWND>(s.native_window)),
-          transparent_((s.flags & VX_SURFACE_FLAG_TRANSPARENT) != 0U) {}
+          transparent_((s.flags & MV_SURFACE_FLAG_TRANSPARENT) != 0U) {}
 
     ~D2DBackend() override { release_device(); }
 
-    uint32_t kind() const override { return VX_RENDER_BACKEND_DIRECT2D; }
+    uint32_t kind() const override { return MV_RENDER_BACKEND_DIRECT2D; }
     const char *description() const override { return description_; }
     bool transparent() const override { return transparent_; }
 
-    vx_result init() {
+    mv_result init() {
         if (hwnd_ == nullptr || !IsWindow(hwnd_)) {
-            return VX_ERROR_INVALID_ARGUMENT;
+            return MV_ERROR_INVALID_ARGUMENT;
         }
-        // A device prepared by vx_render_prewarm while the window was made.
+        // A device prepared by mv_render_prewarm while the window was made.
         ComPtr<ID2D1Factory1> factory;
         Prebuilt device;
         if (take_prewarm(factory, device)) {
@@ -256,12 +256,12 @@ class D2DBackend final : public Backend {
                                        __uuidof(ID2D1Factory1), &options,
                                        reinterpret_cast<void **>(factory_.GetAddressOf()));
         if (failed(hr)) {
-            return VX_ERROR_UNSUPPORTED; // Direct2D 1.1 missing (pre Windows 8)
+            return MV_ERROR_UNSUPPORTED; // Direct2D 1.1 missing (pre Windows 8)
         }
         return create_device();
     }
 
-    vx_result resize(const vx_surface_desc &surface) override {
+    mv_result resize(const mv_surface_desc &surface) override {
         surface_.pixel_width = surface.pixel_width;
         surface_.pixel_height = surface.pixel_height;
         surface_.dpi_scale = surface.dpi_scale;
@@ -276,16 +276,16 @@ class D2DBackend final : public Backend {
             return recover();
         }
         if (failed(hr)) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         return create_targets();
     }
 
-    vx_result begin_frame(const vx_irect &damage) override {
+    mv_result begin_frame(const mv_irect &damage) override {
         (void)damage;
         if (!device_ready_) {
-            const vx_result r = create_device();
-            if (r != VX_OK) {
+            const mv_result r = create_device();
+            if (r != MV_OK) {
                 return r;
             }
         }
@@ -300,12 +300,12 @@ class D2DBackend final : public Backend {
         dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         drawing_ = true;
         clip_pushed_ = false;
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result end_frame(const vx_irect &damage) override {
+    mv_result end_frame(const mv_irect &damage) override {
         if (!drawing_) {
-            return VX_ERROR_INVALID_STATE;
+            return MV_ERROR_INVALID_STATE;
         }
         if (clip_pushed_) {
             dc_->PopAxisAlignedClip();
@@ -317,13 +317,13 @@ class D2DBackend final : public Backend {
             return recover();
         }
         if (failed(hr)) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
 
-        const vx_irect full{0, 0, static_cast<int32_t>(width()), static_cast<int32_t>(height())};
-        const vx_irect dirty = intersect(damage, full);
+        const mv_irect full{0, 0, static_cast<int32_t>(width()), static_cast<int32_t>(height())};
+        const mv_irect dirty = intersect(damage, full);
         // Refresh the whole back buffer: see "Damage" at the top.
-        const vx_irect copy = full;
+        const mv_irect copy = full;
         if (copy.width > 0 && copy.height > 0) {
             dc_->SetTarget(back_buffer_.Get());
             dc_->BeginDraw();
@@ -338,7 +338,7 @@ class D2DBackend final : public Backend {
                 return recover();
             }
             if (failed(hr)) {
-                return VX_ERROR_PLATFORM;
+                return MV_ERROR_PLATFORM;
             }
         }
 
@@ -355,7 +355,7 @@ class D2DBackend final : public Backend {
             return recover();
         }
         if (failed(hr) && hr != static_cast<HRESULT>(DXGI_STATUS_OCCLUDED)) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         full_copy_pending_ = false;
         last_frame_ = Clock::now();
@@ -364,10 +364,10 @@ class D2DBackend final : public Backend {
             first_cpu_frame_measured_ = true;
             update_description();
         }
-        return VX_OK;
+        return MV_OK;
     }
 
-    void set_clip(const vx_irect &c) override {
+    void set_clip(const mv_irect &c) override {
         if (!drawing_) {
             return;
         }
@@ -378,25 +378,25 @@ class D2DBackend final : public Backend {
         clip_pushed_ = true;
     }
 
-    vx_result clear(const vx_color &color) override {
+    mv_result clear(const mv_color &color) override {
         // Clear honours the axis-aligned clip and writes (does not blend).
-        vx_color c = color;
+        mv_color c = color;
         if (!transparent_) {
             c.a = 1.0f;
         }
         dc_->Clear(to_d2d(c));
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result fill_rounded_rect(const vx_rect &r, const vx_corner_radii &radii,
-                                const vx_color &color) override {
+    mv_result fill_rounded_rect(const mv_rect &r, const mv_corner_radii &radii,
+                                const mv_color &color) override {
         brush_->SetColor(to_d2d(color));
         const float s = surface_.dpi_scale;
         return fill_shape(dc_.Get(), r.x * s, r.y * s, r.width * s, r.height * s, radii, s,
                           brush_.Get());
     }
 
-    vx_result fill_linear_gradient(const vx_rect &r, vx_point start, vx_point end,
+    mv_result fill_linear_gradient(const mv_rect &r, mv_point start, mv_point end,
                                    const StopList &stops) override {
         std::array<D2D1_GRADIENT_STOP, 64> d2d_stops{};
         const size_t count = std::min(stops.size(), d2d_stops.size());
@@ -410,7 +410,7 @@ class D2DBackend final : public Backend {
                                                        D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP,
                                                        collection.GetAddressOf());
         if (failed(hr)) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         const float s = surface_.dpi_scale;
         D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES props{};
@@ -419,18 +419,18 @@ class D2DBackend final : public Backend {
         ComPtr<ID2D1LinearGradientBrush> brush;
         hr = dc_->CreateLinearGradientBrush(props, collection.Get(), brush.GetAddressOf());
         if (failed(hr)) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         dc_->FillRectangle(D2D1_RECT_F{r.x * s, r.y * s, (r.x + r.width) * s, (r.y + r.height) * s},
                            brush.Get());
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result draw_shadow(const vx_rect &r, const vx_corner_radii &radii, float sigma,
-                          vx_point offset, const vx_color &color) override {
+    mv_result draw_shadow(const mv_rect &r, const mv_corner_radii &radii, float sigma,
+                          mv_point offset, const mv_color &color) override {
         const float s = surface_.dpi_scale;
         const float sig = sigma * s;
-        const vx_rect shape{r.x + offset.x, r.y + offset.y, r.width, r.height};
+        const mv_rect shape{r.x + offset.x, r.y + offset.y, r.width, r.height};
         if (sig < 0.5f) {
             return fill_rounded_rect(shape, radii, color);
         }
@@ -448,11 +448,11 @@ class D2DBackend final : public Backend {
                      static_cast<int32_t>(std::lround(radii.bottom_right * s * 4.0f)),
                      static_cast<int32_t>(std::lround(radii.bottom_left * s * 4.0f))};
         if (key.width <= 0 || key.height <= 0) {
-            return VX_OK;
+            return MV_OK;
         }
         ID2D1Bitmap1 *mask = shadow_mask(key, shape.width * s, shape.height * s, radii, s);
         if (mask == nullptr) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         shadow_effect_->SetInput(0, mask);
         shadow_effect_->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, std::min(sig, 250.0f));
@@ -462,7 +462,7 @@ class D2DBackend final : public Backend {
         dc_->DrawImage(shadow_effect_.Get(), &at, nullptr, D2D1_INTERPOLATION_MODE_LINEAR,
                        D2D1_COMPOSITE_MODE_SOURCE_OVER);
         shadow_effect_->SetInput(0, nullptr);
-        return VX_OK;
+        return MV_OK;
     }
 
   private:
@@ -470,8 +470,8 @@ class D2DBackend final : public Backend {
     UINT height() const { return static_cast<UINT>(std::max(surface_.pixel_height, 1)); }
 
     // Physical geometry; radii are logical and scaled by `s`.
-    vx_result fill_shape(ID2D1DeviceContext *dc, float x, float y, float w, float h,
-                         const vx_corner_radii &radii, float s, ID2D1Brush *brush) {
+    mv_result fill_shape(ID2D1DeviceContext *dc, float x, float y, float w, float h,
+                         const mv_corner_radii &radii, float s, ID2D1Brush *brush) {
         const float tl = radii.top_left * s;
         const float tr = radii.top_right * s;
         const float br = radii.bottom_right * s;
@@ -479,19 +479,19 @@ class D2DBackend final : public Backend {
         const D2D1_RECT_F rect{x, y, x + w, y + h};
         if (tl <= 0.0f && tr <= 0.0f && br <= 0.0f && bl <= 0.0f) {
             dc->FillRectangle(rect, brush);
-            return VX_OK;
+            return MV_OK;
         }
         if (tl == tr && tr == br && br == bl) {
             dc->FillRoundedRectangle(D2D1_ROUNDED_RECT{rect, tl, tl}, brush);
-            return VX_OK;
+            return MV_OK;
         }
         ComPtr<ID2D1PathGeometry> path;
         if (failed(factory_->CreatePathGeometry(path.GetAddressOf()))) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         ComPtr<ID2D1GeometrySink> sink;
         if (failed(path->Open(sink.GetAddressOf()))) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         const auto arc = [&sink](float ex, float ey, float radius) {
             if (radius > 0.0f) {
@@ -511,13 +511,13 @@ class D2DBackend final : public Backend {
         arc(x + tl, y, tl);
         sink->EndFigure(D2D1_FIGURE_END_CLOSED);
         if (failed(sink->Close())) {
-            return VX_ERROR_OUT_OF_MEMORY;
+            return MV_ERROR_OUT_OF_MEMORY;
         }
         dc->FillGeometry(path.Get(), brush);
-        return VX_OK;
+        return MV_OK;
     }
 
-    ID2D1Bitmap1 *shadow_mask(const ShadowKey &key, float w, float h, const vx_corner_radii &radii,
+    ID2D1Bitmap1 *shadow_mask(const ShadowKey &key, float w, float h, const mv_corner_radii &radii,
                               float s) {
         for (auto it = shadow_cache_.begin(); it != shadow_cache_.end(); ++it) {
             if (it->key == key) {
@@ -550,12 +550,12 @@ class D2DBackend final : public Backend {
         aux_dc_->BeginDraw();
         aux_dc_->Clear(D2D1_COLOR_F{0.0f, 0.0f, 0.0f, 0.0f});
         aux_dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        const vx_result r = fill_shape(aux_dc_.Get(), static_cast<float>(key.frac_x) * 0.25f,
+        const mv_result r = fill_shape(aux_dc_.Get(), static_cast<float>(key.frac_x) * 0.25f,
                                        static_cast<float>(key.frac_y) * 0.25f, w, h, radii, s,
                                        aux_brush_.Get());
         hr = aux_dc_->EndDraw();
         aux_dc_->SetTarget(nullptr);
-        if (r != VX_OK || failed(hr)) {
+        if (r != MV_OK || failed(hr)) {
             return nullptr;
         }
         while (!shadow_cache_.empty() &&
@@ -569,36 +569,36 @@ class D2DBackend final : public Backend {
     }
 
   public:
-    vx_result draw_image_quads(const vx_image_view &image, const vx_image_quad *quads, size_t count,
-                               const vx_color &color) override {
+    mv_result draw_image_quads(const mv_image_view &image, const mv_image_quad *quads, size_t count,
+                               const mv_color &color) override {
         ID2D1Bitmap1 *bitmap = nullptr;
-        if (const vx_result r = upload_image(image, bitmap); r != VX_OK) {
+        if (const mv_result r = upload_image(image, bitmap); r != MV_OK) {
             return r;
         }
-        if (image.format == VX_PIXEL_RGBA8_PREMUL) {
+        if (image.format == MV_PIXEL_RGBA8_PREMUL) {
             for (size_t i = 0; i < count; ++i) {
-                const vx_image_quad &q = quads[i];
-                const D2D1_RECT_F dst = to_rectf(vx_irect{q.dst_x, q.dst_y, q.width, q.height});
-                const D2D1_RECT_F src = to_rectf(vx_irect{q.src_x, q.src_y, q.width, q.height});
+                const mv_image_quad &q = quads[i];
+                const D2D1_RECT_F dst = to_rectf(mv_irect{q.dst_x, q.dst_y, q.width, q.height});
+                const D2D1_RECT_F src = to_rectf(mv_irect{q.src_x, q.src_y, q.width, q.height});
                 dc_->DrawBitmap(bitmap, &dst, color.a, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &src,
                                 nullptr);
             }
-            return VX_OK;
+            return MV_OK;
         }
         brush_->SetColor(to_d2d(color));
         dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED); // required by FillOpacityMask
         for (size_t i = 0; i < count; ++i) {
-            const vx_image_quad &q = quads[i];
-            const D2D1_RECT_F dst = to_rectf(vx_irect{q.dst_x, q.dst_y, q.width, q.height});
-            const D2D1_RECT_F src = to_rectf(vx_irect{q.src_x, q.src_y, q.width, q.height});
+            const mv_image_quad &q = quads[i];
+            const D2D1_RECT_F dst = to_rectf(mv_irect{q.dst_x, q.dst_y, q.width, q.height});
+            const D2D1_RECT_F src = to_rectf(mv_irect{q.src_x, q.src_y, q.width, q.height});
             dc_->FillOpacityMask(bitmap, brush_.Get(), &dst, &src);
         }
         dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        return VX_OK;
+        return MV_OK;
     }
 
   private:
-    vx_result upload_image(const vx_image_view &image, ID2D1Bitmap1 *&out) {
+    mv_result upload_image(const mv_image_view &image, ID2D1Bitmap1 *&out) {
         auto it = image_cache_.find(image.id);
         if (it != image_cache_.end() &&
             (it->second.width != image.width || it->second.height != image.height ||
@@ -607,7 +607,7 @@ class D2DBackend final : public Backend {
             image_cache_.erase(it);
             it = image_cache_.end();
         }
-        const bool color = image.format == VX_PIXEL_RGBA8_PREMUL;
+        const bool color = image.format == MV_PIXEL_RGBA8_PREMUL;
         const uint32_t bpp = color ? 4U : 1U;
         bool whole = false;
         if (it == image_cache_.end()) {
@@ -629,7 +629,7 @@ class D2DBackend final : public Backend {
                 dc_->CreateBitmap(D2D1_SIZE_U{static_cast<UINT32>(image.width), static_cast<UINT32>(image.height)},
                                   nullptr, 0, &props, entry.bitmap.GetAddressOf());
             if (failed(hr)) {
-                return hr == E_OUTOFMEMORY ? VX_ERROR_OUT_OF_MEMORY : VX_ERROR_PLATFORM;
+                return hr == E_OUTOFMEMORY ? MV_ERROR_OUT_OF_MEMORY : MV_ERROR_PLATFORM;
             }
             entry.width = image.width;
             entry.height = image.height;
@@ -641,19 +641,19 @@ class D2DBackend final : public Backend {
         }
         D2DImage &entry = it->second;
         if (whole || entry.version != image.version) {
-            vx_irect area{0, 0, image.width, image.height};
+            mv_irect area{0, 0, image.width, image.height};
             if (!whole && entry.version == image.dirty_base_version) {
                 const int32_t x0 = std::clamp(image.dirty.x, 0, image.width);
                 const int32_t y0 = std::clamp(image.dirty.y, 0, image.height);
                 const int32_t x1 = std::clamp(image.dirty.x + image.dirty.width, x0, image.width);
                 const int32_t y1 = std::clamp(image.dirty.y + image.dirty.height, y0, image.height);
-                area = vx_irect{x0, y0, x1 - x0, y1 - y0};
+                area = mv_irect{x0, y0, x1 - x0, y1 - y0};
             }
             if (area.width > 0 && area.height > 0) {
                 const uint8_t *src = image.pixels + static_cast<intptr_t>(area.y) * image.stride +
-                                     static_cast<intptr_t>(area.x) * (image.format == VX_PIXEL_A8 ? 1 : 4);
+                                     static_cast<intptr_t>(area.x) * (image.format == MV_PIXEL_A8 ? 1 : 4);
                 UINT32 pitch = static_cast<UINT32>(image.stride);
-                if (image.format != VX_PIXEL_A8) {
+                if (image.format != MV_PIXEL_A8) {
                     // LCD -> A8 (max channel); RGBA -> BGRA.
                     staging_.resize(static_cast<size_t>(area.width) * static_cast<size_t>(area.height) * bpp);
                     for (int32_t y = 0; y < area.height; ++y) {
@@ -677,13 +677,13 @@ class D2DBackend final : public Backend {
                                       static_cast<UINT32>(area.x + area.width),
                                       static_cast<UINT32>(area.y + area.height)};
                 if (failed(entry.bitmap->CopyFromMemory(&dst, src, pitch))) {
-                    return VX_ERROR_PLATFORM;
+                    return MV_ERROR_PLATFORM;
                 }
             }
             entry.version = image.version;
         }
         out = entry.bitmap.Get();
-        return VX_OK;
+        return MV_OK;
     }
 
   public:
@@ -728,9 +728,9 @@ class D2DBackend final : public Backend {
     // ---- GPU release while idle (see the top of the file) ----------------
 
     void maybe_release_gpu() {
-        // VEXEL_GPU_RELEASE_ON_WARP=1 (tests): treat a WARP device as the
+        // MIYOV_GPU_RELEASE_ON_WARP=1 (tests): treat a WARP device as the
         // "GPU", so machines without one exercise the same path.
-        if (parked_ || (warp_ && !env_is("VEXEL_GPU_RELEASE_ON_WARP", "1"))) {
+        if (parked_ || (warp_ && !env_is("MIYOV_GPU_RELEASE_ON_WARP", "1"))) {
             return;
         }
         const double after = gpu_release_after_seconds();
@@ -748,7 +748,7 @@ class D2DBackend final : public Backend {
         if (failed(prebuild(factory_.Get(), true, transparent_, width(), height(), warp))) {
             return;
         }
-        if (switch_device(std::move(warp), true) != VX_OK) {
+        if (switch_device(std::move(warp), true) != MV_OK) {
             return;
         }
         parked_ = true;
@@ -776,7 +776,7 @@ class D2DBackend final : public Backend {
             return; // no GPU after all: stay on WARP
         }
         const Clock::time_point t0 = Clock::now();
-        if (switch_device(std::move(device), false) == VX_OK) {
+        if (switch_device(std::move(device), false) == MV_OK) {
             parked_ = false;
             ++returns_;
             switch_ms_ = ms_since(t0);
@@ -964,9 +964,9 @@ class D2DBackend final : public Backend {
     }
 
   public:
-    // ---- vx_render_prewarm ------------------------------------------------
+    // ---- mv_render_prewarm ------------------------------------------------
     // Creating the D3D device is most of a window's start-up on Windows
-    // (30-40 ms on a discrete GPU). vx_render_prewarm starts it on a thread
+    // (30-40 ms on a discrete GPU). mv_render_prewarm starts it on a thread
     // while the caller creates the window and loads fonts; the first canvas
     // adopts it. The swap chain needs the window's size, so it is made then.
     struct Prewarm {
@@ -1090,7 +1090,7 @@ class D2DBackend final : public Backend {
     // wait: hold the window thread until DWM shows the new swap chain and
     // release the old device now (going idle). Otherwise (drawing resumes)
     // keep the old objects until the next trim instead of waiting.
-    vx_result switch_device(Prebuilt device, bool wait) {
+    mv_result switch_device(Prebuilt device, bool wait) {
         std::vector<uint8_t> pixels;
         UINT32 pitch = 0;
         D2D1_SIZE_U size{};
@@ -1100,8 +1100,8 @@ class D2DBackend final : public Backend {
             dc_->SetTarget(nullptr);
         }
         DeviceObjects old = take_objects();
-        vx_result r = build_objects(std::move(device));
-        if (r == VX_OK) {
+        mv_result r = build_objects(std::move(device));
+        if (r == MV_OK) {
             const D2D1_SIZE_U now = offscreen_->GetPixelSize();
             if (have_pixels && now.width == size.width && now.height == size.height) {
                 offscreen_->CopyFromMemory(nullptr, pixels.data(), pitch);
@@ -1110,14 +1110,14 @@ class D2DBackend final : public Backend {
             }
             r = present_full();
         }
-        if (r == VX_OK && dcomp_visual_ && dcomp_) {
+        if (r == MV_OK && dcomp_visual_ && dcomp_) {
             if (failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit())) {
-                r = VX_ERROR_PLATFORM;
+                r = MV_ERROR_PLATFORM;
             } else if (wait) {
                 dcomp_->WaitForCommitCompletion();
             }
         }
-        if (r != VX_OK) {
+        if (r != MV_OK) {
             if (dc_) {
                 dc_->SetTarget(nullptr);
             }
@@ -1128,11 +1128,11 @@ class D2DBackend final : public Backend {
         if (!wait) {
             retired_ = std::move(old);
         }
-        return VX_OK; // otherwise `old` (and with it the previous device) goes here
+        return MV_OK; // otherwise `old` (and with it the previous device) goes here
     }
 
     // Copy the whole persistent frame to the back buffer and present it.
-    vx_result present_full() {
+    mv_result present_full() {
         dc_->SetTarget(back_buffer_.Get());
         dc_->BeginDraw();
         dc_->SetTransform(D2D1_MATRIX_3X2_F{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f});
@@ -1142,15 +1142,15 @@ class D2DBackend final : public Backend {
         HRESULT hr = dc_->EndDraw();
         dc_->SetTarget(nullptr);
         if (failed(hr)) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         DXGI_PRESENT_PARAMETERS params{};
         hr = swap_chain_->Present1(0, 0, &params);
         if (failed(hr) && hr != static_cast<HRESULT>(DXGI_STATUS_OCCLUDED)) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         full_copy_pending_ = false;
-        return VX_OK;
+        return MV_OK;
     }
 
     void update_description() {
@@ -1200,33 +1200,33 @@ class D2DBackend final : public Backend {
     }
 
     // `ready`: a device already made (prewarm); built here when null.
-    vx_result create_device(Prebuilt *ready = nullptr) {
+    mv_result create_device(Prebuilt *ready = nullptr) {
         release_device();
         Prebuilt device;
         if (ready != nullptr) {
             device = std::move(*ready);
         } else if (failed(prebuild(factory_.Get(), false, transparent_, width(), height(), device))) {
-            return device.d3d ? VX_ERROR_PLATFORM : VX_ERROR_UNSUPPORTED;
+            return device.d3d ? MV_ERROR_PLATFORM : MV_ERROR_UNSUPPORTED;
         }
-        vx_result r = build_objects(std::move(device));
-        if (r == VX_OK) {
+        mv_result r = build_objects(std::move(device));
+        if (r == MV_OK) {
             r = attach_dcomp();
         }
-        if (r != VX_OK) {
+        if (r != MV_OK) {
             return r;
         }
         last_frame_ = Clock::now();
         device_ready_ = true;
         update_description();
-        return VX_OK;
+        return MV_OK;
     }
 
     // Everything that belongs to one D3D device: Direct2D device and
     // context, the swap chain and both bitmaps. DirectComposition is not
     // part of it (attach_dcomp), so devices can be swapped under it.
-    vx_result build_objects(Prebuilt device) {
+    mv_result build_objects(Prebuilt device) {
         if (!device.dc || !device.brush) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         d3d_ = std::move(device.d3d);
         d2d_device_ = std::move(device.d2d_device);
@@ -1239,37 +1239,37 @@ class D2DBackend final : public Backend {
             offscreen_ = std::move(device.offscreen);
         } else if (failed(make_chain_and_targets(d3d_.Get(), dc_.Get(), width(), height(), transparent_,
                                                  swap_chain_, back_buffer_, offscreen_))) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         full_copy_pending_ = true;
-        return VX_OK;
+        return MV_OK;
     }
 
     // The DirectComposition device has no rendering device of its own: its
     // only content is the swap chain, whichever device made it.
-    vx_result attach_dcomp() {
+    mv_result attach_dcomp() {
         if (!dcomp_) {
             if (failed(DCompositionCreateDevice(nullptr, __uuidof(IDCompositionDevice),
                                                 reinterpret_cast<void **>(dcomp_.GetAddressOf()))) ||
                 failed(dcomp_->CreateTargetForHwnd(hwnd_, TRUE, dcomp_target_.GetAddressOf())) ||
                 failed(dcomp_->CreateVisual(dcomp_visual_.GetAddressOf())) ||
                 failed(dcomp_target_->SetRoot(dcomp_visual_.Get()))) {
-                return VX_ERROR_PLATFORM;
+                return MV_ERROR_PLATFORM;
             }
         }
         if (failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit())) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
-        return VX_OK;
+        return MV_OK;
     }
 
-    vx_result create_targets() {
+    mv_result create_targets() {
         if (failed(make_targets(dc_.Get(), swap_chain_.Get(), width(), height(), transparent_, back_buffer_,
                                 offscreen_))) {
-            return VX_ERROR_PLATFORM;
+            return MV_ERROR_PLATFORM;
         }
         full_copy_pending_ = true;
-        return VX_OK;
+        return MV_OK;
     }
 
     void release_device() {
@@ -1304,13 +1304,13 @@ class D2DBackend final : public Backend {
 
     // Rebuild everything after device loss and ask the window for a full
     // repaint; the frame that hit the loss is dropped.
-    vx_result recover() {
-        const vx_result r = create_device();
+    mv_result recover() {
+        const mv_result r = create_device();
         InvalidateRect(hwnd_, nullptr, FALSE);
         return r;
     }
 
-    vx_surface_desc surface_;
+    mv_surface_desc surface_;
     HWND hwnd_;
     bool transparent_;
     bool device_ready_ = false;
@@ -1364,35 +1364,35 @@ class D2DBackend final : public Backend {
 
 void start_d2d_prewarm() { D2DBackend::start_prewarm(); }
 
-BackendResult create_d2d_backend(const vx_surface_desc &surface) {
-    if (surface.kind != VX_SURFACE_WIN32) {
-        return BackendResult{nullptr, VX_ERROR_UNSUPPORTED};
+BackendResult create_d2d_backend(const mv_surface_desc &surface) {
+    if (surface.kind != MV_SURFACE_WIN32) {
+        return BackendResult{nullptr, MV_ERROR_UNSUPPORTED};
     }
     try {
         auto backend = std::make_unique<D2DBackend>(surface);
-        const vx_result r = backend->init();
-        if (r != VX_OK) {
+        const mv_result r = backend->init();
+        if (r != MV_OK) {
             return BackendResult{nullptr, r};
         }
-        return BackendResult{std::move(backend), VX_OK};
+        return BackendResult{std::move(backend), MV_OK};
     } catch (const std::bad_alloc &) {
-        return BackendResult{nullptr, VX_ERROR_OUT_OF_MEMORY};
+        return BackendResult{nullptr, MV_ERROR_OUT_OF_MEMORY};
     }
 }
 
-} // namespace vexel::render
+} // namespace miyov::render
 
 #else // !_WIN32
 
-namespace vexel::render {
+namespace miyov::render {
 
 void start_d2d_prewarm() {}
 
-BackendResult create_d2d_backend(const vx_surface_desc &surface) {
+BackendResult create_d2d_backend(const mv_surface_desc &surface) {
     (void)surface;
-    return BackendResult{nullptr, VX_ERROR_UNSUPPORTED};
+    return BackendResult{nullptr, MV_ERROR_UNSUPPORTED};
 }
 
-} // namespace vexel::render
+} // namespace miyov::render
 
 #endif

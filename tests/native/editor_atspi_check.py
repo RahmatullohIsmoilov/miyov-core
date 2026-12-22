@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # The running text_editor (pid in argv[1]) read through AT-SPI with pyatspi,
 # the way Orca reads it: the window, its buttons and the document's text
@@ -18,7 +18,7 @@ import time
 import pyatspi
 
 failures = 0
-SAMPLE_START = "VexelUI text editor: type, select, and use your input method here.\n"
+SAMPLE_START = "MiyovUI text editor: type, select, and use your input method here.\n"
 
 
 def check(ok, what):
@@ -73,7 +73,7 @@ def find_window(timeout=15.0):
         desktop = pyatspi.Registry.getDesktop(0)
         for app in children(desktop):
             for w in children(app):
-                if w is not None and w.name == "VexelUI text editor":
+                if w is not None and w.name == "MiyovUI text editor":
                     return app, w
         time.sleep(0.2)
     return None, None
@@ -186,8 +186,8 @@ class X11:
         self.x.XCloseDisplay(self.dpy)
 
 
-CLEAR_FILL = (217, 222, 235)  # vx_color{0.85, 0.87, 0.92}: the "Clear" button
-TOOLBAR_FILL = (240, 240, 245)  # vx_color{0.94, 0.94, 0.96}: the toolbar around it
+CLEAR_FILL = (217, 222, 235)  # mv_color{0.85, 0.87, 0.92}: the "Clear" button
+TOOLBAR_FILL = (240, 240, 245)  # mv_color{0.94, 0.94, 0.96}: the toolbar around it
 
 
 def near(rgb, want, tolerance=12):
@@ -239,7 +239,7 @@ def check_moves(window, clear, doc):
         check(False, "Xlib for the move checks (%s)" % (e,))
         return
     try:
-        xwin = x11.find("VexelUI text editor")
+        xwin = x11.find("MiyovUI text editor")
         check(xwin is not None, "the editor's X window")
         if xwin is None:
             return
@@ -271,7 +271,7 @@ def press(node, name="click"):
 def main():
     pid = int(sys.argv[1])
     app, window = find_window()
-    check(window is not None, "the editor window \"VexelUI text editor\" is on the AT-SPI desktop")
+    check(window is not None, "the editor window \"MiyovUI text editor\" is on the AT-SPI desktop")
     if window is None:
         return
     check(window.getRole() == pyatspi.ROLE_FRAME, "the window is a frame")
@@ -301,7 +301,7 @@ def main():
     line = text.getStringAtOffset(0, pyatspi.TEXT_GRANULARITY_LINE)
     check(line[0] == SAMPLE_START and line[1] == 0, "the first line reads as one line (%r)" % (line[0],))
     word = text.getStringAtOffset(2, pyatspi.TEXT_GRANULARITY_WORD)
-    check(word[0].strip() == "VexelUI" and word[1] == 0, "the first word is \"VexelUI\" (%r)" % (word[0],))
+    check(word[0].strip() == "MiyovUI" and word[1] == 0, "the first word is \"MiyovUI\" (%r)" % (word[0],))
     second = text.getStringAtOffset(len(SAMPLE_START) + 1, pyatspi.TEXT_GRANULARITY_LINE)
     check(second[0].startswith("Русский"),
           "the second line is the Russian one (%r)" % (second[0][:20],))
@@ -320,7 +320,7 @@ def main():
     check(wait_for(lambda: text.caretOffset == 5), "setting the caret moves the editor's caret")
     text.addSelection(0, 7) if text.getNSelections() == 0 else text.setSelection(0, 0, 7)
     check(wait_for(lambda: text.getNSelections() == 1 and tuple(text.getSelection(0)) == (0, 7)),
-          "selecting \"VexelUI\" selects it in the editor")
+          "selecting \"MiyovUI\" selects it in the editor")
 
     # Idle with this client connected: no CPU, at most 1 wakeup/s across
     # all of the editor's threads (AccessKit's included).

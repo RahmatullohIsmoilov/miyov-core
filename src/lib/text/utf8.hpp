@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// Private to vexel-text: UTF-8 decoding. Every invalid or truncated
+// Private to miyov-text: UTF-8 decoding. Every invalid or truncated
 // sequence decodes as U+FFFD covering one byte, the same rule HarfBuzz
 // applies, so byte offsets stay consistent across shaping and caret logic.
 
@@ -10,7 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace vexel::text {
+namespace miyov::text {
 
 constexpr uint32_t kReplacement = 0xFFFDU;
 
@@ -109,4 +109,4 @@ inline bool is_space(uint32_t cp) {
            (cp >= 0x2000U && cp <= 0x200AU) || cp == 0x202FU || cp == 0x205FU;
 }
 
-} // namespace vexel::text
+} // namespace miyov::text

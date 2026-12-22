@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # docs/checklists/phase-6.md ("What still needs a person", steps 1-6) done
 # by a program on the real app_features_gallery: real clicks and key
@@ -45,7 +45,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 
 import gallery_checklist_x11 as base  # noqa: E402
 
-TITLE = "VexelUI App Features"
+TITLE = "MiyovUI App Features"
 base.TITLE = TITLE
 failures = 0
 
@@ -120,7 +120,7 @@ def wait_for(predicate, timeout=5.0):
 
 def mock(method, args=None):
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.vexel.MockDesktop",
+    bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.miyov.MockDesktop",
                   method, args, None, Gio.DBusCallFlags.NONE, 3000, None)
 
 
@@ -691,7 +691,7 @@ def bands(column):
 
 def step_print(g):
     print("---- 4. printing: preview, the print dialog, the PDF", flush=True)
-    out = os.environ.get("VEXEL_TEST_PRINTED", "")
+    out = os.environ.get("MIYOV_TEST_PRINTED", "")
     g.front()
     g.key("p", CTRL)
     preview = None
@@ -751,7 +751,7 @@ def step_print(g):
     g.x11.key("Prior")
     check(wait_for(lambda: page_label("Page 1 of 20"), 2.0), "Page Up twice: back on page 1")
     printer = find(preview, "combo box", "Printer")
-    check(printer is not None and text_of(printer) == "vexel-test-pdf",
+    check(printer is not None and text_of(printer) == "miyov-test-pdf",
           "the printer box lists the fake CUPS printer (%s)" % (text_of(printer) if printer else None))
     system = find(preview, "push button", "System dialog…")
     if not check(system is not None, "the preview has a System dialog… button"):
@@ -765,7 +765,7 @@ def step_print(g):
     g.x11.key("Return")
     pdf = os.path.join(out, "job1.pdf")
     if not check(wait_for(lambda: os.path.exists(pdf) and os.path.getsize(pdf) > 0, 20.0),
-                 "the system print dialog (portal) answers vexel-test-pdf, and lp gets a PDF"):
+                 "the system print dialog (portal) answers miyov-test-pdf, and lp gets a PDF"):
         p = other_window("Print preview")
         note("the preview says: %s" % " | ".join(text_of(n) for n in walk(p) if n.getRoleName() == "label")
              if p is not None else "the preview is gone")
@@ -1098,7 +1098,7 @@ def main():
                  ("printing", step_print),
                  ("inspector", step_inspector),
                  ("screen reader", step_reader)]
-        only = os.environ.get("VEXEL_FEATURES_STEPS", "")  # e.g. "printing,inspector" (debugging)
+        only = os.environ.get("MIYOV_FEATURES_STEPS", "")  # e.g. "printing,inspector" (debugging)
         for name, step in steps:
             if only and name not in only.split(","):
                 continue

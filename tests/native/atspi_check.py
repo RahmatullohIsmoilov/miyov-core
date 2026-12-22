@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # AT-SPI client side of native.a11y.atspi: reads the tree that
 # test_a11y_atspi publishes through AccessKit, the way Orca would.

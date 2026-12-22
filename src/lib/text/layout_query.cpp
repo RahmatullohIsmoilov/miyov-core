@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 The VexelUI Authors
+// Copyright (c) 2026 The MiyovUI Authors
 //
-// vexel-text: queries on a built layout (carets, hit testing, selections,
+// miyov-text: queries on a built layout (carets, hit testing, selections,
 // caret motion) and glyph drawing. Everything works on the caret units
 // recorded per line (shaper.cpp): graphemes, or equal parts of a ligature,
 // in visual order with their screen x range and direction.
@@ -14,11 +14,11 @@
 #include <cmath>
 #include <limits>
 
-namespace vexel::text {
+namespace miyov::text {
 
 namespace {
 
-size_t snap_back(const vx_text_layout &L, size_t off) {
+size_t snap_back(const mv_text_layout &L, size_t off) {
     off = std::min(off, L.text.size());
     while (off > 0 && L.grapheme_start[off] == 0U) {
         --off;
@@ -50,7 +50,7 @@ size_t prev_boundary(const std::vector<uint8_t> &flags, size_t off) {
 
 // Line that shows a caret at `off`: an offset where a line wraps belongs
 // to the next line; offsets inside a line separator belong to its line.
-size_t line_for_offset(const vx_text_layout &L, size_t off) {
+size_t line_for_offset(const mv_text_layout &L, size_t off) {
     const size_t count = L.lines.size();
     for (size_t i = 0; i < count; ++i) {
         const Line &l = L.lines[i];
@@ -71,7 +71,7 @@ size_t line_for_offset(const vx_text_layout &L, size_t off) {
     return count == 0 ? 0 : count - 1;
 }
 
-float caret_x(const vx_text_layout &L, const Line &l, size_t off) {
+float caret_x(const mv_text_layout &L, const Line &l, size_t off) {
     if (l.units.empty()) {
         return l.x;
     }
@@ -117,10 +117,10 @@ bool segment_is_space(const std::string &t, size_t a, size_t b) {
 
 } // namespace
 
-vx_result layout_hit_test(const vx_text_layout &L, vx_point p, size_t &out) {
+mv_result layout_hit_test(const mv_text_layout &L, mv_point p, size_t &out) {
     if (L.lines.empty()) {
         out = 0;
-        return VX_OK;
+        return MV_OK;
     }
     size_t li = L.lines.size() - 1;
     for (size_t i = 0; i < L.lines.size(); ++i) {
@@ -132,7 +132,7 @@ vx_result layout_hit_test(const vx_text_layout &L, vx_point p, size_t &out) {
     const Line &l = L.lines[li];
     if (l.units.empty()) {
         out = l.start;
-        return VX_OK;
+        return MV_OK;
     }
     const CaretUnit *hit = nullptr;
     bool left_half = true;
@@ -171,22 +171,22 @@ vx_result layout_hit_test(const vx_text_layout &L, vx_point p, size_t &out) {
         off = std::max(off, l.start);
     }
     out = off;
-    return VX_OK;
+    return MV_OK;
 }
 
-vx_result layout_caret_rect(const vx_text_layout &L, size_t off, vx_rect &out) {
+mv_result layout_caret_rect(const mv_text_layout &L, size_t off, mv_rect &out) {
     off = snap_back(L, off);
     if (L.lines.empty()) {
-        out = vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
-        return VX_OK;
+        out = mv_rect{0.0f, 0.0f, 0.0f, 0.0f};
+        return MV_OK;
     }
     const Line &l = L.lines[line_for_offset(L, off)];
     const size_t clamped = std::min(off, l.end);
-    out = vx_rect{caret_x(L, l, clamped), l.y, 0.0f, l.height};
-    return VX_OK;
+    out = mv_rect{caret_x(L, l, clamped), l.y, 0.0f, l.height};
+    return MV_OK;
 }
 
-vx_result layout_selection_rects(const vx_text_layout &L, size_t a, size_t b, vx_rect *rects,
+mv_result layout_selection_rects(const mv_text_layout &L, size_t a, size_t b, mv_rect *rects,
                                  size_t capacity, size_t &count) {
     const size_t s = snap_back(L, std::min(a, b));
     size_t e = std::min(std::max(a, b), L.text.size());
@@ -199,12 +199,12 @@ vx_result layout_selection_rects(const vx_text_layout &L, size_t a, size_t b, vx
             return;
         }
         if (count < capacity && rects != nullptr) {
-            rects[count] = vx_rect{x0, l.y, x1 - x0, l.height};
+            rects[count] = mv_rect{x0, l.y, x1 - x0, l.height};
         }
         ++count;
     };
     if (s >= e) {
-        return VX_OK;
+        return MV_OK;
     }
     const float newline_width = L.font->size * 0.3f;
     for (const Line &l : L.lines) {
@@ -257,21 +257,21 @@ vx_result layout_selection_rects(const vx_text_layout &L, size_t a, size_t b, vx
             }
         }
     }
-    return count > capacity ? VX_ERROR_LIMIT_REACHED : VX_OK;
+    return count > capacity ? MV_ERROR_LIMIT_REACHED : MV_OK;
 }
 
-vx_result layout_move_caret(const vx_text_layout &L, size_t off, uint32_t motion, size_t &out) {
+mv_result layout_move_caret(const mv_text_layout &L, size_t off, uint32_t motion, size_t &out) {
     const size_t n = L.text.size();
     off = snap_back(L, off);
     out = off;
     switch (motion) {
-    case VX_CARET_PREV_CHAR:
+    case MV_CARET_PREV_CHAR:
         out = prev_boundary(L.grapheme_start, off);
-        return VX_OK;
-    case VX_CARET_NEXT_CHAR:
+        return MV_OK;
+    case MV_CARET_NEXT_CHAR:
         out = next_boundary(L.grapheme_start, off, n);
-        return VX_OK;
-    case VX_CARET_NEXT_WORD: {
+        return MV_OK;
+    case MV_CARET_NEXT_WORD: {
         size_t o = off;
         size_t b = next_boundary(L.word_break, o, n);
         while (b < n && segment_is_space(L.text, o, b)) {
@@ -279,9 +279,9 @@ vx_result layout_move_caret(const vx_text_layout &L, size_t off, uint32_t motion
             b = next_boundary(L.word_break, o, n);
         }
         out = snap_back(L, b);
-        return VX_OK;
+        return MV_OK;
     }
-    case VX_CARET_PREV_WORD: {
+    case MV_CARET_PREV_WORD: {
         size_t o = off;
         size_t b = prev_boundary(L.word_break, o);
         while (b > 0 && segment_is_space(L.text, b, o)) {
@@ -289,13 +289,13 @@ vx_result layout_move_caret(const vx_text_layout &L, size_t off, uint32_t motion
             b = prev_boundary(L.word_break, o);
         }
         out = snap_back(L, b);
-        return VX_OK;
+        return MV_OK;
     }
     default:
         break;
     }
     if (L.lines.empty()) {
-        return VX_OK;
+        return MV_OK;
     }
     const size_t li = line_for_offset(L, off);
     const Line &l = L.lines[li];
@@ -306,30 +306,30 @@ vx_result layout_move_caret(const vx_text_layout &L, size_t off, uint32_t motion
         return line.end;
     };
     switch (motion) {
-    case VX_CARET_LINE_START:
+    case MV_CARET_LINE_START:
         out = l.start;
-        return VX_OK;
-    case VX_CARET_LINE_END:
+        return MV_OK;
+    case MV_CARET_LINE_END:
         out = line_end(l, li);
-        return VX_OK;
-    case VX_CARET_LINE_UP:
-    case VX_CARET_LINE_DOWN: {
-        const bool up = motion == VX_CARET_LINE_UP;
+        return MV_OK;
+    case MV_CARET_LINE_UP:
+    case MV_CARET_LINE_DOWN: {
+        const bool up = motion == MV_CARET_LINE_UP;
         if (up && li == 0) {
             out = 0;
-            return VX_OK;
+            return MV_OK;
         }
         if (!up && li + 1 >= L.lines.size()) {
             out = n;
-            return VX_OK;
+            return MV_OK;
         }
         const Line &target = L.lines[up ? li - 1 : li + 1];
         const float x = caret_x(L, l, std::min(off, l.end));
-        return layout_hit_test(L, vx_point{x, target.y + target.height * 0.5f}, out);
+        return layout_hit_test(L, mv_point{x, target.y + target.height * 0.5f}, out);
     }
-    case VX_CARET_VISUAL_LEFT:
-    case VX_CARET_VISUAL_RIGHT: {
-        const bool right = motion == VX_CARET_VISUAL_RIGHT;
+    case MV_CARET_VISUAL_LEFT:
+    case MV_CARET_VISUAL_RIGHT: {
+        const bool right = motion == MV_CARET_VISUAL_RIGHT;
         const float cx = caret_x(L, l, std::min(off, l.end));
         const size_t last_offset = line_end(l, li);
         bool found = false;
@@ -349,7 +349,7 @@ vx_result layout_move_caret(const vx_text_layout &L, size_t off, uint32_t motion
             }
         }
         if (found) {
-            return VX_OK;
+            return MV_OK;
         }
         // Off the end of the line: continue on the neighbouring line.
         const bool rtl = (l.para_level & 1U) != 0U;
@@ -359,21 +359,21 @@ vx_result layout_move_caret(const vx_text_layout &L, size_t off, uint32_t motion
         } else if (!forward && li > 0) {
             out = line_end(L.lines[li - 1], li - 1);
         }
-        return VX_OK;
+        return MV_OK;
     }
     default:
-        return VX_ERROR_INVALID_ARGUMENT;
+        return MV_ERROR_INVALID_ARGUMENT;
     }
 }
 
-vx_result layout_draw(const vx_text_layout &L, vx_point origin, float scale, const vx_rect *clip,
-                      vx_glyph_batch_fn callback, void *userdata) {
-    vx_text_context &ctx = *L.context;
+mv_result layout_draw(const mv_text_layout &L, mv_point origin, float scale, const mv_rect *clip,
+                      mv_glyph_batch_fn callback, void *userdata) {
+    mv_text_context &ctx = *L.context;
     GlyphAtlas &atlas = ctx.atlas;
     if (atlas.over_budget()) {
         atlas.reset();
     }
-    std::vector<vx_image_quad> quads;
+    std::vector<mv_image_quad> quads;
     int32_t current_page = -1;
     auto flush = [&]() {
         if (current_page < 0 || quads.empty()) {
@@ -381,8 +381,8 @@ vx_result layout_draw(const vx_text_layout &L, vx_point origin, float scale, con
             return;
         }
         AtlasPage &page = atlas.page(current_page);
-        vx_image_view view{};
-        view.struct_size = sizeof(vx_image_view);
+        mv_image_view view{};
+        view.struct_size = sizeof(mv_image_view);
         view.format = page.format;
         view.width = page.size;
         view.height = page.size;
@@ -394,10 +394,10 @@ vx_result layout_draw(const vx_text_layout &L, vx_point origin, float scale, con
         view.dirty = page.dirty;
         callback(&view, quads.data(), quads.size(), userdata);
         page.dirty_base_version = page.version;
-        page.dirty = vx_irect{0, 0, 0, 0};
+        page.dirty = mv_irect{0, 0, 0, 0};
         quads.clear();
     };
-    const vx_font &font = *L.font;
+    const mv_font &font = *L.font;
     const float pixel_size = font.size * scale;
     const bool subpixel = pixel_size < 48.0f;
     for (const Line &l : L.lines) {
@@ -434,7 +434,7 @@ vx_result layout_draw(const vx_text_layout &L, vx_point origin, float scale, con
                             flush();
                             current_page = entry.page;
                         }
-                        vx_image_quad q;
+                        mv_image_quad q;
                         q.dst_x = static_cast<int32_t>(base) + entry.left;
                         q.dst_y = static_cast<int32_t>(std::lround(gy)) - entry.top;
                         q.src_x = entry.x;
@@ -449,7 +449,7 @@ vx_result layout_draw(const vx_text_layout &L, vx_point origin, float scale, con
         }
     }
     flush();
-    return VX_OK;
+    return MV_OK;
 }
 
-} // namespace vexel::text
+} // namespace miyov::text

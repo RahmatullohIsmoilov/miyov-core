@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 The VexelUI Authors
+# Copyright (c) 2026 The MiyovUI Authors
 #
 # docs/checklists/phase-6.md step 7 on a real window: `python -m
-# vexel.reload ui.py` with the ui.py from the checklist, then ui.py is
+# miyov.reload ui.py` with the ui.py from the checklist, then ui.py is
 # edited and saved the way an editor saves it, and the window is read
 # through AT-SPI (as Orca reads it) after each save:
 #
@@ -14,7 +14,7 @@
 #   * fixing the file rebuilds it again
 #
 #   x11_session.sh nowm sh atspi_session.sh sh hot_reload_x11.sh \
-#       <python with vexel> <PYTHONPATH> hot_reload_check.py
+#       <python with miyov> <PYTHONPATH> hot_reload_check.py
 import os
 import subprocess
 import sys
@@ -31,16 +31,16 @@ TITLE = "Hot reload check"
 base.TITLE = TITLE
 failures = 0
 
-UI = '''import vexel
+UI = '''import miyov
 
 def build(root):
-    root.add(vexel.Kind.LABEL, "%s")
-    root.add(vexel.Kind.BUTTON, "Click me")
+    root.add(miyov.Kind.LABEL, "%s")
+    root.add(miyov.Kind.BUTTON, "Click me")
 '''
-BROKEN = '''import vexel
+BROKEN = '''import miyov
 
 def build(root)
-    root.add(vexel.Kind.LABEL, "never shown")
+    root.add(miyov.Kind.LABEL, "never shown")
 '''
 
 
@@ -71,18 +71,18 @@ def focused_name(window):
 
 def main():
     python, pythonpath = sys.argv[1], os.path.abspath(sys.argv[2])
-    folder = tempfile.mkdtemp(prefix="vexel-reload-")
+    folder = tempfile.mkdtemp(prefix="miyov-reload-")
     ui = os.path.join(folder, "ui.py")
     save(ui, UI % "Hello")
     err_path = os.path.join(folder, "stderr.txt")
     env = dict(os.environ, PYTHONPATH=pythonpath, PYTHONDONTWRITEBYTECODE="1")
-    env.pop("VEXEL_APPEARANCE", None)
+    env.pop("MIYOV_APPEARANCE", None)
     with open(err_path, "w") as err:
-        proc = subprocess.Popen([python, "-m", "vexel.reload", ui, TITLE], env=env, stderr=err, cwd=folder)
+        proc = subprocess.Popen([python, "-m", "miyov.reload", ui, TITLE], env=env, stderr=err, cwd=folder)
     x11 = None
     try:
         window = base.find_window()
-        if not check(window is not None, "python -m vexel.reload ui.py opens \"%s\"" % TITLE):
+        if not check(window is not None, "python -m miyov.reload ui.py opens \"%s\"" % TITLE):
             with open(err_path, encoding="utf-8", errors="replace") as f:
                 print("---- its stderr (exit %s)\n%s" % (proc.poll(), f.read()), flush=True)
             return
