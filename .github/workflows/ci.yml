@@ -75,6 +75,62 @@ env:
     libfontconfig-dev fonts-noto-core fonts-noto-cjk
 
 jobs:
+  # TEMPORARY (PR 9): A/B timing of main (dd2fcba) against this branch on a
+  # Windows runner. Runs only when dispatched by hand; removed before merge.
+  ab-windows:
+    name: A/B Windows startup and frame benches (temporary)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Fetch the AccessKit archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$(dirname "$VEXEL_ACCESSKIT_ARCHIVE")" && gh release download "$VEXEL_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$VEXEL_ACCESSKIT_ARCHIVE" --clobber
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build main and this branch
+        shell: bash
+        run: |
+          git worktree add ../base dd2fcba && mkdir -p ../base/.ci-deps && cp "$VEXEL_ACCESSKIT_ARCHIVE" ../base/.ci-deps/
+          for d in ../base .; do
+            (cd $d && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl > /dev/null && cmake --build build --parallel --target bench_framework widget_gallery widget_pack_gallery hello_window | tail -1)
+          done
+      - name: Run each 10 times, alternating
+        shell: bash
+        env:
+          VEXEL_WINDOW_BACKEND: headless
+          VEXEL_RENDER_BACKEND: software
+        run: |
+          for i in $(seq 1 10); do
+            for v in base pr; do
+              b=build; [ $v = base ] && b=../base/build
+              for exe in widget_gallery widget_pack_gallery hello_window; do
+                echo "run $i $v $exe: $($b/tests/bench_framework.exe --startup $b/examples/$exe.exe --startup 2>&1 | grep -o 'cold.*ms)' )"
+              done
+              out=$(VEXEL_SCALE=1.5 VEXEL_BENCH_VERBOSE=1 $b/tests/bench_framework.exe 2>&1 || true)
+              echo "run $i $v scale1.5: $(echo "$out" | grep -E '^scale 1.5: [0-9]+ widgets' | sed 's/.*frames: //') | $(echo "$out" | grep -E 'worst frame during' | sed 's/.*during: //')"
+              echo "$out" | grep -E "slow frame: .* (1[0-9]|[2-9][0-9])[.]" | sed 's/^/    /' || true
+            done
+          done
+      - name: Startup trace, 3 runs each
+        shell: bash
+        env:
+          VEXEL_WINDOW_BACKEND: headless
+          VEXEL_RENDER_BACKEND: software
+          VEXEL_STARTUP_TRACE: "1"
+        run: |
+          for i in 1 2 3; do
+            for v in base pr; do
+              b=build; [ $v = base ] && b=../base/build
+              echo "== $v widget_pack_gallery"; $b/examples/widget_pack_gallery.exe --startup 2>&1 | tail -4
+            done
+          done
+
   c11-headers:
     name: Strict C11 headers (${{ matrix.cc }})
     runs-on: ubuntu-24.04
