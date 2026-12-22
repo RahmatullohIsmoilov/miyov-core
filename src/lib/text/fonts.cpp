@@ -170,6 +170,24 @@ std::shared_ptr<FontData> FontData::map_file(const std::string &path_utf8) {
 #endif
 }
 
+void FontData::prefetch() const {
+    if (mapping_ == nullptr || data_ == nullptr || size_ == 0) {
+        return;
+    }
+    // Ask the OS to read the whole file ahead, in large concurrent reads,
+    // into the page cache (Windows: the standby list). It doesn't wait for
+    // the reads and adds nothing to the working set; a frame that draws from
+    // the file later finds the pages in memory instead of waiting on the disk.
+#if defined(_WIN32)
+    WIN32_MEMORY_RANGE_ENTRY range{};
+    range.VirtualAddress = const_cast<uint8_t *>(data_);
+    range.NumberOfBytes = size_;
+    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+#else
+    madvise(mapping_, size_, MADV_WILLNEED);
+#endif
+}
+
 // ---- Face ----------------------------------------------------------------------
 
 Face::~Face() {

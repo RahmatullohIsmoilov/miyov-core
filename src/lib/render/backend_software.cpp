@@ -27,6 +27,11 @@
 #pragma warning(pop)
 #endif
 
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#define VX_SOFTWARE_SSE2 1
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -444,6 +449,8 @@ class SoftwareBackend final : public Backend {
             return VX_ERROR_OUT_OF_MEMORY;
         }
         active_ = true;
+        // A new context starts unclipped.
+        clip_ = vx_irect{0, 0, surface_.pixel_width, surface_.pixel_height};
         ctx_.set_comp_op(BL_COMP_OP_SRC_OVER);
         return VX_OK;
     }
@@ -487,7 +494,9 @@ class SoftwareBackend final : public Backend {
         const double bl = radii.bottom_left * s;
         const BLRgba c = to_bl(color);
         if (tl <= 0.0 && tr <= 0.0 && br <= 0.0 && bl <= 0.0) {
-            ctx_.fill_rect(BLRect(x0, y0, x1 - x0, y1 - y0), c);
+            if (!fill_translucent_rect(x0, y0, x1, y1, c)) {
+                ctx_.fill_rect(BLRect(x0, y0, x1 - x0, y1 - y0), c);
+            }
             return VX_OK;
         }
         if (tl == tr && tr == br && br == bl) {
@@ -724,6 +733,120 @@ class SoftwareBackend final : public Backend {
     }
 
   private:
+    // Translucent axis-aligned rectangles (modal dims, hover and selection
+    // tints) are the costliest common fill: this build of Blend2D has no JIT,
+    // so its generic SrcOver loop runs ~2 ns per pixel. Blend the whole-pixel
+    // interior here with the same arithmetic Blend2D uses (premultiplied
+    // source, Dca' = Sca + div255(Dca * (255 - Sa))), so the pixels match
+    // exactly, and leave the fractional edge strips to Blend2D. Returns false
+    // when the fill is not one this path handles. Only with SSE2: a plain C++
+    // loop is no faster than Blend2D's.
+    bool fill_translucent_rect(double x0, double y0, double x1, double y1, const BLRgba &c) {
+#if !defined(VX_SOFTWARE_SSE2)
+        (void)x0, (void)y0, (void)x1, (void)y1, (void)c;
+        return false;
+#else
+        if (!active_ || !(c.a > 0.0f && c.a < 1.0f) || ctx_.comp_op() != BL_COMP_OP_SRC_OVER ||
+            ctx_.global_alpha() != 1.0 || ctx_.fill_alpha() != 1.0 ||
+            ctx_.final_transform().type() != BL_TRANSFORM_TYPE_IDENTITY) {
+            return false;
+        }
+        if (!(x1 > x0 && y1 > y0) || !std::isfinite(x0) || !std::isfinite(y0) || !std::isfinite(x1) ||
+            !std::isfinite(y1)) {
+            return false;
+        }
+        constexpr double kMaxCoord = 1 << 24;
+        if (std::fabs(x0) > kMaxCoord || std::fabs(y0) > kMaxCoord || std::fabs(x1) > kMaxCoord ||
+            std::fabs(y1) > kMaxCoord) {
+            return false;
+        }
+        // The whole pixels inside the rect, then inside the clip.
+        const int ix0 = static_cast<int>(std::ceil(x0));
+        const int iy0 = static_cast<int>(std::ceil(y0));
+        const int ix1 = static_cast<int>(std::floor(x1));
+        const int iy1 = static_cast<int>(std::floor(y1));
+        const vx_irect bounds{0, 0, surface_.pixel_width, surface_.pixel_height};
+        const vx_irect whole{ix0, iy0, std::max(0, ix1 - ix0), std::max(0, iy1 - iy0)};
+        const vx_irect inner = intersect(intersect(whole, clip_), bounds);
+        constexpr int64_t kMinPixels = 1024; // below this Blend2D's setup cost dominates
+        if (inner.width <= 0 || inner.height <= 0 ||
+            static_cast<int64_t>(inner.width) * inner.height < kMinPixels) {
+            return false;
+        }
+        // Premultiply exactly as Blend2D does for a color passed to a fill
+        // call: round to 8-bit straight RGBA, then multiply by alpha.
+        const auto to_u8 = [](float v) {
+            return static_cast<uint32_t>(static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f));
+        };
+        const uint32_t sa = to_u8(c.a);
+        if (sa == 0U || sa >= 255U) {
+            return false;
+        }
+        const auto premul = [sa](uint32_t v) { return ((v * sa + 0x80U) * 0x101U) >> 16; };
+        const uint32_t src =
+            (sa << 24) | (premul(to_u8(c.r)) << 16) | (premul(to_u8(c.g)) << 8) | premul(to_u8(c.b));
+        ctx_.flush(BL_CONTEXT_FLUSH_SYNC);
+        BLImageData fb{};
+        if (image_.get_data(&fb) != BL_SUCCESS) {
+            return false;
+        }
+        blend_span_rows(fb, inner, src, 255U - sa);
+        // Fractional edges: top and bottom strips span the full width, the
+        // side strips only the interior rows, so no pixel is blended twice.
+        const double ry0 = static_cast<double>(iy0);
+        const double ry1 = static_cast<double>(iy1);
+        if (ry0 > y0) {
+            ctx_.fill_rect(BLRect(x0, y0, x1 - x0, std::min(ry0, y1) - y0), c);
+        }
+        if (y1 > ry1 && ry1 >= ry0) {
+            ctx_.fill_rect(BLRect(x0, ry1, x1 - x0, y1 - ry1), c);
+        }
+        if (static_cast<double>(ix0) > x0) {
+            ctx_.fill_rect(BLRect(x0, ry0, std::min(static_cast<double>(ix0), x1) - x0, ry1 - ry0), c);
+        }
+        if (x1 > static_cast<double>(ix1) && ix1 >= ix0) {
+            ctx_.fill_rect(BLRect(static_cast<double>(ix1), ry0, x1 - ix1, ry1 - ry0), c);
+        }
+        // Parts of the interior the clip or the image cut off were not
+        // blended above and are outside Blend2D's clip, so nothing else to do.
+        return true;
+#endif
+    }
+
+    static void blend_span_rows(const BLImageData &fb, const vx_irect &area, uint32_t src, uint32_t inv_a) {
+        for (int32_t y = area.y; y < area.y + area.height; ++y) {
+            auto *row = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(fb.pixel_data) +
+                                                     static_cast<intptr_t>(y) * fb.stride) +
+                        area.x;
+            int32_t x = 0;
+#if defined(VX_SOFTWARE_SSE2)
+            const __m128i s4 = _mm_set1_epi32(static_cast<int>(src));
+            const __m128i inv = _mm_set1_epi16(static_cast<short>(inv_a));
+            const __m128i half = _mm_set1_epi16(0x80);
+            const __m128i k101 = _mm_set1_epi16(0x0101);
+            const __m128i zero = _mm_setzero_si128();
+            for (; x + 4 <= area.width; x += 4) {
+                const __m128i d = _mm_loadu_si128(reinterpret_cast<const __m128i *>(row + x));
+                __m128i lo = _mm_mullo_epi16(_mm_unpacklo_epi8(d, zero), inv);
+                __m128i hi = _mm_mullo_epi16(_mm_unpackhi_epi8(d, zero), inv);
+                lo = _mm_mulhi_epu16(_mm_add_epi16(lo, half), k101);
+                hi = _mm_mulhi_epu16(_mm_add_epi16(hi, half), k101);
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(row + x),
+                                 _mm_add_epi8(_mm_packus_epi16(lo, hi), s4));
+            }
+#endif
+            for (; x < area.width; ++x) {
+                const uint32_t d = row[x];
+                uint32_t out = 0;
+                for (int shift = 0; shift < 32; shift += 8) {
+                    const uint32_t v = ((((d >> shift) & 0xFFU) * inv_a + 0x80U) * 0x101U) >> 16;
+                    out |= ((v + ((src >> shift) & 0xFFU)) & 0xFFU) << shift;
+                }
+                row[x] = out;
+            }
+        }
+    }
+
     // Subpixel text on an opaque target: per-channel coverage blended
     // straight into the framebuffer (Blend2D has no per-channel masks).
     vx_result draw_lcd(const vx_image_view &image, const vx_image_quad *quads, size_t count,

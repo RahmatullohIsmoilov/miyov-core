@@ -212,6 +212,20 @@ size_t vx_font_get_face_family(const vx_font *font, size_t index, char *buffer,
     return name.size();
 }
 
+vx_result vx_font_prefetch(vx_font *font) {
+    if (font == nullptr) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t n = std::min(font->chain_size, font->faces.size());
+    for (size_t i = 0; i < n; ++i) {
+        const vexel::text::Face *face = font->faces[i].face;
+        if (face != nullptr && face->data) {
+            face->data->prefetch();
+        }
+    }
+    return VX_OK;
+}
+
 vx_result vx_text_layout_create(vx_text_context *context, const vx_text_layout_desc *desc,
                                 vx_text_layout **out_layout) {
     if (out_layout != nullptr) {
@@ -373,9 +387,78 @@ vx_result vx_text_layout_draw(const vx_text_layout *layout, vx_point origin, flo
         [&]() { return vexel::text::layout_draw(*layout, origin, scale, clip, callback, userdata); });
 }
 
+namespace {
+
+// One well-formed UTF-8 code point at `at` (no overlongs, surrogates or
+// values past U+10FFFF), its value and length; false otherwise.
+bool decode_utf8(const char *s, size_t len, size_t at, char32_t &cp, size_t &n) {
+    const auto b0 = static_cast<unsigned char>(s[at]);
+    if (b0 < 0x80U) {
+        cp = b0;
+        n = 1;
+        return true;
+    }
+    uint32_t min = 0;
+    if (b0 >= 0xC2U && b0 <= 0xDFU) {
+        n = 2, cp = b0 & 0x1FU, min = 0x80U;
+    } else if (b0 >= 0xE0U && b0 <= 0xEFU) {
+        n = 3, cp = b0 & 0x0FU, min = 0x800U;
+    } else if (b0 >= 0xF0U && b0 <= 0xF4U) {
+        n = 4, cp = b0 & 0x07U, min = 0x10000U;
+    } else {
+        return false;
+    }
+    if (len - at < n) {
+        return false;
+    }
+    for (size_t i = 1; i < n; ++i) {
+        const auto b = static_cast<unsigned char>(s[at + i]);
+        if ((b & 0xC0U) != 0x80U) {
+            return false;
+        }
+        cp = (cp << 6) | (b & 0x3FU);
+    }
+    return cp >= min && cp <= 0x10FFFFU && !(cp >= 0xD800U && cp <= 0xDFFFU);
+}
+
+// Code points whose grapheme break property (UAX #29) is Other or Control,
+// in the scripts UI text is mostly made of: Latin, Greek, Cyrillic, common
+// punctuation, kana and CJK ideographs. Between two of these there is
+// always a cluster boundary (GB999, or GB4/GB5 for controls), except CR LF,
+// so CR is left out. The combining marks inside these blocks are left out
+// too: U+00AD, U+0483..U+0489, U+302A..U+302F, U+3099..U+309A.
+bool always_breaks(char32_t cp) {
+    if (cp < 0x80U) {
+        return cp != U'\r';
+    }
+    return (cp >= 0x00A0U && cp <= 0x00ACU) || (cp >= 0x00AEU && cp <= 0x02FFU) ||
+           (cp >= 0x0370U && cp <= 0x0482U) || (cp >= 0x048AU && cp <= 0x052FU) ||
+           (cp >= 0x1E00U && cp <= 0x1FFFU) || (cp >= 0x2010U && cp <= 0x2027U) ||
+           (cp >= 0x2030U && cp <= 0x205EU) || (cp >= 0x20A0U && cp <= 0x20C0U) ||
+           (cp >= 0x3000U && cp <= 0x3029U) || (cp >= 0x3041U && cp <= 0x3096U) ||
+           (cp >= 0x30A0U && cp <= 0x30FFU) || (cp >= 0x3400U && cp <= 0x4DBFU) ||
+           (cp >= 0x4E00U && cp <= 0x9FFFU) || (cp >= 0xFF01U && cp <= 0xFF60U);
+}
+
+} // namespace
+
 size_t vx_utf8_next_grapheme(const char *utf8, size_t length, size_t byte_offset) {
     if (utf8 == nullptr || byte_offset >= length) {
         return length;
+    }
+    // Most text needs no segmentation run: a code point from the common
+    // scripts followed by another (or by the end) is a cluster of its own.
+    // This keeps per-character callers (TextArea's accessibility runs) from
+    // allocating and running the segmenter for every character.
+    char32_t cp = 0;
+    size_t n = 0;
+    if (decode_utf8(utf8, length, byte_offset, cp, n) && always_breaks(cp)) {
+        const size_t next = byte_offset + n;
+        char32_t cp2 = 0;
+        size_t n2 = 0;
+        if (next == length || (decode_utf8(utf8, length, next, cp2, n2) && always_breaks(cp2))) {
+            return next;
+        }
     }
     try {
         std::vector<uint8_t> flags;

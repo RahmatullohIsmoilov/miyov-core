@@ -192,6 +192,21 @@ if(VEXEL_BUILD_FRAMEWORK)
     add_test(NAME bench_widget_pack.scale1_5 COMMAND bench_widget_pack)
     set_tests_properties(bench_widget_pack.scale1_5 PROPERTIES LABELS bench TIMEOUT 300
         ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
+    # Linux: the same run with every font file dropped from the page cache
+    # first, as on a freshly booted machine. No measured frame may then read a
+    # font from disk (resident font pages, mincore), which the first frame and
+    # vx_font_prefetch after it have to cover. Runs alone, since page cache
+    # residency is system-wide.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_program(VEXEL_FC_LIST fc-list)
+        if(VEXEL_FC_LIST)
+            add_test(NAME bench_widget_pack.cold_fonts
+                COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/cold_fonts.sh $<TARGET_FILE:bench_widget_pack>)
+            set_tests_properties(bench_widget_pack.cold_fonts PROPERTIES LABELS bench TIMEOUT 300
+                RUN_SERIAL TRUE # residency is system-wide: no other process may read fonts meanwhile
+                ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_BENCH_REPORT_ONLY=1;VEXEL_BENCH_COLD_FONTS=1")
+        endif()
+    endif()
 
     # A pure C11 program consuming the whole ABI and linking every module.
     vexel_add_test(test_c11_consumer SOURCES c11_consumer.c LIBS vexel-ui)
@@ -324,8 +339,9 @@ if(TARGET widget_pack_gallery)
                  COMMAND widget_pack_gallery --measure-idle ${VEXEL_IDLE_SECONDS})
         add_test(NAME budget.load.widget_pack_gallery
                  COMMAND widget_pack_gallery --measure-load ${VEXEL_IDLE_SECONDS})
+        # 150 s: a measurement that saw mouse or keyboard input is taken again.
         set_tests_properties(budget.idle.widget_pack_gallery budget.load.widget_pack_gallery PROPERTIES
-            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+            TIMEOUT 150 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
     endif()
 endif()
 

@@ -104,6 +104,9 @@ class NativeWindow {
     // vx_window_set_drop_action changed the answer during a drag: tell the
     // source now instead of at the next motion (X11, Wayland).
     virtual void drop_action_changed() {}
+    // The app's callbacks for one batch of events have run: answers that
+    // waited for them (an XdndStatus for an XdndPosition) can go out now.
+    virtual void events_dispatched() {}
 };
 
 // Process-wide OS connection. Selected when the first window is created.
