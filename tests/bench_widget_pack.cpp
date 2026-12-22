@@ -35,8 +35,9 @@
 // was a 97 ms TabView frame on Windows CI, the Data tab's semibold header
 // reading SEGUISB.TTF, and is now done after the first frame (vx_font_prefetch).
 // bench_widget_pack.cold_fonts drops every font file from the page cache
-// first (tests/tools/cold_fonts.sh) and counts, around each measured frame,
-// the resident pages of the font files the process has mapped (mincore).
+// first (tests/tools/cold_fonts.sh), lets the read-ahead after the first frame
+// land, then counts, around each measured frame, the resident pages of the
+// font files the process has mapped (mincore).
 
 #include "vx_test.hpp"
 
@@ -49,6 +50,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(__linux__)
@@ -282,6 +284,25 @@ class Bench {
         VX_CHECK_EQ(vx_ui_window_update(win), VX_OK);
         first_frame_ms = static_cast<double>(now_ns() - t0) / 1.0e6;
         vx_ui_window_reset_frame_stats(win);
+        settle_font_reads();
+    }
+
+    // Cold fonts: the read-ahead started after the first frame (vx_font_prefetch)
+    // doesn't wait for the disk, so let it land before the measured frames,
+    // as it does while a person looks at the first frame. A frame that raises
+    // the resident font pages after this read them itself.
+    void settle_font_reads() const {
+        if (!cold_fonts_) {
+            return;
+        }
+        size_t last = font_pages_resident();
+        int stable = 0;
+        for (int i = 0; i < 300 && stable < 5; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            const size_t now = font_pages_resident();
+            stable = now == last ? stable + 1 : 0;
+            last = now;
+        }
     }
 
     void begin(const char *widget) {

@@ -235,6 +235,129 @@ std::string thread_name(unsigned long id) {
 }
 #endif
 
+// Windows: the messages the window thread handled during the idle
+// measurement, so a wakeup over budget names its cause. A thread hook sees
+// every message sent to the thread's windows (WH_CALLWNDPROC: from this
+// thread, another thread or another process) and every posted message it
+// removes from its queue (WH_GETMESSAGE). The hooks run inside the message
+// handling the thread does anyway: they add no wakeups of their own.
+#if defined(_WIN32)
+struct MessageCount {
+    UINT message = 0;
+    bool sent = false;           // SendMessage (else posted)
+    bool from_elsewhere = false; // sent by another thread or process
+    unsigned count = 0;
+};
+std::vector<MessageCount> g_messages;
+HHOOK g_sent_hook = nullptr;
+HHOOK g_posted_hook = nullptr;
+
+void tally_message(UINT message, bool sent, bool from_elsewhere) {
+    for (MessageCount &m : g_messages) {
+        if (m.message == message && m.sent == sent && m.from_elsewhere == from_elsewhere) {
+            ++m.count;
+            return;
+        }
+    }
+    try {
+        g_messages.push_back(MessageCount{message, sent, from_elsewhere, 1U});
+    } catch (...) {
+    }
+}
+
+LRESULT CALLBACK on_sent_message(int code, WPARAM wparam, LPARAM lparam) {
+    if (code == HC_ACTION) {
+        const auto *cwp = reinterpret_cast<const CWPSTRUCT *>(lparam);
+        tally_message(cwp->message, true, wparam == 0); // wparam: sent by this thread
+    }
+    return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+LRESULT CALLBACK on_posted_message(int code, WPARAM wparam, LPARAM lparam) {
+    if (code == HC_ACTION && wparam == PM_REMOVE) {
+        const auto *msg = reinterpret_cast<const MSG *>(lparam);
+        tally_message(msg->message, false, false);
+    }
+    return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+void start_message_tally() {
+    g_messages.clear();
+    const DWORD thread = GetCurrentThreadId();
+    g_sent_hook = SetWindowsHookExW(WH_CALLWNDPROC, on_sent_message, nullptr, thread);
+    g_posted_hook = SetWindowsHookExW(WH_GETMESSAGE, on_posted_message, nullptr, thread);
+}
+
+std::string message_name(UINT message) {
+    struct Known {
+        UINT id;
+        const char *name;
+    };
+    static const Known known[] = {
+        {0x0001, "WM_CREATE"},           {0x0005, "WM_SIZE"},
+        {0x0006, "WM_ACTIVATE"},         {0x0007, "WM_SETFOCUS"},
+        {0x0008, "WM_KILLFOCUS"},        {0x000F, "WM_PAINT"},
+        {0x0014, "WM_ERASEBKGND"},       {0x001A, "WM_SETTINGCHANGE"},
+        {0x001C, "WM_ACTIVATEAPP"},      {0x001E, "WM_TIMECHANGE"},
+        {0x0020, "WM_SETCURSOR"},        {0x0024, "WM_GETMINMAXINFO"},
+        {0x003D, "WM_GETOBJECT"},        {0x0046, "WM_WINDOWPOSCHANGING"},
+        {0x0047, "WM_WINDOWPOSCHANGED"}, {0x0048, "WM_POWER"},
+        {0x007E, "WM_DISPLAYCHANGE"},    {0x0081, "WM_NCCREATE"},
+        {0x0083, "WM_NCCALCSIZE"},       {0x0084, "WM_NCHITTEST"},
+        {0x0085, "WM_NCPAINT"},          {0x0086, "WM_NCACTIVATE"},
+        {0x00AE, "WM_NCUAHDRAWCAPTION"}, {0x00AF, "WM_NCUAHDRAWFRAME"},
+        {0x0113, "WM_TIMER"},            {0x0200, "WM_MOUSEMOVE"},
+        {0x0218, "WM_POWERBROADCAST"},   {0x0219, "WM_DEVICECHANGE"},
+        {0x0281, "WM_IME_SETCONTEXT"},   {0x0282, "WM_IME_NOTIFY"},
+        {0x02A3, "WM_MOUSELEAVE"},       {0x02B1, "WM_WTSSESSION_CHANGE"},
+        {0x02E0, "WM_DPICHANGED"},       {0x031A, "WM_THEMECHANGED"},
+        {0x031E, "WM_DWMCOMPOSITIONCHANGED"}, {0x031F, "WM_DWMNCRENDERINGCHANGED"},
+        {0x0320, "WM_DWMCOLORIZATIONCOLORCHANGED"}, {0x0321, "WM_DWMWINDOWMAXIMIZEDCHANGE"},
+    };
+    for (const Known &k : known) {
+        if (k.id == message) {
+            return k.name;
+        }
+    }
+    char buf[160];
+    if (message >= 0xC000U && message <= 0xFFFFU) {
+        // A registered message (RegisterWindowMessage): its name is the atom's.
+        wchar_t wide[96] = {0};
+        if (GetClipboardFormatNameW(message, wide, 96) > 0) {
+            char utf8[96] = {0};
+            WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8, static_cast<int>(sizeof(utf8)), nullptr, nullptr);
+            std::snprintf(buf, sizeof(buf), "registered 0x%04X \"%s\"", message, utf8);
+            return buf;
+        }
+    }
+    std::snprintf(buf, sizeof(buf), "0x%04X%s", message, message >= 0x0400U && message < 0x8000U ? " (WM_USER+)" : "");
+    return buf;
+}
+
+void print_message_tally() {
+    if (g_sent_hook != nullptr) {
+        UnhookWindowsHookEx(g_sent_hook);
+        g_sent_hook = nullptr;
+    }
+    if (g_posted_hook != nullptr) {
+        UnhookWindowsHookEx(g_posted_hook);
+        g_posted_hook = nullptr;
+    }
+    if (g_messages.empty()) {
+        std::printf("  window thread messages: none (its wakeups were not window messages)\n");
+        return;
+    }
+    std::printf("  window thread messages:");
+    const char *sep = " ";
+    for (const MessageCount &m : g_messages) {
+        std::printf("%s%s x%u (%s)", sep, message_name(m.message).c_str(), m.count,
+                    !m.sent ? "posted" : (m.from_elsewhere ? "sent by another thread or process" : "sent by this thread"));
+        sep = ", ";
+    }
+    std::printf("\n");
+}
+#endif
+
 WakeupSnapshot wakeup_snapshot(bool with_names) {
     WakeupSnapshot snap;
 #if defined(_WIN32)
@@ -1176,6 +1299,9 @@ int main(int argc, char **argv) {
                                          std::chrono::duration<double>(settle));
             } else if (now >= settle_until) {
                 measuring = true;
+#if defined(_WIN32)
+                start_message_tally();
+#endif
                 idle_threads_start = wakeup_snapshot(false);
                 idle_cpu_start = process_cpu_seconds();
                 idle_frames_start = app.frames;
@@ -1263,6 +1389,9 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+#if defined(_WIN32)
+            print_message_tally();
+#endif
             const int idle_frames = app.frames - idle_frames_start;
             const int idle_input = app.input_events - idle_input_start;
             std::printf("  during the measurement: %d frames painted, %d mouse/keyboard events; "

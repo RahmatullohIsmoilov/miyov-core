@@ -500,7 +500,9 @@ void UiWindow::paint(const vx_irect &device_damage) {
 // disk by the first frame that draws a glyph from them: on a cold disk cache
 // that was a 97 ms TabView frame on Windows CI (the Data tab's semibold
 // header), and a major page fault in the same frame on Linux with the font
-// files evicted. Both weights' files are read into memory here too.
+// files evicted. Both weights' files are read ahead here too, without waiting
+// for the reads: this runs before the app's next loop step (widget_gallery
+// --startup exits there), so it must not add to startup time.
 void UiWindow::prepare_fonts() {
     if (last_font_ == nullptr || fonts_prepared_for_ == last_font_) {
         return;

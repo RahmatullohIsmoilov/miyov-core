@@ -174,8 +174,10 @@ void FontData::prefetch() const {
     if (mapping_ == nullptr || data_ == nullptr || size_ == 0) {
         return;
     }
-    // One large read ahead of the touches below, so a cold file costs one
-    // I/O instead of a page fault per 4 KB (or per readahead window).
+    // Ask the OS to read the whole file ahead, in large concurrent reads,
+    // into the page cache (Windows: the standby list). It doesn't wait for
+    // the reads and adds nothing to the working set; a frame that draws from
+    // the file later finds the pages in memory instead of waiting on the disk.
 #if defined(_WIN32)
     WIN32_MEMORY_RANGE_ENTRY range{};
     range.VirtualAddress = const_cast<uint8_t *>(data_);
@@ -184,16 +186,6 @@ void FontData::prefetch() const {
 #else
     madvise(mapping_, size_, MADV_WILLNEED);
 #endif
-    // The advice is asynchronous; touching each page waits for it, so the
-    // file is resident when this returns.
-    constexpr size_t kPage = 4096;
-    const volatile uint8_t *bytes = data_;
-    uint8_t sum = 0;
-    for (size_t off = 0; off < size_; off += kPage) {
-        sum = static_cast<uint8_t>(sum ^ bytes[off]);
-    }
-    sum = static_cast<uint8_t>(sum ^ bytes[size_ - 1]);
-    static_cast<void>(sum);
 }
 
 // ---- Face ----------------------------------------------------------------------

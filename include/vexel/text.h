@@ -205,15 +205,16 @@ VX_TEXT_API vx_result vx_font_get_metrics(const vx_font *font,
 VX_TEXT_API size_t vx_font_get_face_family(const vx_font *font, size_t index,
                                           char *buffer, size_t buffer_size);
 
-/* Reads the font files of the font's family chain (not system fallbacks
- * appended later) into memory now. Font files are mapped and read lazily:
+/* Reads ahead the font files of the font's family chain (not system fallbacks
+ * appended later) into memory. Font files are mapped and read lazily:
  * the first frame that draws a glyph from a file not read yet waits on the
  * disk for its outline and tables (tens of milliseconds when the file is
  * cold, e.g. on a freshly booted machine). Call it outside any frame, e.g.
  * right after a frame was presented, for fonts a later frame will need.
- * Blocks until the files are resident; no-op for fonts registered from
- * memory. The pages are file-backed and shared, so they are not counted in
- * the process's private working set. */
+ * It starts the reads and returns without waiting for them (an OS
+ * read-ahead into the file cache); no-op for fonts registered from memory.
+ * The pages are file-backed and shared, and stay out of the working set
+ * until a frame reads them. */
 VX_TEXT_API vx_result vx_font_prefetch(vx_font *font);
 
 /* Layout ----------------------------------------------------------------- */
