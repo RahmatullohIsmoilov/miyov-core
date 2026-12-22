@@ -62,7 +62,17 @@ vx_size measure_widget(vx_layout_node *node, vx_size available, void *userdata) 
 
 } // namespace vexel::ui
 
-bool vx_widget::can_focus() const { return focusable() && is_enabled_in_tree() && is_shown_in_tree(); }
+bool vx_widget::can_focus() const {
+    if (!focusable() || !is_enabled_in_tree() || !is_shown_in_tree()) {
+        return false;
+    }
+    for (const vx_widget *w = this; w != nullptr; w = w->parent) {
+        if (w->exiting) {
+            return false; // leaving with an exit transition
+        }
+    }
+    return true;
+}
 
 bool vx_widget::is_shown_in_tree() const {
     for (const vx_widget *w = this; w != nullptr; w = w->parent) {
@@ -88,24 +98,46 @@ bool vx_widget::is_enabled_in_tree() const {
 bool vx_widget::has_focus() const { return window != nullptr && window->focus == this; }
 
 App &vx_widget::app() const { return window->app; }
-const vexel::ui::Theme &vx_widget::theme() const { return window->theme; }
 vx_text_context *vx_widget::text_context() const { return window->app.text; }
 
 vx_font *vx_widget::font(float scale_size, uint32_t weight) const {
-    return window->app.font(window->font_family(), window->theme.font_size * scale_size, weight);
+    const vexel::ui::Theme &t = theme();
+    if (weight == VX_FONT_WEIGHT_REGULAR && t.font_weight != 0U) {
+        weight = t.font_weight;
+    }
+    return window->app.font(t.font_family.empty() ? window->font_family() : t.font_family, t.font_size * scale_size,
+                            weight);
 }
 
-float vx_widget::control_height() const { return std::round(window->theme.font_size * 2.3f); }
+float vx_widget::control_height() const { return std::round(theme().font_size * 2.3f); }
+
+vx_point vx_widget::paint_offset() const {
+    vx_point o{0.0f, 0.0f};
+    for (const vx_widget *w = this; w != nullptr; w = w->parent) {
+        o.x += w->translation.x;
+        o.y += w->translation.y;
+    }
+    return o;
+}
 
 void vx_widget::invalidate() {
     if (placed && window != nullptr) {
-        window->damage(inset(visible, -4.0f, -4.0f)); // focus rings draw just outside
+        const float out = paint_outset();
+        vx_rect r = inset(visible, -out, -out); // focus rings, shadows draw just outside
+        const vx_point o = paint_offset();
+        r.x += o.x;
+        r.y += o.y;
+        window->damage(r);
     }
 }
 
 void vx_widget::invalidate(const vx_rect &r) {
     if (window != nullptr) {
-        window->damage(intersect(r, inset(visible, -4.0f, -4.0f)));
+        vx_rect d = intersect(r, inset(visible, -paint_outset(), -paint_outset()));
+        const vx_point o = paint_offset();
+        d.x += o.x;
+        d.y += o.y;
+        window->damage(d);
     }
 }
 
@@ -120,6 +152,9 @@ void vx_widget::relayout() {
 }
 
 void vx_widget::emit(uint32_t signal) {
+    if (signal == VX_WIDGET_ON_CHANGE && model_binding) {
+        vexel::ui::model_view_changed(this); // before callbacks read the row
+    }
     const std::vector<vexel::ui::Connection> copy = connections;
     for (const vexel::ui::Connection &c : copy) {
         if (c.signal == signal && c.fn != nullptr) {
@@ -265,13 +300,18 @@ void vx_widget::apply_binding(uint32_t property) {
     case VX_WIDGET_PROP_VISIBLE:
         vx_widget_set_visible(this, s->kind == VX_SIGNAL_NUMBER ? s->number != 0.0 : !s->text.empty());
         break;
+    case VX_WIDGET_PROP_OPACITY:
+        if (s->kind == VX_SIGNAL_NUMBER) {
+            vx_widget_set_opacity(this, static_cast<float>(s->number));
+        }
+        break;
     default:
         break;
     }
 }
 
 void vx_widget::unbind_all() {
-    for (uint32_t p = 0; p < 4; ++p) {
+    for (uint32_t p = 0; p < 5; ++p) {
         vexel::ui::signal_unbind(this, p);
     }
 }
@@ -309,6 +349,15 @@ vx_result attach_widget(vx_widget *parent, std::unique_ptr<vx_widget> w, vx_widg
         return VX_ERROR_OUT_OF_MEMORY;
     }
     raw->apply_style_defaults();
+    if (parent->kind == VX_WIDGET_TOOLBAR) {
+        // Toolbar items keep their natural width (a narrow window clips the
+        // last ones rather than wrapping every label).
+        vx_layout_style st{};
+        st.struct_size = sizeof(st);
+        vx_layout_node_get_style(raw->node, &st);
+        st.flex_shrink = 0.0f;
+        vx_layout_node_set_style(raw->node, &st);
+    }
     if (raw->measures()) {
         vx_layout_node_set_measure(raw->node, vexel::ui::measure_widget, raw);
     }
@@ -336,6 +385,7 @@ vx_result attach_widget(vx_widget *parent, std::unique_ptr<vx_widget> w, vx_widg
     raw->on_theme_changed();
     raw->update_a11y();
     raw->relayout();
+    raw->attached();
     if (out != nullptr) {
         *out = raw;
     }
@@ -354,7 +404,8 @@ bool is_kind(const vx_widget *w, std::initializer_list<uint32_t> kinds) {
 
 bool opens(const vx_widget *w) {
     return is_kind(w, {VX_WIDGET_MODAL, VX_WIDGET_CONTEXT_MENU, VX_WIDGET_DROPDOWN, VX_WIDGET_MENU,
-                       VX_WIDGET_DATE_PICKER, VX_WIDGET_COLOR_PICKER, VX_WIDGET_TOOLTIP});
+                       VX_WIDGET_DATE_PICKER, VX_WIDGET_COLOR_PICKER, VX_WIDGET_TOOLTIP, VX_WIDGET_COMBO_BOX,
+                       VX_WIDGET_TOAST});
 }
 
 } // namespace
@@ -365,9 +416,10 @@ vx_result vx_widget_create(vx_widget *parent, uint32_t kind, vx_widget **out_wid
     if (out_widget != nullptr) {
         *out_widget = nullptr;
     }
-    if (parent == nullptr || out_widget == nullptr || kind == VX_WIDGET_CUSTOM || kind > VX_WIDGET_COLOR_PICKER) {
+    if (parent == nullptr || out_widget == nullptr || kind == VX_WIDGET_CUSTOM || kind > VX_WIDGET_CALENDAR) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
+    parent = parent->content_parent();
     std::unique_ptr<vx_widget> w;
     try {
         w = vexel::ui::make_widget(kind, parent->window);
@@ -391,6 +443,7 @@ vx_result vx_widget_create_custom(vx_widget *parent, vx_widget_class_id class_id
     if (!vexel::ui::widget_class_vtable(class_id, vt)) {
         return VX_ERROR_NOT_FOUND;
     }
+    parent = parent->content_parent();
     std::unique_ptr<vx_widget> w;
     try {
         w = vexel::ui::make_custom_widget(vt, parent->window);
@@ -444,6 +497,7 @@ vx_result vx_widget_set_text(vx_widget *widget, const char *text_utf8) {
     if (widget == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
+    widget->has_text_key = false; // vx_widget_set_text_key ends here
     const char *t = text_utf8 != nullptr ? text_utf8 : "";
     if (widget->text == t) {
         return VX_OK;
@@ -511,7 +565,7 @@ vx_result vx_widget_add_item(vx_widget *widget, const char *text_utf8) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
     if (widget->kind != VX_WIDGET_DROPDOWN && widget->kind != VX_WIDGET_RADIO_GROUP &&
-        widget->kind != VX_WIDGET_CONTEXT_MENU) {
+        widget->kind != VX_WIDGET_CONTEXT_MENU && widget->kind != VX_WIDGET_COMBO_BOX) {
         return VX_ERROR_UNSUPPORTED;
     }
     try {
@@ -570,8 +624,43 @@ vx_result vx_widget_set_visible(vx_widget *widget, bool visible) {
     if (widget == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
+    if (widget->exiting) {
+        // An exit transition is running: showing again cancels it.
+        if (!visible) {
+            return VX_OK;
+        }
+        widget->exiting = false;
+        widget->destroy_after_exit = false;
+        vexel::ui::animations_widget_gone(widget->window->app, widget);
+        vx_widget_set_opacity(widget, 1.0f);
+        vx_widget_set_translation(widget, 0.0f, 0.0f);
+        return VX_OK;
+    }
     if (widget->shown == visible) {
         return VX_OK;
+    }
+    if (vexel::ui::transition_visibility(widget, visible) && !visible) {
+        // Hidden when the exit transition ends; the focus leaves now.
+        for (vx_widget *f = widget->window->focus; f != nullptr; f = f->parent) {
+            if (f == widget) {
+                widget->window->set_focus(nullptr, false);
+                break;
+            }
+        }
+        widget->update_a11y();
+        return VX_OK;
+    }
+    vexel::ui::set_visible_now(widget, visible);
+    return VX_OK;
+}
+
+} // extern "C"
+
+namespace vexel::ui {
+
+void set_visible_now(vx_widget *widget, bool visible) {
+    if (widget->shown == visible) {
+        return;
     }
     widget->invalidate();
     widget->shown = visible;
@@ -598,10 +687,13 @@ vx_result vx_widget_set_visible(vx_widget *widget, bool visible) {
             stack.push_back(c.get());
         }
     }
-    return VX_OK;
 }
 
-bool vx_widget_is_visible(const vx_widget *widget) { return widget != nullptr && widget->shown; }
+} // namespace vexel::ui
+
+extern "C" {
+
+bool vx_widget_is_visible(const vx_widget *widget) { return widget != nullptr && widget->shown && !widget->exiting; }
 
 vx_result vx_widget_set_style(vx_widget *widget, const vx_layout_style *style) {
     if (widget == nullptr || style == nullptr) {
@@ -682,6 +774,7 @@ vx_result vx_widget_focus(vx_widget *widget) {
     if (widget == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
+    widget = widget->focus_proxy();
     if (!widget->can_focus()) {
         return VX_ERROR_INVALID_STATE;
     }
@@ -730,7 +823,7 @@ vx_result vx_widget_set_context_menu(vx_widget *widget, vx_widget *menu) {
 
 vx_result vx_widget_connect(vx_widget *widget, uint32_t signal, vx_widget_fn callback, void *userdata,
                             uint32_t *out_connection_id) {
-    if (widget == nullptr || callback == nullptr || signal > VX_WIDGET_ON_DOCK) {
+    if (widget == nullptr || callback == nullptr || signal > VX_WIDGET_ON_SELECT) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
     static uint32_t next_id = 1;
@@ -760,12 +853,15 @@ vx_result vx_widget_disconnect(vx_widget *widget, uint32_t connection_id) {
 }
 
 vx_result vx_widget_bind(vx_widget *widget, uint32_t property, vx_signal *signal) {
-    if (widget == nullptr || property > VX_WIDGET_PROP_VISIBLE ||
+    if (widget == nullptr || property > VX_WIDGET_PROP_OPACITY ||
         (signal != nullptr && signal->app != &widget->window->app)) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
     if (signal != nullptr && property == VX_WIDGET_PROP_VALUE &&
         (signal->kind != VX_SIGNAL_NUMBER || !widget->has_value())) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    if (signal != nullptr && property == VX_WIDGET_PROP_OPACITY && signal->kind != VX_SIGNAL_NUMBER) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
     vexel::ui::signal_bind(widget, property, signal);
@@ -979,7 +1075,7 @@ size_t vx_table_current_column(const vx_widget *table) {
 }
 
 vx_result vx_date_picker_set_date(vx_widget *picker, int32_t year, uint32_t month, uint32_t day) {
-    if (!is_kind(picker, {VX_WIDGET_DATE_PICKER}) || !vexel::ui::valid_date(year, month, day)) {
+    if (!is_kind(picker, {VX_WIDGET_DATE_PICKER, VX_WIDGET_CALENDAR}) || !vexel::ui::valid_date(year, month, day)) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
     picker->set_value(static_cast<double>(vexel::ui::days_from_civil(year, month, day)), false);
@@ -988,7 +1084,7 @@ vx_result vx_date_picker_set_date(vx_widget *picker, int32_t year, uint32_t mont
 
 vx_result vx_date_picker_get_date(const vx_widget *picker, int32_t *out_year, uint32_t *out_month,
                                   uint32_t *out_day) {
-    if (!is_kind(picker, {VX_WIDGET_DATE_PICKER}) || out_year == nullptr || out_month == nullptr ||
+    if (!is_kind(picker, {VX_WIDGET_DATE_PICKER, VX_WIDGET_CALENDAR}) || out_year == nullptr || out_month == nullptr ||
         out_day == nullptr) {
         return VX_ERROR_INVALID_ARGUMENT;
     }

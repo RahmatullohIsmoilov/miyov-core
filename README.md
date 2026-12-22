@@ -3,9 +3,57 @@
 The open-source core of **VexelUI**: a dual-mode GUI engine with a C++20
 engine behind a strict C11 ABI. Licensed under [Apache-2.0](LICENSE).
 
-Current state: **Phase 3** of the master plan. Layer 2, the VexelUI
-framework (`vexel-ui`, [`include/vexel/ui.h`](include/vexel/ui.h)), now runs
-on top of the Layer 1 modules, using only their public C11 headers:
+Current state: **Phase 6** of the master plan, the last phase before the
+v0.1 ABI freeze. Both layers are complete: Layer 1 (`libvexel`: window,
+render, text, layout, a11y) and Layer 2, the VexelUI framework (`vexel-ui`),
+built only on Layer 1's public C11 headers, both usable from C, C++20 and
+Python (`import vexel.core`, `import vexel`).
+
+Phase 6, widget pack 2 and app features
+([docs/checklists/phase-6.md](docs/checklists/phase-6.md)):
+
+- **10 more widgets:** Toolbar, StatusBar, GroupBox and Card, Expander and
+  Accordion, Hyperlink, a busy Spinner, Toast, Separator, an editable
+  ComboBox with autocomplete and a Calendar, each with its accessibility
+  node and full keyboard navigation.
+- **Animations and transitions:** property animations with easing curves,
+  enter and exit transitions, `vx_widget_destroy_animated`. The frame timer
+  runs only while something animates, so idle stays at 0% CPU and no
+  wakeups; reduced motion on the desktop is honored.
+- **Theming:** named styles, fonts and font size, accent colors following
+  the OS accent by default.
+- **Model/view:** `vx_model` lists, trees and tables on reactive signals,
+  bound to List, Tree, Table and ComboBox, with sorting and live filtering.
+- **Localization** ([`include/vexel/i18n.h`](include/vexel/i18n.h)):
+  gettext `.po` catalogs, CLDR 46 plural rules, locale-aware numbers,
+  currencies, dates and times.
+- **Printing** ([`include/vexel/print.h`](include/vexel/print.h)): printers
+  and the system print dialog on Windows and Linux, a built-in PDF writer,
+  and a print preview window in Framework mode.
+- **Developer tools:** a widget inspector (Ctrl+Shift+I: tree, bounds,
+  properties) and hot reload for Python apps (`python -m vexel.reload app.py`).
+- **Budgets:** `bench_widget_pack2` keeps every frame < 16.7 ms and input to
+  present <= 16.7 ms for each new widget, animations, the 5,000-row model and
+  language and theme switches; `examples/framework_mode/app_features_gallery.cpp`
+  idles under 20 MB with no timer left and stays under 30 MB after every
+  feature is used.
+
+Phase 5, desktop integration
+([docs/checklists/phase-5.md](docs/checklists/phase-5.md)): native file and
+folder dialogs and message boxes, a tray icon with a menu, OS notifications,
+drag and drop to, from and inside the app, several windows, owned windows
+and pop-outs ([`include/vexel/desktop.h`](include/vexel/desktop.h),
+`examples/framework_mode/desktop_demo.cpp`).
+
+Phase 4, the core widget pack
+([docs/checklists/phase-4.md](docs/checklists/phase-4.md)): TabView,
+ProgressBar, Tooltip, TreeView, Menu/MenuBar, SpinBox, TextArea, Splitter,
+Image, Table, DatePicker and ColorPicker, plus the Python bindings for both
+layers (`examples/framework_mode/widget_pack_gallery.cpp`).
+
+Phase 3 recap: Layer 2, the VexelUI framework (`vexel-ui`,
+[`include/vexel/ui.h`](include/vexel/ui.h)), runs on top of the Layer 1
+modules, using only their public C11 headers:
 
 - **Framework:** a retained widget tree laid out by `vexel-layout`,
   reactive signals (number, text, computed, batched, bound two-way to widget
@@ -73,12 +121,6 @@ Phase 1 recap:
   caller-owned `while (vx_poll_events())` loop, 120 Hz while animating and
   0% CPU and at most 1 wakeup per second (all threads) when idle.
 
-Later phases each have a checklist in `docs/checklists/`: Phase 4 the core
-widget pack and Python bindings, Phase 5 desktop integration (native
-dialogs, tray icon and notifications, drag and drop, several windows and
-pop-outs; `include/vexel/desktop.h`, `examples/framework_mode/desktop_demo.cpp`,
-`docs/checklists/phase-5.md`).
-
 > **Placeholders:** every entry point whose real implementation belongs to a
 > later phase is tagged `PHASE 0 PLACEHOLDER` in its header and source, with
 > the phase that implements it. Most return `VX_ERROR_NOT_IMPLEMENTED`; a few
@@ -87,7 +129,7 @@ pop-outs; `include/vexel/desktop.h`, `examples/framework_mode/desktop_demo.cpp`,
 > `grep -rn "PHASE 0 PLACEHOLDER" include src`.
 
 > **ABI status: unfrozen.** The C11 ABI (`VX_API_VERSION` 0.0.x) may change
-> in any way until the v0.1 freeze in Phase 4.
+> in any way until the v0.1 freeze, which follows Phase 6.
 
 ## Layout
 
@@ -227,6 +269,13 @@ ASan only.
     the real gallery: `native.gallery.checklist.x11` (openbox and mutter),
     `native.gallery.pinyin.x11` (IBus) and `native.gallery.win32`
     (SendInput + UI Automation). Results go to the job summary.
+12. Phases 4 to 6: unit tests for every pack widget, the desktop services
+    and the app features (also under the sanitizers); `bench_widget_pack`
+    and `bench_widget_pack2` (per-widget frame and input budgets at scale 1
+    and 1.5, and no font read from disk during a frame); `bench.startup.*`
+    for the galleries; idle and under-load memory budgets for
+    `widget_pack_gallery`, `desktop_demo` and `app_features_gallery` on
+    headless, Xvfb, weston and Win32; the Python tests for each phase.
 
 **What CI cannot check:** mouse dragging, Aero Snap, double-click maximize,
 edge resizing, snap layouts and moving between monitors with different DPI.

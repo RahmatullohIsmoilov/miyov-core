@@ -98,7 +98,33 @@ enum vx_a11y_role {
     VX_A11Y_ROLE_COLUMN_HEADER = 34,/* accesskit: ColumnHeader (table index) */
     VX_A11Y_ROLE_GRID = 35,         /* accesskit: Grid (table size) */
     VX_A11Y_ROLE_GRID_CELL = 36,    /* accesskit: GridCell (table index) */
-    VX_A11Y_ROLE_MENU_ITEM_CHECKBOX = 37 /* accesskit: MenuItemCheckBox (CHECKED) */
+    VX_A11Y_ROLE_MENU_ITEM_CHECKBOX = 37, /* accesskit: MenuItemCheckBox (CHECKED) */
+    /* Phase 6 widget pack 2. */
+    VX_A11Y_ROLE_TOOLBAR = 38,      /* accesskit: Toolbar (orientation) */
+    VX_A11Y_ROLE_STATUS = 39,       /* accesskit: Status (a polite live region) */
+    VX_A11Y_ROLE_LINK = 40,         /* accesskit: Link (vx_a11y_node_set_url) */
+    VX_A11Y_ROLE_ALERT = 41,        /* accesskit: Alert (an assertive live region) */
+    VX_A11Y_ROLE_SEPARATOR = 42,    /* accesskit: Splitter without actions
+                                       (UIA Separator, AT-SPI SEPARATOR) */
+    VX_A11Y_ROLE_HEADING = 43,      /* accesskit: Heading (level) */
+    VX_A11Y_ROLE_LIST_BOX = 44,     /* accesskit: ListBox (a combo box's popup) */
+    VX_A11Y_ROLE_LIST_BOX_OPTION = 45 /* accesskit: ListBoxOption (SELECTED) */
+};
+
+/* How a live region announces its changes (vx_a11y_node_set_live). */
+enum vx_a11y_live {
+    VX_A11Y_LIVE_OFF = 0,
+    VX_A11Y_LIVE_POLITE = 1,   /* read when the screen reader is idle */
+    VX_A11Y_LIVE_ASSERTIVE = 2 /* read at once, interrupting */
+};
+
+/* How an editable combo box completes what is typed
+ * (vx_a11y_node_set_auto_complete). */
+enum vx_a11y_auto_complete {
+    VX_A11Y_AUTO_COMPLETE_NONE = 0,
+    VX_A11Y_AUTO_COMPLETE_INLINE = 1,
+    VX_A11Y_AUTO_COMPLETE_LIST = 2, /* a list of matches pops up */
+    VX_A11Y_AUTO_COMPLETE_BOTH = 3
 };
 
 /* Actions assistive technology can request (subset of accesskit_action). */
@@ -181,7 +207,9 @@ enum vx_a11y_state_flags {
     /* Has an expanded/collapsed state (tree items with children, menu bar
      * items, popup buttons); EXPANDED says which. Combo boxes and menu
      * items always have one. */
-    VX_A11Y_STATE_EXPANDABLE = 1U << 7
+    VX_A11Y_STATE_EXPANDABLE = 1U << 7,
+    VX_A11Y_STATE_BUSY = 1U << 8 /* content is loading or being changed
+                                    (busy spinners) */
 };
 
 typedef struct vx_a11y_action_request {
@@ -326,6 +354,22 @@ VX_A11Y_API vx_result vx_a11y_node_get_table_index(const vx_a11y_node *node,
 
 /* enum vx_a11y_orientation. */
 VX_A11Y_API vx_result vx_a11y_node_set_orientation(vx_a11y_node *node, uint32_t orientation);
+VX_A11Y_API uint32_t vx_a11y_node_get_orientation(const vx_a11y_node *node);
+
+/* Live regions (status bars, toasts, alerts): changes to the node's label,
+ * value or descendants are announced without moving focus (UI Automation
+ * LiveSetting and LiveRegionChanged, AT-SPI live). enum vx_a11y_live. */
+VX_A11Y_API vx_result vx_a11y_node_set_live(vx_a11y_node *node, uint32_t live);
+VX_A11Y_API uint32_t vx_a11y_node_get_live(const vx_a11y_node *node);
+
+/* Target of a LINK node, e.g. "https://example.org/" (UI Automation Value,
+ * AT-SPI Hyperlink). NULL or "" clears it. Copy like vx_a11y_node_get_label. */
+VX_A11Y_API vx_result vx_a11y_node_set_url(vx_a11y_node *node, const char *url_utf8);
+VX_A11Y_API size_t vx_a11y_node_get_url(const vx_a11y_node *node, char *buffer, size_t buffer_size);
+
+/* enum vx_a11y_auto_complete, for an editable COMBO_BOX or its TEXT_INPUT. */
+VX_A11Y_API vx_result vx_a11y_node_set_auto_complete(vx_a11y_node *node, uint32_t mode);
+VX_A11Y_API uint32_t vx_a11y_node_get_auto_complete(const vx_a11y_node *node);
 
 /* Replaces the node's text runs (copied); count 0 removes them. Give runs
  * to every TEXT_INPUT, MULTILINE_TEXT_INPUT and DOCUMENT node: without

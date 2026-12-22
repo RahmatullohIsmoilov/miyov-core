@@ -24,8 +24,12 @@
 #endif
 #include <windows.h>
 #elif defined(__linux__)
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <sys/resource.h>
+#include <unistd.h>
 #endif
 
 namespace vx_bench {
@@ -35,7 +39,40 @@ struct ThreadUse {
     double cpu_ms = -1.0; // -1: not measured on this platform
     long switches = 0;    // voluntary + involuntary context switches; -1: not counted
     long major_faults = 0;
+    long minor_faults = 0; // Linux: pages first touched (zeroed or mapped) by the thread
+    double steal_ms = -1.0; // Linux: time the hypervisor ran another guest, all CPUs; -1: unknown
 };
+
+#if defined(__linux__)
+// The "steal" column of /proc/stat (VMs with a steal clock; 0 elsewhere), in
+// milliseconds summed over all CPUs. A VM's vCPU that the host paused while
+// this thread ran counts that time as the thread's CPU time, so a frame's
+// CPU time alone cannot tell; its steal can.
+inline double steal_ms_now() {
+    std::FILE *f = std::fopen("/proc/stat", "r");
+    if (f == nullptr) {
+        return -1.0;
+    }
+    char line[512] = {};
+    double ms = -1.0;
+    if (std::fgets(line, sizeof(line), f) != nullptr && std::strncmp(line, "cpu ", 4) == 0) {
+        unsigned long long v[8] = {};
+        const char *p = line + 4;
+        for (int i = 0; i < 8; ++i) {
+            char *end = nullptr;
+            v[i] = std::strtoull(p, &end, 10);
+            if (end == p) {
+                break;
+            }
+            p = end;
+        }
+        const long hz = sysconf(_SC_CLK_TCK);
+        ms = hz > 0 ? static_cast<double>(v[7]) * 1000.0 / static_cast<double>(hz) : -1.0;
+    }
+    std::fclose(f);
+    return ms;
+}
+#endif
 
 #if defined(_WIN32)
 // Cycles of thread CPU time per millisecond: QueryThreadCycleTime counts the
@@ -83,7 +120,9 @@ inline ThreadUse thread_use() {
         u.cpu_ms = static_cast<double>(ts.tv_sec) * 1.0e3 + static_cast<double>(ts.tv_nsec) / 1.0e6;
         u.switches = ru.ru_nvcsw + ru.ru_nivcsw;
         u.major_faults = ru.ru_majflt;
+        u.minor_faults = ru.ru_minflt;
     }
+    u.steal_ms = steal_ms_now();
 #endif
     return u;
 }

@@ -220,22 +220,40 @@ void IconStrip::draw(vx_canvas *canvas, Icon icon, vx_point center, float scale,
 }
 
 // ---- Painter ------------------------------------------------------------------------
+//
+// `opacity` and `offset` let animations fade and slide a widget subtree
+// without the widgets knowing: every color's alpha is multiplied and every
+// coordinate moved here.
 
 void Painter::fill(const vx_rect &r, vx_color c) const {
+    c = ink(c);
     if (!empty(r) && c.a > 0.0f) {
-        vx_canvas_fill_rect(canvas, &r, c);
+        const vx_rect a = at(r);
+        vx_canvas_fill_rect(canvas, &a, c);
     }
 }
 
 void Painter::round(const vx_rect &r, float radius, vx_color c) const {
+    c = ink(c);
     if (empty(r) || c.a <= 0.0f) {
         return;
     }
     const vx_corner_radii k{radius, radius, radius, radius};
-    vx_canvas_fill_rounded_rect(canvas, &r, &k, c);
+    const vx_rect a = at(r);
+    vx_canvas_fill_rounded_rect(canvas, &a, &k, c);
 }
 
 void Painter::bordered(const vx_rect &r, float radius, vx_color fill_color, vx_color border, float width) const {
+    if (opacity < 1.0f && fill_color.a >= 1.0f) {
+        // Translucent: a border ring under the fill would show through it.
+        // Draw the fill blended toward the border at the edge instead.
+        round(r, radius, border);
+        Painter solid = *this;
+        solid.opacity = 1.0f;
+        const vx_color under = mix(bg, border, opacity);
+        solid.round(inset(r, width, width), std::max(0.0f, radius - width), mix(under, fill_color, opacity));
+        return;
+    }
     round(r, radius, border);
     round(inset(r, width, width), std::max(0.0f, radius - width), fill_color);
 }
@@ -243,19 +261,24 @@ void Painter::bordered(const vx_rect &r, float radius, vx_color fill_color, vx_c
 void Painter::focus_ring(const vx_rect &r, float radius) const {
     // Two pixels outside the control, then the control is drawn over the
     // middle by the caller (or the ring is drawn hollow over a known fill).
-    const vx_rect outer = inset(r, -3.0f, -3.0f);
-    const vx_rect gap = inset(r, -1.0f, -1.0f);
+    const vx_rect outer = at(inset(r, -3.0f, -3.0f));
+    const vx_rect gap = at(inset(r, -1.0f, -1.0f));
     const vx_corner_radii ko{radius + 3.0f, radius + 3.0f, radius + 3.0f, radius + 3.0f};
-    vx_canvas_fill_rounded_rect(canvas, &outer, &ko, theme.focus_ring);
+    vx_canvas_fill_rounded_rect(canvas, &outer, &ko, ink(theme.focus_ring));
     // Punch out the inner part with the window background so the ring is
     // hollow even for transparent controls.
     const vx_corner_radii kg{radius + 1.0f, radius + 1.0f, radius + 1.0f, radius + 1.0f};
     vx_canvas_fill_rounded_rect(canvas, &gap, &kg, bg);
 }
 
-void Painter::shadow(const vx_rect &r, float radius, float blur, vx_point offset, vx_color c) const {
+void Painter::shadow(const vx_rect &r, float radius, float blur, vx_point off, vx_color c) const {
+    c = ink(c);
+    if (c.a <= 0.0f) {
+        return;
+    }
     const vx_corner_radii k{radius, radius, radius, radius};
-    vx_canvas_draw_rounded_shadow(canvas, &r, &k, blur, offset, c);
+    const vx_rect a = at(r);
+    vx_canvas_draw_rounded_shadow(canvas, &a, &k, blur, off, c);
 }
 
 namespace {
@@ -272,17 +295,21 @@ void draw_glyphs(const vx_image_view *atlas, const vx_image_quad *quads, size_t 
 
 } // namespace
 
-void Painter::text(const TextBlock &block, vx_point at, vx_color color, const vx_rect *clip) const {
+void Painter::text(const TextBlock &block, vx_point pos, vx_color color, const vx_rect *clip) const {
     if (block.layout() == nullptr) {
         return;
     }
+    color = ink(color);
+    if (color.a <= 0.0f) {
+        return;
+    }
     GlyphTarget t{canvas, color};
-    const vx_rect c = clip != nullptr ? intersect(*clip, damage) : damage;
+    const vx_rect c = clip != nullptr ? intersect(at(*clip), damage) : damage;
     if (empty(c)) {
         return;
     }
     // Whole physical pixels keep glyphs crisp.
-    const vx_point snapped{std::round(at.x * scale) / scale, std::round(at.y * scale) / scale};
+    const vx_point snapped{std::round((pos.x + offset.x) * scale) / scale, std::round((pos.y + offset.y) * scale) / scale};
     vx_text_layout_draw(block.layout(), snapped, scale, &c, draw_glyphs, &t);
 }
 
@@ -290,7 +317,7 @@ void Painter::icon(Icon i, vx_point center, vx_color color) const {
     const bool small = i == Icon::Check || i == Icon::ChevronDown || i == Icon::ChevronRight ||
                        i == Icon::ChevronLeft || i == Icon::ChevronUp;
     const IconStrip &strip = small ? small_icons : icons;
-    strip.draw(canvas, i, center, scale, color);
+    strip.draw(canvas, i, vx_point{center.x + offset.x, center.y + offset.y}, scale, ink(color));
 }
 
 void Painter::outline(const vx_rect &r, vx_color c, float width) const {

@@ -124,6 +124,8 @@ void detach(vx_signal *s) {
     }
     s->bound.clear();
     App &app = *s->app;
+    model_signal_gone(app, s);
+    animations_signal_gone(app, s);
     app.batch_pending.erase(std::remove(app.batch_pending.begin(), app.batch_pending.end(), s),
                             app.batch_pending.end());
 }

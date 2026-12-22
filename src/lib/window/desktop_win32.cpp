@@ -1307,6 +1307,69 @@ vx_result platform_notification_close(uint32_t id) {
     return VX_OK;
 }
 
+// ---- Phase 6: appearance and links ------------------------------------------------------
+
+namespace {
+
+bool read_dword(const wchar_t *key, const wchar_t *value, DWORD &out) {
+    DWORD size = sizeof(out);
+    return RegGetValueW(HKEY_CURRENT_USER, key, value, RRF_RT_REG_DWORD, nullptr, &out, &size) == ERROR_SUCCESS;
+}
+
+} // namespace
+
+bool platform_read_appearance(vx_appearance &out) {
+    bool any = false;
+    DWORD abgr = 0;
+    if (read_dword(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent", L"AccentColorMenu", abgr)) {
+        out.has_accent = true;
+        out.accent = vx_color{static_cast<float>(abgr & 0xFFU) / 255.0f, static_cast<float>((abgr >> 8) & 0xFFU) / 255.0f,
+                              static_cast<float>((abgr >> 16) & 0xFFU) / 255.0f, 1.0f};
+        any = true;
+    } else {
+        DWORD argb = 0;
+        if (read_dword(L"Software\\Microsoft\\Windows\\DWM", L"ColorizationColor", argb)) {
+            out.has_accent = true;
+            out.accent = vx_color{static_cast<float>((argb >> 16) & 0xFFU) / 255.0f,
+                                  static_cast<float>((argb >> 8) & 0xFFU) / 255.0f,
+                                  static_cast<float>(argb & 0xFFU) / 255.0f, 1.0f};
+            any = true;
+        }
+    }
+    DWORD light = 1;
+    if (read_dword(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", light)) {
+        out.color_scheme = light != 0 ? VX_APPEARANCE_SCHEME_LIGHT : VX_APPEARANCE_SCHEME_DARK;
+        any = true;
+    }
+    BOOL animations = TRUE;
+    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) != FALSE) {
+        out.reduced_motion = animations == FALSE;
+        any = true;
+    }
+    return any;
+}
+
+// WM_SETTINGCHANGE / WM_DWMCOLORIZATIONCOLORCHANGED reach every top-level
+// window; backend_win32.cpp forwards them to appearance_changed().
+void platform_watch_appearance() {}
+
+vx_result platform_open_url(const std::string &url) {
+    // ShellExecuteW may block (it can start the browser): its own thread,
+    // in a single-threaded COM apartment as the Shell requires.
+    try {
+        std::thread([w = wide(url)] {
+            const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            if (SUCCEEDED(hr)) {
+                CoUninitialize();
+            }
+        }).detach();
+    } catch (const std::exception &) {
+        return VX_ERROR_OUT_OF_MEMORY;
+    }
+    return VX_OK;
+}
+
 } // namespace vexel::window::desktop
 
 #endif // _WIN32

@@ -298,6 +298,7 @@ void App::end_drag(uint32_t action) {
 }
 
 void App::widget_gone(vx_widget *w) {
+    widget_gone_phase6(w);
     for (size_t i = 0; i < popouts.size();) {
         PopOut &p = popouts[i];
         if (p.home_parent != nullptr && in_subtree(w, p.home_parent)) {
@@ -351,6 +352,7 @@ void App::forget_in_drag(vx_widget *w) {
 }
 
 void App::window_gone(UiWindow *w) {
+    inspector_window_gone(*this, w);
     for (auto &other : windows) {
         if (other != nullptr && other->owner == w) {
             other->owner = nullptr;

@@ -126,6 +126,21 @@ void notification_emit(uint32_t id, uint32_t type, uint32_t action_index);
 vx_result platform_notification_show(const NotificationRequest &request);
 vx_result platform_notification_close(uint32_t id);
 
+// ---- Phase 6: appearance and links -------------------------------------------------
+
+// Read the desktop's appearance (UI thread; quick: the registry on
+// Windows, the cached portal answer on Linux, whose first call waits at
+// most 250 ms). False when the desktop says nothing.
+bool platform_read_appearance(vx_appearance &out);
+// Start listening for changes (idempotent). Changes call
+// appearance_changed().
+void platform_watch_appearance();
+// Any thread: the desktop's appearance may have changed; re-read on the UI
+// thread and tell the watchers if it did.
+void appearance_changed();
+// Open a checked URL with the desktop's handler. Returns at once.
+vx_result platform_open_url(const std::string &url);
+
 // Labels with "&" access keys: "&Open" -> "Open" (Windows keeps them).
 std::string strip_access_keys(const std::string &label);
 // The executable's file name without directory or extension.

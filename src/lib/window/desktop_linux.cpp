@@ -38,6 +38,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1452,7 +1454,180 @@ void subscribe_notifications(Bus *bus) {
                    });
 }
 
+// ---- appearance (org.freedesktop.portal.Settings) ---------------------------------------
+
+struct AppearanceCache {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool started = false;
+    int pending = 0; // ReadOne replies still due for the first read
+    bool has_accent = false;
+    vx_color accent{};
+    uint32_t scheme = VX_APPEARANCE_SCHEME_NO_PREFERENCE;
+    bool reduced_motion = false;
+    bool any = false;
+};
+
+AppearanceCache &appearance_cache() {
+    static AppearanceCache c;
+    return c;
+}
+
+// Apply one setting (namespace, key, value) to the cache; true if it changed.
+bool apply_setting(const std::string &ns, const std::string &key, const Value &raw) {
+    const Value &v = raw.plain();
+    AppearanceCache &c = appearance_cache();
+    std::lock_guard<std::mutex> lock(c.mutex);
+    if (ns == "org.freedesktop.appearance" && key == "accent-color") {
+        bool has = false;
+        vx_color col{};
+        if (v.type == '(' && v.items.size() == 3) {
+            const double r = v.items[0].d;
+            const double g = v.items[1].d;
+            const double b = v.items[2].d;
+            has = r >= 0.0 && r <= 1.0 && g >= 0.0 && g <= 1.0 && b >= 0.0 && b <= 1.0;
+            col = vx_color{static_cast<float>(r), static_cast<float>(g), static_cast<float>(b), 1.0f};
+        }
+        const bool changed = has != c.has_accent || (has && (col.r != c.accent.r || col.g != c.accent.g ||
+                                                             col.b != c.accent.b));
+        c.has_accent = has;
+        c.accent = has ? col : vx_color{};
+        c.any = c.any || has;
+        return changed;
+    }
+    if (ns == "org.freedesktop.appearance" && key == "color-scheme") {
+        const uint32_t scheme = v.type == 'u' ? v.as_u32() : 0U;
+        const uint32_t s2 = scheme <= 2U ? scheme : 0U;
+        const bool changed = s2 != c.scheme;
+        c.scheme = s2;
+        c.any = true;
+        return changed;
+    }
+    if (ns == "org.gnome.desktop.interface" && key == "enable-animations") {
+        const bool reduced = v.type == 'b' && !v.as_bool();
+        const bool changed = reduced != c.reduced_motion;
+        c.reduced_motion = reduced;
+        c.any = true;
+        return changed;
+    }
+    return false;
+}
+
+void read_setting(Bus *bus, const char *ns, const char *key, bool first) {
+    Message m = Message::call("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                              "org.freedesktop.portal.Settings", "ReadOne");
+    Writer w;
+    w.str(ns);
+    w.str(key);
+    m.signature = "ss";
+    m.body = std::move(w.bytes());
+    const std::string n = ns;
+    const std::string k = key;
+    bus->call(std::move(m),
+              [n, k, first](const Message &reply) {
+                  std::vector<Value> a;
+                  bool changed = false;
+                  if (!reply.is_error() && reply.args(a) && !a.empty()) {
+                      changed = apply_setting(n, k, a[0]);
+                  }
+                  AppearanceCache &c = appearance_cache();
+                  {
+                      std::lock_guard<std::mutex> lock(c.mutex);
+                      if (first && c.pending > 0) {
+                          --c.pending;
+                      }
+                  }
+                  c.cv.notify_all();
+                  if (changed && !first) {
+                      appearance_changed();
+                  }
+              },
+              2000);
+}
+
+void start_appearance(bool wait) {
+    AppearanceCache &c = appearance_cache();
+    {
+        std::lock_guard<std::mutex> lock(c.mutex);
+        if (c.started) {
+            return;
+        }
+        c.started = true;
+        c.pending = 3;
+    }
+    Bus *bus = Bus::session();
+    if (bus == nullptr) {
+        std::lock_guard<std::mutex> lock(c.mutex);
+        c.pending = 0;
+        return;
+    }
+    bus->run([bus] {
+        bus->add_match("", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings", "SettingChanged", "",
+                       [](const Message &sig) {
+                           std::vector<Value> a;
+                           if (!sig.args(a) || a.size() < 3) {
+                               return;
+                           }
+                           if (apply_setting(a[0].as_str(), a[1].as_str(), a[2])) {
+                               appearance_changed();
+                           }
+                       });
+        read_setting(bus, "org.freedesktop.appearance", "accent-color", true);
+        read_setting(bus, "org.freedesktop.appearance", "color-scheme", true);
+        read_setting(bus, "org.gnome.desktop.interface", "enable-animations", true);
+    });
+    if (wait) {
+        std::unique_lock<std::mutex> lock(c.mutex);
+        c.cv.wait_for(lock, std::chrono::milliseconds(250), [&c] { return c.pending == 0; });
+        if (c.pending > 0) {
+            // Late answers count as changes.
+            c.pending = 0;
+        }
+    }
+}
+
 } // namespace
+
+bool platform_read_appearance(vx_appearance &out) {
+    start_appearance(true);
+    AppearanceCache &c = appearance_cache();
+    std::lock_guard<std::mutex> lock(c.mutex);
+    out.has_accent = c.has_accent;
+    out.accent = c.accent;
+    out.color_scheme = c.scheme;
+    out.reduced_motion = c.reduced_motion;
+    return c.any;
+}
+
+void platform_watch_appearance() { start_appearance(false); }
+
+vx_result platform_open_url(const std::string &url) {
+    Bus *bus = Bus::session();
+    auto fallback = [url] {
+        run_helper({"xdg-open", url}, [](int, std::string) {});
+    };
+    if (bus == nullptr) {
+        fallback();
+        return VX_OK;
+    }
+    bus->run([bus, url, fallback] {
+        Message m = Message::call("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                                  "org.freedesktop.portal.OpenURI", "OpenURI");
+        Writer w;
+        w.str("");
+        w.str(url);
+        const auto mark = w.begin_array(8);
+        w.end_array(mark);
+        m.signature = "ssa{sv}";
+        m.body = std::move(w.bytes());
+        bus->call(std::move(m), [fallback](const Message &reply) {
+            if (reply.is_error()) {
+                fallback();
+            }
+        });
+    });
+    return VX_OK;
+}
 
 // ---- platform entry points ----------------------------------------------------------
 
@@ -1625,6 +1800,10 @@ vx_result platform_notification_close(uint32_t id) {
     notification_emit(id, VX_NOTIFICATION_EVENT_DISMISSED, 0);
     return VX_OK;
 }
+
+bool platform_read_appearance(vx_appearance &) { return false; }
+void platform_watch_appearance() {}
+vx_result platform_open_url(const std::string &) { return VX_ERROR_UNSUPPORTED; }
 
 } // namespace vexel::window::desktop
 

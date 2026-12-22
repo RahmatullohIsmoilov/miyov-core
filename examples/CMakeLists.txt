@@ -36,4 +36,11 @@ if(VEXEL_BUILD_FRAMEWORK)
     add_executable(desktop_demo framework_mode/desktop_demo.cpp)
     target_link_libraries(desktop_demo PRIVATE vexel-ui)
     vexel_configure_target(desktop_demo)
+
+    # Phase 6: widget pack 2, animations, theming, models, languages,
+    # printing and the inspector; also the child process of their idle
+    # and memory-under-load budgets.
+    add_executable(app_features_gallery framework_mode/app_features_gallery.cpp)
+    target_link_libraries(app_features_gallery PRIVATE vexel-ui)
+    vexel_configure_target(app_features_gallery)
 endif()

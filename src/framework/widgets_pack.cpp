@@ -280,12 +280,12 @@ class Image final : public vx_widget {
             }
         }
         vx_image_quad q{};
-        q.dst_x = px0;
-        q.dst_y = py0;
+        q.dst_x = px0 + static_cast<int32_t>(std::lround(p.offset.x * p.scale));
+        q.dst_y = py0 + static_cast<int32_t>(std::lround(p.offset.y * p.scale));
         q.width = cw;
         q.height = ch;
         vx_canvas_draw_image_quads(p.canvas, &view_, &q, 1,
-                                   vx_color{1.0f, 1.0f, 1.0f, is_enabled_in_tree() ? 1.0f : 0.5f});
+                                   p.ink(vx_color{1.0f, 1.0f, 1.0f, is_enabled_in_tree() ? 1.0f : 0.5f}));
     }
 
   private:

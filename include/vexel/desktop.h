@@ -325,4 +325,84 @@ VX_WINDOW_API vx_result vx_notification_close(uint32_t id);
 
 VX_EXTERN_C_END
 
+/* ========================================================================= */
+/* Phase 6: appearance, opening links, watching files                       */
+/* ========================================================================= */
+
+/* What the desktop says about how apps should look (vx_desktop_get_appearance).
+ *
+ *                 Windows                          Linux
+ *   accent        HKCU ...\Explorer\Accent         XDG Desktop Portal Settings
+ *                 AccentColorMenu (DWM fallback)   org.freedesktop.appearance
+ *                                                  accent-color
+ *   color scheme  ...\Themes\Personalize           org.freedesktop.appearance
+ *                 AppsUseLightTheme                color-scheme
+ *   motion        SPI_GETCLIENTAREAANIMATION       org.gnome.desktop.interface
+ *                 ("Animation effects")            enable-animations
+ *
+ * VEXEL_APPEARANCE=off reports nothing (has_* false), for tests and for
+ * apps that want their own look regardless of the desktop. */
+enum vx_appearance_scheme {
+    VX_APPEARANCE_SCHEME_NO_PREFERENCE = 0,
+    VX_APPEARANCE_SCHEME_DARK = 1,
+    VX_APPEARANCE_SCHEME_LIGHT = 2
+};
+
+typedef struct vx_appearance {
+    uint32_t struct_size;  /* sizeof(vx_appearance), set by the caller */
+    bool has_accent;       /* the desktop has an accent color */
+    vx_color accent;       /* opaque sRGB */
+    uint32_t color_scheme; /* enum vx_appearance_scheme */
+    bool reduced_motion;   /* the user turned animations off */
+} vx_appearance;
+
+/* Called on the UI thread after the desktop's appearance changed. */
+typedef void (*vx_appearance_fn)(const vx_appearance *appearance, void *userdata);
+
+/* Called on the UI thread when a watched file or folder changed
+ * (vx_file_watch_add). `path` is the watched path. Changes are coalesced:
+ * one call per 100 ms burst of writes. */
+typedef void (*vx_file_watch_fn)(const char *path, void *userdata);
+
+VX_EXTERN_C_BEGIN
+
+/* The current appearance. Never blocks for long: on Linux the first call
+ * asks the portal (on the D-Bus thread, at most 250 ms) and the answer is
+ * cached; later changes arrive through vx_desktop_watch_appearance. */
+VX_WINDOW_API vx_result vx_desktop_get_appearance(vx_appearance *out_appearance);
+/* Call `callback` whenever the appearance changes (WM_SETTINGCHANGE and
+ * WM_DWMCOLORIZATIONCOLORCHANGED on Windows, the portal's SettingChanged
+ * signal on Linux). Costs no wakeups while nothing changes. */
+VX_WINDOW_API vx_result vx_desktop_watch_appearance(vx_appearance_fn callback, void *userdata,
+                                                    uint32_t *out_watch_id);
+VX_WINDOW_API vx_result vx_desktop_unwatch_appearance(uint32_t watch_id);
+/* Test hook: deliver `appearance` to the watchers (and to later
+ * vx_desktop_get_appearance calls) as if the desktop had sent it; NULL
+ * returns to the desktop's own values. */
+VX_WINDOW_API vx_result vx_desktop_simulate_appearance(const vx_appearance *appearance);
+
+/*
+ * Open `url` (http, https, mailto or file) with the desktop's handler:
+ * ShellExecuteW on Windows, the portal's OpenURI then xdg-open on Linux.
+ * Returns at once; VX_ERROR_INVALID_ARGUMENT for other schemes or control
+ * characters. VEXEL_OPEN_URL_LOG=<file> appends the URL to that file
+ * instead of opening it (tests).
+ */
+VX_WINDOW_API vx_result vx_desktop_open_url(const char *url_utf8);
+
+/*
+ * Watch a file or a folder (not recursive) for changes: inotify on Linux,
+ * ReadDirectoryChangesW on Windows, each on one helper thread that sleeps
+ * in the kernel (0 wakeups while nothing changes). Watching a file watches
+ * its folder and reports only that file (editors that save by renaming a
+ * new file over the old one are seen). `out_watch_id` receives a non-zero
+ * id. Used by Python hot reload.
+ */
+VX_WINDOW_API vx_result vx_file_watch_add(const char *path_utf8, vx_file_watch_fn callback, void *userdata,
+                                          uint32_t *out_watch_id);
+VX_WINDOW_API vx_result vx_file_watch_remove(uint32_t watch_id);
+VX_WINDOW_API uint32_t vx_file_watch_count(void);
+
+VX_EXTERN_C_END
+
 #endif /* VEXEL_DESKTOP_H */

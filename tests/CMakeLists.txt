@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The VexelUI Authors
 
-set(VEXEL_PUBLIC_HEADERS base window desktop render text layout a11y ui vexel)
+set(VEXEL_PUBLIC_HEADERS base window desktop print render text layout a11y ui i18n vexel)
 set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/header_check")
 
 # ---------------------------------------------------------------------------
@@ -51,7 +51,10 @@ endif()
 # are deterministic and need no display. Native backends are exercised by the
 # native_* tests below.
 set(VEXEL_TEST_ENV ${VEXEL_SANITIZER_ENV}
-    "VEXEL_WINDOW_BACKEND=headless" "VEXEL_RENDER_BACKEND=software")
+    "VEXEL_WINDOW_BACKEND=headless" "VEXEL_RENDER_BACKEND=software"
+    # Phase 6: never read the desktop's accent or motion settings, never
+    # reach a real printer.
+    "VEXEL_APPEARANCE=off" "VEXEL_PRINT_BACKEND=none")
 
 function(vexel_add_test name)
     cmake_parse_arguments(ARG "" "" "SOURCES;LIBS" ${ARGN})
@@ -155,6 +158,8 @@ if(VEXEL_BUILD_FRAMEWORK)
     # and drop (pointer, keyboard, OS), built-in dialogs, last-window quit.
     vexel_add_test(test_desktop_ui SOURCES test_desktop_ui.cpp LIBS vexel-ui)
     vexel_add_test(test_widget_pack SOURCES test_widget_pack.cpp LIBS vexel-ui)
+    vexel_add_test(test_widget_pack2 SOURCES test_widget_pack2.cpp LIBS vexel-ui)
+    vexel_add_test(test_app_features SOURCES test_app_features.cpp LIBS vexel-ui)
 
     # Section 5.1 budgets for Layer 2 (see bench_framework.cpp): every frame
     # < 16.7 ms with ~600 widgets, long text and a 10,000-row list; input ->
@@ -187,7 +192,20 @@ if(VEXEL_BUILD_FRAMEWORK)
     add_test(NAME bench_widget_pack.scale1_5 COMMAND bench_widget_pack)
     set_tests_properties(bench_widget_pack.scale1_5 PROPERTIES LABELS bench TIMEOUT 300
         ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
-    # Linux: the same run with every font file dropped from the page cache
+    # Phase 6: the same budgets for widget pack 2 and the app features (see
+    # bench_widget_pack2.cpp): each of the 10 widgets, animations and
+    # transitions frame by frame, the 5,000-row model, language, accent and
+    # theme switches, at scale 1 and 1.5.
+    vexel_add_test(bench_widget_pack2 SOURCES bench_widget_pack2.cpp LIBS vexel-ui)
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        target_compile_definitions(bench_widget_pack2 PRIVATE
+            $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:VEXEL_BENCH_ENFORCE>)
+    endif()
+    set_tests_properties(bench_widget_pack2 PROPERTIES LABELS bench TIMEOUT 300)
+    add_test(NAME bench_widget_pack2.scale1_5 COMMAND bench_widget_pack2)
+    set_tests_properties(bench_widget_pack2.scale1_5 PROPERTIES LABELS bench TIMEOUT 300
+        ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_SCALE=1.5")
+
     # first, as on a freshly booted machine. No measured frame may then read a
     # font from disk (resident font pages, mincore), which the first frame and
     # vx_font_prefetch after it have to cover. Runs alone, since page cache
@@ -199,6 +217,11 @@ if(VEXEL_BUILD_FRAMEWORK)
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/cold_fonts.sh $<TARGET_FILE:bench_widget_pack>)
             set_tests_properties(bench_widget_pack.cold_fonts PROPERTIES LABELS bench TIMEOUT 300
                 RUN_SERIAL TRUE # residency is system-wide: no other process may read fonts meanwhile
+                ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_BENCH_REPORT_ONLY=1;VEXEL_BENCH_COLD_FONTS=1")
+            add_test(NAME bench_widget_pack2.cold_fonts
+                COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/cold_fonts.sh $<TARGET_FILE:bench_widget_pack2>)
+            set_tests_properties(bench_widget_pack2.cold_fonts PROPERTIES LABELS bench TIMEOUT 300
+                RUN_SERIAL TRUE
                 ENVIRONMENT "${VEXEL_TEST_ENV};VEXEL_BENCH_REPORT_ONLY=1;VEXEL_BENCH_COLD_FONTS=1")
         endif()
     endif()
@@ -340,6 +363,32 @@ if(TARGET widget_pack_gallery)
     endif()
 endif()
 
+# Phase 6: the app features gallery (widget pack 2, a 5,000-row model with
+# a filtered table, five languages, styles and accents, transitions) keeps
+# the idle budgets: < 20 MB private, ~0% CPU, <= 1 wakeup/s and no timer or
+# animation left; after using everything with the keyboard (animations,
+# theme and language switches, filtering, the print preview, the
+# inspector) < 30 MB private and idle again.
+if(TARGET app_features_gallery)
+    add_test(NAME run.app_features_gallery COMMAND app_features_gallery --frames 5)
+    set_tests_properties(run.app_features_gallery PROPERTIES TIMEOUT 30 ENVIRONMENT "${VEXEL_TEST_ENV}")
+    if(NOT VEXEL_ENABLE_SANITIZERS)
+        if(TARGET bench_framework)
+            add_test(NAME bench.startup.app_features
+                     COMMAND bench_framework --startup $<TARGET_FILE:app_features_gallery> --startup)
+            set_tests_properties(bench.startup.app_features PROPERTIES
+                LABELS bench TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+        endif()
+        add_test(NAME budget.idle.app_features_gallery
+                 COMMAND app_features_gallery --measure-idle ${VEXEL_IDLE_SECONDS})
+        add_test(NAME budget.load.app_features_gallery
+                 COMMAND app_features_gallery --measure-load ${VEXEL_IDLE_SECONDS})
+        # 150 s: a measurement that saw mouse or keyboard input is taken again.
+        set_tests_properties(budget.idle.app_features_gallery budget.load.app_features_gallery PROPERTIES
+            TIMEOUT 150 RUN_SERIAL TRUE ENVIRONMENT "${VEXEL_BUDGET_ENV}")
+    endif()
+endif()
+
 # Phase 5: the desktop demo (Framework mode) keeps the idle budgets with
 # three windows open (main, an owned window, a pop-out) and a tray icon,
 # after keyboard drags between windows and a pop-out/dock round trip:
@@ -466,6 +515,20 @@ if(WIN32)
                      COMMAND test_desktop_demo_win32 $<TARGET_FILE:desktop_demo>)
             set_tests_properties(native.desktop_demo.win32 PROPERTIES
                 LABELS native TIMEOUT 240 RUN_SERIAL TRUE)
+        endif()
+        # Phase 6: docs/checklists/phase-6.md on the real app_features_gallery:
+        # the Windows accent color and Animation effects (both put back after),
+        # the five languages, the print preview, the Windows print dialog and
+        # Microsoft Print to PDF, the inspector, and what Narrator reads and
+        # hears, through UI Automation, SendInput and screen pixels.
+        if(TARGET app_features_gallery)
+            vexel_add_native_test(test_features_win32 SOURCES native/test_features_win32.cpp
+                LIBS user32 gdi32 ole32 oleaut32 uuid psapi advapi32)
+            add_dependencies(test_features_win32 app_features_gallery)
+            add_test(NAME native.features.win32
+                     COMMAND test_features_win32 $<TARGET_FILE:app_features_gallery>)
+            set_tests_properties(native.features.win32 PROPERTIES
+                LABELS native TIMEOUT 300 RUN_SERIAL TRUE)
         endif()
         # The text_editor example read from another process, like Narrator.
         if(TARGET text_editor)
@@ -622,6 +685,20 @@ elseif(VEXEL_HAVE_X11 AND X11_XTest_FOUND)
                          sh "${CMAKE_CURRENT_SOURCE_DIR}/native/gallery_atspi.sh" $<TARGET_FILE:widget_pack_gallery>
                          "${CMAKE_CURRENT_SOURCE_DIR}/native/pack_check_x11.py")
         set_tests_properties(native.pack.x11 PROPERTIES
+            LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
+    # Phase 6: docs/checklists/phase-6.md on the real app_features_gallery:
+    # the desktop's accent color and "reduce animation" (mock Settings
+    # portal), the five languages, the print preview and the system print
+    # dialog (mock Print portal, a fake CUPS printer), the inspector, and
+    # what Orca reads and hears, with XTest input and screen pixels.
+    if(TARGET app_features_gallery AND TARGET mock_desktop)
+        add_test(NAME native.features.x11
+                 COMMAND sh "${x11_session}" wm sh "${CMAKE_CURRENT_SOURCE_DIR}/native/atspi_session.sh"
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/tools/with_mock_desktop.sh" $<TARGET_FILE:mock_desktop>
+                         sh "${CMAKE_CURRENT_SOURCE_DIR}/native/features_x11.sh" $<TARGET_FILE:app_features_gallery>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/native/features_check_x11.py")
+        set_tests_properties(native.features.x11 PROPERTIES
             LABELS native TIMEOUT 300 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
     endif()
     # Phase 5: the desktop demo used like a person would (docs/checklists/

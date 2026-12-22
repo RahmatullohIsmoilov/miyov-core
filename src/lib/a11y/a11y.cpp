@@ -39,11 +39,11 @@
 
 namespace {
 
-constexpr uint32_t kMaxRole = VX_A11Y_ROLE_MENU_ITEM_CHECKBOX;
+constexpr uint32_t kMaxRole = VX_A11Y_ROLE_LIST_BOX_OPTION;
 constexpr uint32_t kMaxAction = VX_A11Y_ACTION_COLLAPSE;
 constexpr uint32_t kAllStates = VX_A11Y_STATE_FOCUSABLE | VX_A11Y_STATE_DISABLED | VX_A11Y_STATE_CHECKED |
                                 VX_A11Y_STATE_EXPANDED | VX_A11Y_STATE_HIDDEN | VX_A11Y_STATE_SELECTED |
-                                VX_A11Y_STATE_MODAL | VX_A11Y_STATE_EXPANDABLE;
+                                VX_A11Y_STATE_MODAL | VX_A11Y_STATE_EXPANDABLE | VX_A11Y_STATE_BUSY;
 
 // AccessKit converts every string to a Rust &str: invalid UTF-8 must never
 // reach it (a panic across the C boundary aborts the process).
@@ -202,6 +202,9 @@ struct vx_a11y_node {
     uint32_t row_index = VX_A11Y_NO_INDEX;
     uint32_t column_index = VX_A11Y_NO_INDEX;
     uint32_t orientation = VX_A11Y_ORIENTATION_NONE;
+    uint32_t live = VX_A11Y_LIVE_OFF;
+    uint32_t auto_complete = VX_A11Y_AUTO_COMPLETE_NONE;
+    std::string url;
     std::vector<vx_a11y_node *> children; // non-owning; the tree owns nodes
     std::vector<TextRun> runs;            // text content, if any
     TextSelection selection;
@@ -311,6 +314,14 @@ accesskit_role to_accesskit(uint32_t role) {
     case VX_A11Y_ROLE_GRID: return ACCESSKIT_ROLE_GRID;
     case VX_A11Y_ROLE_GRID_CELL: return ACCESSKIT_ROLE_GRID_CELL;
     case VX_A11Y_ROLE_MENU_ITEM_CHECKBOX: return ACCESSKIT_ROLE_MENU_ITEM_CHECK_BOX;
+    case VX_A11Y_ROLE_TOOLBAR: return ACCESSKIT_ROLE_TOOLBAR;
+    case VX_A11Y_ROLE_STATUS: return ACCESSKIT_ROLE_STATUS;
+    case VX_A11Y_ROLE_LINK: return ACCESSKIT_ROLE_LINK;
+    case VX_A11Y_ROLE_ALERT: return ACCESSKIT_ROLE_ALERT;
+    case VX_A11Y_ROLE_SEPARATOR: return ACCESSKIT_ROLE_SPLITTER;
+    case VX_A11Y_ROLE_HEADING: return ACCESSKIT_ROLE_HEADING;
+    case VX_A11Y_ROLE_LIST_BOX: return ACCESSKIT_ROLE_LIST_BOX;
+    case VX_A11Y_ROLE_LIST_BOX_OPTION: return ACCESSKIT_ROLE_LIST_BOX_OPTION;
     default: return ACCESSKIT_ROLE_UNKNOWN;
     }
 }
@@ -509,7 +520,7 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
     // readers find their SelectionItem pattern ("tab 2 of 3, not selected").
     const bool selectable = n.role == VX_A11Y_ROLE_LIST_ITEM || n.role == VX_A11Y_ROLE_TAB ||
                             n.role == VX_A11Y_ROLE_TREE_ITEM || n.role == VX_A11Y_ROLE_ROW ||
-                            n.role == VX_A11Y_ROLE_GRID_CELL;
+                            n.role == VX_A11Y_ROLE_GRID_CELL || n.role == VX_A11Y_ROLE_LIST_BOX_OPTION;
     if ((n.state & VX_A11Y_STATE_SELECTED) != 0U || selectable) {
         accesskit_node_set_selected(node, (n.state & VX_A11Y_STATE_SELECTED) != 0U);
     }
@@ -557,6 +568,24 @@ accesskit_node *build_node(const vx_a11y_tree &t, const vx_a11y_node &n) {
     }
     if (n.column_index != VX_A11Y_NO_INDEX) {
         accesskit_node_set_column_index(node, n.column_index);
+    }
+    if ((n.state & VX_A11Y_STATE_BUSY) != 0U) {
+        accesskit_node_set_busy(node);
+    }
+    if (n.live == VX_A11Y_LIVE_POLITE) {
+        accesskit_node_set_live(node, ACCESSKIT_LIVE_POLITE);
+    } else if (n.live == VX_A11Y_LIVE_ASSERTIVE) {
+        accesskit_node_set_live(node, ACCESSKIT_LIVE_ASSERTIVE);
+    }
+    if (n.auto_complete == VX_A11Y_AUTO_COMPLETE_INLINE) {
+        accesskit_node_set_auto_complete(node, ACCESSKIT_AUTO_COMPLETE_INLINE);
+    } else if (n.auto_complete == VX_A11Y_AUTO_COMPLETE_LIST) {
+        accesskit_node_set_auto_complete(node, ACCESSKIT_AUTO_COMPLETE_LIST);
+    } else if (n.auto_complete == VX_A11Y_AUTO_COMPLETE_BOTH) {
+        accesskit_node_set_auto_complete(node, ACCESSKIT_AUTO_COMPLETE_BOTH);
+    }
+    if (!n.url.empty()) {
+        accesskit_node_set_url(node, n.url.c_str());
     }
     if (n.orientation == VX_A11Y_ORIENTATION_HORIZONTAL) {
         accesskit_node_set_orientation(node, ACCESSKIT_ORIENTATION_HORIZONTAL);
@@ -1381,6 +1410,52 @@ vx_result vx_a11y_node_set_orientation(vx_a11y_node *node, uint32_t orientation)
         return VX_ERROR_INVALID_ARGUMENT;
     }
     return set_field(node, &vx_a11y_node::orientation, orientation);
+}
+
+vx_result vx_a11y_node_set_live(vx_a11y_node *node, uint32_t live) {
+    if (node == nullptr || live > VX_A11Y_LIVE_ASSERTIVE) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return set_field(node, &vx_a11y_node::live, live);
+}
+
+uint32_t vx_a11y_node_get_orientation(const vx_a11y_node *node) {
+    if (node == nullptr) {
+        return VX_A11Y_ORIENTATION_NONE;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    return node->orientation;
+}
+
+uint32_t vx_a11y_node_get_live(const vx_a11y_node *node) {
+    if (node == nullptr) {
+        return VX_A11Y_LIVE_OFF;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    return node->live;
+}
+
+vx_result vx_a11y_node_set_url(vx_a11y_node *node, const char *url_utf8) {
+    return set_text(node, &vx_a11y_node::url, url_utf8);
+}
+
+size_t vx_a11y_node_get_url(const vx_a11y_node *node, char *buffer, size_t buffer_size) {
+    return get_text(node, &vx_a11y_node::url, buffer, buffer_size);
+}
+
+vx_result vx_a11y_node_set_auto_complete(vx_a11y_node *node, uint32_t mode) {
+    if (node == nullptr || mode > VX_A11Y_AUTO_COMPLETE_BOTH) {
+        return VX_ERROR_INVALID_ARGUMENT;
+    }
+    return set_field(node, &vx_a11y_node::auto_complete, mode);
+}
+
+uint32_t vx_a11y_node_get_auto_complete(const vx_a11y_node *node) {
+    if (node == nullptr) {
+        return VX_A11Y_AUTO_COMPLETE_NONE;
+    }
+    std::lock_guard<std::mutex> lock(node->tree->mutex);
+    return node->auto_complete;
 }
 
 uint32_t vx_a11y_node_get_state(const vx_a11y_node *node) {

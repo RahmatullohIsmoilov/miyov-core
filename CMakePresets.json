@@ -258,6 +258,20 @@
       }
     },
     {
+      "name": "windows-python-native",
+      "displayName": "Windows Python hot reload on a real window (presses Tab in it)",
+      "configurePreset": "windows-python",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      },
+      "filter": {
+        "include": {
+          "label": "python_native"
+        }
+      }
+    },
+    {
       "name": "linux-native",
       "displayName": "Linux native chrome tests (each in its own Xvfb or headless Wayland compositor)",
       "configurePreset": "linux-release",
@@ -268,6 +282,20 @@
       "filter": {
         "include": {
           "label": "native"
+        }
+      }
+    },
+    {
+      "name": "linux-python-native",
+      "displayName": "Linux Python hot reload on a real window (its own Xvfb)",
+      "configurePreset": "linux-python",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      },
+      "filter": {
+        "include": {
+          "label": "python_native"
         }
       }
     }

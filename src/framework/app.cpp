@@ -17,7 +17,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <new>
+#include <string>
+#include <vector>
 
 namespace vexel::ui {
 
@@ -35,6 +38,14 @@ struct StartupTrace {
     int count = 0;
     int enabled = -1; // -1: not read yet
     bool reported = false;
+    // Paint time of the first frame by widget kind (own paint, not children).
+    struct KindTime {
+        uint32_t kind;
+        double ms;
+        int count;
+    };
+    std::vector<KindTime> kinds;
+    std::string summary; // the mark's text lives here
 };
 
 StartupTrace &startup_trace() {
@@ -78,7 +89,76 @@ void startup_report() {
     std::fflush(stderr);
 }
 
+// VEXEL_STARTUP_REPORT=<file>: bench_framework --startup sets it, and the
+// first presented frame writes the steady clock's time there (QPC on
+// Windows, CLOCK_MONOTONIC elsewhere: the same clock in every process), so
+// the benchmark stops at that frame rather than at the process exit.
+void startup_report_stamp() {
+    std::string path;
+#if defined(_MSC_VER)
+    char *env = nullptr;
+    size_t len = 0;
+    if (_dupenv_s(&env, &len, "VEXEL_STARTUP_REPORT") == 0 && env != nullptr) {
+        path = env;
+    }
+    std::free(env);
+#else
+    if (const char *env = std::getenv("VEXEL_STARTUP_REPORT")) {
+        path = env;
+    }
+#endif
+    if (path.empty()) {
+        return;
+    }
+    const auto ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch());
+    std::ofstream out(path, std::ios::trunc);
+    out << static_cast<long long>(ns.count()) << "\n";
+}
+
 } // namespace
+
+bool startup_tracing() {
+    return !startup_trace().reported && startup_trace_on();
+}
+
+void startup_paint_time(uint32_t kind, double ms) {
+    StartupTrace &t = startup_trace();
+    try {
+        for (StartupTrace::KindTime &k : t.kinds) {
+            if (k.kind == kind) {
+                k.ms += ms;
+                ++k.count;
+                return;
+            }
+        }
+        t.kinds.push_back(StartupTrace::KindTime{kind, ms, 1});
+    } catch (const std::bad_alloc &) {
+    }
+}
+
+void startup_paint_summary() {
+    StartupTrace &t = startup_trace();
+    if (t.kinds.empty() || !startup_tracing()) {
+        return;
+    }
+    std::vector<StartupTrace::KindTime> k = t.kinds;
+    std::sort(k.begin(), k.end(),
+              [](const StartupTrace::KindTime &a, const StartupTrace::KindTime &b) { return a.ms > b.ms; });
+    try {
+        t.summary = "    slowest to draw:";
+        for (size_t i = 0; i < k.size() && i < 5; ++i) {
+            char part[96];
+            std::snprintf(part, sizeof(part), "%s %s %.1f ms (%d)", i == 0 ? "" : ",", widget_kind_name(k[i].kind),
+                          k[i].ms, k[i].count);
+            t.summary += part;
+        }
+    } catch (const std::bad_alloc &) {
+        return;
+    }
+    startup_mark(t.summary.c_str());
+    t.kinds.clear();
+}
 
 void startup_mark(const char *what) {
     StartupTrace &t = startup_trace();
@@ -139,6 +219,7 @@ vx_font *App::font(const std::string &family, float size, uint32_t weight) {
 void App::frame_presented() {
     if (!first_frame_presented) {
         first_frame_presented = true;
+        startup_report_stamp();
         startup_mark("first frame presented");
         startup_report();
     }
@@ -272,6 +353,14 @@ void App::themes_changed() {
 }
 
 App::~App() {
+    // Phase 6 state first: models unbind their views, the inspector closes
+    // its window, the frame clock stops.
+    model_destroy_all(*this);
+    inspector.reset();
+    if (appearance_watch != 0) {
+        vx_desktop_unwatch_appearance(appearance_watch);
+        appearance_watch = 0;
+    }
     drag = WidgetDrag{};
     popouts.clear();
     // Built-in dialogs still open are dismissed (file dialogs report
@@ -295,7 +384,11 @@ App::~App() {
         windows.pop_back();
         w.reset();
     }
+    animations.list.clear();
+    animations.timer = 0;
     destroy_all_signals(*this);
+    styles_destroy_all(*this);
+    i18n.reset();
     fonts.clear();
     faces.clear();
     for (vx_font *f : owned_fonts) {
@@ -440,6 +533,7 @@ vx_result vx_app_set_color_scheme(vx_app *app, uint32_t scheme) {
     if (app == nullptr || scheme > VX_COLOR_SCHEME_DARK) {
         return VX_ERROR_INVALID_ARGUMENT;
     }
+    app->follow_system &= ~static_cast<uint32_t>(VX_FOLLOW_COLOR_SCHEME);
     if (app->scheme != scheme) {
         app->scheme = scheme;
         app->themes_changed();

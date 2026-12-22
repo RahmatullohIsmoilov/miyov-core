@@ -162,13 +162,14 @@ function(vexel_add_text_dependencies)
     _vexel_quiet_third_party(vexel_sheenbidi)
 
     # ---- libunibreak: line, grapheme and word break properties.
+    # The sources upstream builds (src/Makefile.am): the *data.c tables are
+    # #included by the files that use them, so compiling them on their own
+    # defined their symbols twice (MSVC LNK4006 for ub_is_op_east_asian).
     set(ub "${vexel_libunibreak_SOURCE_DIR}/src")
     add_library(vexel_libunibreak STATIC
         "${ub}/unibreakbase.c" "${ub}/unibreakdef.c" "${ub}/linebreak.c" "${ub}/linebreakdata.c"
-        "${ub}/linebreakdef.c" "${ub}/linebreakauxdata.c" "${ub}/graphemebreak.c"
-        "${ub}/graphemebreakdata.c" "${ub}/indicconjunctbreakdata.c" "${ub}/wordbreak.c"
-        "${ub}/wordbreakdata.c" "${ub}/emojidef.c" "${ub}/emojidata.c"
-        "${ub}/eastasianwidthdef.c" "${ub}/eastasianwidthdata.c")
+        "${ub}/linebreakdef.c" "${ub}/eastasianwidthdef.c" "${ub}/emojidef.c"
+        "${ub}/graphemebreak.c" "${ub}/wordbreak.c")
     target_include_directories(vexel_libunibreak SYSTEM PUBLIC "${ub}")
     _vexel_quiet_third_party(vexel_libunibreak)
 

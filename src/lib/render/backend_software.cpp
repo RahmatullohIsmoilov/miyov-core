@@ -6,7 +6,9 @@
 // damage rect is redrawn and presented:
 //
 //   headless : nothing to present; vx_canvas_read_pixels() reads the image.
-//   X11      : XPutImage of the damage rect (32-bit ARGB visuals included).
+//   X11      : XPutImage of the damage rect into a server-side pixmap, then
+//              one XCopyArea to the window (no torn frames; 32-bit ARGB
+//              visuals included).
 //   Wayland  : wl_shm buffers; each buffer tracks the region that went stale
 //              while the compositor held it, so a present copies only
 //              (damage | stale) instead of the whole frame.
@@ -113,6 +115,9 @@ class X11Presenter final : public Presenter {
   public:
     X11Presenter(Display *d, Window w) : display_(d), window_(w) {}
     ~X11Presenter() override {
+        if (back_ != 0) {
+            XFreePixmap(display_, back_);
+        }
         if (gc_ != nullptr) {
             XFreeGC(display_, gc_);
         }
@@ -142,8 +147,28 @@ class X11Presenter final : public Presenter {
             return VX_ERROR_OUT_OF_MEMORY;
         }
         xi->byte_order = LSBFirst; // BGRA in memory
-        XPutImage(display_, window_, gc_, xi, d.x, d.y, d.x, d.y, static_cast<unsigned>(d.width),
+        // Into a pixmap in the X server first, then one XCopyArea onto the
+        // window. Xlib splits a large XPutImage into several requests (the
+        // server's maximum request size), and the window would show the
+        // frame half updated between them: a torn frame, for a person and
+        // for anything reading the screen. The copy is a single request,
+        // so the window goes from one whole frame to the next.
+        if (back_ == 0 || back_w_ != image.size.w || back_h_ != image.size.h) {
+            if (back_ != 0) {
+                XFreePixmap(display_, back_);
+            }
+            back_ = XCreatePixmap(display_, window_, static_cast<unsigned>(image.size.w),
+                                  static_cast<unsigned>(image.size.h), static_cast<unsigned>(depth_));
+            back_w_ = image.size.w;
+            back_h_ = image.size.h;
+        }
+        const Drawable target = back_ != 0 ? back_ : window_;
+        XPutImage(display_, target, gc_, xi, d.x, d.y, d.x, d.y, static_cast<unsigned>(d.width),
                   static_cast<unsigned>(d.height));
+        if (back_ != 0) {
+            XCopyArea(display_, back_, window_, gc_, d.x, d.y, static_cast<unsigned>(d.width),
+                      static_cast<unsigned>(d.height), d.x, d.y);
+        }
         xi->data = nullptr; // owned by Blend2D
         XDestroyImage(xi);
         XFlush(display_);
@@ -156,6 +181,9 @@ class X11Presenter final : public Presenter {
     Visual *visual_ = nullptr;
     int depth_ = 24;
     GC gc_ = nullptr;
+    Pixmap back_ = 0; // the frame in the X server, copied to the window at once
+    int back_w_ = 0;
+    int back_h_ = 0;
 };
 #endif
 
@@ -475,6 +503,12 @@ class SoftwareBackend final : public Backend {
     }
 
     vx_result clear(const vx_color &color) override {
+        // An opaque clear of the damage is a plain store of whole pixels (the
+        // clip snaps to whole pixels), done here instead of Blend2D's generic
+        // copy loop.
+        if (color.a >= 1.0f && clear_opaque(to_bl(color))) {
+            return VX_OK;
+        }
         ctx_.set_comp_op(BL_COMP_OP_SRC_COPY);
         ctx_.fill_all(to_bl(color));
         ctx_.set_comp_op(BL_COMP_OP_SRC_OVER);
@@ -500,6 +534,37 @@ class SoftwareBackend final : public Backend {
             return VX_OK;
         }
         if (tl == tr && tr == br && br == bl) {
+            // The rows between the corners (whole device rows) are a plain
+            // rectangle: fill them with the fast box fill and leave only the
+            // two corner caps to the analytic rasterizer, whose span compositor
+            // (no JIT) costs several times more per pixel. A card or panel
+            // background at 1.5x was a quarter of a frame. The caps end on an
+            // integer row, which adds no partial coverage, so the result is
+            // the same as one rounded rect.
+            const double ys = std::ceil(y0 + tl);
+            const double ye = std::floor(y1 - tl);
+            if (ye - ys >= 8.0 && x1 - x0 > 2.0 * tl) {
+                if (!fill_translucent_rect(x0, ys, x1, ye, c)) {
+                    ctx_.fill_rect(BLRect(x0, ys, x1 - x0, ye - ys), c);
+                }
+                BLPath caps;
+                caps.move_to(x0, ys);
+                caps.line_to(x0, y0 + tl);
+                caps.arc_to(x0 + tl, y0 + tl, tl, tl, kPi, kPi / 2.0);
+                caps.line_to(x1 - tl, y0);
+                caps.arc_to(x1 - tl, y0 + tl, tl, tl, -kPi / 2.0, kPi / 2.0);
+                caps.line_to(x1, ys);
+                caps.close();
+                caps.move_to(x1, ye);
+                caps.line_to(x1, y1 - tl);
+                caps.arc_to(x1 - tl, y1 - tl, tl, tl, 0.0, kPi / 2.0);
+                caps.line_to(x0 + tl, y1);
+                caps.arc_to(x0 + tl, y1 - tl, tl, tl, kPi / 2.0, kPi / 2.0);
+                caps.line_to(x0, ye);
+                caps.close();
+                ctx_.fill_path(caps, c);
+                return VX_OK;
+            }
             ctx_.fill_round_rect(BLRoundRect(x0, y0, x1 - x0, y1 - y0, tl, tl), c);
             return VX_OK;
         }
@@ -549,8 +614,6 @@ class SoftwareBackend final : public Backend {
         const float y0 = shape.y * s;
         const float hw = shape.width * s * 0.5f;
         const float hh = shape.height * s * 0.5f;
-        const float cx = x0 + hw;
-        const float cy = y0 + hh;
         const float reach = 3.0f * sig;
         const vx_irect bounds{static_cast<int32_t>(std::floor(x0 - reach)),
                               static_cast<int32_t>(std::floor(y0 - reach)),
@@ -560,52 +623,34 @@ class SoftwareBackend final : public Backend {
         if (area.width <= 0 || area.height <= 0) {
             return VX_OK;
         }
-        BLImage mask;
-        if (mask.create(area.width, area.height, BL_FORMAT_A8) != BL_SUCCESS) {
-            return VX_ERROR_OUT_OF_MEMORY;
-        }
-        BLImageData md{};
-        if (mask.make_mutable(&md) != BL_SUCCESS) {
-            return VX_ERROR_OUT_OF_MEMORY;
-        }
-        const float rad[4] = {radii.top_left * s, radii.top_right * s, radii.bottom_right * s,
-                              radii.bottom_left * s};
-        const float max_r = std::max(std::max(rad[0], rad[1]), std::max(rad[2], rad[3]));
-        // Points this far inside the rect are fully covered.
-        const float inner_x = hw - max_r - reach;
-        const float inner_y = hh - max_r - reach;
-        // Where the blur kernel (3 sigma) cannot reach a rounded corner the
-        // shadow is that of a sharp rectangle: the product of two 1-D erf
-        // profiles, computed once per column and once per row. Only the four
-        // corner zones take the per-pixel integral.
-        const float straight_x = hw - max_r - reach;
-        const float straight_y = hh - max_r - reach;
-        std::vector<float> col(static_cast<size_t>(area.width));
-        for (int32_t x = 0; x < area.width; ++x) {
-            const float px = static_cast<float>(area.x + x) + 0.5f - cx;
-            col[static_cast<size_t>(x)] = shadow::segment(px, hw, sig);
-        }
-        for (int32_t y = 0; y < area.height; ++y) {
-            auto *row = static_cast<uint8_t *>(md.pixel_data) + static_cast<intptr_t>(y) * md.stride;
-            const float py = static_cast<float>(area.y + y) + 0.5f - cy;
-            const float row_factor = shadow::segment(py, hh, sig);
-            const bool row_straight = std::fabs(py) < straight_y;
-            for (int32_t x = 0; x < area.width; ++x) {
-                const float px = static_cast<float>(area.x + x) + 0.5f - cx;
-                float coverage = 1.0f;
-                if (row_straight || std::fabs(px) < straight_x) {
-                    if (!(std::fabs(px) < inner_x && std::fabs(py) < inner_y)) {
-                        coverage = std::clamp(col[static_cast<size_t>(x)] * row_factor, 0.0f, 1.0f);
-                    }
-                } else {
-                    const float corner = px < 0.0f ? (py < 0.0f ? rad[0] : rad[3])
-                                                   : (py < 0.0f ? rad[1] : rad[2]);
-                    coverage = shadow::rounded_box_shadow(px, py, hw, hh, corner, sig);
+        ShadowKey key{};
+        key.width = bounds.width;
+        key.height = bounds.height;
+        key.cx = x0 + hw - static_cast<float>(bounds.x); // centre, relative to the bounds
+        key.cy = y0 + hh - static_cast<float>(bounds.y);
+        key.hw = hw;
+        key.hh = hh;
+        key.sigma = sig;
+        key.radii[0] = radii.top_left * s;
+        key.radii[1] = radii.top_right * s;
+        key.radii[2] = radii.bottom_right * s;
+        key.radii[3] = radii.bottom_left * s;
+        const BLRgba c = to_bl(color);
+        try {
+            const ShadowMask *mask = find_shadow(key);
+            if (mask == nullptr) {
+                ShadowMask built = build_shadow(key);
+                if (built.bytes > kShadowCacheBytes / 2) {
+                    // Too large to keep (a window-sized shadow): draw it once.
+                    draw_shadow_mask(built, bounds, area, c);
+                    return VX_OK;
                 }
-                row[x] = static_cast<uint8_t>(std::lround(coverage * 255.0f));
+                mask = &keep_shadow(std::move(built));
             }
+            draw_shadow_mask(*mask, bounds, area, c);
+        } catch (const std::bad_alloc &) {
+            return VX_ERROR_OUT_OF_MEMORY;
         }
-        ctx_.fill_mask(BLPointI(area.x, area.y), mask, to_bl(color));
         return VX_OK;
     }
 
@@ -687,6 +732,12 @@ class SoftwareBackend final : public Backend {
         return VX_OK;
     }
 
+    void trim() override {
+        shadows_.clear();
+        shadows_.shrink_to_fit();
+        shadow_bytes_ = 0;
+    }
+
     vx_result read_pixels(const uint8_t **out_rgba, int32_t *out_width, int32_t *out_height) override {
         if (active_) {
             ctx_.flush(BL_CONTEXT_FLUSH_SYNC);
@@ -734,7 +785,8 @@ class SoftwareBackend final : public Backend {
 
   private:
     // Translucent axis-aligned rectangles (modal dims, hover and selection
-    // tints) are the costliest common fill: this build of Blend2D has no JIT,
+    // tints) are the costliest common fill, and opaque ones (backgrounds,
+    // panels, the middle of rounded rects) the most frequent: this build of Blend2D has no JIT,
     // so its generic SrcOver loop runs ~2 ns per pixel. Blend the whole-pixel
     // interior here with the same arithmetic Blend2D uses (premultiplied
     // source, Dca' = Sca + div255(Dca * (255 - Sa))), so the pixels match
@@ -746,7 +798,7 @@ class SoftwareBackend final : public Backend {
         (void)x0, (void)y0, (void)x1, (void)y1, (void)c;
         return false;
 #else
-        if (!active_ || !(c.a > 0.0f && c.a < 1.0f) || ctx_.comp_op() != BL_COMP_OP_SRC_OVER ||
+        if (!active_ || !(c.a > 0.0f && c.a <= 1.0f) || ctx_.comp_op() != BL_COMP_OP_SRC_OVER ||
             ctx_.global_alpha() != 1.0 || ctx_.fill_alpha() != 1.0 ||
             ctx_.final_transform().type() != BL_TRANSFORM_TYPE_IDENTITY) {
             return false;
@@ -779,7 +831,7 @@ class SoftwareBackend final : public Backend {
             return static_cast<uint32_t>(static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f));
         };
         const uint32_t sa = to_u8(c.a);
-        if (sa == 0U || sa >= 255U) {
+        if (sa == 0U) {
             return false;
         }
         const auto premul = [sa](uint32_t v) { return ((v * sa + 0x80U) * 0x101U) >> 16; };
@@ -790,7 +842,11 @@ class SoftwareBackend final : public Backend {
         if (image_.get_data(&fb) != BL_SUCCESS) {
             return false;
         }
-        blend_span_rows(fb, inner, src, 255U - sa);
+        if (sa >= 255U) {
+            copy_span_rows(fb, inner, src); // opaque: SrcOver is a plain store
+        } else {
+            blend_span_rows(fb, inner, src, 255U - sa);
+        }
         // Fractional edges: top and bottom strips span the full width, the
         // side strips only the interior rows, so no pixel is blended twice.
         const double ry0 = static_cast<double>(iy0);
@@ -811,6 +867,41 @@ class SoftwareBackend final : public Backend {
         // blended above and are outside Blend2D's clip, so nothing else to do.
         return true;
 #endif
+    }
+
+    bool clear_opaque(const BLRgba &c) {
+#if !defined(VX_SOFTWARE_SSE2)
+        (void)c;
+        return false;
+#else
+        if (!active_ || ctx_.global_alpha() != 1.0 || ctx_.final_transform().type() != BL_TRANSFORM_TYPE_IDENTITY) {
+            return false;
+        }
+        const vx_irect area = intersect(clip_, vx_irect{0, 0, surface_.pixel_width, surface_.pixel_height});
+        if (area.width <= 0 || area.height <= 0) {
+            return true;
+        }
+        const auto to_u8 = [](float v) {
+            return static_cast<uint32_t>(static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f));
+        };
+        const uint32_t src = 0xFF000000U | (to_u8(c.r) << 16) | (to_u8(c.g) << 8) | to_u8(c.b);
+        ctx_.flush(BL_CONTEXT_FLUSH_SYNC);
+        BLImageData fb{};
+        if (image_.get_data(&fb) != BL_SUCCESS) {
+            return false;
+        }
+        copy_span_rows(fb, area, src);
+        return true;
+#endif
+    }
+
+    static void copy_span_rows(const BLImageData &fb, const vx_irect &area, uint32_t src) {
+        for (int32_t y = area.y; y < area.y + area.height; ++y) {
+            auto *row = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(fb.pixel_data) +
+                                                     static_cast<intptr_t>(y) * fb.stride) +
+                        area.x;
+            std::fill(row, row + area.width, src);
+        }
     }
 
     static void blend_span_rows(const BLImageData &fb, const vx_irect &area, uint32_t src, uint32_t inv_a) {
@@ -909,11 +1000,187 @@ class SoftwareBackend final : public Backend {
         return VX_OK;
     }
 
+    // ---- shadow masks ---------------------------------------------------------------
+    //
+    // A shadow's coverage depends only on its size, corner radii, blur and
+    // sub-pixel position, so the masks of the last few shadows are kept: a
+    // card or popup repainted every frame (an animation, typing) then costs
+    // one masked composite instead of a per-pixel Gaussian integral. The
+    // fully covered middle is never stored (a plain fill), only the four
+    // bands around it. The cache holds at most kShadowCacheBytes and is
+    // dropped by trim() when the app goes idle.
+
+    struct ShadowKey {
+        int32_t width;
+        int32_t height;
+        float cx;
+        float cy;
+        float hw;
+        float hh;
+        float sigma;
+        float radii[4];
+        bool operator==(const ShadowKey &o) const {
+            return width == o.width && height == o.height && cx == o.cx && cy == o.cy && hw == o.hw &&
+                   hh == o.hh && sigma == o.sigma && radii[0] == o.radii[0] && radii[1] == o.radii[1] &&
+                   radii[2] == o.radii[2] && radii[3] == o.radii[3];
+        }
+    };
+
+    struct ShadowBand {
+        vx_irect rect{0, 0, 0, 0}; // relative to the shadow's bounds
+        std::vector<uint8_t> pixels;
+    };
+
+    struct ShadowMask {
+        ShadowKey key{};
+        vx_irect solid{0, 0, 0, 0}; // fully covered, relative to the bounds
+        ShadowBand bands[4];
+        size_t bytes = 0;
+        uint64_t used = 0;
+    };
+
+    static constexpr size_t kShadowCacheBytes = 2U * 1024U * 1024U;
+    static constexpr size_t kShadowCacheEntries = 8;
+
+    const ShadowMask *find_shadow(const ShadowKey &key) {
+        for (ShadowMask &m : shadows_) {
+            if (m.key == key) {
+                m.used = ++shadow_clock_;
+                return &m;
+            }
+        }
+        return nullptr;
+    }
+
+    const ShadowMask &keep_shadow(ShadowMask &&mask) {
+        mask.used = ++shadow_clock_;
+        shadow_bytes_ += mask.bytes;
+        shadows_.push_back(std::move(mask));
+        while (shadows_.size() > 1U && (shadows_.size() > kShadowCacheEntries || shadow_bytes_ > kShadowCacheBytes)) {
+            auto oldest = std::min_element(shadows_.begin(), shadows_.end() - 1,
+                                           [](const ShadowMask &a, const ShadowMask &b) { return a.used < b.used; });
+            shadow_bytes_ -= oldest->bytes;
+            shadows_.erase(oldest);
+        }
+        return shadows_.back();
+    }
+
+    static ShadowMask build_shadow(const ShadowKey &k) {
+        ShadowMask m;
+        m.key = k;
+        const float sig = k.sigma;
+        const float reach = 3.0f * sig;
+        const float max_r = std::max(std::max(k.radii[0], k.radii[1]), std::max(k.radii[2], k.radii[3]));
+        // Points this far inside the rect are fully covered.
+        const float inner_x = k.hw - max_r - reach;
+        const float inner_y = k.hh - max_r - reach;
+        // Where the blur kernel (3 sigma) cannot reach a rounded corner the
+        // shadow is that of a sharp rectangle: the product of two 1-D erf
+        // profiles, computed once per column and once per row. Only the four
+        // corner zones take the per-pixel integral.
+        const float straight_x = inner_x;
+        const float straight_y = inner_y;
+        const vx_irect all{0, 0, k.width, k.height};
+        if (inner_x > 0.0f && inner_y > 0.0f) {
+            // Every pixel whose centre is inside this rect has coverage 1.
+            const auto sx0 = static_cast<int32_t>(std::ceil(k.cx - inner_x));
+            const auto sy0 = static_cast<int32_t>(std::ceil(k.cy - inner_y));
+            const auto sx1 = static_cast<int32_t>(std::floor(k.cx + inner_x));
+            const auto sy1 = static_cast<int32_t>(std::floor(k.cy + inner_y));
+            m.solid = intersect(vx_irect{sx0, sy0, sx1 - sx0, sy1 - sy0}, all);
+        }
+        vx_irect rects[4] = {};
+        if (m.solid.width > 0 && m.solid.height > 0) {
+            const int32_t sx1 = m.solid.x + m.solid.width;
+            const int32_t sy1 = m.solid.y + m.solid.height;
+            rects[0] = vx_irect{0, 0, k.width, m.solid.y};                          // top
+            rects[1] = vx_irect{0, sy1, k.width, k.height - sy1};                   // bottom
+            rects[2] = vx_irect{0, m.solid.y, m.solid.x, m.solid.height};           // left
+            rects[3] = vx_irect{sx1, m.solid.y, k.width - sx1, m.solid.height};     // right
+        } else {
+            m.solid = vx_irect{0, 0, 0, 0};
+            rects[0] = all;
+        }
+        std::vector<float> col;
+        for (int i = 0; i < 4; ++i) {
+            const vx_irect b = rects[i];
+            ShadowBand &band = m.bands[i];
+            band.rect = b;
+            if (b.width <= 0 || b.height <= 0) {
+                band.rect = vx_irect{0, 0, 0, 0};
+                continue;
+            }
+            col.resize(static_cast<size_t>(b.width));
+            for (int32_t x = 0; x < b.width; ++x) {
+                const float px = static_cast<float>(b.x + x) + 0.5f - k.cx;
+                col[static_cast<size_t>(x)] = shadow::segment(px, k.hw, sig);
+            }
+            band.pixels.resize(static_cast<size_t>(b.width) * static_cast<size_t>(b.height));
+            for (int32_t y = 0; y < b.height; ++y) {
+                uint8_t *row = band.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(b.width);
+                const float py = static_cast<float>(b.y + y) + 0.5f - k.cy;
+                const float row_factor = shadow::segment(py, k.hh, sig);
+                const bool row_straight = std::fabs(py) < straight_y;
+                for (int32_t x = 0; x < b.width; ++x) {
+                    const float px = static_cast<float>(b.x + x) + 0.5f - k.cx;
+                    float coverage = 1.0f;
+                    if (row_straight || std::fabs(px) < straight_x) {
+                        if (!(std::fabs(px) < inner_x && std::fabs(py) < inner_y)) {
+                            coverage = std::clamp(col[static_cast<size_t>(x)] * row_factor, 0.0f, 1.0f);
+                        }
+                    } else {
+                        const float corner = px < 0.0f ? (py < 0.0f ? k.radii[0] : k.radii[3])
+                                                       : (py < 0.0f ? k.radii[1] : k.radii[2]);
+                        coverage =
+                            std::clamp(shadow::rounded_box_shadow(px, py, k.hw, k.hh, corner, sig), 0.0f, 1.0f);
+                    }
+                    // coverage is in 0..1: + 0.5 and truncation round it.
+                    row[x] = static_cast<uint8_t>(coverage * 255.0f + 0.5f);
+                }
+            }
+            m.bytes += band.pixels.size();
+        }
+        return m;
+    }
+
+    void draw_shadow_mask(const ShadowMask &m, const vx_irect &bounds, const vx_irect &area, const BLRgba &c) {
+        for (const ShadowBand &band : m.bands) {
+            if (band.rect.width <= 0 || band.rect.height <= 0) {
+                continue;
+            }
+            const vx_irect at{bounds.x + band.rect.x, bounds.y + band.rect.y, band.rect.width, band.rect.height};
+            const vx_irect part = intersect(at, area);
+            if (part.width <= 0 || part.height <= 0) {
+                continue;
+            }
+            BLImage mask;
+            if (mask.create_from_data(band.rect.width, band.rect.height, BL_FORMAT_A8,
+                                      const_cast<uint8_t *>(band.pixels.data()), band.rect.width,
+                                      BL_DATA_ACCESS_READ, nullptr, nullptr) != BL_SUCCESS) {
+                continue;
+            }
+            // Synchronous rendering (thread_count 0): read before this returns.
+            ctx_.fill_mask(BLPointI(part.x, part.y), mask,
+                           BLRectI(part.x - at.x, part.y - at.y, part.width, part.height), c);
+        }
+        if (m.solid.width > 0 && m.solid.height > 0) {
+            const vx_irect solid = intersect(
+                vx_irect{bounds.x + m.solid.x, bounds.y + m.solid.y, m.solid.width, m.solid.height}, area);
+            if (solid.width > 0 && solid.height > 0 &&
+                !fill_translucent_rect(solid.x, solid.y, solid.x + solid.width, solid.y + solid.height, c)) {
+                ctx_.fill_rect(BLRectI(solid.x, solid.y, solid.width, solid.height), c);
+            }
+        }
+    }
+
     vx_surface_desc surface_;
     BLImage image_;
     BLContext ctx_;
     bool active_ = false;
     vx_irect clip_{0, 0, 0, 0};
+    std::vector<ShadowMask> shadows_;
+    size_t shadow_bytes_ = 0;
+    uint64_t shadow_clock_ = 0;
     std::unique_ptr<Presenter> presenter_;
     std::vector<uint8_t> rgba_;
 };

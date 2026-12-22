@@ -44,6 +44,8 @@
 #include "vexel/text.h"
 #include "vexel/layout.h"
 #include "vexel/a11y.h"
+#include "vexel/print.h"
+#include "vexel/i18n.h"
 
 #if defined(VX_STATIC)
 #  define VX_UI_API
@@ -304,8 +306,40 @@ enum vx_widget_kind {
                                    ON_ACTIVATE */
     VX_WIDGET_DATE_PICKER = 26, /* date field with a calendar popup; value =
                                    days since 1970-01-01; ON_CHANGE */
-    VX_WIDGET_COLOR_PICKER = 27 /* color field with a palette popup; value =
+    VX_WIDGET_COLOR_PICKER = 27,/* color field with a palette popup; value =
                                    0xRRGGBB; ON_CHANGE */
+
+    /* Phase 6 widget pack 2. */
+    VX_WIDGET_TOOLBAR = 28,     /* a row of buttons and other controls: one Tab
+                                   stop, arrows / Home / End move between its
+                                   items; buttons in it are drawn flat */
+    VX_WIDGET_STATUS_BAR = 29,  /* bottom bar: text = the message (a polite
+                                   live region, read without moving focus),
+                                   children = fields at its right end */
+    VX_WIDGET_GROUP_BOX = 30,   /* framed group with a caption (text) */
+    VX_WIDGET_CARD = 31,        /* raised surface with an optional title (text) */
+    VX_WIDGET_EXPANDER = 32,    /* header (text) that shows or hides its
+                                   children; value 0/1 = expanded; ON_CHANGE */
+    VX_WIDGET_ACCORDION = 33,   /* its EXPANDER children, at most one open
+                                   (vx_accordion_set_multiple); Up/Down/Home/
+                                   End move between headers */
+    VX_WIDGET_HYPERLINK = 34,   /* text link (vx_hyperlink_set_url); Enter or a
+                                   click: ON_ACTIVATE, or opens the URL when
+                                   nothing is connected */
+    VX_WIDGET_SPINNER = 35,     /* busy indicator, spinning while shown with
+                                   value != 0 (default 1); text = accessible
+                                   name */
+    VX_WIDGET_TOAST = 36,       /* transient message over the window bottom
+                                   (vx_toast_show); a live region; ON_ACTIVATE
+                                   (its action), ON_CLOSE */
+    VX_WIDGET_SEPARATOR = 37,   /* a line: vertical in a row or toolbar,
+                                   horizontal elsewhere */
+    VX_WIDGET_COMBO_BOX = 38,   /* editable text with suggestions (items)
+                                   filtered as you type; text; value = the
+                                   item the text matches or -1; ON_CHANGE
+                                   (text), ON_SUBMIT */
+    VX_WIDGET_CALENDAR = 39     /* month grid; value = days since 1970-01-01;
+                                   ON_CHANGE, ON_ACTIVATE (Enter, double click) */
 };
 
 /* Another name for VX_WIDGET_SPIN_BOX. */
@@ -318,8 +352,10 @@ enum vx_widget_signal {
     VX_WIDGET_ON_SUBMIT = 2,   /* Enter in a text input */
     VX_WIDGET_ON_CLOSE = 3,    /* dialog or menu closed */
     VX_WIDGET_ON_FOCUS = 4,    /* gained or lost keyboard focus */
-    VX_WIDGET_ON_DOCK = 5      /* popped out into its own window or docked
+    VX_WIDGET_ON_DOCK = 5,     /* popped out into its own window or docked
                                   back (vx_widget_popout_window tells which) */
+    VX_WIDGET_ON_SELECT = 6    /* a model-bound view selected another row
+                                  (vx_widget_get_model_row) */
 };
 
 /* Properties that can be bound to signals (vx_widget_bind). */
@@ -327,7 +363,8 @@ enum vx_widget_property {
     VX_WIDGET_PROP_TEXT = 0,    /* text signal; two-way for TEXT_INPUT */
     VX_WIDGET_PROP_VALUE = 1,   /* number signal; two-way for interactive widgets */
     VX_WIDGET_PROP_ENABLED = 2, /* number signal: non-zero = enabled */
-    VX_WIDGET_PROP_VISIBLE = 3  /* number signal: non-zero = visible */
+    VX_WIDGET_PROP_VISIBLE = 3, /* number signal: non-zero = visible */
+    VX_WIDGET_PROP_OPACITY = 4  /* number signal 0..1 (vx_widget_set_opacity) */
 };
 
 typedef void (*vx_widget_fn)(vx_widget *widget, uint32_t signal, void *userdata);
@@ -376,7 +413,7 @@ VX_UI_API double vx_widget_get_value(const vx_widget *widget);
  * step has (step 0.25: "1.25"). */
 VX_UI_API vx_result vx_widget_set_range(vx_widget *widget, double min, double max, double step);
 
-/* Items of a dropdown, radio group or context menu. */
+/* Items of a dropdown, radio group, context menu or combo box. */
 VX_UI_API vx_result vx_widget_add_item(vx_widget *widget, const char *text_utf8);
 VX_UI_API vx_result vx_widget_clear_items(vx_widget *widget);
 VX_UI_API size_t vx_widget_item_count(const vx_widget *widget);
@@ -722,6 +759,444 @@ VX_UI_API size_t vx_signal_get_text(const vx_signal *signal, char *buffer, size_
 VX_UI_API vx_result vx_signal_subscribe(vx_signal *signal, vx_signal_fn callback, void *userdata,
                                         uint32_t *out_subscription_id);
 VX_UI_API vx_result vx_signal_unsubscribe(vx_signal *signal, uint32_t subscription_id);
+
+VX_EXTERN_C_END
+
+
+/* ========================================================================= */
+/* Phase 6 widget pack 2                                                     */
+/* ========================================================================= */
+
+/* Completion of a COMBO_BOX (vx_combo_box_set_completion). */
+enum vx_combo_completion {
+    VX_COMBO_PREFIX = 0,   /* suggestions start with the text (default) */
+    VX_COMBO_CONTAINS = 1, /* suggestions contain the text anywhere */
+    VX_COMBO_NONE = 2      /* every item, unfiltered */
+};
+
+VX_EXTERN_C_BEGIN
+
+/* StatusBar: the message is its text (vx_widget_set_text); its children
+ * (labels, progress bars, buttons) sit at its right end. */
+
+/* Expander: open or close with vx_widget_set_value (1 / 0) or the
+ * keyboard on its header: Space, Enter, Right (open), Left (close). Its
+ * content height animates (see vx_app_set_animations). */
+
+/* Accordion: add a section (an EXPANDER owned by the accordion) titled
+ * `title_utf8`; put content into it. With multiple = false (default),
+ * opening one section closes the others. */
+VX_UI_API vx_result vx_accordion_add_section(vx_widget *accordion, const char *title_utf8,
+                                             vx_widget **out_expander);
+VX_UI_API vx_result vx_accordion_set_multiple(vx_widget *accordion, bool multiple);
+
+/* Hyperlink: the link target (published to assistive technology as its
+ * URL). Activating a link with no ON_ACTIVATE connection opens it with
+ * vx_desktop_open_url. Visited links are drawn in text.secondary. */
+VX_UI_API vx_result vx_hyperlink_set_url(vx_widget *link, const char *url_utf8);
+VX_UI_API size_t vx_hyperlink_get_url(const vx_widget *link, char *buffer, size_t buffer_size);
+
+/* Toast: show `text_utf8` at the bottom of the window for `duration_ms`
+ * (0 = until closed; 4000 is usual). The timer pauses while the pointer is
+ * on the toast or it has focus. The text is announced at once (an
+ * assertive live region when `urgent`, else polite). A toast with an
+ * action (vx_toast_set_action) shows a button: F6 moves the focus to it,
+ * Escape closes the toast and returns the focus, Enter runs the action
+ * (ON_ACTIVATE, then the toast closes). ON_CLOSE fires however it closes. */
+VX_UI_API vx_result vx_toast_show(vx_widget *toast, const char *text_utf8, uint32_t duration_ms, bool urgent);
+VX_UI_API vx_result vx_toast_set_action(vx_widget *toast, const char *label_utf8);
+
+/* ComboBox: how items are filtered while typing; the popup opens as you
+ * type, with Alt+Down / F4, or the button. Up/Down move in the
+ * suggestions, Enter picks one (or submits the text), Escape closes. */
+VX_UI_API vx_result vx_combo_box_set_completion(vx_widget *combo, uint32_t completion);
+/* Suggestions shown now (filtered), for tests and screen-reader checks. */
+VX_UI_API size_t vx_combo_box_suggestion_count(const vx_widget *combo);
+
+/* Calendar: like vx_date_picker_set_date / _get_date (which also accept a
+ * CALENDAR). Keys: arrows a day or a week, Page Up/Down a month (Shift: a
+ * year), Home/End the week's start and end, Enter or Space chooses. The
+ * first column is the locale's first day of the week. Dates outside
+ * vx_widget_set_range(min_days, max_days, 0) are disabled. */
+
+/* ---- widget opacity and translation (used by animations) ------------- */
+
+/* Draw the widget and its children with `opacity` (0..1, default 1).
+ * At 0 the widget is still laid out and focusable; hide it to remove it. */
+VX_UI_API vx_result vx_widget_set_opacity(vx_widget *widget, float opacity);
+VX_UI_API float vx_widget_get_opacity(const vx_widget *widget);
+/* Offset the widget's drawing from its layout position, in logical
+ * pixels, without moving anything else (pointer hit testing keeps the
+ * layout position: translations are for short transitions). */
+VX_UI_API vx_result vx_widget_set_translation(vx_widget *widget, float dx, float dy);
+VX_UI_API vx_result vx_widget_get_translation(const vx_widget *widget, float *out_dx, float *out_dy);
+
+VX_EXTERN_C_END
+
+/* ========================================================================= */
+/* Animations and transitions                                                */
+/* ========================================================================= */
+
+/* Easing curves. CUBIC_BEZIER uses vx_animation_desc.bezier (x1 y1 x2 y2,
+ * as in CSS cubic-bezier()). */
+enum vx_easing {
+    VX_EASE_LINEAR = 0,
+    VX_EASE_IN = 1,          /* cubic-bezier(0.42, 0, 1, 1) */
+    VX_EASE_OUT = 2,         /* cubic-bezier(0, 0, 0.58, 1) */
+    VX_EASE_IN_OUT = 3,      /* cubic-bezier(0.42, 0, 0.58, 1) */
+    VX_EASE_STANDARD = 4,    /* cubic-bezier(0.2, 0, 0, 1): Fluent / Material */
+    VX_EASE_OUT_BACK = 5,    /* overshoots a little, then settles */
+    VX_EASE_SPRING = 6,      /* a damped spring (critically damped by default) */
+    VX_EASE_CUBIC_BEZIER = 7
+};
+
+/* What an animation drives (vx_animation_desc.property). */
+enum vx_animation_property {
+    VX_ANIMATE_CALLBACK = 0,    /* only on_update is called */
+    VX_ANIMATE_OPACITY = 1,     /* vx_widget_set_opacity */
+    VX_ANIMATE_TRANSLATE_X = 2, /* vx_widget_set_translation, x */
+    VX_ANIMATE_TRANSLATE_Y = 3, /* vx_widget_set_translation, y */
+    VX_ANIMATE_VALUE = 4,       /* vx_widget_set_value (sliders, progress bars) */
+    VX_ANIMATE_WIDTH = 5,       /* vx_widget_set_size, width */
+    VX_ANIMATE_HEIGHT = 6,      /* vx_widget_set_size, height */
+    VX_ANIMATE_SIGNAL = 7       /* vx_signal_set_number on `signal` */
+};
+
+/* Enter / exit transitions (vx_widget_set_transition). */
+enum vx_transition {
+    VX_TRANSITION_NONE = 0,
+    VX_TRANSITION_FADE = 1,
+    VX_TRANSITION_SLIDE_UP = 2,    /* enters from below, fading in */
+    VX_TRANSITION_SLIDE_DOWN = 3,  /* enters from above */
+    VX_TRANSITION_SLIDE_LEFT = 4,  /* enters from the right */
+    VX_TRANSITION_SLIDE_RIGHT = 5  /* enters from the left */
+};
+
+/* Whether animations run (vx_app_set_animations). */
+enum vx_animation_mode {
+    VX_ANIMATIONS_SYSTEM = 0, /* follow the desktop's "reduce motion" (default) */
+    VX_ANIMATIONS_ON = 1,
+    VX_ANIMATIONS_OFF = 2     /* every animation jumps to its end at once */
+};
+
+/* VX_ANIMATION_REPEAT_FOREVER for vx_animation_desc.repeat. */
+#define VX_ANIMATION_REPEAT_FOREVER 0xFFFFFFFFU
+
+typedef void (*vx_animation_fn)(vx_app *app, uint32_t animation_id, double value, void *userdata);
+
+typedef struct vx_animation_desc {
+    uint32_t struct_size;   /* sizeof(vx_animation_desc) */
+    uint32_t property;      /* enum vx_animation_property */
+    vx_widget *widget;      /* the widget of OPACITY ... HEIGHT */
+    vx_signal *signal;      /* the number signal of SIGNAL */
+    double from;            /* start value; NAN = the property's value now */
+    double to;
+    uint32_t duration_ms;   /* 0 = jump to `to` on the next frame */
+    uint32_t delay_ms;
+    uint32_t easing;        /* enum vx_easing */
+    float bezier[4];        /* VX_EASE_CUBIC_BEZIER control points */
+    uint32_t repeat;        /* extra runs: 0 = once, VX_ANIMATION_REPEAT_FOREVER */
+    bool alternate;         /* every other run goes back from `to` to `from` */
+    vx_animation_fn on_update; /* optional: every frame, with the value */
+    vx_animation_fn on_finish; /* optional: once, at the end or when cancelled */
+    void *userdata;
+} vx_animation_desc;
+
+/* Counts for tests and the inspector (vx_app_get_stats). */
+typedef struct vx_app_stats {
+    uint32_t struct_size;   /* sizeof(vx_app_stats) */
+    uint32_t windows;
+    uint32_t timers;        /* app timers pending, the animation clock included */
+    uint32_t animations;    /* running or delayed */
+    uint32_t signals;
+    uint32_t models;
+    uint64_t animation_frames; /* frames the animation clock has ticked */
+} vx_app_stats;
+
+VX_EXTERN_C_BEGIN
+
+/*
+ * Start an animation. All animations of an app share one frame clock (a
+ * 16 ms app timer) that exists only while one is running: when the last
+ * finishes or is cancelled the timer is removed, so an idle app makes no
+ * wakeups. Widgets that are destroyed cancel their animations.
+ * `out_animation_id` (optional) receives a non-zero id. A new animation of
+ * the same widget property replaces the running one (from where it is).
+ */
+VX_UI_API vx_result vx_animation_start(vx_app *app, const vx_animation_desc *desc, uint32_t *out_animation_id);
+/* Stop it; `finish` jumps to its end value first. on_finish runs. */
+VX_UI_API vx_result vx_animation_cancel(vx_app *app, uint32_t animation_id, bool finish);
+VX_UI_API bool vx_animation_is_running(const vx_app *app, uint32_t animation_id);
+/* Shorthand: animate `property` of `widget` from its current value. */
+VX_UI_API vx_result vx_widget_animate(vx_widget *widget, uint32_t property, double to, uint32_t duration_ms,
+                                      uint32_t easing, uint32_t *out_animation_id);
+/* The eased progress of `easing` at `t` in 0..1 (tests, custom drawing). */
+VX_UI_API double vx_easing_apply(uint32_t easing, const float *bezier, double t);
+
+/* Enter and exit transitions: vx_widget_set_visible(true) plays the enter
+ * transition, vx_widget_set_visible(false) the exit transition before the
+ * widget is hidden, vx_widget_destroy_animated the exit transition before
+ * it is destroyed. VX_TRANSITION_NONE (default) changes at once. */
+VX_UI_API vx_result vx_widget_set_transition(vx_widget *widget, uint32_t transition, uint32_t duration_ms,
+                                             uint32_t easing);
+VX_UI_API vx_result vx_widget_destroy_animated(vx_widget *widget);
+
+VX_UI_API vx_result vx_app_set_animations(vx_app *app, uint32_t mode);
+/* Whether animations run now (the mode, and the desktop for SYSTEM). */
+VX_UI_API bool vx_app_animations_enabled(const vx_app *app);
+/* Advance every animation by `ms` now, as if that time had passed (tests,
+ * screenshots); runs one frame clock tick. */
+VX_UI_API vx_result vx_app_advance_animations(vx_app *app, uint32_t ms);
+VX_UI_API vx_result vx_app_get_stats(const vx_app *app, vx_app_stats *out_stats);
+
+VX_EXTERN_C_END
+
+/* ========================================================================= */
+/* Theming: accent colors, fonts and styles                                  */
+/* ========================================================================= */
+
+/* What the app takes from the desktop (vx_app_set_follow_system). */
+enum vx_follow_system_flags {
+    VX_FOLLOW_ACCENT = 1U << 0,       /* the accent color (default on) */
+    VX_FOLLOW_COLOR_SCHEME = 1U << 1, /* light / dark (default off: the app
+                                         picks with vx_app_set_color_scheme) */
+    VX_FOLLOW_REDUCED_MOTION = 1U << 2 /* VX_ANIMATIONS_SYSTEM (default on) */
+};
+
+typedef struct vx_style vx_style; /* named token overrides */
+
+VX_EXTERN_C_BEGIN
+
+/* The desktop settings the app follows; default VX_FOLLOW_ACCENT |
+ * VX_FOLLOW_REDUCED_MOTION. Changes are picked up live
+ * (vx_desktop_watch_appearance). vx_app_set_color_scheme turns
+ * VX_FOLLOW_COLOR_SCHEME off. */
+VX_UI_API vx_result vx_app_set_follow_system(vx_app *app, uint32_t flags);
+VX_UI_API uint32_t vx_app_get_follow_system(const vx_app *app);
+
+/* Accent color for every theme: buttons' and toggles' fill, selection,
+ * focus ring and links are derived from it (accent.text picked for
+ * contrast). NULL returns to the desktop's accent (VX_FOLLOW_ACCENT) or
+ * the theme's own. */
+VX_UI_API vx_result vx_app_set_accent_color(vx_app *app, const vx_color *accent);
+/* The accent in effect now. */
+VX_UI_API vx_color vx_app_get_accent_color(const vx_app *app);
+
+/* Font size of widget text in logical pixels (0 = the theme's,
+ * font.size); with vx_app_set_font_family the app's font. */
+VX_UI_API vx_result vx_app_set_font_size(vx_app *app, float size);
+
+/*
+ * A style: theme token overrides under a name, applied to widgets with
+ * vx_widget_set_style and inherited by their descendants (the nearest
+ * styled ancestor wins). Tokens are the theme's (ui.h, "Built-in themes"):
+ * colors ("accent", "control.background", "text"...), numbers
+ * ("control.radius", "font.size"), plus "font.family" (vx_style_set_font).
+ * A style may be based on another (`base_name`, NULL for none), whose
+ * tokens it extends. Owned by the app; vx_app_destroy frees them.
+ * VX_ERROR_ALREADY_EXISTS if the name is taken.
+ */
+VX_UI_API vx_result vx_style_create(vx_app *app, const char *name, const char *base_name, vx_style **out_style);
+VX_UI_API vx_style *vx_style_find(const vx_app *app, const char *name);
+VX_UI_API vx_result vx_style_set_color(vx_style *style, const char *token, vx_color color);
+VX_UI_API vx_result vx_style_set_number(vx_style *style, const char *token, float value);
+/* `family_chain` NULL keeps the family, `size` <= 0 the size; `weight`
+ * 0 keeps the weight (enum vx_font_weight otherwise). */
+VX_UI_API vx_result vx_style_set_font(vx_style *style, const char *family_chain, float size, uint32_t weight);
+/* NULL or "" removes the widget's style. Every widget using a style
+ * repaints when the style changes. */
+VX_UI_API vx_result vx_widget_set_style_name(vx_widget *widget, const char *style_name);
+VX_UI_API size_t vx_widget_get_style_name(const vx_widget *widget, char *buffer, size_t buffer_size);
+/* A resolved token of the widget (its style chain, then its window's
+ * theme), for tests and custom widgets. VX_ERROR_NOT_FOUND if unknown. */
+VX_UI_API vx_result vx_widget_get_theme_color(const vx_widget *widget, const char *token, vx_color *out_color);
+VX_UI_API vx_result vx_widget_get_theme_number(const vx_widget *widget, const char *token, float *out_value);
+
+VX_EXTERN_C_END
+
+/* ========================================================================= */
+/* Model / view data binding                                                 */
+/* ========================================================================= */
+
+/*
+ * A model is a table of rows with text cells, optionally nested (rows have
+ * a parent row: a tree). Rows have ids (non-zero, never reused by a model)
+ * that views keep across sorting and filtering. Views bound with
+ * vx_widget_set_model follow every change:
+ *
+ *   LIST_VIEW            top-level rows, the display column
+ *   TABLE                top-level rows, a column per model column
+ *                        (columns added from the model's titles if the
+ *                        table has none)
+ *   TREE_VIEW            the whole tree, the display column
+ *   DROPDOWN, COMBO_BOX  top-level rows as items
+ *
+ * On top of the reactive signals: a filter can follow a text signal (the
+ * views update as it changes), and vx_model_count_signal gives a number
+ * signal of the rows that pass the filter, to bind to a label or compute
+ * from. A view's selection is reported as a row id (vx_widget_get_model_row,
+ * ON_SELECT) and can be bound two-way to a number signal holding a row id
+ * (vx_widget_bind_model_row).
+ */
+
+typedef struct vx_model vx_model;
+
+enum vx_model_change {
+    VX_MODEL_ROWS_INSERTED = 0,
+    VX_MODEL_ROWS_REMOVED = 1,
+    VX_MODEL_CELLS_CHANGED = 2,
+    VX_MODEL_RESET = 3 /* sorted, filtered, cleared: read everything again */
+};
+
+/* Model changes (vx_model_subscribe): `row_id` is the row inserted,
+ * removed or changed (0 for RESET). */
+typedef void (*vx_model_fn)(vx_model *model, uint32_t change, uint32_t row_id, void *userdata);
+
+VX_EXTERN_C_BEGIN
+
+VX_UI_API vx_result vx_model_create(vx_app *app, uint32_t column_count, vx_model **out_model);
+/* Unbinds every view. vx_app_destroy destroys the models still alive. */
+VX_UI_API void vx_model_destroy(vx_model *model);
+VX_UI_API uint32_t vx_model_column_count(const vx_model *model);
+VX_UI_API vx_result vx_model_set_column_title(vx_model *model, uint32_t column, const char *title_utf8);
+/* The column lists, trees and dropdowns show (default 0). */
+VX_UI_API vx_result vx_model_set_display_column(vx_model *model, uint32_t column);
+
+/* Insert a row under `parent_id` (0 = top level) before child position
+ * `index` (SIZE_MAX = last), with `cell_count` cells (missing cells are
+ * empty). `out_row_id` (optional) receives its id. */
+VX_UI_API vx_result vx_model_insert_row(vx_model *model, uint32_t parent_id, size_t index,
+                                        const char *const *cells_utf8, uint32_t cell_count, uint32_t *out_row_id);
+/* Removes the row and its descendants. */
+VX_UI_API vx_result vx_model_remove_row(vx_model *model, uint32_t row_id);
+VX_UI_API vx_result vx_model_clear(vx_model *model);
+VX_UI_API vx_result vx_model_set_cell(vx_model *model, uint32_t row_id, uint32_t column, const char *text_utf8);
+VX_UI_API size_t vx_model_get_cell(const vx_model *model, uint32_t row_id, uint32_t column, char *buffer,
+                                   size_t buffer_size);
+/* Children of `parent_id` (0 = top level) in model order, unfiltered. */
+VX_UI_API size_t vx_model_child_count(const vx_model *model, uint32_t parent_id);
+VX_UI_API uint32_t vx_model_child_at(const vx_model *model, uint32_t parent_id, size_t index);
+VX_UI_API uint32_t vx_model_parent(const vx_model *model, uint32_t row_id);
+VX_UI_API bool vx_model_contains(const vx_model *model, uint32_t row_id);
+
+/* Order the rows (every level) by `column`: numbers by value, other text
+ * by the app locale's alphabetical order ignoring case; ties keep their
+ * order. `column` < 0 restores insertion order. Views keep their selected
+ * row. */
+VX_UI_API vx_result vx_model_sort(vx_model *model, int32_t column, bool descending);
+/* Show only rows whose `column` (< 0: any column) contains the text of
+ * `text_signal`, ignoring case; a tree keeps the ancestors of matching
+ * rows. The views update whenever the signal changes. NULL removes the
+ * filter. */
+VX_UI_API vx_result vx_model_set_filter(vx_model *model, vx_signal *text_signal, int32_t column);
+/* Rows that pass the filter: top level for lists and tables. */
+VX_UI_API size_t vx_model_visible_count(const vx_model *model);
+VX_UI_API uint32_t vx_model_visible_at(const vx_model *model, size_t index);
+/* A number signal holding vx_model_visible_count, owned by the model. */
+VX_UI_API vx_signal *vx_model_count_signal(vx_model *model);
+
+VX_UI_API vx_result vx_model_subscribe(vx_model *model, vx_model_fn callback, void *userdata,
+                                       uint32_t *out_subscription_id);
+VX_UI_API vx_result vx_model_unsubscribe(vx_model *model, uint32_t subscription_id);
+
+/* Bind a LIST_VIEW, TABLE, TREE_VIEW, DROPDOWN or COMBO_BOX to `model`
+ * (NULL, or destroying the model, unbinds: lists and tables empty,
+ * trees, dropdowns and combo boxes keep what they show). Replaces the
+ * widget's own source, nodes or items. */
+VX_UI_API vx_result vx_widget_set_model(vx_widget *widget, vx_model *model);
+VX_UI_API vx_model *vx_widget_get_model(const vx_widget *widget);
+/* The model row the view has selected (0 = none), and select one. */
+VX_UI_API uint32_t vx_widget_get_model_row(const vx_widget *widget);
+VX_UI_API vx_result vx_widget_select_model_row(vx_widget *widget, uint32_t row_id);
+/* Two-way: the view selects the row id in `signal` (a number signal) and
+ * writes the user's selection back. NULL unbinds. */
+VX_UI_API vx_result vx_widget_bind_model_row(vx_widget *widget, vx_signal *signal);
+
+VX_EXTERN_C_END
+
+/* ========================================================================= */
+/* Printing and print preview                                                */
+/* ========================================================================= */
+
+/* Draw page `page` (from 0) of a document onto `canvas`: a headless
+ * software canvas of info->width x info->height logical pixels at
+ * info->scale (logical pixels are points, 1/72 inch, times the zoom of
+ * the preview). The page is white before the call. Use `text` for text
+ * (vx_text_layout_draw). Return false to stop printing (an error). */
+typedef struct vx_print_page_info {
+    uint32_t struct_size;  /* sizeof(vx_print_page_info) */
+    uint32_t page;         /* from 0 */
+    uint32_t page_count;
+    float width;           /* logical pixels (points) */
+    float height;
+    float scale;           /* physical pixels per logical pixel */
+    vx_rect content;       /* the page minus its margins, logical */
+    vx_text_context *text; /* the app's text context */
+    bool preview;          /* drawn for the preview window, not the printer */
+} vx_print_page_info;
+
+typedef bool (*vx_print_page_fn)(vx_canvas *canvas, const vx_print_page_info *info, void *userdata);
+/* The preview window closed: VX_OK after printing or saving, else
+ * VX_ERROR_CANCELLED or the print error. */
+typedef void (*vx_print_result_fn)(vx_app *app, vx_result status, void *userdata);
+
+typedef struct vx_ui_print_desc {
+    uint32_t struct_size;  /* sizeof(vx_ui_print_desc) */
+    const char *title;     /* document name */
+    uint32_t page_count;   /* >= 1 */
+    vx_print_page_fn draw_page;
+    void *userdata;
+    vx_print_result_fn on_done; /* optional */
+    vx_print_job_desc job; /* paper, printer, dpi (0 = 300 for printers,
+                              150 for PDF), copies, flags; struct_size 0
+                              = defaults (A4 or Letter, default printer) */
+    float margin_mm;       /* page margins (info->content); 0 = 15 mm */
+} vx_ui_print_desc;
+
+VX_EXTERN_C_BEGIN
+
+/*
+ * Open a print preview window owned by `owner`: the pages drawn by
+ * draw_page at the window's zoom, a printer list ("Save as PDF..." first),
+ * copies, portrait or landscape, page range, zoom, Print and Close. Keys:
+ * Page Up/Down and Home/End change the page, Ctrl+P prints, Ctrl+plus and
+ * Ctrl+minus zoom, Escape closes. The page is announced as
+ * "Page 2 of 5" (an IMAGE node with the page's alternative text from the
+ * document title). Only the shown page is rendered, once per zoom.
+ * "System dialog..." opens vx_print_dialog_show where there is one.
+ * `out_window` (optional) receives the preview window.
+ */
+VX_UI_API vx_result vx_ui_print_preview(vx_ui_window *owner, const vx_ui_print_desc *desc,
+                                        vx_ui_window **out_window);
+/* Print without a preview: every page rendered at the job's dpi and sent
+ * to desc->job's printer or output_file; on_done reports the result. */
+VX_UI_API vx_result vx_ui_print(vx_app *app, const vx_ui_print_desc *desc);
+
+VX_EXTERN_C_END
+
+/* ========================================================================= */
+/* Developer tools: widget inspector                                         */
+/* ========================================================================= */
+
+VX_EXTERN_C_BEGIN
+
+/*
+ * Open (or bring back) the inspector for `target`: a window with the
+ * target's widget tree (kind, text, style), the selected widget's
+ * properties (bounds, value, state, accessibility role and name, theme
+ * tokens) refreshed live, and its bounds outlined in the target window.
+ * "Pick" then a click in the target selects the widget under the pointer.
+ * The inspector refreshes only while the target changes (no timers).
+ * vx_app_set_inspector_shortcut(app, true) makes Ctrl+Shift+I open it from
+ * any window (VEXEL_INSPECTOR=1 does the same without code).
+ * `out_inspector` (optional) receives its window.
+ */
+VX_UI_API vx_result vx_ui_inspector_open(vx_ui_window *target, vx_ui_window **out_inspector);
+/* VX_ERROR_NOT_FOUND when no inspector is open. */
+VX_UI_API vx_result vx_ui_inspector_close(vx_app *app);
+VX_UI_API vx_result vx_ui_inspector_select(vx_app *app, vx_widget *widget);
+VX_UI_API vx_widget *vx_ui_inspector_selected(const vx_app *app);
+VX_UI_API vx_result vx_app_set_inspector_shortcut(vx_app *app, bool enabled);
 
 VX_EXTERN_C_END
 

@@ -7,6 +7,7 @@
 #include <ui_internal.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -124,7 +125,13 @@ class Button final : public vx_widget {
         } else if (on && hovered) {
             fill = t.control_hover;
         }
-        p.bordered(frame, r, fill, t.control_border);
+        // Toolbar buttons are flat until the pointer is on them.
+        const bool flat = parent != nullptr && parent->kind == VX_WIDGET_TOOLBAR && !(on && hovered);
+        if (flat) {
+            fill = p.bg;
+        } else {
+            p.bordered(frame, r, fill, t.control_border);
+        }
         block_.update(text_context(), font(), text, -1.0f);
         const vx_size s = block_.size();
         p.text(block_, vx_point{frame.x + (frame.width - s.width) * 0.5f, frame.y + (frame.height - s.height) * 0.5f},
@@ -181,7 +188,10 @@ class CheckLike : public vx_widget {
     bool focusable() const override { return true; }
     bool measures() const override { return true; }
     vx_size measure(vx_size available) override {
-        const float text_room = std::isfinite(available.width) ? available.width - iw_ - 8.0f : -1.0f;
+        // Unbounded width (a row measuring its items' natural size): no wrapping.
+        // (-1 here used to reach wrap_width() as a 1 px width: one letter per line.)
+        const float text_room =
+            std::isfinite(available.width) ? available.width - iw_ - 8.0f : std::numeric_limits<float>::infinity();
         block_.update(text_context(), font(), text, text.empty() ? -1.0f : wrap_width(text_room));
         const vx_size s = block_.size();
         const float w = iw_ + (text.empty() ? 0.0f : 8.0f + s.width);
@@ -897,7 +907,7 @@ std::unique_ptr<vx_widget> make_widget(uint32_t kind, UiWindow *window) {
     case VX_WIDGET_COLOR_PICKER:
         return make_color_picker(window);
     default:
-        return nullptr;
+        return make_pack2_widget(kind, window);
     }
 }
 

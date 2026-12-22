@@ -14,6 +14,7 @@
 #include <ui_internal.hpp>
 
 #include <algorithm>
+#include <initializer_list>
 #include <cmath>
 #include <cstring>
 #include <new>
@@ -105,6 +106,7 @@ void UiWindow::refresh_theme() {
     const char *builtin = builtin_theme_name(chrome, app.scheme);
     const std::string name = app.theme.empty() ? std::string(builtin) : app.theme;
     resolve_theme(name, builtin, theme);
+    apply_app_overrides(app, theme);
     ++theme_generation;
     // Colors alone change nothing in the layout; a different font (size,
     // family chain resolving to another face) re-measures every widget.
@@ -286,11 +288,36 @@ void UiWindow::release_native() {
 
 void UiWindow::request_layout() { layout_dirty = true; }
 
+static float area_of(const vx_rect &r) { return empty(r) ? 0.0f : r.width * r.height; }
+
 void UiWindow::damage(const vx_rect &r) {
     const vx_rect clipped = intersect(r, vx_rect{0.0f, 0.0f, width, height});
-    if (!empty(clipped)) {
-        pending_damage = unite(pending_damage, clipped);
+    if (empty(clipped)) {
+        return;
     }
+    pending_damage = unite(pending_damage, clipped);
+    // Keep the parts apart unless joining two costs little extra area.
+    vx_rect part = clipped;
+    for (size_t i = 0; i < damage_part_count;) {
+        const vx_rect joined = unite(damage_parts[i], part);
+        if (area_of(joined) <= (area_of(damage_parts[i]) + area_of(part)) * 1.25f) {
+            part = joined;
+            damage_parts[i] = damage_parts[--damage_part_count];
+            i = 0; // the grown part may now reach another one
+        } else {
+            ++i;
+        }
+    }
+    if (damage_part_count < kDamageParts) {
+        damage_parts[damage_part_count++] = part;
+        return;
+    }
+    // Too many: everything becomes one part.
+    for (size_t i = 0; i < damage_part_count; ++i) {
+        part = unite(part, damage_parts[i]);
+    }
+    damage_parts[0] = part;
+    damage_part_count = 1;
 }
 
 void UiWindow::request_dim() {
@@ -336,6 +363,7 @@ void UiWindow::layout_now() {
     for (vx_widget *o : overlays) {
         layout_overlay(o);
     }
+    layout_toasts();
     startup_mark("  placed");
     stats.last_layout_ms = static_cast<double>(now_ns() - t0) / 1.0e6;
     unpainted_layout_ms += stats.last_layout_ms; // counted in the next frame's time
@@ -347,13 +375,14 @@ void UiWindow::place(vx_widget *w, vx_point origin, const vx_rect &clip) {
     const vx_rect abs{origin.x + f.x, origin.y + f.y, f.width, f.height};
     const vx_rect vis = w->shown ? intersect(abs, clip) : vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
     if (!w->placed || !same_rect(abs, w->frame) || !same_rect(vis, w->visible)) {
+        const float out = w->paint_outset();
         if (w->placed) {
-            damage(inset(w->visible, -4.0f, -4.0f));
+            damage(inset(w->visible, -out, -out));
         }
         w->frame = abs;
         w->visible = vis;
         w->placed = true;
-        damage(inset(vis, -4.0f, -4.0f));
+        damage(inset(vis, -out, -out));
         if (w->a11y != nullptr) {
             vx_a11y_node_set_bounds(w->a11y, &abs);
             a11y_dirty = true;
@@ -426,6 +455,36 @@ void UiWindow::paint(const vx_irect &device_damage) {
     }
     const vx_rect logical{static_cast<float>(d.x) / scale, static_cast<float>(d.y) / scale,
                           static_cast<float>(d.width) / scale, static_cast<float>(d.height) / scale};
+    // Separate parts (see damage()): painted one by one, each under its own
+    // clip, when together they cover much less than their bounding box. Only
+    // when the frame's damage is exactly the parts' own (the OS adds nothing
+    // of its own, such as an exposed area, that the parts could miss).
+    vx_irect parts[kDamageParts];
+    size_t part_count = 0;
+    if (!dim_only && damage_part_count > 1U) {
+        int64_t sum = 0;
+        int32_t bx0 = pw;
+        int32_t by0 = ph;
+        int32_t bx1 = 0;
+        int32_t by1 = 0;
+        for (size_t i = 0; i < damage_part_count; ++i) {
+            const vx_irect pr = to_physical(damage_parts[i], scale, pw, ph);
+            if (pr.width <= 0 || pr.height <= 0) {
+                continue;
+            }
+            parts[part_count++] = pr;
+            sum += static_cast<int64_t>(pr.width) * pr.height;
+            bx0 = std::min(bx0, pr.x);
+            by0 = std::min(by0, pr.y);
+            bx1 = std::max(bx1, pr.x + pr.width);
+            by1 = std::max(by1, pr.y + pr.height);
+        }
+        const bool same = bx0 == d.x && by0 == d.y && bx1 == d.x + d.width && by1 == d.y + d.height;
+        if (part_count < 2U || !same || static_cast<double>(sum) > 0.7 * static_cast<double>(d.width) * d.height) {
+            part_count = 0;
+        }
+    }
+    damage_part_count = 0;
     if (vx_canvas_begin_frame(canvas, &d) != VX_OK) {
         return;
     }
@@ -433,44 +492,70 @@ void UiWindow::paint(const vx_irect &device_damage) {
     flushed_damage = vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
     icons.build(scale, theme.titlebar_height >= 40.0f ? 8.0f : 10.0f);
     small_icons.build(scale, 12.0f);
-    const vx_rect under = dim_only ? intersect(changed, logical) : logical;
-    Painter p(canvas, scale, theme, icons, small_icons, under);
-    if (!empty(under)) {
-        if (dim_only) {
-            p.push_clip(under);
+    uint32_t widgets_painted = 0;
+    // One pass over `area` (logical): the window, then the overlays on top.
+    const auto paint_area = [&](const vx_rect &area, bool clipped) {
+        const vx_rect under = dim_only ? intersect(changed, area) : area;
+        Painter p(canvas, scale, theme, icons, small_icons, under);
+        if (clipped) {
+            p.push_clip(area);
         }
-        vx_canvas_clear(canvas, theme.window_bg);
-        const float t = titlebar_height();
-        if (t > 0.0f && under.y < t) {
-            paint_chrome(p);
-        }
-        const vx_rect content = content_rect();
-        p.push_clip(content);
-        paint_widget(root.get(), p);
-        p.pop_clip();
-        if (dim_only) {
-            p.pop_clip();
-        }
-    }
-    p.damage = logical; // overlays: the whole frame
-    for (vx_widget *o : overlays) {
-        o->paint_overlay(p);
-        if (!o->popup_in_self()) {
-            const vx_color saved = p.bg;
-            p.bg = theme.surface;
-            p.push_clip(o->frame);
-            for (auto &c : o->children) {
-                paint_widget(c.get(), p);
+        if (!empty(under)) {
+            if (dim_only) {
+                p.push_clip(under);
             }
+            vx_canvas_clear(canvas, theme.window_bg);
+            const float t = titlebar_height();
+            if (t > 0.0f && under.y < t) {
+                paint_chrome(p);
+            }
+            const vx_rect content = content_rect();
+            p.push_clip(content);
+            paint_widget(root.get(), p);
             p.pop_clip();
-            p.bg = saved;
+            if (dim_only) {
+                p.pop_clip();
+            }
+        }
+        p.damage = area; // overlays: the whole area
+        for (vx_widget *o : overlays) {
+            o->paint_overlay(p);
+            if (!o->popup_in_self()) {
+                const vx_color saved = p.bg;
+                p.bg = theme.surface;
+                p.push_clip(o->frame);
+                for (auto &c : o->children) {
+                    paint_widget(c.get(), p);
+                }
+                p.pop_clip();
+                p.bg = saved;
+            }
+        }
+        if (tooltip_shown != nullptr) {
+            tooltip_shown->paint_overlay(p);
+        }
+        for (vx_widget *t : toasts) {
+            t->paint_overlay(p);
+        }
+        inspector_paint_target(this, p);
+        paint_drop_highlight(p);
+        if (clipped) {
+            p.pop_clip();
+        }
+        widgets_painted += p.widgets_painted;
+    };
+    if (part_count == 0) {
+        paint_area(logical, false);
+    } else {
+        for (size_t i = 0; i < part_count; ++i) {
+            const vx_irect &pr = parts[i];
+            paint_area(vx_rect{static_cast<float>(pr.x) / scale, static_cast<float>(pr.y) / scale,
+                               static_cast<float>(pr.width) / scale, static_cast<float>(pr.height) / scale},
+                       true);
         }
     }
-    if (tooltip_shown != nullptr) {
-        tooltip_shown->paint_overlay(p);
-    }
-    paint_drop_highlight(p);
     startup_mark("  widgets drawn");
+    startup_paint_summary();
     vx_canvas_end_frame(canvas);
     const uint64_t t1 = now_ns();
     stats.frames++;
@@ -481,7 +566,7 @@ void UiWindow::paint(const vx_irect &device_damage) {
     stats.worst_frame_ms = std::max(stats.worst_frame_ms, stats.last_frame_ms);
     stats.last_present_ns = t1;
     stats.last_damage = d;
-    stats.last_widgets_painted = p.widgets_painted;
+    stats.last_widgets_painted = widgets_painted;
     app.frame_presented();
     prepare_fonts();
 }
@@ -515,29 +600,47 @@ void UiWindow::prepare_fonts() {
 }
 
 void UiWindow::paint_widget(vx_widget *w, Painter &p) {
-    if (!w->shown || !w->placed || w->overlay || empty(w->visible)) {
-        return; // hidden, or scrolled out of its scroll view
+    if (!w->shown || !w->placed || w->overlay || empty(w->visible) || w->opacity <= 0.0f) {
+        return; // hidden, scrolled out of its scroll view, or faded out
     }
+    // Animations may fade (opacity) and slide (translation) a subtree.
+    const vx_point saved_offset = p.offset;
+    const float saved_opacity = p.opacity;
+    // A widget may set the background its children blend with (a card's
+    // surface); it must not leak to its siblings, or a partial repaint that
+    // skips a sibling would draw other colors than a full one.
+    const vx_color saved_bg = p.bg;
+    p.offset = vx_point{p.offset.x + w->translation.x, p.offset.y + w->translation.y};
     // Focus rings draw up to 3 px outside the widget.
-    if (empty(intersect(inset(w->visible, -4.0f, -4.0f), p.damage))) {
+    if (empty(intersect(inset(p.at(w->visible), -w->paint_outset(), -w->paint_outset()), p.damage))) {
+        p.offset = saved_offset;
         return;
     }
+    p.opacity *= w->opacity;
     ++p.widgets_painted;
-    w->paint(p);
-    if (w->children.empty()) {
-        return;
+    if (startup_tracing()) {
+        const uint64_t t0 = now_ns();
+        w->paint(p);
+        startup_paint_time(w->kind, static_cast<double>(now_ns() - t0) / 1.0e6);
+    } else {
+        w->paint(p);
     }
-    const bool clip = w->clips_children();
-    if (clip) {
-        p.push_clip(w->visible);
+    if (!w->children.empty()) {
+        const bool clip = w->clips_children();
+        if (clip) {
+            p.push_clip(w->visible);
+        }
+        for (auto &c : w->children) {
+            paint_widget(c.get(), p);
+        }
+        if (clip) {
+            p.pop_clip();
+        }
+        w->paint_overlay(p); // scroll bars on top of the content
     }
-    for (auto &c : w->children) {
-        paint_widget(c.get(), p);
-    }
-    if (clip) {
-        p.pop_clip();
-    }
-    w->paint_overlay(p); // scroll bars on top of the content
+    p.offset = saved_offset;
+    p.opacity = saved_opacity;
+    p.bg = saved_bg;
 }
 
 // ---- chrome presets -------------------------------------------------------------
@@ -682,11 +785,32 @@ vx_result UiWindow::set_chrome(uint32_t preset) {
 // ---- focus --------------------------------------------------------------------
 
 void UiWindow::collect_focusable(vx_widget *w, std::vector<vx_widget *> &out) {
-    if (!w->shown || !w->is_enabled_in_tree()) {
-        return;
+    if (!w->shown || w->exiting || !w->is_enabled_in_tree()) {
+        return; // hidden, leaving (exit transition) or disabled
     }
     if (w->focusable()) {
         out.push_back(w);
+    }
+    if (w->roving_focus()) {
+        // One Tab stop: the focused item, else the last one used, else the first.
+        std::vector<vx_widget *> items;
+        for (auto &c : w->children) {
+            if (!c->overlay) {
+                collect_focusable(c.get(), items);
+            }
+        }
+        if (items.empty()) {
+            return;
+        }
+        vx_widget *pick = items.front();
+        for (vx_widget *cand : {focus, w->roving_current()}) {
+            if (cand != nullptr && std::find(items.begin(), items.end(), cand) != items.end()) {
+                pick = cand;
+                break;
+            }
+        }
+        out.push_back(pick);
+        return;
     }
     for (auto &c : w->children) {
         if (!c->overlay) {
@@ -744,6 +868,9 @@ void UiWindow::set_focus(vx_widget *w, bool visible) {
         old->on_focus(false);
     }
     if (w != nullptr) {
+        for (vx_widget *a = w->parent; a != nullptr; a = a->parent) {
+            a->descendant_focused(w);
+        }
         w->on_focus(true);
         if (visible) {
             vx_widget_scroll_into_view(w);
@@ -767,12 +894,24 @@ void UiWindow::sync_a11y_focus() {
         n = top->a11y_focus_node();
     } else if (focus != nullptr) {
         n = focus->a11y_focus_node();
+        for (vx_widget *a = focus->parent; a != nullptr; a = a->parent) {
+            if (vx_a11y_node *d = a->a11y_active_descendant()) {
+                n = d;
+                break;
+            }
+        }
     }
     vx_a11y_tree_set_focus(a11y_tree, n != nullptr ? vx_a11y_node_get_id(n) : 0);
     a11y_dirty = true;
 }
 
 void UiWindow::widget_destroyed(vx_widget *w) {
+    for (vx_widget *a = w->parent; a != nullptr; a = a->parent) {
+        a->widget_forgotten(w);
+    }
+    toasts.erase(std::remove(toasts.begin(), toasts.end(), w), toasts.end());
+    toast_forget(this, w);
+    inspector_widget_gone(app, w);
     if (focus == w) {
         focus = nullptr;
         sync_a11y_focus();
@@ -855,6 +994,14 @@ void UiWindow::close_overlay(vx_widget *w) {
 // ---- input --------------------------------------------------------------------
 
 vx_widget *UiWindow::hit(vx_point p) {
+    vx_widget *top = top_overlay();
+    if (top == nullptr || top->kind != VX_WIDGET_MODAL) {
+        for (auto it = toasts.rbegin(); it != toasts.rend(); ++it) {
+            if (vx_widget *h = (*it)->hit_test(p)) {
+                return h;
+            }
+        }
+    }
     for (auto it = overlays.rbegin(); it != overlays.rend(); ++it) {
         vx_widget *o = *it;
         if (vx_widget *h = o->hit_test(p)) {
@@ -1310,7 +1457,9 @@ bool UiWindow::handle_event(const vx_event &ev) {
         break;
     case VX_EVENT_MOUSE_BUTTON:
         input = true;
-        handle_mouse_button(ev.data.mouse);
+        if (!(ev.data.mouse.pressed && inspector_pick(this, ev.data.mouse.position))) {
+            handle_mouse_button(ev.data.mouse);
+        }
         handled = true;
         break;
     case VX_EVENT_MOUSE_WHEEL:
@@ -1320,7 +1469,7 @@ bool UiWindow::handle_event(const vx_event &ev) {
         break;
     case VX_EVENT_KEY:
         input = true;
-        handled = handle_key(ev.data.key);
+        handled = inspector_key(this, ev.data.key) || handle_key(ev.data.key);
         break;
     case VX_EVENT_TEXT_INPUT:
         input = true;

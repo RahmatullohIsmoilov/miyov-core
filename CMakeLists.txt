@@ -126,6 +126,8 @@ vexel_add_module(vexel-window WINDOW "${VEXEL_LIB_DIR}/window"
         "${VEXEL_LIB_DIR}/window/desktop_win32.cpp"
         "${VEXEL_LIB_DIR}/window/desktop_linux.cpp"
         "${VEXEL_LIB_DIR}/window/dbus.cpp"
+        "${VEXEL_LIB_DIR}/window/desktop_extras.cpp"
+        "${VEXEL_LIB_DIR}/window/print.cpp"
     DEPENDS vexel-base Threads::Threads)
 
 vexel_add_module(vexel-render RENDER "${VEXEL_LIB_DIR}/render"
@@ -145,7 +147,8 @@ if(WIN32)
     endforeach()
     # Phase 5: ole32/shell32/comctl32/shlwapi for drag and drop, dialogs and
     # the tray icon (WinRT toasts load combase.dll at run time).
-    target_link_libraries(vexel-window PRIVATE user32 dwmapi advapi32 imm32 ole32 oleaut32 shell32 uuid gdi32)
+    target_link_libraries(vexel-window PRIVATE user32 dwmapi advapi32 imm32 ole32 oleaut32 shell32 uuid gdi32
+        comdlg32 winspool)
     target_link_libraries(vexel-render PRIVATE user32 gdi32 d2d1 d3d11 dxgi dxguid dcomp)
 endif()
 if(VEXEL_HAVE_X11)
@@ -247,6 +250,16 @@ if(VEXEL_BUILD_FRAMEWORK)
             "${PROJECT_SOURCE_DIR}/src/framework/widgets_scroll.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/desktop_ui.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/dialogs_ui.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/style.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/animation.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widgets_pack2.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_toast.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_combo_box.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/widget_calendar.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/model.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/i18n.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/inspector.cpp"
+            "${PROJECT_SOURCE_DIR}/src/framework/print_ui.cpp"
         DEPENDS vexel-window vexel-render vexel-text vexel-layout vexel-a11y)
 endif()
 
