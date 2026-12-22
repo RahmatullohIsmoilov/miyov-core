@@ -1007,10 +1007,18 @@ void step_dialogs(Demo &d, const std::wstring &dir) {
     {
         Done dl = open_dialog(L"Save as...", L"Save basket");
         if (dl.dialog != nullptr) {
-            const Element box = file_name_box(d.u, dl.e);
             // "basket" when Explorer hides known extensions (the default).
-            check(wait_for([&] { return value_of(box) == L"basket.txt" || value_of(box) == L"basket"; }),
-                  "basket.txt is suggested (" + narrow(value_of(box)) + ")");
+            // The box is looked up again each time: the dialog may build it
+            // (or fill it in) after it first shows, and an element read too
+            // early stays empty. The message is built after the wait (MSVC
+            // evaluates arguments right to left).
+            std::wstring suggested;
+            const bool ok = wait_for([&] {
+                const Element box = file_name_box(d.u, dl.e);
+                suggested = box ? value_of(box) : std::wstring();
+                return suggested == L"basket.txt" || suggested == L"basket";
+            }, 6000);
+            check(ok, "basket.txt is suggested (" + narrow(suggested) + ")");
             // Typed, as a person does: Alt+N (the File name box), select all, the path, Enter.
             // Setting the box through UI Automation is not seen by the Save dialog.
             front(dl.dialog);

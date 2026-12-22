@@ -1167,11 +1167,17 @@ int between(const std::vector<Shot> &frames, const Shot &first, const Shot &last
     return n;
 }
 
+// A grab copies what DWM has composed, one whole frame at a time, so a jump
+// to the end shows no picture in between: with Animation effects off that
+// must be none at all. With them on, any picture in between means the card
+// moved through its animation. How many the grabs catch depends on how many
+// frames the machine draws in the 220 ms: on a CI runner drawing on the CPU
+// (WARP) that has been as few as one.
 void expect_motion(bool reduced, int mid, size_t frames, const char *what) {
     if (reduced) {
-        check(mid <= 1, fmt("%s at once: %d of %zu grabs in between", what, mid, frames));
+        check(mid == 0, fmt("%s at once: %d of %zu grabs in between", what, mid, frames));
     } else {
-        check(mid >= 2, fmt("%s smoothly: %d of %zu grabs in between", what, mid, frames));
+        check(mid >= 1, fmt("%s smoothly: %d of %zu grabs in between", what, mid, frames));
     }
 }
 
