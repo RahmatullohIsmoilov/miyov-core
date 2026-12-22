@@ -7,6 +7,7 @@
 #include <ui_internal.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -187,7 +188,10 @@ class CheckLike : public vx_widget {
     bool focusable() const override { return true; }
     bool measures() const override { return true; }
     vx_size measure(vx_size available) override {
-        const float text_room = std::isfinite(available.width) ? available.width - iw_ - 8.0f : -1.0f;
+        // Unbounded width (a row measuring its items' natural size): no wrapping.
+        // (-1 here used to reach wrap_width() as a 1 px width: one letter per line.)
+        const float text_room =
+            std::isfinite(available.width) ? available.width - iw_ - 8.0f : std::numeric_limits<float>::infinity();
         block_.update(text_context(), font(), text, text.empty() ? -1.0f : wrap_width(text_room));
         const vx_size s = block_.size();
         const float w = iw_ + (text.empty() ? 0.0f : 8.0f + s.width);

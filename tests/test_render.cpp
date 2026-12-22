@@ -10,6 +10,7 @@
 
 #include <vexel/vexel.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -476,6 +477,114 @@ void test_render_pass_hook() {
 
 } // namespace
 
+// The fast paths (uniform radii: plain middle rows plus two corner caps;
+// large shadows: a solid middle plus four mask bands) must draw what the
+// general paths draw, at fractional positions and a fractional scale.
+int max_diff(const vx_canvas *a, const vx_canvas *b, int32_t w, int32_t h) {
+    const uint8_t *pa = nullptr;
+    const uint8_t *pb = nullptr;
+    int32_t wa = 0;
+    int32_t wb = 0;
+    vx_canvas_read_pixels(a, &pa, &wa, nullptr);
+    vx_canvas_read_pixels(b, &pb, &wb, nullptr);
+    int worst = 0;
+    for (int32_t y = 0; y < h; ++y) {
+        for (int32_t x = 0; x < w; ++x) {
+            const size_t ia = (static_cast<size_t>(y) * static_cast<size_t>(wa) + static_cast<size_t>(x)) * 4U;
+            const size_t ib = (static_cast<size_t>(y) * static_cast<size_t>(wb) + static_cast<size_t>(x)) * 4U;
+            for (size_t ch = 0; ch < 4; ++ch) {
+                worst = std::max(worst, std::abs(int(pa[ia + ch]) - int(pb[ib + ch])));
+            }
+        }
+    }
+    return worst;
+}
+
+void test_fast_paths_match() {
+    const int32_t w = 240;
+    const int32_t h = 240;
+    for (const float alpha : {1.0f, 0.55f}) {
+        for (const float off : {0.0f, 0.3f, 0.5f, 0.77f}) {
+            vx_canvas *a = make_canvas(w, h, 1.5f);
+            vx_canvas *b = make_canvas(w, h, 1.5f);
+            const vx_rect r{10.0f + off, 12.0f + off * 0.5f, 120.5f + off, 130.25f - off};
+            const vx_corner_radii uniform{9.0f, 9.0f, 9.0f, 9.0f};
+            const vx_corner_radii general{9.0f, 9.0f, 9.0f, 9.0001f}; // takes the path rasterizer
+            for (vx_canvas *c : {a, b}) {
+                vx_canvas_begin_frame(c, nullptr);
+                vx_canvas_clear(c, vx_color{1, 1, 1, 1});
+                vx_canvas_fill_rounded_rect(c, &r, c == a ? &uniform : &general, vx_color{0.1f, 0.4f, 0.8f, alpha});
+                vx_canvas_end_frame(c);
+            }
+            VX_CHECK(max_diff(a, b, w, h) <= 2);
+            vx_canvas_destroy(a);
+            vx_canvas_destroy(b);
+        }
+    }
+    // A large shadow (its steepest edge step is 8): no seam between the solid middle and the bands, the
+    // middle at the full shadow color, and the same pixels under a clip.
+    vx_canvas *c = make_canvas(w, h, 1.5f);
+    vx_canvas *clipped = make_canvas(w, h, 1.5f);
+    const vx_rect r{20.3f, 18.6f, 110.0f, 120.0f};
+    const vx_corner_radii radii{8.0f, 8.0f, 8.0f, 8.0f};
+    const vx_color sc{0.0f, 0.0f, 0.0f, 0.5f};
+    vx_canvas_begin_frame(c, nullptr);
+    vx_canvas_clear(c, vx_color{1, 1, 1, 1});
+    vx_canvas_draw_rounded_shadow(c, &r, &radii, 8.0f, vx_point{0.0f, 2.0f}, sc);
+    vx_canvas_end_frame(c);
+    const int32_t mid_y = static_cast<int32_t>((r.y + 2.0f + r.height * 0.5f) * 1.5f);
+    const int32_t mid_x = static_cast<int32_t>((r.x + r.width * 0.5f) * 1.5f);
+    VX_CHECK(std::abs(channel(c, mid_x, mid_y, 0) - 128) <= 1);
+    for (int32_t x = 1; x < w; ++x) {
+        VX_CHECK(std::abs(channel(c, x, mid_y, 0) - channel(c, x - 1, mid_y, 0)) <= 10);
+    }
+    for (int32_t y = 1; y < h; ++y) {
+        VX_CHECK(std::abs(channel(c, mid_x, y, 0) - channel(c, mid_x, y - 1, 0)) <= 10);
+    }
+    vx_canvas_begin_frame(clipped, nullptr);
+    vx_canvas_clear(clipped, vx_color{1, 1, 1, 1});
+    const vx_rect clip{40.0f, 30.0f, 70.0f, 60.0f};
+    vx_canvas_push_clip(clipped, &clip);
+    vx_canvas_draw_rounded_shadow(clipped, &r, &radii, 8.0f, vx_point{0.0f, 2.0f}, sc);
+    vx_canvas_pop_clip(clipped);
+    vx_canvas_end_frame(clipped);
+    {
+        const uint8_t *pa = nullptr;
+        const uint8_t *pb = nullptr;
+        int32_t wa = 0;
+        int32_t wb = 0;
+        vx_canvas_read_pixels(c, &pa, &wa, nullptr);
+        vx_canvas_read_pixels(clipped, &pb, &wb, nullptr);
+        bool same = true;
+        for (int32_t y = 46; y < 134; ++y) {
+            for (int32_t x = 61; x < 164; ++x) {
+                same = same && pa[(static_cast<size_t>(y) * static_cast<size_t>(wa) + static_cast<size_t>(x)) * 4U] ==
+                                   pb[(static_cast<size_t>(y) * static_cast<size_t>(wb) + static_cast<size_t>(x)) * 4U];
+            }
+        }
+        VX_CHECK(same);
+    }
+    VX_CHECK_EQ(channel(clipped, 50, 100, 0), 255); // left of the clip: untouched
+    vx_canvas_destroy(c);
+    vx_canvas_destroy(clipped);
+
+    // An opaque clear stays inside the clip, and an opaque fill at
+    // fractional edges matches the general rasterizer.
+    vx_canvas *k = make_canvas(w, h, 1.5f);
+    vx_canvas_begin_frame(k, nullptr);
+    vx_canvas_clear(k, vx_color{1, 1, 1, 1});
+    const vx_rect kc{20.0f, 20.0f, 60.0f, 40.0f};
+    vx_canvas_push_clip(k, &kc);
+    vx_canvas_clear(k, vx_color{1, 0, 0, 1});
+    vx_canvas_pop_clip(k);
+    vx_canvas_end_frame(k);
+    VX_CHECK_EQ(channel(k, 60, 60, 1), 0);   // inside: red
+    VX_CHECK_EQ(channel(k, 60, 60, 0), 255);
+    VX_CHECK_EQ(channel(k, 29, 60, 1), 255); // left of the clip: still white
+    VX_CHECK_EQ(channel(k, 60, 91, 1), 255); // below it
+    vx_canvas_destroy(k);
+}
+
 int main() {
     test_image_quads();
     test_fill_and_damage();
@@ -483,6 +592,7 @@ int main() {
     test_rounded_rect();
     test_linear_gradient();
     test_shadow();
+    test_fast_paths_match();
     test_clip_stack();
     test_damage_clips_drawing();
     test_dpi_scale();

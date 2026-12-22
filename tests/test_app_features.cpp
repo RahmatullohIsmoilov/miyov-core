@@ -402,6 +402,18 @@ void test_theming() {
     VX_CHECK_EQ(vx_app_set_accent_color(f.app, &green), VX_OK);
     vx_widget_get_theme_color(btn, "selection", &sel);
     VX_CHECK(same(sel, green));
+    // Windows' default blue (#0078D4) gets white text (4.5:1), as Windows
+    // draws it, and so does the selected calendar day; a light accent black.
+    const vx_color win_blue{0.0f, 120.0f / 255.0f, 212.0f / 255.0f, 1.0f};
+    vx_app_set_accent_color(f.app, &win_blue);
+    vx_widget_get_theme_color(btn, "accent.text", &on_accent);
+    VX_CHECK(same(on_accent, vx_color{1, 1, 1, 1}));
+    vx_widget_get_theme_color(btn, "selection.text", &on_accent);
+    VX_CHECK(same(on_accent, vx_color{1, 1, 1, 1}));
+    const vx_color yellow{1.0f, 0.85f, 0.2f, 1.0f};
+    vx_app_set_accent_color(f.app, &yellow);
+    vx_widget_get_theme_color(btn, "selection.text", &on_accent);
+    VX_CHECK(same(on_accent, vx_color{0, 0, 0, 1}));
     vx_app_set_accent_color(f.app, nullptr);
     vx_widget_get_theme_color(btn, "selection", &sel);
     VX_CHECK(same(sel, a.accent));
@@ -1259,7 +1271,70 @@ void test_file_watch() {
 
 } // namespace
 
+// Two areas far apart change in one frame (a toolbar fading while a card
+// slides): they are repainted as two parts, not as their bounding box, and
+// the pixels are those of a full repaint.
+std::vector<uint8_t> window_pixels(vx_ui_window *win) {
+    const uint8_t *rgba = nullptr;
+    int32_t w = 0;
+    int32_t h = 0;
+    vx_canvas_read_pixels(vx_ui_window_canvas(win), &rgba, &w, &h);
+    return rgba != nullptr ? std::vector<uint8_t>(rgba, rgba + static_cast<size_t>(w) * static_cast<size_t>(h) * 4U)
+                           : std::vector<uint8_t>();
+}
+
+void test_damage_parts() {
+    Fixture f(900, 700);
+    vx_widget *bar = nullptr;
+    vx_widget_create(f.root, VX_WIDGET_TOOLBAR, &bar);
+    for (const char *t : {"Open", "Save", "Print"}) {
+        vx_widget *b = nullptr;
+        vx_widget_create(bar, VX_WIDGET_BUTTON, &b);
+        vx_widget_set_text(b, t);
+    }
+    vx_widget *row = nullptr;
+    vx_widget_create(f.root, VX_WIDGET_ROW, &row);
+    vx_widget *list = nullptr;
+    vx_widget_create(row, VX_WIDGET_COLUMN, &list);
+    vx_widget_set_size(list, 500.0f, 400.0f);
+    for (int i = 0; i < 12; ++i) {
+        vx_widget *l = nullptr;
+        vx_widget_create(list, VX_WIDGET_LABEL, &l);
+        vx_widget_set_text(l, "A label that must not be repainted");
+    }
+    vx_widget *card = nullptr;
+    vx_widget_create(row, VX_WIDGET_CARD, &card);
+    vx_widget_set_text(card, "Card");
+    vx_widget_set_size(card, 200.0f, 160.0f);
+    vx_widget *inside = nullptr;
+    vx_widget_create(card, VX_WIDGET_LABEL, &inside);
+    vx_widget_set_text(inside, "Sliding");
+    f.update();
+    for (int step = 0; step < 6; ++step) {
+        vx_widget_set_opacity(bar, step % 2 == 0 ? 0.5f : 0.9f);
+        vx_widget_set_translation(card, 0.0f, static_cast<float>(step * 3));
+        vx_widget_set_opacity(card, step % 2 == 0 ? 0.8f : 1.0f);
+        f.update();
+        vx_ui_frame_stats st{};
+        st.struct_size = sizeof(st);
+        vx_ui_window_get_frame_stats(f.win, &st);
+        const std::vector<uint8_t> parts = window_pixels(f.win);
+        // A full repaint of the same state.
+        vx_app_set_color_scheme(f.app, VX_COLOR_SCHEME_DARK);
+        f.update();
+        vx_app_set_color_scheme(f.app, VX_COLOR_SCHEME_LIGHT);
+        f.update();
+        vx_ui_frame_stats full{};
+        full.struct_size = sizeof(full);
+        vx_ui_window_get_frame_stats(f.win, &full);
+        VX_CHECK(st.last_widgets_painted < full.last_widgets_painted); // the labels were left alone
+        const std::vector<uint8_t> whole = window_pixels(f.win);
+        VX_CHECK(parts == whole);
+    }
+}
+
 int main() {
+    test_damage_parts();
     set_env("VEXEL_INSPECTOR", nullptr);
     test_easing();
     test_animations();

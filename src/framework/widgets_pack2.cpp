@@ -195,6 +195,8 @@ class Framed final : public vx_widget {
         st.row_gap = 8.0f;
         st.padding = kind == VX_WIDGET_CARD ? vx_edges{16.0f, 16.0f, 16.0f, 16.0f} : vx_edges{12.0f, 12.0f, 12.0f, 12.0f};
     }
+    // A card's shadow: blur 8 (3 sigma = 24) moved down by 2.
+    float paint_outset() const override { return kind == VX_WIDGET_CARD ? 27.0f : 4.0f; }
     void on_theme_changed() override {
         block_.reset();
         sync_padding();

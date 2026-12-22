@@ -122,7 +122,8 @@ vx_point vx_widget::paint_offset() const {
 
 void vx_widget::invalidate() {
     if (placed && window != nullptr) {
-        vx_rect r = inset(visible, -4.0f, -4.0f); // focus rings draw just outside
+        const float out = paint_outset();
+        vx_rect r = inset(visible, -out, -out); // focus rings, shadows draw just outside
         const vx_point o = paint_offset();
         r.x += o.x;
         r.y += o.y;
@@ -132,7 +133,7 @@ void vx_widget::invalidate() {
 
 void vx_widget::invalidate(const vx_rect &r) {
     if (window != nullptr) {
-        vx_rect d = intersect(r, inset(visible, -4.0f, -4.0f));
+        vx_rect d = intersect(r, inset(visible, -paint_outset(), -paint_outset()));
         const vx_point o = paint_offset();
         d.x += o.x;
         d.y += o.y;
@@ -348,6 +349,15 @@ vx_result attach_widget(vx_widget *parent, std::unique_ptr<vx_widget> w, vx_widg
         return VX_ERROR_OUT_OF_MEMORY;
     }
     raw->apply_style_defaults();
+    if (parent->kind == VX_WIDGET_TOOLBAR) {
+        // Toolbar items keep their natural width (a narrow window clips the
+        // last ones rather than wrapping every label).
+        vx_layout_style st{};
+        st.struct_size = sizeof(st);
+        vx_layout_node_get_style(raw->node, &st);
+        st.flex_shrink = 0.0f;
+        vx_layout_node_set_style(raw->node, &st);
+    }
     if (raw->measures()) {
         vx_layout_node_set_measure(raw->node, vexel::ui::measure_widget, raw);
     }

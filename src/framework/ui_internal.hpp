@@ -407,6 +407,9 @@ struct vx_widget {
     virtual bool accepts_model() const { return false; }
     // Drawing offset of the widget itself and its ancestors.
     vx_point paint_offset() const;
+    // How far the widget draws outside its frame (logical px): focus rings
+    // by default, a card's drop shadow. Damage and paint culling use it.
+    virtual float paint_outset() const { return 4.0f; }
     // Called once the widget is in the tree (layout and a11y nodes exist):
     // widgets that build children of their own (an expander's content).
     virtual void attached() {}
@@ -755,6 +758,12 @@ class UiWindow {
     bool layout_dirty = true;
     vx_rect pending_damage{0.0f, 0.0f, 0.0f, 0.0f}; // logical, since the last flush
     vx_rect flushed_damage{0.0f, 0.0f, 0.0f, 0.0f}; // sent to the OS, not painted yet
+    // The same damage as up to kDamageParts separate rects, since the last
+    // paint: two small areas far apart (a toolbar fading while a card slides)
+    // are repainted on their own instead of as their bounding box.
+    static constexpr size_t kDamageParts = 3;
+    vx_rect damage_parts[kDamageParts] = {};
+    size_t damage_part_count = 0;
     // A modal just opened: the next frame dims what is already on screen
     // instead of repainting every widget under it (only the parts that
     // changed are repainted, then the overlays are drawn over all of it).

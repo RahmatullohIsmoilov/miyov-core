@@ -288,11 +288,36 @@ void UiWindow::release_native() {
 
 void UiWindow::request_layout() { layout_dirty = true; }
 
+static float area_of(const vx_rect &r) { return empty(r) ? 0.0f : r.width * r.height; }
+
 void UiWindow::damage(const vx_rect &r) {
     const vx_rect clipped = intersect(r, vx_rect{0.0f, 0.0f, width, height});
-    if (!empty(clipped)) {
-        pending_damage = unite(pending_damage, clipped);
+    if (empty(clipped)) {
+        return;
     }
+    pending_damage = unite(pending_damage, clipped);
+    // Keep the parts apart unless joining two costs little extra area.
+    vx_rect part = clipped;
+    for (size_t i = 0; i < damage_part_count;) {
+        const vx_rect joined = unite(damage_parts[i], part);
+        if (area_of(joined) <= (area_of(damage_parts[i]) + area_of(part)) * 1.25f) {
+            part = joined;
+            damage_parts[i] = damage_parts[--damage_part_count];
+            i = 0; // the grown part may now reach another one
+        } else {
+            ++i;
+        }
+    }
+    if (damage_part_count < kDamageParts) {
+        damage_parts[damage_part_count++] = part;
+        return;
+    }
+    // Too many: everything becomes one part.
+    for (size_t i = 0; i < damage_part_count; ++i) {
+        part = unite(part, damage_parts[i]);
+    }
+    damage_parts[0] = part;
+    damage_part_count = 1;
 }
 
 void UiWindow::request_dim() {
@@ -350,13 +375,14 @@ void UiWindow::place(vx_widget *w, vx_point origin, const vx_rect &clip) {
     const vx_rect abs{origin.x + f.x, origin.y + f.y, f.width, f.height};
     const vx_rect vis = w->shown ? intersect(abs, clip) : vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
     if (!w->placed || !same_rect(abs, w->frame) || !same_rect(vis, w->visible)) {
+        const float out = w->paint_outset();
         if (w->placed) {
-            damage(inset(w->visible, -4.0f, -4.0f));
+            damage(inset(w->visible, -out, -out));
         }
         w->frame = abs;
         w->visible = vis;
         w->placed = true;
-        damage(inset(vis, -4.0f, -4.0f));
+        damage(inset(vis, -out, -out));
         if (w->a11y != nullptr) {
             vx_a11y_node_set_bounds(w->a11y, &abs);
             a11y_dirty = true;
@@ -429,6 +455,36 @@ void UiWindow::paint(const vx_irect &device_damage) {
     }
     const vx_rect logical{static_cast<float>(d.x) / scale, static_cast<float>(d.y) / scale,
                           static_cast<float>(d.width) / scale, static_cast<float>(d.height) / scale};
+    // Separate parts (see damage()): painted one by one, each under its own
+    // clip, when together they cover much less than their bounding box. Only
+    // when the frame's damage is exactly the parts' own (the OS adds nothing
+    // of its own, such as an exposed area, that the parts could miss).
+    vx_irect parts[kDamageParts];
+    size_t part_count = 0;
+    if (!dim_only && damage_part_count > 1U) {
+        int64_t sum = 0;
+        int32_t bx0 = pw;
+        int32_t by0 = ph;
+        int32_t bx1 = 0;
+        int32_t by1 = 0;
+        for (size_t i = 0; i < damage_part_count; ++i) {
+            const vx_irect pr = to_physical(damage_parts[i], scale, pw, ph);
+            if (pr.width <= 0 || pr.height <= 0) {
+                continue;
+            }
+            parts[part_count++] = pr;
+            sum += static_cast<int64_t>(pr.width) * pr.height;
+            bx0 = std::min(bx0, pr.x);
+            by0 = std::min(by0, pr.y);
+            bx1 = std::max(bx1, pr.x + pr.width);
+            by1 = std::max(by1, pr.y + pr.height);
+        }
+        const bool same = bx0 == d.x && by0 == d.y && bx1 == d.x + d.width && by1 == d.y + d.height;
+        if (part_count < 2U || !same || static_cast<double>(sum) > 0.7 * static_cast<double>(d.width) * d.height) {
+            part_count = 0;
+        }
+    }
+    damage_part_count = 0;
     if (vx_canvas_begin_frame(canvas, &d) != VX_OK) {
         return;
     }
@@ -436,47 +492,68 @@ void UiWindow::paint(const vx_irect &device_damage) {
     flushed_damage = vx_rect{0.0f, 0.0f, 0.0f, 0.0f};
     icons.build(scale, theme.titlebar_height >= 40.0f ? 8.0f : 10.0f);
     small_icons.build(scale, 12.0f);
-    const vx_rect under = dim_only ? intersect(changed, logical) : logical;
-    Painter p(canvas, scale, theme, icons, small_icons, under);
-    if (!empty(under)) {
-        if (dim_only) {
-            p.push_clip(under);
+    uint32_t widgets_painted = 0;
+    // One pass over `area` (logical): the window, then the overlays on top.
+    const auto paint_area = [&](const vx_rect &area, bool clipped) {
+        const vx_rect under = dim_only ? intersect(changed, area) : area;
+        Painter p(canvas, scale, theme, icons, small_icons, under);
+        if (clipped) {
+            p.push_clip(area);
         }
-        vx_canvas_clear(canvas, theme.window_bg);
-        const float t = titlebar_height();
-        if (t > 0.0f && under.y < t) {
-            paint_chrome(p);
-        }
-        const vx_rect content = content_rect();
-        p.push_clip(content);
-        paint_widget(root.get(), p);
-        p.pop_clip();
-        if (dim_only) {
-            p.pop_clip();
-        }
-    }
-    p.damage = logical; // overlays: the whole frame
-    for (vx_widget *o : overlays) {
-        o->paint_overlay(p);
-        if (!o->popup_in_self()) {
-            const vx_color saved = p.bg;
-            p.bg = theme.surface;
-            p.push_clip(o->frame);
-            for (auto &c : o->children) {
-                paint_widget(c.get(), p);
+        if (!empty(under)) {
+            if (dim_only) {
+                p.push_clip(under);
             }
+            vx_canvas_clear(canvas, theme.window_bg);
+            const float t = titlebar_height();
+            if (t > 0.0f && under.y < t) {
+                paint_chrome(p);
+            }
+            const vx_rect content = content_rect();
+            p.push_clip(content);
+            paint_widget(root.get(), p);
             p.pop_clip();
-            p.bg = saved;
+            if (dim_only) {
+                p.pop_clip();
+            }
+        }
+        p.damage = area; // overlays: the whole area
+        for (vx_widget *o : overlays) {
+            o->paint_overlay(p);
+            if (!o->popup_in_self()) {
+                const vx_color saved = p.bg;
+                p.bg = theme.surface;
+                p.push_clip(o->frame);
+                for (auto &c : o->children) {
+                    paint_widget(c.get(), p);
+                }
+                p.pop_clip();
+                p.bg = saved;
+            }
+        }
+        if (tooltip_shown != nullptr) {
+            tooltip_shown->paint_overlay(p);
+        }
+        for (vx_widget *t : toasts) {
+            t->paint_overlay(p);
+        }
+        inspector_paint_target(this, p);
+        paint_drop_highlight(p);
+        if (clipped) {
+            p.pop_clip();
+        }
+        widgets_painted += p.widgets_painted;
+    };
+    if (part_count == 0) {
+        paint_area(logical, false);
+    } else {
+        for (size_t i = 0; i < part_count; ++i) {
+            const vx_irect &pr = parts[i];
+            paint_area(vx_rect{static_cast<float>(pr.x) / scale, static_cast<float>(pr.y) / scale,
+                               static_cast<float>(pr.width) / scale, static_cast<float>(pr.height) / scale},
+                       true);
         }
     }
-    if (tooltip_shown != nullptr) {
-        tooltip_shown->paint_overlay(p);
-    }
-    for (vx_widget *t : toasts) {
-        t->paint_overlay(p);
-    }
-    inspector_paint_target(this, p);
-    paint_drop_highlight(p);
     startup_mark("  widgets drawn");
     vx_canvas_end_frame(canvas);
     const uint64_t t1 = now_ns();
@@ -488,7 +565,7 @@ void UiWindow::paint(const vx_irect &device_damage) {
     stats.worst_frame_ms = std::max(stats.worst_frame_ms, stats.last_frame_ms);
     stats.last_present_ns = t1;
     stats.last_damage = d;
-    stats.last_widgets_painted = p.widgets_painted;
+    stats.last_widgets_painted = widgets_painted;
     app.frame_presented();
     prepare_fonts();
 }
@@ -528,9 +605,13 @@ void UiWindow::paint_widget(vx_widget *w, Painter &p) {
     // Animations may fade (opacity) and slide (translation) a subtree.
     const vx_point saved_offset = p.offset;
     const float saved_opacity = p.opacity;
+    // A widget may set the background its children blend with (a card's
+    // surface); it must not leak to its siblings, or a partial repaint that
+    // skips a sibling would draw other colors than a full one.
+    const vx_color saved_bg = p.bg;
     p.offset = vx_point{p.offset.x + w->translation.x, p.offset.y + w->translation.y};
     // Focus rings draw up to 3 px outside the widget.
-    if (empty(intersect(inset(p.at(w->visible), -4.0f, -4.0f), p.damage))) {
+    if (empty(intersect(inset(p.at(w->visible), -w->paint_outset(), -w->paint_outset()), p.damage))) {
         p.offset = saved_offset;
         return;
     }
@@ -552,6 +633,7 @@ void UiWindow::paint_widget(vx_widget *w, Painter &p) {
     }
     p.offset = saved_offset;
     p.opacity = saved_opacity;
+    p.bg = saved_bg;
 }
 
 // ---- chrome presets -------------------------------------------------------------

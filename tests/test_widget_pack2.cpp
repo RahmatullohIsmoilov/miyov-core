@@ -73,6 +73,29 @@ void test_toolbar() {
     f.update();
     key(f.win, VX_KEY_TAB);
     VX_CHECK(f.focus() == bold || f.focus() == wrap);
+    // Toggles and checkboxes keep their label on one line in a toolbar (they
+    // used to be shrunk to one letter per line), at 1.25x as on a laptop.
+    {
+        set_env("VEXEL_SCALE", "1.25");
+        Fixture g(1100, 760);
+        set_env("VEXEL_SCALE", nullptr);
+        vx_widget *tb = create(g.root, VX_WIDGET_TOOLBAR);
+        for (const char *t : {"Animate", "Accent"}) {
+            create(tb, VX_WIDGET_BUTTON, t);
+        }
+        vx_widget *bigger = create(tb, VX_WIDGET_TOGGLE, "Bigger text");
+        create(tb, VX_WIDGET_SEPARATOR);
+        for (const char *t : {"Notify", "Print", "Inspector"}) {
+            create(tb, VX_WIDGET_BUTTON, t);
+        }
+        vx_widget *check = create(tb, VX_WIDGET_CHECKBOX, "Word wrap");
+        vx_widget *body = create(g.root, VX_WIDGET_ROW);
+        vx_widget_set_size(body, 0.0f, 400.0f);
+        g.update();
+        VX_CHECK(frame_of(tb).height < 60.0f);
+        VX_CHECK(frame_of(bigger).width > frame_of(bigger).height * 2.0f);
+        VX_CHECK(frame_of(check).width > frame_of(check).height * 2.0f);
+    }
 }
 
 void test_status_bar() {

@@ -174,9 +174,17 @@ void apply_accent(Theme &t, vx_color accent, bool dark) {
     t.accent = fill;
     const vx_color white{1.0f, 1.0f, 1.0f, 1.0f};
     const vx_color black{0.0f, 0.0f, 0.0f, 1.0f};
-    t.accent_text = contrast(white, fill) >= contrast(black, fill) ? white : black;
+    // Text on the accent: white whenever it is readable (4.5:1), as Windows
+    // and GNOME draw it; black only on light accents. Picking the higher
+    // contrast alone chose black on Windows' default blue (#0078D4: 4.5 vs
+    // 4.6), dark digits on the calendar's selected day.
+    const auto text_on = [&white, &black](vx_color bg) {
+        const float cw = contrast(white, bg);
+        return cw >= 4.5f || cw >= contrast(black, bg) ? white : black;
+    };
+    t.accent_text = text_on(fill);
     t.selection = accent;
-    t.selection_text = contrast(white, accent) >= contrast(black, accent) ? white : black;
+    t.selection_text = text_on(accent);
     t.link = with_contrast(fill, t.window_bg, dark ? white : black, 4.5f);
     // The focus ring keeps the theme's (high-contrast black or white)
     // ring: it has to be visible on accent-colored controls too.
