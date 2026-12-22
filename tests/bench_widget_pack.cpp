@@ -21,6 +21,11 @@
 // unless VEXEL_BENCH_REPORT_ONLY is set. VEXEL_SCALE sets the display scale
 // (headless backend); VEXEL_BENCH_VERBOSE lists frames over 4 ms.
 //
+// Frames the OS took the thread away from (a VM pause, another program: CPU
+// time under three quarters of the budget, thread off the CPU; see
+// bench_thread_use.hpp) are listed and left out of the budgets; more than
+// vx_bench::kMaxStalls of them still fails.
+//
 // No measured frame may open a font file (always checked, every build): the
 // faces this window draws with, semibold included, are found by the first
 // frame. A family lookup opens a new font file: 0.2-2 ms when the file is
@@ -39,6 +44,7 @@
 // land, then counts, around each measured frame, the resident pages of the
 // font files the process has mapped (mincore).
 
+#include "bench_thread_use.hpp"
 #include "vx_test.hpp"
 
 #include <vexel/vexel.h>
@@ -174,6 +180,7 @@ class Bench {
     std::vector<Phase> phases;
     size_t frames_opening_fonts = 0;
     size_t frames_reading_fonts = 0;
+    size_t stalls = 0; // frames the OS took the thread away from (bench_thread_use.hpp)
     bool cold_fonts_ = !vx_test::test_env("VEXEL_BENCH_COLD_FONTS").empty();
 
     Bench() = default;
@@ -376,11 +383,14 @@ class Bench {
         vx_ui_frame_stats before{};
         before.struct_size = sizeof(before);
         vx_ui_window_get_frame_stats(win, &before);
+        const vx_bench::ThreadUse u0 = vx_bench::thread_use();
         const uint64_t t0 = now_ns();
         if (e != nullptr) {
             vx_ui_window_dispatch_event(win, e);
         }
         vx_ui_window_update(win);
+        const uint64_t t1 = now_ns();
+        const vx_bench::ThreadUse u1 = vx_bench::thread_use();
         vx_ui_frame_stats after{};
         after.struct_size = sizeof(after);
         vx_ui_window_get_frame_stats(win, &after);
@@ -401,7 +411,21 @@ class Bench {
         if (after.frames == before.frames) {
             return; // nothing changed on screen
         }
+        const double lat_ms = static_cast<double>(after.last_present_ns - t0) / 1.0e6;
+        const bool over = after.last_frame_ms >= kFrameBudgetMs || (count_latency && lat_ms > kLatencyBudgetMs);
+        const double wall_ms = static_cast<double>(t1 - t0) / 1.0e6;
+        if (vx_bench::os_stall(over, kFrameBudgetMs, wall_ms, u0, u1)) {
+            // The OS took the thread away (a VM pause, another program): listed, not enforced.
+            ++stalls;
+            std::printf("  stalled by the OS: %-14s frame #%zu %.2f ms wall, %.2f ms on the CPU; not enforced\n",
+                        p.widget, p.frames.ms.size() + 1U, wall_ms, u1.cpu_ms - u0.cpu_ms);
+            return;
+        }
         p.frames.add(after.last_frame_ms);
+        if (over && u0.cpu_ms >= 0.0) {
+            std::printf("  over budget: %-14s frame #%zu %.2f ms wall, %.2f ms on the CPU (counted)\n", p.widget,
+                        p.frames.ms.size(), wall_ms, u1.cpu_ms - u0.cpu_ms);
+        }
         // Over-budget frames are always described (frame number in the phase, layout share,
         // damage, widgets painted), so a rare spike on CI shows where it went.
         if ((verbose_ && after.last_frame_ms > 4.0) || after.last_frame_ms >= kFrameBudgetMs) {
@@ -410,7 +434,7 @@ class Bench {
                         after.last_damage.width, after.last_damage.height, after.last_widgets_painted);
         }
         if (count_latency) {
-            p.latency.add(static_cast<double>(after.last_present_ns - t0) / 1.0e6);
+            p.latency.add(lat_ms);
         }
     }
 
@@ -696,6 +720,9 @@ class Bench {
         VX_CHECK(frames > 1000U);
         VX_CHECK_EQ(frames_opening_fonts, size_t{0});
         VX_CHECK_EQ(frames_reading_fonts, size_t{0});
+        if (enforced()) {
+            VX_CHECK(stalls <= vx_bench::kMaxStalls);
+        }
     }
 
   private:

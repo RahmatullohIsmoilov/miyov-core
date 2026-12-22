@@ -22,21 +22,17 @@
 // are only printed. VEXEL_SCALE sets the display scale (headless backend);
 // VEXEL_BENCH_VERBOSE lists every frame over 4 ms with its cause.
 //
-// Frames the OS took the thread away from: a frame over budget whose thread
-// CPU time (user + kernel, page faults included) is under three quarters of
-// the budget and during which the thread was switched out is not the framework's cost but the
-// machine's (VM preemption, writeback after a rebuild, another program on a
-// desktop PC). Linux counts the switches; Windows has no per-thread switch
-// count, so there the wall time the thread spent off the CPU is the evidence
-// (CPU time from the thread's cycle count: GetThreadTimes ticks at 15.6 ms). Such frames are
-// listed with their evidence and left out of the enforced worst; more than
-// kMaxStalls of them still fails, and CPU over budget always fails.
+// Frames the OS took the thread away from (bench_thread_use.hpp: CPU time
+// under three quarters of the budget, thread off the CPU) are listed with
+// their evidence and left out of the enforced worst; more than kMaxStalls of
+// them still fails, and CPU over that always fails.
 //
 // Scales 1 and 1.5 are enforced. At 2 (a 2560x1800 surface) the CPU
 // fallback renderer (Blend2D's portable pipeline, built without its JIT to
 // keep binaries small) needs ~17 ms for the one frame that dims the whole
 // window when a dialog opens; that run is reported, not enforced.
 
+#include "bench_thread_use.hpp"
 #include "vx_test.hpp"
 
 #include <vexel/vexel.h>
@@ -77,65 +73,10 @@ using Clock = std::chrono::steady_clock;
 constexpr double kFrameBudgetMs = 16.7;
 constexpr double kLatencyBudgetMs = 16.7;
 constexpr double kStartupBudgetMs = 100.0;
-constexpr size_t kMaxStalls = 3;
 
-// What the calling thread used so far: CPU time and how often it left the CPU.
-struct ThreadUse {
-    double cpu_ms = -1.0; // -1: not measured on this platform
-    long switches = 0;    // voluntary + involuntary context switches; -1: not counted
-    long major_faults = 0;
-};
-
-#if defined(_WIN32)
-// Cycles of thread CPU time per millisecond: QueryThreadCycleTime counts the
-// invariant TSC while the thread runs. Measured once by spinning 3 x 10 ms;
-// the fastest spin is the one the OS didn't interrupt.
-double thread_cycles_per_ms() {
-    static const double rate = [] {
-        LARGE_INTEGER freq{};
-        QueryPerformanceFrequency(&freq);
-        double best = 0.0;
-        for (int i = 0; i < 3; ++i) {
-            LARGE_INTEGER q0{};
-            LARGE_INTEGER q1{};
-            ULONG64 c0 = 0;
-            ULONG64 c1 = 0;
-            QueryPerformanceCounter(&q0);
-            QueryThreadCycleTime(GetCurrentThread(), &c0);
-            do {
-                QueryPerformanceCounter(&q1);
-            } while (static_cast<double>(q1.QuadPart - q0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart) <
-                     10.0);
-            QueryThreadCycleTime(GetCurrentThread(), &c1);
-            const double ms = static_cast<double>(q1.QuadPart - q0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart);
-            best = std::max(best, static_cast<double>(c1 - c0) / ms);
-        }
-        return best;
-    }();
-    return rate;
-}
-#endif
-
-ThreadUse thread_use() {
-    ThreadUse u;
-#if defined(_WIN32)
-    ULONG64 cycles = 0;
-    const double rate = thread_cycles_per_ms();
-    if (rate > 0.0 && QueryThreadCycleTime(GetCurrentThread(), &cycles)) {
-        u.cpu_ms = static_cast<double>(cycles) / rate;
-        u.switches = -1;
-    }
-#elif defined(__linux__)
-    timespec ts{};
-    rusage ru{};
-    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 && getrusage(RUSAGE_THREAD, &ru) == 0) {
-        u.cpu_ms = static_cast<double>(ts.tv_sec) * 1.0e3 + static_cast<double>(ts.tv_nsec) / 1.0e6;
-        u.switches = ru.ru_nvcsw + ru.ru_nivcsw;
-        u.major_faults = ru.ru_majflt;
-    }
-#endif
-    return u;
-}
+using vx_bench::kMaxStalls;
+using vx_bench::thread_use;
+using vx_bench::ThreadUse;
 
 // A function, not a constant: MSVC /W4 rejects "if (constant && ...)".
 bool enforced() {
@@ -332,15 +273,14 @@ class Bench {
         }
         const double wall_ms = static_cast<double>(t1 - t0) / 1.0e6;
         const double cpu_ms = u0.cpu_ms >= 0.0 && u1.cpu_ms >= 0.0 ? u1.cpu_ms - u0.cpu_ms : -1.0;
-        const long switched = u1.switches - u0.switches;
+        const long switched = u0.switches < 0 ? -1L : u1.switches - u0.switches; // -1: not counted (Windows)
         const long faulted = u1.major_faults - u0.major_faults;
         const double lat_ms = static_cast<double>(after.last_present_ns - t0) / 1.0e6;
         const bool over = after.last_frame_ms >= kFrameBudgetMs || (count_latency && lat_ms > kLatencyBudgetMs);
         // The frame's own work fits the budget with a margin (CPU time under
         // three quarters of it) and the thread spent time off the CPU: without
         // the OS's interruption the frame would have been on time.
-        const bool stalled = over && cpu_ms >= 0.0 && cpu_ms < kFrameBudgetMs * 0.75 && wall_ms - cpu_ms > 2.0 &&
-                             (switched > 0 || faulted > 0 || u0.switches < 0);
+        const bool stalled = vx_bench::os_stall(over, kFrameBudgetMs, wall_ms, u0, u1);
         if (stalled) {
             stalls.push_back(Stall{phase_, wall_ms, cpu_ms, switched, faulted});
         } else {
