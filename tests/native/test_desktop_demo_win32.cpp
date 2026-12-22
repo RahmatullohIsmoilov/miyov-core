@@ -28,9 +28,10 @@
 // Run: ctest --preset windows-native -R native.desktop_demo
 //
 // Input safety: before every mouse press the test checks that the window
-// under the cursor is one of the demo's or the helper's (or the tray), and
-// before every key that the demo or one of its dialogs is in front;
-// otherwise it sends nothing, prints ABORT and exits 1. Leave the mouse and
+// under the cursor is one of the demo's or the helper's (or the taskbar and
+// its hidden-icons flyout, for the tray icon), and before every key that the
+// demo or one of its dialogs is in front; otherwise it sends nothing and
+// fails (ABORT, exit 1, except for the tray icon). Leave the mouse and
 // keyboard alone while it runs (about 40 seconds).
 //
 // `test_desktop_demo_win32 --helper` is the "other app" (started by the
@@ -407,29 +408,12 @@ void mouse(POINT p, DWORD flags = 0) {
     SendInput(1, &in, sizeof(INPUT));
 }
 
-void press_check(POINT p, bool tray_ok) {
+void press_check(POINT p) {
     mouse(p);
     Sleep(80);
-    const HWND under = WindowFromPoint(p);
-    if (ours(under)) {
-        return;
+    if (!ours(WindowFromPoint(p))) {
+        abort_input(fmt("a mouse press at (%ld,%ld) would not land on the demo", p.x, p.y));
     }
-    if (tray_ok) {
-        wchar_t cls[64] = {};
-        GetClassNameW(GetAncestor(under, GA_ROOT), cls, 64);
-        if (std::wcscmp(cls, L"Shell_TrayWnd") == 0 || std::wcscmp(cls, L"NotifyIconOverflowWindow") == 0 ||
-            std::wcscmp(cls, L"TopLevelWindowForOverflowXamlIsland") == 0) {
-            return;
-        }
-    }
-    abort_input(fmt("a mouse press at (%ld,%ld) would not land on the demo", p.x, p.y));
-}
-
-void click(POINT p, bool right = false, bool tray_ok = false) {
-    press_check(p, tray_ok);
-    mouse(p, right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN);
-    mouse(p, right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP);
-    Sleep(200);
 }
 
 // Press at `from`, glide to `to` in steps (calling `during` over the
@@ -446,7 +430,7 @@ void ctrl_key(bool down) {
 }
 
 template <typename F> void drag(POINT from, POINT to, F &&during, bool copy_key = false) {
-    press_check(from, false);
+    press_check(from);
     mouse(from, MOUSEEVENTF_LEFTDOWN);
     Sleep(200);
     if (copy_key) {
@@ -1065,75 +1049,205 @@ void step_dialogs(Demo &d, const std::wstring &dir) {
 }
 
 // 3. The tray icon in Explorer's notification area.
-Element find_tray_button(Uia &u) {
-    const wchar_t *const shells[] = {L"Shell_TrayWnd", L"NotifyIconOverflowWindow",
-                                     L"TopLevelWindowForOverflowXamlIsland"};
-    for (const wchar_t *cls : shells) {
-        for (HWND h = FindWindowExW(nullptr, nullptr, cls, nullptr); h != nullptr;
-             h = FindWindowExW(nullptr, h, cls, nullptr)) {
-            const Element e = u.find(u.of(h), L"MiyovUI desktop demo", 0, true);
+constexpr const wchar_t *kTaskbarClass = L"Shell_TrayWnd";
+// The "Show hidden icons" flyout: Windows 10, Windows 11.
+constexpr const wchar_t *kFlyoutClasses[] = {L"NotifyIconOverflowWindow", L"TopLevelWindowForOverflowXamlIsland"};
+
+bool has_class(HWND hwnd, const wchar_t *name) {
+    wchar_t cls[64] = {};
+    GetClassNameW(hwnd, cls, 64);
+    return std::wcscmp(cls, name) == 0;
+}
+
+std::vector<HWND> windows_of_class(const wchar_t *cls) {
+    std::vector<HWND> out;
+    for (HWND h = FindWindowExW(nullptr, nullptr, cls, nullptr); h != nullptr;
+         h = FindWindowExW(nullptr, h, cls, nullptr)) {
+        out.push_back(h);
+    }
+    return out;
+}
+
+// The point is on the taskbar or on the flyout, not on a window over them.
+bool on_tray(POINT p) {
+    const HWND root = GetAncestor(WindowFromPoint(p), GA_ROOT);
+    return has_class(root, kTaskbarClass) || has_class(root, kFlyoutClasses[0]) || has_class(root, kFlyoutClasses[1]);
+}
+
+// The flyout while it is open. Explorer keeps the window, hidden, once it has been used.
+HWND open_flyout() {
+    for (const wchar_t *cls : kFlyoutClasses) {
+        for (HWND h : windows_of_class(cls)) {
+            if (IsWindowVisible(h) != FALSE) {
+                return h;
+            }
+        }
+    }
+    return nullptr;
+}
+
+// Moves the pointer to `p` and presses there, if that is on the tray.
+bool press_on_tray(POINT p, bool right) {
+    mouse(p);
+    Sleep(80);
+    if (!on_tray(p)) {
+        return false;
+    }
+    mouse(p, right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN);
+    mouse(p, right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP);
+    Sleep(200);
+    return true;
+}
+
+// Finds the demo's icon the way a person would: on the taskbar, or behind
+// its "Show hidden icons" chevron (^), where Windows 11 puts a new app's icon
+// until the user pins it. Explorer can be slow to list its buttons or to open
+// the flyout, so every step is looked at again until a deadline.
+class TrayIcon {
+  public:
+    explicit TrayIcon(const Demo &d) : d_(d) {}
+
+    // The icon, on screen and no longer moving (the flyout slides in).
+    Element find(int ms = 25000) {
+        const ULONGLONG start = GetTickCount64();
+        Element icon;
+        wait_for([&] {
+            icon = visible_icon();
+            // Explorer gets a moment to place the icon before the flyout is tried.
+            if (!icon && GetTickCount64() - start > 2000 && open_flyout() == nullptr) {
+                press_chevron();
+                icon = visible_icon();
+            }
+            if (!icon) {
+                return false;
+            }
+            const RECT before = rect_of(icon);
+            Sleep(120);
+            const RECT after = rect_of(icon);
+            return after.right > after.left && after.bottom > after.top && EqualRect(&before, &after) != FALSE;
+        }, ms);
+        return icon;
+    }
+
+    // Finds the icon again (the flyout closes when another window comes to
+    // the front) and clicks it. Waits for a window lying over it, such as a
+    // notification, to go away; a click that was sent is never repeated.
+    bool click(bool right) {
+        for (int i = 0; i < 5; ++i) {
+            const Element icon = find();
+            if (!icon) {
+                return false;
+            }
+            if (press_on_tray(center_of(icon), right)) {
+                return true;
+            }
+            Sleep(1000);
+        }
+        return false;
+    }
+
+    // What the search saw, for a failed run's log.
+    void explain() const {
+        size_t elements = 0;
+        const std::vector<HWND> bars = windows_of_class(kTaskbarClass);
+        for (HWND h : bars) {
+            elements += d_.u.all(d_.u.of(h)).size();
+        }
+        note(fmt("taskbars: %zu, with %zu UI Automation elements; \"Show hidden icons\" button: seen %d time(s), "
+                 "pressed %d time(s); flyout: opened %d time(s), %s now",
+                 bars.size(), elements, seen_, pressed_, opened_, open_flyout() != nullptr ? "open" : "closed"));
+        for (HWND h : windows_of_class(L"MiyovUITrayWindow")) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            if (pid == d_.pi.dwProcessId) {
+                NOTIFYICONIDENTIFIER id{};
+                id.cbSize = sizeof(id);
+                id.hWnd = h;
+                id.uID = 1; // kTrayIconId in desktop_win32.cpp
+                RECT r{};
+                const HRESULT hr = Shell_NotifyIconGetRect(&id, &r);
+                note(fmt("Explorer %s the demo's icon (Shell_NotifyIconGetRect 0x%08lX, at %ld,%ld)",
+                         SUCCEEDED(hr) ? "has" : "does not have", static_cast<unsigned long>(hr), r.left, r.top));
+                return;
+            }
+        }
+        note("the demo has no tray window");
+    }
+
+  private:
+    // The whole tooltip, not a prefix: the demo's own taskbar button may be
+    // called "MiyovUI desktop demo - 1 running window".
+    Element visible_icon() const {
+        std::vector<HWND> places = windows_of_class(kTaskbarClass);
+        if (HWND flyout = open_flyout()) {
+            places.push_back(flyout);
+        }
+        for (HWND h : places) {
+            const Element e = d_.u.find(d_.u.of(h), L"MiyovUI desktop demo");
             if (e) {
                 return e;
             }
         }
+        return {};
     }
-    return {};
-}
 
-// Windows 11 puts a new app's icon behind the taskbar's "Show hidden icons" chevron
-// until the user pins it: open that flyout, as a person would.
-bool open_hidden_icons(Uia &u) {
-    for (HWND h = FindWindowExW(nullptr, nullptr, L"Shell_TrayWnd", nullptr); h != nullptr;
-         h = FindWindowExW(nullptr, h, L"Shell_TrayWnd", nullptr)) {
-        for (const Element &e : u.all(u.of(h))) {
-            std::wstring n = name_of(e);
-            for (wchar_t &c : n) {
-                c = static_cast<wchar_t>(towlower(c));
+    Element chevron() const {
+        for (HWND h : windows_of_class(kTaskbarClass)) {
+            for (const Element &e : d_.u.all(d_.u.of(h), UIA_ButtonControlTypeId)) {
+                std::wstring n = name_of(e);
+                for (wchar_t &c : n) {
+                    c = static_cast<wchar_t>(towlower(c));
+                }
+                // The button has a different name on each taskbar: "Show Hidden Icons" on
+                // Windows 11 22H2 and later, "Notification Chevron" on Windows 10's.
+                if (contains(n, L"hidden icons") || contains(n, L"notification chevron")) {
+                    return e;
+                }
             }
-            if (contains(n, L"hidden icons") && invoke(e)) {
-                Sleep(800);
-                return true;
+        }
+        return {};
+    }
+
+    // One try at opening the flyout: through UI Automation, and every second
+    // time (or when that is refused) with a real click.
+    void press_chevron() {
+        const Element e = chevron();
+        if (!e) {
+            return;
+        }
+        ++seen_;
+        const bool by_mouse = seen_ % 2 == 0;
+        if ((!by_mouse && invoke(e)) || press_on_tray(center_of(e), false)) {
+            ++pressed_;
+            // Long enough that the next try does not close a flyout that is still opening.
+            if (wait_for([] { return open_flyout() != nullptr; }, 3000)) {
+                ++opened_;
+                note("the icon is behind the taskbar's \"" + narrow(name_of(e)) + "\" button: opened the flyout");
             }
         }
     }
-    return false;
-}
+
+    const Demo &d_;
+    int seen_ = 0;
+    int pressed_ = 0;
+    int opened_ = 0;
+};
 
 void step_tray(Demo &d) {
     std::puts("---- 3. tray icon");
-    Element icon;
-    wait_for([&] {
-        icon = find_tray_button(d.u);
-        return static_cast<bool>(icon);
-    }, 3000);
-    if (!icon && open_hidden_icons(d.u)) {
-        note("the icon is behind \"Show hidden icons\" (Windows 11): opened the flyout");
-        wait_for([&] {
-            icon = find_tray_button(d.u);
-            return static_cast<bool>(icon);
-        }, 4000);
-    }
+    TrayIcon tray(d);
+    const Element icon = tray.find();
     check(static_cast<bool>(icon), "the tray icon is in the notification area, named by its tooltip (\"" +
                                        narrow(name_of(icon)) + "\")");
     if (!icon) {
+        tray.explain();
         return;
     }
-    const RECT r = rect_of(icon);
-    const bool on_screen = r.right > r.left && r.bottom > r.top;
-    if (on_screen) {
-        click(center_of(icon), false, true);
-    } else {
-        note("the icon is in the hidden overflow area: activating it through UI Automation");
-        invoke(icon);
-    }
-    check(d.status_has(L"Tray icon clicked"), "clicking it reaches the app (status: Tray icon clicked)");
-    // The menu: secondary click (or the context-menu key path through UIA).
-    if (on_screen) {
-        click(center_of(icon), true, true);
-    } else {
-        auto l = pattern<IUIAutomationLegacyIAccessiblePattern>(icon, UIA_LegacyIAccessiblePatternId);
-        note("no on-screen icon to right-click: the menu is not checked");
-        (void)l;
+    const bool clicked = tray.click(false);
+    check(clicked && d.status_has(L"Tray icon clicked"), "clicking it reaches the app (status: Tray icon clicked)");
+    if (!clicked || !tray.click(true)) {
+        check(false, "the tray icon can be clicked (nothing lies over it)");
+        tray.explain();
         return;
     }
     HWND menu = nullptr;
