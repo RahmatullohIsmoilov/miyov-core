@@ -110,7 +110,8 @@ jobs:
             for v in base pr; do
               b=build; [ $v = base ] && b=../base/build
               for exe in widget_gallery widget_pack_gallery hello_window; do
-                echo "run $i $v $exe: $($b/tests/bench_framework.exe --startup $b/examples/$exe.exe --startup 2>&1 | grep -o 'cold.*ms)' )"
+                # As ctest runs it on Windows: the real window and Direct2D.
+                echo "run $i $v $exe: $(env -u VEXEL_WINDOW_BACKEND -u VEXEL_RENDER_BACKEND $b/tests/bench_framework.exe --startup $b/examples/$exe.exe --startup 2>&1 | grep -o 'cold.*ms)' )"
               done
               out=$(VEXEL_SCALE=1.5 VEXEL_BENCH_VERBOSE=1 $b/tests/bench_framework.exe 2>&1 || true)
               echo "run $i $v scale1.5: $(echo "$out" | grep -E '^scale 1.5: [0-9]+ widgets' | sed 's/.*frames: //') | $(echo "$out" | grep -E 'worst frame during' | sed 's/.*during: //')"
@@ -127,7 +128,7 @@ jobs:
           for i in 1 2 3; do
             for v in base pr; do
               b=build; [ $v = base ] && b=../base/build
-              echo "== $v widget_pack_gallery"; $b/examples/widget_pack_gallery.exe --startup 2>&1 | tail -4
+              echo "== $v widget_pack_gallery (real window)"; env -u VEXEL_WINDOW_BACKEND -u VEXEL_RENDER_BACKEND $b/examples/widget_pack_gallery.exe --startup 2>&1 | tail -30
             done
           done
 
