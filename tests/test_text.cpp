@@ -455,6 +455,35 @@ void test_cjk_and_complex(Fixture &f) {
     VX_CHECK_EQ(vx_utf8_next_grapheme(crlf.data(), crlf.size(), 4), 4U);
     VX_CHECK_EQ(vx_utf8_prev_grapheme(crlf.data(), crlf.size(), 0), 0U);
 
+    // Common-script text takes a shortcut past the segmenter, one code point
+    // at a time; a mark or joiner that follows must still join the cluster.
+    const std::string plain = "a\xD0\xB6\xE4\xB8\xAD\xE2\x80\x94\xCE\xA9 "; // a ж 中 — Ω space
+    const size_t plain_ends[] = {1U, 3U, 6U, 9U, 11U, 12U};
+    size_t at = 0;
+    for (size_t end : plain_ends) {
+        VX_CHECK_EQ(vx_utf8_next_grapheme(plain.data(), plain.size(), at), end);
+        at = end;
+    }
+    struct Joined {
+        const char *text;
+        size_t cluster;
+    };
+    const Joined joined[] = {
+        {"\xD0\xB4\xD2\x83x", 4U},         // Cyrillic + combining titlo (U+0483)
+        {"\xE3\x81\x8B\xE3\x82\x99x", 6U}, // hiragana + voiced sound mark (U+3099)
+        {"\xE4\xB8\xAD\xEF\xB8\x8Fx", 6U}, // ideograph + variation selector 16
+        {"\xD0\xB6\xE2\x80\x8Dx", 5U},     // Cyrillic + zero width joiner
+        {"\xC3\xA9\xCC\x81x", 4U},         // precomposed e acute + combining acute
+        {"a\xE3\x80\xAAx", 4U},            // ASCII + ideographic tone mark (U+302A)
+    };
+    for (const Joined &jc : joined) {
+        const std::string t = jc.text;
+        VX_CHECK_EQ(vx_utf8_next_grapheme(t.data(), t.size(), 0), jc.cluster);
+    }
+    const std::string cyr_crlf = "\xD0\xB6\r\n";
+    VX_CHECK_EQ(vx_utf8_next_grapheme(cyr_crlf.data(), cyr_crlf.size(), 0), 2U);
+    VX_CHECK_EQ(vx_utf8_next_grapheme(cyr_crlf.data(), cyr_crlf.size(), 2), 4U);
+
     // CRLF and lone CR are line separators; the caret never lands inside.
     vx_text_layout *cr = f.layout(crlf);
     VX_CHECK_EQ(metrics(cr).line_count, 2U);
