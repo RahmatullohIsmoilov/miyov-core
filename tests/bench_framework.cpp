@@ -22,10 +22,13 @@
 // are only printed. VEXEL_SCALE sets the display scale (headless backend);
 // VEXEL_BENCH_VERBOSE lists every frame over 4 ms with its cause.
 //
-// Frames the OS took the thread away from (Linux): a frame over budget whose
-// thread CPU time (user + kernel, page faults included) is under budget and
-// during which the thread was switched out is not the framework's cost but
-// the machine's (VM preemption, writeback after a rebuild). Such frames are
+// Frames the OS took the thread away from: a frame over budget whose thread
+// CPU time (user + kernel, page faults included) is under budget and during
+// which the thread was switched out is not the framework's cost but the
+// machine's (VM preemption, writeback after a rebuild, another program on a
+// desktop PC). Linux counts the switches; Windows has no per-thread switch
+// count, so there the wall time the thread spent off the CPU is the evidence
+// (CPU time from the thread's cycle count: GetThreadTimes ticks at 15.6 ms). Such frames are
 // listed with their evidence and left out of the enforced worst; more than
 // kMaxStalls of them still fails, and CPU over budget always fails.
 //
@@ -79,13 +82,50 @@ constexpr size_t kMaxStalls = 3;
 // What the calling thread used so far: CPU time and how often it left the CPU.
 struct ThreadUse {
     double cpu_ms = -1.0; // -1: not measured on this platform
-    long switches = 0;    // voluntary + involuntary context switches
+    long switches = 0;    // voluntary + involuntary context switches; -1: not counted
     long major_faults = 0;
 };
 
+#if defined(_WIN32)
+// Cycles of thread CPU time per millisecond: QueryThreadCycleTime counts the
+// invariant TSC while the thread runs. Measured once by spinning 3 x 10 ms;
+// the fastest spin is the one the OS didn't interrupt.
+double thread_cycles_per_ms() {
+    static const double rate = [] {
+        LARGE_INTEGER freq{};
+        QueryPerformanceFrequency(&freq);
+        double best = 0.0;
+        for (int i = 0; i < 3; ++i) {
+            LARGE_INTEGER q0{};
+            LARGE_INTEGER q1{};
+            ULONG64 c0 = 0;
+            ULONG64 c1 = 0;
+            QueryPerformanceCounter(&q0);
+            QueryThreadCycleTime(GetCurrentThread(), &c0);
+            do {
+                QueryPerformanceCounter(&q1);
+            } while (static_cast<double>(q1.QuadPart - q0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart) <
+                     10.0);
+            QueryThreadCycleTime(GetCurrentThread(), &c1);
+            const double ms = static_cast<double>(q1.QuadPart - q0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart);
+            best = std::max(best, static_cast<double>(c1 - c0) / ms);
+        }
+        return best;
+    }();
+    return rate;
+}
+#endif
+
 ThreadUse thread_use() {
     ThreadUse u;
-#if defined(__linux__)
+#if defined(_WIN32)
+    ULONG64 cycles = 0;
+    const double rate = thread_cycles_per_ms();
+    if (rate > 0.0 && QueryThreadCycleTime(GetCurrentThread(), &cycles)) {
+        u.cpu_ms = static_cast<double>(cycles) / rate;
+        u.switches = -1;
+    }
+#elif defined(__linux__)
     timespec ts{};
     rusage ru{};
     if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 && getrusage(RUSAGE_THREAD, &ru) == 0) {
@@ -297,7 +337,8 @@ class Bench {
         const double lat_ms = static_cast<double>(after.last_present_ns - t0) / 1.0e6;
         const bool over = after.last_frame_ms >= kFrameBudgetMs || (count_latency && lat_ms > kLatencyBudgetMs);
         const bool stalled = over && cpu_ms >= 0.0 && cpu_ms < kFrameBudgetMs * 0.5 &&
-                             wall_ms - cpu_ms > kFrameBudgetMs * 0.5 && (switched > 0 || faulted > 0);
+                             wall_ms - cpu_ms > kFrameBudgetMs * 0.5 &&
+                             (switched > 0 || faulted > 0 || u0.switches < 0);
         if (stalled) {
             stalls.push_back(Stall{phase_, wall_ms, cpu_ms, switched, faulted});
         } else {
@@ -442,9 +483,14 @@ class Bench {
                     kLatencyBudgetMs);
         std::printf("%s: worst frame during: %s\n", name, worst_phase_);
         for (const Stall &st : stalls) {
-            std::printf("%s: stalled by the OS during %s: %.2f ms wall, %.2f ms on the CPU, %ld context "
-                        "switch(es), %ld major fault(s); not enforced\n",
-                        name, st.phase, st.wall_ms, st.cpu_ms, st.switches, st.major_faults);
+            if (st.switches < 0) {
+                std::printf("%s: stalled by the OS during %s: %.2f ms wall, %.2f ms on the CPU; not enforced\n",
+                            name, st.phase, st.wall_ms, st.cpu_ms);
+            } else {
+                std::printf("%s: stalled by the OS during %s: %.2f ms wall, %.2f ms on the CPU, %ld context "
+                            "switch(es), %ld major fault(s); not enforced\n",
+                            name, st.phase, st.wall_ms, st.cpu_ms, st.switches, st.major_faults);
+            }
         }
         const std::string path = vx_test::test_env("VEXEL_BENCH_REPORT");
         if (!path.empty()) {
