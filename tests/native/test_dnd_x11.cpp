@@ -125,6 +125,7 @@ struct Foreign {
     // Source side.
     Window source = 0;
     bool got_status = false;
+    int statuses = 0; // XdndStatus messages since got_status was reset
     bool accepted = false;
     Atom status_action = 0;
     bool got_finished = false;
@@ -262,6 +263,7 @@ struct Foreign {
         if (cm.window == source) {
             if (cm.message_type == status) {
                 got_status = true;
+                ++statuses;
                 accepted = (cm.data.l[1] & 1L) != 0;
                 status_action = static_cast<Atom>(cm.data.l[4]);
             } else if (cm.message_type == finished) {
@@ -466,6 +468,7 @@ void test_from_outside(AppWindow &b) {
     XSetSelectionOwner(g_x.d, g_x.selection, g_x.source, CurrentTime);
     const long flags = 5L << 24;
     g_x.got_status = false;
+    g_x.statuses = 0;
     g_x.got_finished = false;
     g_x.send(b.xid, g_x.enter, static_cast<long>(g_x.source), flags, static_cast<long>(g_x.uri_list),
              static_cast<long>(g_x.utf8), static_cast<long>(g_x.text_utf8));
@@ -473,6 +476,10 @@ void test_from_outside(AppWindow &b) {
              static_cast<long>(g_x.copy));
     check(pump_until([] { return g_x.got_status; }), "foreign source: B answers XdndStatus");
     check(g_x.accepted && g_x.status_action == g_x.copy, "XdndStatus accepts with XdndActionCopy");
+    // The status waits for the app's DRAG_ENTER answer: one per position, not
+    // a refusal followed by the answer (which a source may read first).
+    pump_for(50);
+    check(g_x.statuses == 1, "one XdndStatus for the XdndPosition, sent after the app answered");
     const vx_event *en = last(b.rec, VX_EVENT_DRAG_ENTER);
     check(en != nullptr && !en->data.drag.from_self &&
               en->data.drag.formats == (VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES),

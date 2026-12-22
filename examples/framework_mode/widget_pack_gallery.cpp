@@ -98,6 +98,9 @@ struct Gallery {
     double cpu0 = 0.0;
     vx_probe::WakeupSnapshot wake0;
     Clock::time_point t0{};
+    uint64_t frames0 = 0;
+    uint64_t input0 = 0; // last_input_ns when the measurement began
+    int attempts = 0;
     int phase = 0;
 };
 
@@ -535,9 +538,24 @@ double wakeups_between(const vx_probe::WakeupSnapshot &a, const vx_probe::Wakeup
 }
 
 void begin_measure(Gallery &g) {
+    vx_ui_frame_stats st{};
+    st.struct_size = sizeof(st);
+    vx_ui_window_get_frame_stats(g.win, &st);
+    g.frames0 = st.frames;
+    g.input0 = st.last_input_ns;
     g.cpu0 = vx_probe::process_cpu_seconds();
     g.wake0 = vx_probe::wakeup_snapshot(false);
     g.t0 = Clock::now();
+}
+
+// Input reached the window during the measurement (the real window on
+// Windows sits under the person's cursor): it was not idle, so the numbers
+// say nothing about the budget. Returns true when that happened.
+bool input_during_measure(Gallery &g) {
+    vx_ui_frame_stats st{};
+    st.struct_size = sizeof(st);
+    vx_ui_window_get_frame_stats(g.win, &st);
+    return st.last_input_ns != g.input0;
 }
 
 // Returns false if over budget. Both modes check the idle CPU and wakeup
@@ -566,6 +584,15 @@ bool end_measure(Gallery &g, double memory_budget_mb, const char *what) {
             std::printf("  thread %lu %-20s wakeups %llu\n", t.id, t.name.c_str(),
                         static_cast<unsigned long long>(t.switches >= before ? t.switches - before : 0U));
         }
+    }
+    if (!ok) {
+        vx_ui_frame_stats st{};
+        st.struct_size = sizeof(st);
+        vx_ui_window_get_frame_stats(g.win, &st);
+        std::printf("  during the measurement: %llu frame(s) presented, %s\n",
+                    static_cast<unsigned long long>(st.frames - g.frames0),
+                    st.last_input_ns != g.input0 ? "mouse or keyboard input on the window (it was not idle)"
+                                                 : "no mouse or keyboard input");
     }
     std::printf("%s\n", ok ? "PASS" : "FAIL: over budget");
     return ok;
@@ -755,6 +782,15 @@ void measure_step(vx_app *app, void *) {
         begin_measure(g);
         const double secs = load ? g.opt.measure_load : g.opt.measure_idle;
         vx_app_add_timer(app, static_cast<uint32_t>(secs * 1000.0), 0, measure_step, nullptr, nullptr);
+        return;
+    }
+    if (input_during_measure(g) && ++g.attempts < 3) {
+        // Not idle: someone used the mouse or keyboard on the window. Settle
+        // and measure again (at most 3 times).
+        std::printf("%s: mouse or keyboard input reached the window during the measurement; measuring again\n",
+                    load ? "load" : "idle");
+        g.phase = 1;
+        vx_app_add_timer(app, static_cast<uint32_t>(settle_seconds() * 1000.0), 0, measure_step, nullptr, nullptr);
         return;
     }
     const bool ok = load ? end_measure(g, kLoadMemoryBudgetMb, "load") : end_measure(g, kIdleMemoryBudgetMb, "idle");

@@ -189,6 +189,7 @@ class X11Window final : public NativeWindow {
     vx_result start_drag(const DragPayload &payload, uint32_t actions) override;
     void cancel_drag() override;
     void drop_action_changed() override;
+    void events_dispatched() override;
     // XDND (drag and drop, version 5): true when the event was a drag event.
     bool handle_xdnd(XEvent &ev);
     // Input method (re)connected or gone (XIM server started or died).
@@ -211,6 +212,9 @@ class X11Window final : public NativeWindow {
         uint32_t formats = 0;
         uint32_t allowed = 0;
         bool entered = false; // VX_EVENT_DRAG_ENTER posted
+        // An XdndPosition waits for its XdndStatus until the app's callback
+        // for the DRAG_ENTER / DRAG_OVER has run (and maybe answered).
+        bool status_pending = false;
         vx_point position{0.0f, 0.0f};
         uint32_t modifiers = 0;
         bool dropping = false; // XdndDrop received, reading the data
@@ -1944,6 +1948,7 @@ vx_result X11Window::set_drop_target(uint32_t formats) {
 // ---- XDND target ---------------------------------------------------------------------
 
 void X11Window::send_status() {
+    drop_.status_pending = false;
     if (drop_.source == 0) {
         return;
     }
@@ -1956,6 +1961,16 @@ void X11Window::send_status() {
 
 void X11Window::drop_action_changed() {
     if (drop_.source != 0 && drop_.entered && !drop_.dropping) {
+        send_status();
+    }
+}
+
+// One XdndStatus per XdndPosition, sent once the app had its say: sending it
+// right after queuing a DRAG_ENTER refused the drag (the new drag's answer is
+// NONE until the callback runs), and the answer came as a second status that
+// a source may take for the next position's.
+void X11Window::events_dispatched() {
+    if (drop_.status_pending && drop_.source != 0 && !drop_.dropping) {
         send_status();
     }
 }
@@ -2189,7 +2204,7 @@ bool X11Window::handle_xdnd(XEvent &ev) {
         post_drag(window_, drop_.entered ? VX_EVENT_DRAG_OVER : VX_EVENT_DRAG_ENTER, drop_.position, drop_.formats,
                   drop_.allowed, 0);
         drop_.entered = true;
-        send_status();
+        drop_.status_pending = true; // sent by events_dispatched() or the app's answer
         return true;
     }
     if (cm.message_type == p.xdnd[X11Platform::kXdndLeave]) {

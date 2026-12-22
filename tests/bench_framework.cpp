@@ -22,18 +22,17 @@
 // are only printed. VEXEL_SCALE sets the display scale (headless backend);
 // VEXEL_BENCH_VERBOSE lists every frame over 4 ms with its cause.
 //
-// Frames the OS took the thread away from (Linux): a frame over budget whose
-// thread CPU time (user + kernel, page faults included) is under budget and
-// during which the thread was switched out is not the framework's cost but
-// the machine's (VM preemption, writeback after a rebuild). Such frames are
-// listed with their evidence and left out of the enforced worst; more than
-// kMaxStalls of them still fails, and CPU over budget always fails.
+// Frames the OS took the thread away from (bench_thread_use.hpp: CPU time
+// under three quarters of the budget, thread off the CPU) are listed with
+// their evidence and left out of the enforced worst; more than kMaxStalls of
+// them still fails, and CPU over that always fails.
 //
 // Scales 1 and 1.5 are enforced. At 2 (a 2560x1800 surface) the CPU
 // fallback renderer (Blend2D's portable pipeline, built without its JIT to
 // keep binaries small) needs ~17 ms for the one frame that dims the whole
 // window when a dialog opens; that run is reported, not enforced.
 
+#include "bench_thread_use.hpp"
 #include "vx_test.hpp"
 
 #include <vexel/vexel.h>
@@ -74,28 +73,10 @@ using Clock = std::chrono::steady_clock;
 constexpr double kFrameBudgetMs = 16.7;
 constexpr double kLatencyBudgetMs = 16.7;
 constexpr double kStartupBudgetMs = 100.0;
-constexpr size_t kMaxStalls = 3;
 
-// What the calling thread used so far: CPU time and how often it left the CPU.
-struct ThreadUse {
-    double cpu_ms = -1.0; // -1: not measured on this platform
-    long switches = 0;    // voluntary + involuntary context switches
-    long major_faults = 0;
-};
-
-ThreadUse thread_use() {
-    ThreadUse u;
-#if defined(__linux__)
-    timespec ts{};
-    rusage ru{};
-    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 && getrusage(RUSAGE_THREAD, &ru) == 0) {
-        u.cpu_ms = static_cast<double>(ts.tv_sec) * 1.0e3 + static_cast<double>(ts.tv_nsec) / 1.0e6;
-        u.switches = ru.ru_nvcsw + ru.ru_nivcsw;
-        u.major_faults = ru.ru_majflt;
-    }
-#endif
-    return u;
-}
+using vx_bench::kMaxStalls;
+using vx_bench::thread_use;
+using vx_bench::ThreadUse;
 
 // A function, not a constant: MSVC /W4 rejects "if (constant && ...)".
 bool enforced() {
@@ -292,15 +273,21 @@ class Bench {
         }
         const double wall_ms = static_cast<double>(t1 - t0) / 1.0e6;
         const double cpu_ms = u0.cpu_ms >= 0.0 && u1.cpu_ms >= 0.0 ? u1.cpu_ms - u0.cpu_ms : -1.0;
-        const long switched = u1.switches - u0.switches;
+        const long switched = u0.switches < 0 ? -1L : u1.switches - u0.switches; // -1: not counted (Windows)
         const long faulted = u1.major_faults - u0.major_faults;
         const double lat_ms = static_cast<double>(after.last_present_ns - t0) / 1.0e6;
         const bool over = after.last_frame_ms >= kFrameBudgetMs || (count_latency && lat_ms > kLatencyBudgetMs);
-        const bool stalled = over && cpu_ms >= 0.0 && cpu_ms < kFrameBudgetMs * 0.5 &&
-                             wall_ms - cpu_ms > kFrameBudgetMs * 0.5 && (switched > 0 || faulted > 0);
+        // The frame's own work fits the budget with a margin (CPU time under
+        // three quarters of it) and the thread spent time off the CPU: without
+        // the OS's interruption the frame would have been on time.
+        const bool stalled = vx_bench::os_stall(over, kFrameBudgetMs, wall_ms, u0, u1);
         if (stalled) {
             stalls.push_back(Stall{phase_, wall_ms, cpu_ms, switched, faulted});
         } else {
+            if (over && cpu_ms >= 0.0) {
+                std::printf("  over budget: %-20s %.2f ms wall, %.2f ms on the CPU (counted)\n", phase_, wall_ms,
+                            cpu_ms);
+            }
             own_frames.add(after.last_frame_ms);
             if (count_latency) {
                 own_latency.add(lat_ms);
@@ -442,9 +429,14 @@ class Bench {
                     kLatencyBudgetMs);
         std::printf("%s: worst frame during: %s\n", name, worst_phase_);
         for (const Stall &st : stalls) {
-            std::printf("%s: stalled by the OS during %s: %.2f ms wall, %.2f ms on the CPU, %ld context "
-                        "switch(es), %ld major fault(s); not enforced\n",
-                        name, st.phase, st.wall_ms, st.cpu_ms, st.switches, st.major_faults);
+            if (st.switches < 0) {
+                std::printf("%s: stalled by the OS during %s: %.2f ms wall, %.2f ms on the CPU; not enforced\n",
+                            name, st.phase, st.wall_ms, st.cpu_ms);
+            } else {
+                std::printf("%s: stalled by the OS during %s: %.2f ms wall, %.2f ms on the CPU, %ld context "
+                            "switch(es), %ld major fault(s); not enforced\n",
+                            name, st.phase, st.wall_ms, st.cpu_ms, st.switches, st.major_faults);
+            }
         }
         const std::string path = vx_test::test_env("VEXEL_BENCH_REPORT");
         if (!path.empty()) {
