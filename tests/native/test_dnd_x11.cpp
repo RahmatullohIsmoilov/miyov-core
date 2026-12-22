@@ -416,9 +416,27 @@ void test_between_windows(AppWindow &a, AppWindow &b) {
                   en->data.drag.formats == (VX_DRAG_FORMAT_TEXT | VX_DRAG_FORMAT_FILES) &&
                   en->data.drag.actions == (VX_DRAG_ACTION_COPY | VX_DRAG_ACTION_MOVE),
               "DRAG_ENTER: from this process, text and files, copy and move allowed");
+        // The source sends one XdndPosition at a time and the next only after
+        // B's XdndStatus, so the moves made while one was answered arrive as
+        // one more position after the glide ends: wait for that one (the
+        // pointer's last position, B's center) before reading it. On a slow
+        // machine the first DRAG_OVER can still be at B's left edge.
+        const bool arrived = pump_until([&] {
+            const vx_event *o = last(b.rec, VX_EVENT_DRAG_OVER);
+            return o != nullptr && o->data.drag.position.x > 150.0f && o->data.drag.position.x < 250.0f;
+        });
+        bool inside = count(b.rec, VX_EVENT_DRAG_OVER) > 0;
+        for (const vx_event &e : b.rec.events) {
+            if (e.type == VX_EVENT_DRAG_OVER) {
+                // Every position is in B's coordinates: inside its 400 px.
+                inside = inside && e.data.drag.position.x >= 0.0f && e.data.drag.position.x < 400.0f;
+            }
+        }
         const vx_event *ov = last(b.rec, VX_EVENT_DRAG_OVER);
-        check(ov != nullptr && ov->data.drag.position.x > 150.0f && ov->data.drag.position.x < 250.0f,
-              "DRAG_OVER position is B-relative");
+        char what[96];
+        std::snprintf(what, sizeof(what), "DRAG_OVER position is B-relative (last x %.0f, want about 200)",
+                      ov != nullptr ? static_cast<double>(ov->data.drag.position.x) : -1.0);
+        check(arrived && inside, what);
         g_x.button(false);
         check(pump_until([&] { return count(a.rec, VX_EVENT_DRAG_FINISHED) == 1; }), "A gets DRAG_FINISHED");
         const vx_event *fin = last(a.rec, VX_EVENT_DRAG_FINISHED);
