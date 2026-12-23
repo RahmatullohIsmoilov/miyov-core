@@ -574,6 +574,13 @@ if(WIN32)
             set_tests_properties(native.features.win32 PROPERTIES
                 LABELS native TIMEOUT 300 RUN_SERIAL TRUE)
         endif()
+        # Precise waits and frames at 120 Hz with a real window.
+        if(TARGET test_frame_clock)
+            add_test(NAME native.frame_clock.win32 COMMAND test_frame_clock)
+            set_tests_properties(native.frame_clock.win32 PROPERTIES
+                LABELS native TIMEOUT 120 RUN_SERIAL TRUE
+                ENVIRONMENT "MIYOV_WINDOW_BACKEND=win32;MIYOV_RENDER_BACKEND=software")
+        endif()
         # The text_editor example read from another process, like Narrator.
         if(TARGET text_editor)
             miyov_add_native_test(test_text_editor_uia_win32 SOURCES native/test_text_editor_uia_win32.cpp
