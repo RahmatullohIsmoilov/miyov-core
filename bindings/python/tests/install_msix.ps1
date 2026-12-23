@@ -5,8 +5,8 @@
 # and removes it. For CI machines: needs an administrator, and makes Windows
 # trust a certificate for the time of the test.
 #
-# Usage: install_msix.ps1 <package.msix> <identity name> <publisher> <program>
-param([string]$Package, [string]$Name, [string]$Publisher, [string]$Program)
+# Usage: install_msix.ps1 <package.msix> <identity name> <publisher>
+param([string]$Package, [string]$Name, [string]$Publisher)
 $ErrorActionPreference = "Stop"
 
 $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
@@ -27,9 +27,34 @@ try {
     # Not in AppData: Windows gives an MSIX app a private copy of that.
     $answer = Join-Path $env:PUBLIC "miyov-msix-answer.json"
     Remove-Item $answer -ErrorAction SilentlyContinue
-    $process = Start-Process (Join-Path $installed.InstallLocation $Program) -ArgumentList "`"$answer`"" -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "the app failed: $($process.ExitCode)" }
-    if (-not (Test-Path $answer)) { throw "the app did not run" }
+    # As the Start menu does it: Windows runs these programs only that way.
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+[ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IApplicationActivationManager {
+    [PreserveSig]
+    int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string app, [MarshalAs(UnmanagedType.LPWStr)] string arguments,
+                            uint options, out uint process);
+}
+[ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+class ApplicationActivationManager { }
+public static class Activation {
+    public static uint Start(string app, string arguments) {
+        uint process;
+        Marshal.ThrowExceptionForHR(((IApplicationActivationManager)new ApplicationActivationManager())
+            .ActivateApplication(app, arguments, 0, out process));
+        return process;
+    }
+}
+"@
+    $id = [Activation]::Start("$($installed.PackageFamilyName)!App", "`"$answer`"")
+    for ($i = 0; $i -lt 600 -and -not (Test-Path $answer); $i++) { Start-Sleep -Milliseconds 100 }
+    Wait-Process -Id $id -Timeout 60 -ErrorAction SilentlyContinue
+    if (-not (Test-Path $answer)) {
+        Get-WinEvent -LogName "Microsoft-Windows-AppModel-Runtime/Admin" -MaxEvents 10 | Format-List TimeCreated, Message
+        throw "the app did not run"
+    }
     Get-Content $answer
     Remove-Item $answer
     Remove-AppxPackage $installed.PackageFullName
