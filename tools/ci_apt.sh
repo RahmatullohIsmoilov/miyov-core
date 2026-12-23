@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The MiyovUI Authors
+#
+# CI: installs Ubuntu packages. The mirror sometimes stops in the middle of a
+# download, which would hold up a job for hours, so downloads get a time limit
+# and are tried again; apt goes on where the last attempt stopped.
+#
+# Usage: tools/ci_apt.sh <package>...
+set -eu
+# Not needed, and its server is often slow.
+sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+
+again() {
+    for attempt in 1 2 3 4 5; do
+        if sudo timeout --kill-after=10 120 "$@" -o Acquire::Retries=3 -o Acquire::http::Timeout=20; then
+            return 0
+        fi
+        echo "attempt $attempt did not finish: $*"
+        sleep 5
+    done
+    return 1
+}
+
+again apt-get update
+again apt-get install -y --download-only "$@"
+sudo apt-get install -y "$@"

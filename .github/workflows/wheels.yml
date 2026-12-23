@@ -40,8 +40,7 @@ jobs:
       - name: Wayland protocol files for the build container
         if: runner.os == 'Linux'
         run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
-          sudo apt-get update && sudo apt-get install -y wayland-protocols
+          tools/ci_apt.sh wayland-protocols
           cp -r /usr/share/wayland-protocols .ci-deps/wayland-protocols
       - uses: actions/setup-python@v6
         with:
