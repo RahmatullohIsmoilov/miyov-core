@@ -128,3 +128,11 @@ jobs:
           python -m pip install -q --no-index --find-links wheelhouse --pre miyov-ui
           miyov package --help
           python bindings/python/tests/test_package.py "$(python -c 'import sysconfig; print(sysconfig.get_path("platlib"))')" --install
+      - name: The same on Fedora, where the .rpm is installed
+        if: runner.os == 'Linux'
+        run: >
+          docker run --rm -v "$PWD:/src:ro" -e PIP_BREAK_SYSTEM_PACKAGES=1 fedora:latest
+          sh -ec "dnf install -y -q python3-pip rpm-build binutils;
+          python3 -m pip install -q --no-index --find-links /src/wheelhouse miyov-ui --pre;
+          cd /tmp; python3 /src/bindings/python/tests/test_package.py
+          \"\$(python3 -c 'import miyov, pathlib; print(pathlib.Path(miyov.__file__).parent.parent)')\" --install"
