@@ -64,8 +64,9 @@ dnf install -y libX11-devel wayland-devel libxkbcommon-devel fontconfig-devel vu
 environment = { CMAKE_ARGS = "-DMIYOV_REQUIRE_LINUX_BACKENDS=ON -DMIYOV_WAYLAND_PROTOCOLS_DIR=/project/.ci-deps/wayland-protocols" }
 
 # delvewheel puts the C++ runtime DLL, which Python does not bring, into the
-# wheel.
+# wheel. dcomp.dll belongs to Windows 8 and later; delvewheel only knows the
+# ones of Windows 7.
 [tool.cibuildwheel.windows]
 environment = { CMAKE_GENERATOR = "Ninja" }
 before-build = "pip install delvewheel"
-repair-wheel-command = "delvewheel repair -w {dest_dir} {wheel}"
+repair-wheel-command = "delvewheel repair --exclude dcomp.dll -w {dest_dir} {wheel}"
