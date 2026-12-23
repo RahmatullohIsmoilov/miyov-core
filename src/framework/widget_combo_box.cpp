@@ -63,6 +63,7 @@ class ComboBox final : public mv_widget {
             return;
         }
         mv_layout_style st{};
+        st.struct_size = sizeof(st);
         mv_layout_node_get_style(input_->node, &st);
         st.flex_grow = 1.0f;
         st.flex_shrink = 1.0f;
@@ -70,8 +71,8 @@ class ComboBox final : public mv_widget {
         st.min_width = mv_dimension{60.0f, MV_UNIT_POINTS};
         mv_layout_node_set_style(input_->node, &st);
         try {
-            input_->connections.push_back(Connection{0xC0B0C0B0U, MV_WIDGET_ON_CHANGE, child_changed, this});
-            input_->connections.push_back(Connection{0xC0B0C0B1U, MV_WIDGET_ON_SUBMIT, child_changed, this});
+            input_->connections.push_back(Connection{0xC0B0C0B0U, MV_WIDGET_EVENT_CHANGE, child_changed, this});
+            input_->connections.push_back(Connection{0xC0B0C0B1U, MV_WIDGET_EVENT_SUBMIT, child_changed, this});
         } catch (const std::bad_alloc &) {
         }
         if (input_->a11y != nullptr) {
@@ -128,11 +129,11 @@ class ComboBox final : public mv_widget {
 
     // From the text field.
     void input_signal(uint32_t signal) {
-        if (signal == MV_WIDGET_ON_SUBMIT) {
+        if (signal == MV_WIDGET_EVENT_SUBMIT) {
             if (open_) {
                 close();
             }
-            emit(MV_WIDGET_ON_SUBMIT);
+            emit(MV_WIDGET_EVENT_SUBMIT);
             return;
         }
         if (syncing_ || input_ == nullptr) {
@@ -156,7 +157,7 @@ class ComboBox final : public mv_widget {
         }
         update_value();
         notify_text_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
         update_a11y();
     }
 
@@ -447,7 +448,7 @@ class ComboBox final : public mv_widget {
             return close();
         case MV_A11Y_ACTION_SET_VALUE:
             mv_widget_set_text(this, a.value.c_str());
-            emit(MV_WIDGET_ON_CHANGE);
+            emit(MV_WIDGET_EVENT_CHANGE);
             return true;
         case MV_A11Y_ACTION_FOCUS:
             if (input_ != nullptr && input_->can_focus()) {
@@ -558,7 +559,7 @@ class ComboBox final : public mv_widget {
         update_a11y();
         if (!same || was_open) {
             notify_text_binding();
-            emit(MV_WIDGET_ON_CHANGE);
+            emit(MV_WIDGET_EVENT_CHANGE);
         }
     }
     void move_highlight(long i) {

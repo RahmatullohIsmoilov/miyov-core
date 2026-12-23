@@ -21,8 +21,8 @@
 #      on Xvfb, weston and a Win32 window). Results go to the job summary.
 #   7. Vulkan renderer (forced; AUTO only uses it on a real GPU) runs on lavapipe with the Khronos
 #      validation layer; any validation error fails the job.
-#   8. MIYOV_BUILD_PYTHON builds the nanobind skeleton and imports it on
-#      Windows and Linux (full bindings are Phase 4).
+#   8. MIYOV_BUILD_PYTHON builds the nanobind module and tests it on
+#      Windows and Linux.
 #   9. Native chrome tests (tests/native, label "native"): real windows driven
 #      by SendInput on Windows and XTest + openbox on Xvfb, covering most of
 #      docs/checklists/phase-1.md automatically.
@@ -53,6 +53,9 @@
 #      reduced motion, five languages, the print dialog and the PDF, the
 #      inspector, what Orca and Narrator read and hear), and the Python
 #      job's native.hot_reload.* edits ui.py under a real window.
+#  13. Shared libraries: only mv_* functions exported, the ABI baseline
+#      (tests/abi_layout.inc) unchanged, and an installed copy used through
+#      find_package(MiyovCore) by a separate app and its plugin.
 
 name: CI
 
@@ -303,6 +306,43 @@ jobs:
           MIYOV_RENDER_BACKEND=software ./build/examples/hello_window.exe --opaque --measure-idle 5 | tee sw.txt || true
           echo "| ${{ matrix.name }} | direct2d opaque | $(grep "^idle" opaque.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
           echo "| ${{ matrix.name }} | software (gdi) | $(grep "^idle" sw.txt || true) |" >> "$GITHUB_STEP_SUMMARY"
+
+  # Shared libraries (BUILD_SHARED_LIBS=ON), which apps that load plugins
+  # need: the whole suite again, only mv_* functions exported (exports.*),
+  # and an installed copy used by a separate project through
+  # find_package(MiyovCore), with a plugin it loads (install.consumer).
+  shared:
+    name: Shared libraries (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch the AccessKit archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
+      - name: Install backend headers
+        if: runner.os == 'Linux'
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES
+      - name: Set up MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          -DMIYOV_REQUIRE_LINUX_BACKENDS=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        shell: bash
+        # Windows looks for the DLLs on PATH.
+        run: PATH="$PWD/build:$PATH" ctest --test-dir build --output-on-failure -LE native
 
   # Real IME typing: installs the Japanese (Microsoft IME) and Chinese
   # Simplified (Microsoft Pinyin) keyboards on the runner, then types

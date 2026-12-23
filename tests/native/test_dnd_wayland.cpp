@@ -145,10 +145,13 @@ mv_window *open_window(const char *title, Recorder *rec, mv_window *owner = null
         return nullptr;
     }
     mv_window_set_event_callback(w, on_event, rec);
+    mv_surface_desc canvas_surface{};
+    canvas_surface.struct_size = sizeof(canvas_surface);
+    mv_window_get_surface(w, &canvas_surface);
     mv_canvas_desc cdesc{};
     cdesc.struct_size = sizeof(cdesc);
     cdesc.backend = MV_RENDER_BACKEND_AUTO;
-    mv_window_get_surface(w, &cdesc.surface);
+    cdesc.surface = &canvas_surface;
     if (mv_canvas_create(&cdesc, &rec->canvas) != MV_OK) {
         rec->canvas = nullptr;
     }

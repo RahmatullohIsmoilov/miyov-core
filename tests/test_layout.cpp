@@ -29,7 +29,7 @@ class Tree {
 
 mv_layout_style style() {
     mv_layout_style s;
-    mv_layout_style_init(&s);
+    mv_layout_style_init(&s, sizeof(s));
     return s;
 }
 
@@ -143,7 +143,8 @@ void test_style_and_dirty() {
     s.direction = MV_FLEX_COLUMN;
     s.row_gap = 4.0f;
     MV_CHECK_EQ(mv_layout_node_set_style(child, &s), MV_OK);
-    mv_layout_style out;
+    mv_layout_style out{};
+    out.struct_size = sizeof(out);
     MV_CHECK_EQ(mv_layout_node_get_style(child, &out), MV_OK);
     MV_CHECK_EQ(out.direction, static_cast<uint32_t>(MV_FLEX_COLUMN));
     MV_CHECK(mv_layout_node_is_dirty(t.root())); // dirtiness propagates up

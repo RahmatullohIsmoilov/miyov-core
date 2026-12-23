@@ -58,7 +58,7 @@ class TextInput final : public mv_widget {
         anchor_ = std::min(anchor_, text.size());
         invalidate();
         update_a11y();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
 
     // ---- painting -----------------------------------------------------------------
@@ -172,7 +172,7 @@ class TextInput final : public mv_widget {
             return false;
         case MV_KEY_ENTER:
         case MV_KEY_KP_ENTER:
-            emit(MV_WIDGET_ON_SUBMIT);
+            emit(MV_WIDGET_EVENT_SUBMIT);
             return true;
         default:
             break;
@@ -453,7 +453,7 @@ class TextInput final : public mv_widget {
         invalidate();
         update_a11y();
         notify_text_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
 
     void insert(const std::string &s, Edit edit) {

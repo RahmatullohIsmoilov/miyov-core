@@ -164,7 +164,7 @@ MV_TEXT_API void mv_text_context_destroy(mv_text_context *context);
 
 /* Rasterization mode for glyphs drawn from now on (cached glyphs of the old
  * mode are dropped). */
-MV_TEXT_API mv_result mv_text_set_antialias(mv_text_context *context,
+MV_TEXT_API mv_result mv_text_context_set_antialias(mv_text_context *context,
                                            uint32_t mode);
 
 /* Drop the glyph atlas and cached system font lookups. Fonts and layouts

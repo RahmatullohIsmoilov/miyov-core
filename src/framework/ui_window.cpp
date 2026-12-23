@@ -12,6 +12,7 @@
 // all happens while nothing changes.
 
 #include <ui_internal.hpp>
+#include <miyov_abi.hpp>
 
 #include <algorithm>
 #include <initializer_list>
@@ -194,7 +195,7 @@ mv_result UiWindow::init(const mv_ui_window_desc &desc) {
     root_node.reset(rn);
     root->node = rn;
     mv_layout_style st{};
-    mv_layout_style_init(&st);
+    mv_layout_style_init(&st, sizeof(st));
     st.direction = MV_FLEX_COLUMN;
     st.row_gap = 10.0f;
     st.align_items = MV_ALIGN_START;
@@ -216,11 +217,13 @@ mv_result UiWindow::init(const mv_ui_window_desc &desc) {
         shown = show_native();
     }
 
+    mv_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
+    mv_window_get_surface(window, &surface);
     mv_canvas_desc cd{};
     cd.struct_size = sizeof(cd);
     cd.backend = MV_RENDER_BACKEND_AUTO;
-    cd.surface.struct_size = sizeof(cd.surface);
-    mv_window_get_surface(window, &cd.surface);
+    cd.surface = &surface;
     if (const mv_result r = mv_canvas_create(&cd, &canvas); r != MV_OK) {
         return r;
     }
@@ -1129,7 +1132,7 @@ void UiWindow::handle_mouse_button(const mv_event_mouse &m) {
 }
 
 void UiWindow::handle_wheel(const mv_event_wheel &wheel) {
-    mv_point p{0.0f, 0.0f};
+    const mv_point p = wheel.position;
     // The wheel goes to what is under the pointer: use the hovered widget.
     for (mv_widget *w = hover; w != nullptr; w = w->parent) {
         if (w->on_wheel(wheel, p)) {
@@ -1595,7 +1598,12 @@ mv_result mv_ui_window_create(mv_app *app, const mv_ui_window_desc *desc, mv_ui_
     if (out_window != nullptr) {
         *out_window = nullptr;
     }
-    if (app == nullptr || desc == nullptr || out_window == nullptr || desc->struct_size < sizeof(mv_ui_window_desc) ||
+    mv_ui_window_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (app == nullptr || out_window == nullptr ||
         desc->width <= 0 || desc->height <= 0) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
@@ -1717,10 +1725,10 @@ mv_result mv_ui_window_remove_shortcut(mv_ui_window *window, uint32_t shortcut_i
 }
 
 bool mv_ui_window_dispatch_event(mv_ui_window *window, const mv_event *event) {
-    if (window == nullptr || event == nullptr) {
+    mv_event ev;
+    if (window == nullptr || !miyov::abi::read(event, ev)) {
         return false;
     }
-    mv_event ev = *event;
     ev.window = window->window;
     return window->handle_event(ev);
 }
@@ -1747,11 +1755,9 @@ mv_result mv_ui_window_update(mv_ui_window *window) {
 }
 
 mv_result mv_ui_window_get_frame_stats(const mv_ui_window *window, mv_ui_frame_stats *out_stats) {
-    if (window == nullptr || out_stats == nullptr || out_stats->struct_size < sizeof(mv_ui_frame_stats)) {
+    if (window == nullptr || !miyov::abi::write(out_stats, window->stats)) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
-    *out_stats = window->stats;
-    out_stats->struct_size = sizeof(mv_ui_frame_stats);
     return MV_OK;
 }
 

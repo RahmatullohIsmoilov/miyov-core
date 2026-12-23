@@ -412,7 +412,7 @@ class TextArea final : public mv_widget {
         update_scroll_extent();
         invalidate();
         update_a11y();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
 
     void placed_self(mv_point &offset) override {
@@ -569,7 +569,7 @@ class TextArea final : public mv_widget {
         case MV_KEY_ENTER:
         case MV_KEY_KP_ENTER:
             if (ctrl) {
-                emit(MV_WIDGET_ON_SUBMIT); // Ctrl+Enter submits, Enter breaks the line
+                emit(MV_WIDGET_EVENT_SUBMIT); // Ctrl+Enter submits, Enter breaks the line
                 return true;
             }
             insert("\n", Edit::None);
@@ -933,7 +933,7 @@ class TextArea final : public mv_widget {
         invalidate();
         update_a11y();
         notify_text_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
     void insert(const std::string &s, Edit edit) {
         if (edit == Edit::None || edit != last_edit_ || caret_ != anchor_) {

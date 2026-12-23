@@ -179,6 +179,7 @@ class WaylandWindow final : public NativeWindow {
     void pointer_motion(double x, double y, bool buttons_down);
     void pointer_button(uint32_t serial, uint32_t button, bool pressed);
     void pointer_leave();
+    mv_point pointer_position() const { return mv_point{logical_x, logical_y}; }
     float logical_x = 0.0f;
     float logical_y = 0.0f;
 
@@ -1417,6 +1418,7 @@ void WaylandPlatform::on_pointer_axis(uint32_t axis, wl_fixed_t value) {
         ev.data.wheel.delta_x = notches;
     }
     ev.data.wheel.modifiers = modifiers;
+    ev.data.wheel.position = pointer_focus_->pointer_position();
     post_event(pointer_focus_->window(), ev);
 }
 

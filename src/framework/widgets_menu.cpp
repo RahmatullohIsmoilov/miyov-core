@@ -226,7 +226,7 @@ class Menu final : public mv_widget {
             parent->update_a11y();
             parent->invalidate();
         }
-        emit(MV_WIDGET_ON_CLOSE);
+        emit(MV_WIDGET_EVENT_CLOSE);
         return true;
     }
     bool is_open() const override { return open_; }
@@ -571,7 +571,7 @@ class Menu final : public mv_widget {
             e.flags ^= MV_MENU_ITEM_CHECKED;
         }
         chosen_ = i;
-        emit(MV_WIDGET_ON_ACTIVATE);
+        emit(MV_WIDGET_EVENT_ACTIVATE);
     }
     void choose(long i) {
         close();

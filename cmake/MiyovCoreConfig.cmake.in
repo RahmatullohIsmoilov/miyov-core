@@ -1,0 +1,9 @@
+# find_package(MiyovCore 0.1 REQUIRED)
+# target_link_libraries(app PRIVATE Miyov::ui)      Framework mode
+# target_link_libraries(app PRIVATE Miyov::window)  one Library mode module
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+include("${CMAKE_CURRENT_LIST_DIR}/MiyovCoreTargets.cmake")
+check_required_components(MiyovCore)

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The MiyovUI Authors
 #
-# Phase 2 dependencies of miyov-text. All are built from source as static
+# Dependencies of miyov-text. All are built from source as static
 # libraries at pinned versions (FetchContent), so the same code runs on every
 # platform and nothing extra has to be installed. Offline builds: point
 # FETCHCONTENT_SOURCE_DIR_<NAME> at a checkout.

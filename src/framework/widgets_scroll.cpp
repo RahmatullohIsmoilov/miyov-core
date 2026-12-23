@@ -32,7 +32,7 @@ class ScrollView final : public mv_widget {
         if (mv_layout_node_create(&n) == MV_OK) {
             content_.reset(n);
             mv_layout_style st{};
-            mv_layout_style_init(&st);
+            mv_layout_style_init(&st, sizeof(st));
             st.direction = MV_FLEX_COLUMN;
             st.row_gap = 8.0f;
             st.align_items = MV_ALIGN_START;
@@ -205,7 +205,7 @@ class ScrollView final : public mv_widget {
         invalidate();
         window->request_layout();
         update_a11y();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
 
     LayoutPtr content_;
@@ -235,6 +235,7 @@ class ListView final : public mv_widget {
 
     void apply_default_style() {
         mv_layout_style st{};
+        st.struct_size = sizeof(st);
         mv_layout_node_get_style(node, &st);
         st.height = mv_dimension{280.0f, MV_UNIT_POINTS};
         st.width = mv_dimension{320.0f, MV_UNIT_POINTS};
@@ -313,7 +314,7 @@ class ListView final : public mv_widget {
         case MV_KEY_KP_ENTER:
         case MV_KEY_SPACE:
             if (selected_ >= 0) {
-                emit(MV_WIDGET_ON_ACTIVATE);
+                emit(MV_WIDGET_EVENT_ACTIVATE);
             } else {
                 select(0, true);
             }
@@ -343,7 +344,7 @@ class ListView final : public mv_widget {
         if (row >= 0) {
             select(row, true);
             if (e.clicks >= 2) {
-                emit(MV_WIDGET_ON_ACTIVATE);
+                emit(MV_WIDGET_EVENT_ACTIVATE);
             }
         }
         return false;
@@ -551,7 +552,7 @@ class ListView final : public mv_widget {
             window->sync_a11y_focus();
         }
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
         (void)from_user;
     }
     void ensure_visible(long row) {

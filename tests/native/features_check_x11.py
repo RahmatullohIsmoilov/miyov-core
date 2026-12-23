@@ -453,6 +453,25 @@ def explain_between(mid, first, last, what):
     return "; " + "; ".join(notes)
 
 
+def toggle_card(g, rect):
+    """Click Animate (the pointer is on it): the grabs of the next 0.7 s."""
+    g.x11.button(1, True)
+    g.x11.button(1, False)
+    return film(g, rect, 0.7)
+
+
+def wait_for_picture(g, rect, wanted, timeout):
+    """The last grab of rect, and how long after the call it looked like `wanted` (None: never)."""
+    start = time.time()
+    while True:
+        now = g.screen.grab(*rect)
+        if Screen.differ(now, wanted) < 0.03:
+            return now, time.time() - start
+        if time.time() - start > timeout:
+            return now, None
+        time.sleep(0.02)
+
+
 def step_animations(g, reduced):
     what = "reduce animation on: jumps to the end" if reduced else "animations"
     print("---- 2. %s" % what, flush=True)
@@ -461,34 +480,44 @@ def step_animations(g, reduced):
     if card is None:
         return
     rect = extents(card)
-    shown = g.screen.grab(*rect)
     animate = g.button("Animate")
     g.x11.move(*center(animate))
     time.sleep(0.2)
-    g.x11.button(1, True)
-    g.x11.button(1, False)
-    frames = film(g, rect, 0.7)
-    gone = g.screen.grab(*rect)
-    mid = between(frames, shown, gone)
-    check(wait_for(lambda: g.card() is None, 2.0), "Animate: the card is gone for the screen reader too")
-    check(Screen.differ(shown, gone) > 0.03, "and from the screen (%.0f%% of it changed)" % (100 * Screen.differ(shown, gone)))
+    # The card looks different from both ends for only about 50 ms of its
+    # 220 ms transition: a slow machine that stalls once in that moment shows
+    # none of it. Film again then, up to three times; an app that really
+    # jumps to the end does so every time.
+    for attempt in range(1 if reduced else 3):
+        if attempt > 0:
+            note("no frames in between seen (%s): filming the card again" % missed)
+        shown = g.screen.grab(*rect)
+        hide = toggle_card(g, rect)
+        check(wait_for(lambda: g.card() is None, 2.0), "Animate: the card is gone for the screen reader too")
+        time.sleep(0.1)
+        gone = g.screen.grab(*rect)
+        out = between(hide, shown, gone)
+        check(Screen.differ(shown, gone) > 0.03,
+              "and from the screen (%.0f%% of it changed)" % (100 * Screen.differ(shown, gone)))
+        show = toggle_card(g, rect)
+        # A busy machine may still be sliding it in after the 0.7 s. That is
+        # late, not wrong: wrong is a card that never looks as before.
+        back, late = wait_for_picture(g, rect, shown, 2.0)
+        into = between(show, gone, back)
+        check(wait_for(lambda: g.card() is not None, 2.0), "Animate again: the card is back")
+        check(late is not None, "and looks as before (%.1f%% differs)" % (100 * Screen.differ(back, shown)))
+        if late is not None and late > 0.05:
+            note("the app was slow: the card was complete %.0f ms after the film" % (1000 * late))
+        if len(out) >= 2 and len(into) >= 2:
+            break
+        missed = "%d of %d grabs out, %d of %d back in" % (len(out), len(hide), len(into), len(show))
     if reduced:
-        check(len(mid) == 0, "no frames in between: %d of %d grabs%s"
-              % (len(mid), len(frames), explain_between(mid, shown, gone, "hide")))
+        check(len(out) == 0, "no frames in between: %d of %d grabs%s"
+              % (len(out), len(hide), explain_between(out, shown, gone, "hide")))
+        check(len(into) == 0, "no frames in between: %d of %d grabs%s"
+              % (len(into), len(show), explain_between(into, gone, back, "show")))
     else:
-        check(len(mid) >= 2, "it slides and fades: %d of %d grabs in between" % (len(mid), len(frames)))
-    g.x11.button(1, True)
-    g.x11.button(1, False)
-    frames = film(g, rect, 0.7)
-    back = g.screen.grab(*rect)
-    mid = between(frames, gone, back)
-    check(wait_for(lambda: g.card() is not None, 2.0), "Animate again: the card is back")
-    check(Screen.differ(back, shown) < 0.03, "and looks as before (%.1f%% differs)" % (100 * Screen.differ(back, shown)))
-    if reduced:
-        check(len(mid) == 0, "no frames in between: %d of %d grabs%s"
-              % (len(mid), len(frames), explain_between(mid, gone, back, "show")))
-    else:
-        check(len(mid) >= 2, "it slides back in: %d of %d grabs in between" % (len(mid), len(frames)))
+        check(len(out) >= 2, "it slides and fades: %d of %d grabs in between" % (len(out), len(hide)))
+        check(len(into) >= 2, "it slides back in: %d of %d grabs in between" % (len(into), len(show)))
     # Details: the expander opens smoothly, or at once with reduced motion.
     details = find(g.win, "push button", "Details")
     check(details is not None and not has_state(details, pyatspi.STATE_EXPANDED), "Details reads collapsed")

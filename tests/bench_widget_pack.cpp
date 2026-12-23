@@ -118,11 +118,12 @@ mv_widget *add(mv_widget *parent, uint32_t kind, const char *text = nullptr) {
 
 void grow(mv_widget *w) {
     mv_layout_style st{};
-    mv_widget_get_style(w, &st);
+    st.struct_size = sizeof(st);
+    mv_widget_get_layout_style(w, &st);
     st.flex_grow = 1.0f;
     st.flex_shrink = 1.0f;
     st.align_self = MV_ALIGN_STRETCH;
-    mv_widget_set_style(w, &st);
+    mv_widget_set_layout_style(w, &st);
 }
 
 size_t cell_text(size_t row, size_t column, char *buffer, size_t size, void *) {
@@ -402,7 +403,14 @@ class Bench {
             std::printf("  font file opened: %-14s frame #%zu opened %u font file(s)\n", p.widget,
                         p.frames.ms.size() + 1U, faces_after - faces_before);
         }
-        if (font_pages_after > font_pages_before) {
+        // Pages can also land here from the read-ahead, on a slow disk that
+        // paused longer than settle_font_reads() waits. The frame read them
+        // itself, or waited for them, only if its thread took a major page
+        // fault or left the CPU.
+        if (font_pages_after > font_pages_before && u1.major_faults == u0.major_faults && u1.switches == u0.switches) {
+            std::printf("  late font read-ahead: %-14s %zu page(s) landed during frame #%zu, which didn't wait\n",
+                        p.widget, font_pages_after - font_pages_before, p.frames.ms.size() + 1U);
+        } else if (font_pages_after > font_pages_before) {
             ++frames_reading_fonts;
             std::printf("  font read from disk: %-14s frame #%zu read %zu page(s), %.2f ms\n", p.widget,
                         p.frames.ms.size() + 1U, font_pages_after - font_pages_before,
@@ -756,7 +764,7 @@ int main() {
     {
         Bench b;
         b.build();
-        mv_widget_connect(b.button, MV_WIDGET_ON_ACTIVATE, on_upload, b.progress, nullptr);
+        mv_widget_connect(b.button, MV_WIDGET_EVENT_ACTIVATE, on_upload, b.progress, nullptr);
         b.run();
         b.report(name.c_str());
     }

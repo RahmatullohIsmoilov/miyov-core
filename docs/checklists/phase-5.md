@@ -7,7 +7,7 @@ Phase 5 connects MiyovUI to the desktop around it:
    `TaskDialogIndirect` (MessageBoxW as fallback) on their own STA thread.
    Linux uses the XDG Desktop Portal over D-Bus, then `kdialog` or `zenity`.
    It needs no GTK in-process. Where none of them exists, Framework mode
-   shows its own built-in dialogs (`mv_ui_file_dialog`, `mv_ui_message_box`).
+   shows its own built-in dialogs (`mv_ui_file_dialog_show`, `mv_ui_message_box_show`).
 2. **Tray icon with a menu** (`Shell_NotifyIconW` on Windows,
    StatusNotifierItem + `com.canonical.dbusmenu` on Linux) and **OS
    notifications** (WinRT toasts on Windows, `org.freedesktop.Notifications`

@@ -414,6 +414,7 @@ struct PrintArgs {
     std::string output;
     std::string printer;
     mv_ui_print_desc desc{};
+    mv_print_job_desc job{};
 };
 
 void fill_print(PrintArgs &a, App &app, nb::object draw_page, uint32_t pages, const std::string &title,
@@ -435,13 +436,14 @@ void fill_print(PrintArgs &a, App &app, nb::object draw_page, uint32_t pages, co
     d.userdata = cb;
     d.on_done = print_done_trampoline;
     d.margin_mm = margin_mm;
-    d.job.struct_size = sizeof(d.job);
-    d.job.title = d.title;
-    d.job.output_file = a.output.empty() ? nullptr : a.output.c_str();
-    d.job.printer = a.printer.empty() ? nullptr : a.printer.c_str();
-    d.job.dpi = dpi;
-    d.job.copies = copies;
-    d.job.flags = (landscape ? static_cast<uint32_t>(MV_PRINT_LANDSCAPE) : 0U) |
+    a.job.struct_size = sizeof(a.job);
+    d.job = &a.job;
+    a.job.title = d.title;
+    a.job.output_file = a.output.empty() ? nullptr : a.output.c_str();
+    a.job.printer = a.printer.empty() ? nullptr : a.printer.c_str();
+    a.job.dpi = dpi;
+    a.job.copies = copies;
+    a.job.flags = (landscape ? static_cast<uint32_t>(MV_PRINT_LANDSCAPE) : 0U) |
                   (grayscale ? static_cast<uint32_t>(MV_PRINT_GRAYSCALE) : 0U);
 }
 
@@ -494,8 +496,8 @@ void register_phase6(nb::module_ &mod, nb::class_<App> &app_cls, nb::class_<Wind
     for (const auto &k : kinds) {
         kind.attr(k.first) = k.second;
     }
-    nb::module_ sig = nb::borrow<nb::module_>(mod.attr("Signal"));
-    sig.attr("SELECT") = static_cast<uint32_t>(MV_WIDGET_ON_SELECT);
+    nb::module_ sig = nb::borrow<nb::module_>(mod.attr("WidgetEvent"));
+    sig.attr("SELECT") = static_cast<uint32_t>(MV_WIDGET_EVENT_SELECT);
     nb::module_ role = nb::borrow<nb::module_>(mod.attr("Role"));
     const std::pair<const char *, uint32_t> roles[] = {
         {"TOOLBAR", MV_A11Y_ROLE_TOOLBAR},     {"STATUS", MV_A11Y_ROLE_STATUS},
@@ -636,7 +638,7 @@ void register_phase6(nb::module_ &mod, nb::class_<App> &app_cls, nb::class_<Wind
     mod.def("date_from_days", &date_from_days, nb::arg("days"));
 
     // ---- Value ----
-    nb::class_<Value>(mod, "Value", "A reactive number or text (mv_signal); bind it with Widget.bind.",
+    nb::class_<Value>(mod, "Signal", "A reactive number or text (mv_signal); bind it with Widget.bind.",
                       nb::type_slots(gc_slots<Value>()))
         .def("__init__", [](Value *self, nb::object app, nb::handle initial) { new (self) Value(app, initial); },
              nb::arg("app"), nb::arg("initial") = 0.0)
@@ -942,7 +944,7 @@ void register_phase6(nb::module_ &mod, nb::class_<App> &app_cls, nb::class_<Wind
             check(mv_widget_bind(w.get(), property, v && *v != nullptr ? (*v)->get() : nullptr), "mv_widget_bind");
             w.app()->raise_pending();
         }, nb::arg("property"), nb::arg("value").none(), "Follow a Value (two-way for inputs); None unbinds.")
-        .def("on_select", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_ON_SELECT, std::move(fn)); return w; })
+        .def("on_select", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_SELECT, std::move(fn)); return w; })
         .def("set_model", [](Widget &w, std::optional<Model *> model) {
             check(mv_widget_set_model(w.get(), model && *model != nullptr ? (*model)->get() : nullptr),
                   "mv_widget_set_model");

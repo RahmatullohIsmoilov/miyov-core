@@ -131,7 +131,7 @@ class Toast final : public mv_widget {
         unhook();
         window->layout_toasts();
         update_a11y();
-        emit(MV_WIDGET_ON_CLOSE);
+        emit(MV_WIDGET_EVENT_CLOSE);
     }
     mv_result set_action(const char *label) {
         try {
@@ -216,7 +216,7 @@ class Toast final : public mv_widget {
         if (!open_ || action_.empty()) {
             return;
         }
-        emit(MV_WIDGET_ON_ACTIVATE);
+        emit(MV_WIDGET_EVENT_ACTIVATE);
         close();
     }
     bool on_key(const mv_event_key &k) override {

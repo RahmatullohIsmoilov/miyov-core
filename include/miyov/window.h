@@ -56,10 +56,10 @@ enum mv_window_flags {
 };
 
 /* Window chrome presets (title bar, caption buttons, theme tokens).
- * Phase 1 records the preset and applies the platform frame (borderless,
- * DWM corners/shadow, hit testing). PHASE 0 PLACEHOLDER: drawing a preset's
- * title bar and caption buttons is the Layer 2 chrome presets' job
- * (Phase 3); until then the app draws them (see hello_window). */
+ * Library mode records the preset and applies the platform frame
+ * (borderless, DWM corners/shadow, hit testing); the app draws the title bar
+ * and caption buttons itself (see hello_window). Framework mode (ui.h)
+ * draws them for its windows. */
 enum mv_chrome_preset {
     MV_CHROME_NATIVE = 0, /* OS decorations. */
     MV_CHROME_NONE = 1,   /* Borderless, caller draws everything. */
@@ -75,13 +75,12 @@ typedef struct mv_window_desc {
     int32_t height;       /* logical pixels, > 0 */
     uint32_t flags;       /* enum mv_window_flags */
     uint32_t chrome;      /* enum mv_chrome_preset */
-    /* Phase 5. Optional owner (NULL = an ordinary top-level window). An
+    /* Optional owner (NULL = an ordinary top-level window). An
      * owned window (tool window, dialog, pop-out) stays above its owner,
      * has no taskbar entry of its own and is minimized and restored with it:
      * Win32 owner window (GWLP_HWNDPARENT), X11 WM_TRANSIENT_FOR, Wayland
      * xdg_toplevel.set_parent. Destroying the owner does not destroy owned
-     * windows: they become top-level. Callers built against the Phase 4
-     * header pass the smaller struct_size and get no owner. */
+     * windows: they become top-level. */
     mv_window *owner;
 } mv_window_desc;
 
@@ -138,7 +137,7 @@ enum mv_event_type {
      * when you need the position (UI Automation does not need it), and
      * Wayland does not tell clients where they are. */
     MV_EVENT_MOVE = 14,
-    /* Drag and drop (Phase 5), only for windows that are drop targets
+    /* Drag and drop, only for windows that are drop targets
      * (mv_window_set_drop_target). data.drag holds the pointer position,
      * the formats the dragged data offers and the actions its source
      * allows. Answer each ENTER / OVER with mv_window_set_drop_action():
@@ -285,6 +284,7 @@ typedef struct mv_event_wheel {
     float delta_x; /* notches; positive = right */
     float delta_y; /* notches; positive = away from the user (scroll up) */
     uint32_t modifiers;
+    mv_point position; /* pointer, logical, client-relative */
 } mv_event_wheel;
 
 typedef struct mv_event_key {
@@ -340,6 +340,7 @@ typedef struct mv_event {
         mv_event_ime ime;
         mv_event_move move;
         mv_event_drag drag;
+        uint64_t reserved[8]; /* room for later event types: 64 bytes */
     } data;
 } mv_event;
 
@@ -478,7 +479,7 @@ MV_WINDOW_API mv_result mv_window_activate(mv_window *window);
  * True when the system blurs what is behind the window's translucent pixels:
  * a MV_WINDOW_TRANSPARENT window on Windows 11 22H2+ that got the acrylic
  * backdrop, with "Transparency effects" on in Settings. False on Windows 10,
- * with transparency effects off, and on Linux (no blur protocol in Phase 1):
+ * with transparency effects off, and on Linux (no blur protocol):
  * translucent pixels then show the background unblurred, so draw a more
  * opaque fill. A change in Settings repaints the whole window, so read this
  * in the paint handler. Windows also shows a solid color instead of the
@@ -603,7 +604,7 @@ MV_WINDOW_API mv_result mv_clipboard_set_text(mv_window *window,
 MV_WINDOW_API size_t mv_clipboard_get_text(mv_window *window, char *buffer,
                                            size_t buffer_size);
 
-/* Owned windows (Phase 5) -------------------------------------------------- */
+/* Owned windows -------------------------------------------------- */
 
 /* Make `window` owned by `owner` (see mv_window_desc.owner), or a
  * top-level window again with NULL. A window cannot own itself or one of
@@ -611,7 +612,7 @@ MV_WINDOW_API size_t mv_clipboard_get_text(mv_window *window, char *buffer,
 MV_WINDOW_API mv_result mv_window_set_owner(mv_window *window, mv_window *owner);
 MV_WINDOW_API mv_window *mv_window_get_owner(const mv_window *window);
 
-/* Run on the UI thread (Phase 5) ----------------------------------------- */
+/* Run on the UI thread ----------------------------------------- */
 
 typedef void (*mv_loop_task_fn)(void *userdata);
 
@@ -633,7 +634,7 @@ MV_WINDOW_API mv_result mv_loop_post(mv_loop_task_fn task, void *userdata);
 MV_WINDOW_API void mv_loop_retain(void);
 MV_WINDOW_API void mv_loop_release(void);
 
-/* Drag and drop (Phase 5) --------------------------------------------------
+/* Drag and drop --------------------------------------------------
  *
  * Into the app: make a window a drop target for some formats; the OS then
  * sends MV_EVENT_DRAG_ENTER / OVER / LEAVE / DROP events while something
@@ -694,23 +695,6 @@ typedef struct mv_drag_data {
  */
 MV_WINDOW_API mv_result mv_window_start_drag(mv_window *window, const mv_drag_data *data,
                                              uint32_t allowed_actions);
-
-/*
- * Tests and automation: deliver a drag event to `window` as if the OS had
- * sent it, on any backend. `type` is MV_EVENT_DRAG_ENTER, DRAG_OVER,
- * DRAG_LEAVE or DROP; `data` (ENTER and DROP) replaces the window's drag
- * data; `allowed_actions` is the simulated source's set. A DROP carries
- * the action last set with mv_window_set_drop_action(), or none (then
- * the app sees DRAG_LEAVE, as for a refused OS drop). With `data` NULL the
- * payload of this process's running drag (mv_window_start_drag) is used,
- * and a DROP ends that drag (MV_EVENT_DRAG_FINISHED to its source); with no
- * such drag, an OVER or LEAVE keeps the formats of the ENTER's data. The
- * event is queued like an OS event. MV_ERROR_INVALID_STATE when the window
- * is not a drop target for any format of the data, or for a DROP, OVER or
- * LEAVE without an ENTER first.
- */
-MV_WINDOW_API mv_result mv_window_simulate_drop(mv_window *window, uint32_t type, mv_point position,
-                                                const mv_drag_data *data, uint32_t allowed_actions);
 
 MV_EXTERN_C_END
 

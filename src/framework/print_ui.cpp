@@ -10,6 +10,7 @@
 // memory and nothing while idle.
 
 #include <ui_internal.hpp>
+#include <miyov_abi.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -42,10 +43,12 @@ bool copy_doc(const mv_ui_print_desc &d, Doc &out) {
     out.draw_page = d.draw_page;
     out.userdata = d.userdata;
     out.on_done = d.on_done;
-    if (d.job.struct_size >= sizeof(mv_print_job_desc)) {
-        out.job = d.job;
-        out.printer = d.job.printer != nullptr ? d.job.printer : "";
-        out.output_file = d.job.output_file != nullptr ? d.job.output_file : "";
+    if (d.job != nullptr) {
+        if (!miyov::abi::read(d.job, out.job)) {
+            return false;
+        }
+        out.printer = out.job.printer != nullptr ? out.job.printer : "";
+        out.output_file = out.job.output_file != nullptr ? out.job.output_file : "";
     }
     out.job.struct_size = sizeof(mv_print_job_desc);
     out.job.title = nullptr;
@@ -90,14 +93,16 @@ mv_result render_page(App &app, const Doc &doc, uint32_t page, float scale, bool
     const PageGeometry g = geometry(doc);
     w = std::max<int32_t>(1, static_cast<int32_t>(std::lround(g.width_pt * scale)));
     h = std::max<int32_t>(1, static_cast<int32_t>(std::lround(g.height_pt * scale)));
+    mv_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
+    surface.kind = MV_SURFACE_HEADLESS;
+    surface.pixel_width = w;
+    surface.pixel_height = h;
+    surface.dpi_scale = scale;
     mv_canvas_desc cd{};
     cd.struct_size = sizeof(cd);
     cd.backend = MV_RENDER_BACKEND_SOFTWARE;
-    cd.surface.struct_size = sizeof(mv_surface_desc);
-    cd.surface.kind = MV_SURFACE_HEADLESS;
-    cd.surface.pixel_width = w;
-    cd.surface.pixel_height = h;
-    cd.surface.dpi_scale = scale;
+    cd.surface = &surface;
     mv_canvas *canvas = nullptr;
     mv_result r = mv_canvas_create(&cd, &canvas);
     if (r != MV_OK) {
@@ -259,12 +264,12 @@ struct Preview : std::enable_shared_from_this<Preview> {
         mv_image_set_pixels(image, w, h, w * 4, pixels.data(), false);
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(image, &st);
+        mv_widget_get_layout_style(image, &st);
         st.width = mv_dimension{g.width_pt * z, MV_UNIT_POINTS};
         st.height = mv_dimension{g.height_pt * z, MV_UNIT_POINTS};
         st.flex_shrink = 0.0f;
         st.align_self = MV_ALIGN_CENTER;
-        mv_widget_set_style(image, &st);
+        mv_widget_set_layout_style(image, &st);
         rendered_page = page;
         rendered_zoom = zoom;
         rendered_scale = scale;
@@ -387,7 +392,7 @@ struct Preview : std::enable_shared_from_this<Preview> {
         if (weak == nullptr) {
             return;
         }
-        if (mv_ui_file_dialog(static_cast<mv_app *>(app), static_cast<mv_ui_window *>(window), &d,
+        if (mv_ui_file_dialog_show(static_cast<mv_app *>(app), static_cast<mv_ui_window *>(window), &d,
                               [](const mv_dialog_result *res, void *u) {
                                   std::unique_ptr<std::weak_ptr<Preview>> wp(static_cast<std::weak_ptr<Preview> *>(u));
                                   std::shared_ptr<Preview> self = wp->lock();
@@ -412,8 +417,9 @@ struct Preview : std::enable_shared_from_this<Preview> {
         d.parent = mv_ui_window_native(static_cast<mv_ui_window *>(window));
         d.title = doc.title.c_str();
         d.page_count = doc.page_count;
-        d.initial = job_desc(doc, 0.0f);
-        d.initial.copies = static_cast<uint32_t>(std::max(1.0, mv_widget_get_value(copies)));
+        mv_print_job_desc initial = job_desc(doc, 0.0f);
+        d.initial = &initial;
+        initial.copies = static_cast<uint32_t>(std::max(1.0, mv_widget_get_value(copies)));
         auto *weak = new (std::nothrow) std::weak_ptr<Preview>(shared_from_this());
         if (weak == nullptr) {
             return;
@@ -516,7 +522,12 @@ using miyov::ui::UiWindow;
 extern "C" {
 
 mv_result mv_ui_print(mv_app *app, const mv_ui_print_desc *desc) {
-    if (app == nullptr || desc == nullptr || desc->struct_size < sizeof(mv_ui_print_desc)) {
+    mv_ui_print_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (app == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     auto doc = std::make_shared<miyov::ui::Doc>();
@@ -541,7 +552,12 @@ mv_result mv_ui_print_preview(mv_ui_window *owner, const mv_ui_print_desc *desc,
     if (out_window != nullptr) {
         *out_window = nullptr;
     }
-    if (owner == nullptr || desc == nullptr || desc->struct_size < sizeof(mv_ui_print_desc)) {
+    mv_ui_print_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (owner == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     App &app = owner->app;
@@ -574,10 +590,10 @@ mv_result mv_ui_print_preview(mv_ui_window *owner, const mv_ui_print_desc *desc,
     {
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(root, &st);
+        mv_widget_get_layout_style(root, &st);
         st.align_items = MV_ALIGN_STRETCH;
         st.row_gap = 4.0f;
-        mv_widget_set_style(root, &st);
+        mv_widget_set_layout_style(root, &st);
     }
     mv_widget *bar = add(root, MV_WIDGET_TOOLBAR);
     {
@@ -586,10 +602,10 @@ mv_result mv_ui_print_preview(mv_ui_window *owner, const mv_ui_print_desc *desc,
         // past the window's right edge, out of reach of the mouse.
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(bar, &st);
+        mv_widget_get_layout_style(bar, &st);
         st.wrap = MV_FLEX_WRAP;
         st.row_gap = 4.0f;
-        mv_widget_set_style(bar, &st);
+        mv_widget_set_layout_style(bar, &st);
     }
     add(bar, MV_WIDGET_LABEL, "Printer");
     p->printer = add(bar, MV_WIDGET_DROPDOWN);
@@ -635,13 +651,13 @@ mv_result mv_ui_print_preview(mv_ui_window *owner, const mv_ui_print_desc *desc,
     if (scroll != nullptr) {
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(scroll, &st);
+        mv_widget_get_layout_style(scroll, &st);
         st.flex_grow = 1.0f;
         st.flex_shrink = 1.0f;
         st.flex_basis = mv_dimension{0.0f, MV_UNIT_POINTS};
         st.align_items = MV_ALIGN_CENTER;
         st.padding = mv_edges{16.0f, 16.0f, 16.0f, 16.0f};
-        mv_widget_set_style(scroll, &st);
+        mv_widget_set_layout_style(scroll, &st);
     }
     p->image = add(scroll, MV_WIDGET_IMAGE);
     mv_image_set_fit(p->image, MV_IMAGE_FIT_STRETCH);
@@ -655,14 +671,14 @@ mv_result mv_ui_print_preview(mv_ui_window *owner, const mv_ui_print_desc *desc,
         return MV_ERROR_OUT_OF_MEMORY;
     }
     Preview *raw = p.get();
-    on(zoom_out, MV_WIDGET_ON_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.set_zoom(s.zoom - 1); });
-    on(zoom_in, MV_WIDGET_ON_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.set_zoom(s.zoom + 1); });
-    on(prev, MV_WIDGET_ON_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.go(-1, false); });
-    on(next, MV_WIDGET_ON_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.go(1, false); });
-    on(p->print_button, MV_WIDGET_ON_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.print(); });
-    on(sys, MV_WIDGET_ON_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.system_dialog(); });
-    on(close, MV_WIDGET_ON_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.finish(MV_ERROR_CANCELLED); });
-    on(p->orientation, MV_WIDGET_ON_CHANGE, raw,
+    on(zoom_out, MV_WIDGET_EVENT_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.set_zoom(s.zoom - 1); });
+    on(zoom_in, MV_WIDGET_EVENT_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.set_zoom(s.zoom + 1); });
+    on(prev, MV_WIDGET_EVENT_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.go(-1, false); });
+    on(next, MV_WIDGET_EVENT_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.go(1, false); });
+    on(p->print_button, MV_WIDGET_EVENT_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.print(); });
+    on(sys, MV_WIDGET_EVENT_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.system_dialog(); });
+    on(close, MV_WIDGET_EVENT_ACTIVATE, raw, [](Preview &s, mv_widget *) { s.finish(MV_ERROR_CANCELLED); });
+    on(p->orientation, MV_WIDGET_EVENT_CHANGE, raw,
        [](Preview &s, mv_widget *src) { s.set_landscape(mv_widget_get_value(src) >= 1.0); });
     struct Key {
         uint32_t key;

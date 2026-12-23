@@ -21,6 +21,7 @@
 #include "dbus.hpp" // miyov-window's D-Bus client, to tell the mock what to change
 
 #include <miyov/desktop.h>
+#include <miyov/testing.h>
 #include <miyov/window.h>
 
 #include <atomic>

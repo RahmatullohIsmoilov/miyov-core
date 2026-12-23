@@ -310,7 +310,7 @@ void notify(mv_model &m, uint32_t change, uint32_t row) {
         }
         if (b.selected != before) {
             write_row_signal(b);
-            w->emit(MV_WIDGET_ON_SELECT);
+            w->emit(MV_WIDGET_EVENT_SELECT);
         }
     }
     const std::vector<mv_model::Subscriber> subs = m.subscribers;
@@ -352,7 +352,7 @@ void row_signal_changed(mv_signal *s, void *userdata) {
     }
     b->selected = row;
     push_selection(*b);
-    b->widget->emit(MV_WIDGET_ON_SELECT);
+    b->widget->emit(MV_WIDGET_EVENT_SELECT);
 }
 
 void unbind_view(mv_widget *w) {
@@ -409,7 +409,7 @@ void model_view_changed(mv_widget *w) {
     }
     b.selected = row;
     write_row_signal(b);
-    w->emit(MV_WIDGET_ON_SELECT);
+    w->emit(MV_WIDGET_EVENT_SELECT);
 }
 
 void model_widget_gone(App &app, mv_widget *w) {
@@ -850,7 +850,7 @@ mv_result mv_widget_select_model_row(mv_widget *widget, uint32_t row_id) {
     b.selected = row_id;
     miyov::ui::push_selection(b);
     miyov::ui::write_row_signal(b);
-    widget->emit(MV_WIDGET_ON_SELECT);
+    widget->emit(MV_WIDGET_EVENT_SELECT);
     return MV_OK;
 }
 

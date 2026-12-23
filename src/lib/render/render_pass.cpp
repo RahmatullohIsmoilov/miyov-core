@@ -4,6 +4,7 @@
 // miyov-render: public plugin hook mv_register_render_pass().
 
 #include "render_impl.hpp"
+#include <miyov_abi.hpp>
 #include "miyov/miyov.h" // mv_render_pass_vtable + hook declarations
 
 #include <algorithm>
@@ -72,8 +73,12 @@ mv_result mv_register_render_pass(const mv_render_pass_vtable *vtable,
     if (out_id != nullptr) {
         *out_id = 0;
     }
-    if (vtable == nullptr || vtable->struct_size < sizeof(mv_render_pass_vtable) ||
-        vtable->name == nullptr || vtable->name[0] == '\0' || vtable->execute == nullptr) {
+    mv_render_pass_vtable given;
+    if (!miyov::abi::read(vtable, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    vtable = &given;
+    if (vtable->name == nullptr || vtable->name[0] == '\0' || vtable->execute == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     if (!mv_api_version_compatible(vtable->abi_version)) {

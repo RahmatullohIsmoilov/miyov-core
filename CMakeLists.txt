@@ -3,15 +3,14 @@
 #
 # miyov-core: Layer 1 (libmiyov) modules + Layer 2 (miyov-ui) framework.
 #
-# Phase 1: native windowing (Win32 / Wayland / X11) and the 2D renderer
-# (Direct2D / Vulkan / Blend2D). Install rules and the find_package(MiyovCore)
-# package for miyov-pro are added with the ABI freeze (Phase 4) / miyov-pro
-# (Phase 5).
+# Static libraries by default. BUILD_SHARED_LIBS=ON builds shared ones, which
+# apps that load plugins need, and adds install rules for
+# find_package(MiyovCore).
 
 cmake_minimum_required(VERSION 3.24)
 
 project(MiyovCore
-    VERSION 0.0.1
+    VERSION 0.1.0
     DESCRIPTION "MiyovUI core: dual-mode C++20/C11 GUI engine"
     HOMEPAGE_URL "https://miyovui.dev"
     LANGUAGES C CXX)
@@ -20,7 +19,7 @@ project(MiyovCore
 # Options
 # ---------------------------------------------------------------------------
 option(MIYOV_ENABLE_SANITIZERS "Build with AddressSanitizer + UndefinedBehaviorSanitizer (MSVC: ASan only)" OFF)
-option(MIYOV_BUILD_PYTHON "Build the nanobind Python module skeleton (full bindings: Phase 4)" OFF)
+option(MIYOV_BUILD_PYTHON "Build the nanobind Python module" OFF)
 option(MIYOV_BUILD_FRAMEWORK "Build the Layer 2 miyov-ui framework target" ON)
 option(MIYOV_BUILD_EXAMPLES "Build examples" ${PROJECT_IS_TOP_LEVEL})
 option(MIYOV_BUILD_TESTS "Build tests and CI gates (C11 header check, size gate)" ${PROJECT_IS_TOP_LEVEL})
@@ -58,6 +57,8 @@ if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYP
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
+include(CMakePackageConfigHelpers)
+include(GNUInstallDirs)
 include(MiyovCompilerOptions)
 include(MiyovPlatform)
 include(MiyovText)
@@ -84,8 +85,10 @@ function(miyov_add_module target tag private_dir)
     add_library(Miyov::${short_name} ALIAS ${target})
     target_include_directories(${target}
         PUBLIC
-            ${PROJECT_SOURCE_DIR}/include
+            "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+            "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
         PRIVATE
+            "${PROJECT_SOURCE_DIR}/src/common"
             ${private_dir})
     target_compile_definitions(${target} PRIVATE MV_BUILDING_${tag})
     if(NOT BUILD_SHARED_LIBS)
@@ -99,6 +102,17 @@ function(miyov_add_module target tag private_dir)
         VERSION ${PROJECT_VERSION}
         SOVERSION ${PROJECT_VERSION_MAJOR})
     miyov_configure_target(${target})
+    miyov_export_only_api(${target})
+    if(BUILD_SHARED_LIBS)
+        # Modules find each other next to themselves.
+        if(UNIX AND NOT APPLE)
+            set_target_properties(${target} PROPERTIES INSTALL_RPATH "$ORIGIN")
+        endif()
+        install(TARGETS ${target} EXPORT MiyovCoreTargets
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    endif()
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -145,7 +159,7 @@ if(WIN32)
         target_compile_definitions(${t} PRIVATE
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     endforeach()
-    # Phase 5: ole32/shell32/comctl32/shlwapi for drag and drop, dialogs and
+    # ole32/shell32/comctl32/shlwapi for drag and drop, dialogs and
     # the tray icon (WinRT toasts load combase.dll at run time).
     target_link_libraries(miyov-window PRIVATE user32 dwmapi advapi32 imm32 ole32 oleaut32 shell32 uuid gdi32
         comdlg32 winspool)
@@ -261,6 +275,25 @@ if(MIYOV_BUILD_FRAMEWORK)
             "${PROJECT_SOURCE_DIR}/src/framework/inspector.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/print_ui.cpp"
         DEPENDS miyov-window miyov-render miyov-text miyov-layout miyov-a11y)
+endif()
+
+# ---------------------------------------------------------------------------
+# find_package(MiyovCore): shared builds only. Static libraries would also
+# need HarfBuzz, FreeType, Blend2D and AccessKit installed for the linker.
+# ---------------------------------------------------------------------------
+if(BUILD_SHARED_LIBS)
+    set(miyov_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/MiyovCore")
+    install(DIRECTORY include/miyov DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(FILES LICENSE NOTICE DESTINATION ${CMAKE_INSTALL_DATADIR}/miyov-core)
+    install(EXPORT MiyovCoreTargets NAMESPACE Miyov:: DESTINATION ${miyov_cmake_dir})
+    configure_package_config_file(cmake/MiyovCoreConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/MiyovCoreConfig.cmake" INSTALL_DESTINATION ${miyov_cmake_dir})
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/MiyovCoreConfigVersion.cmake"
+        COMPATIBILITY SameMajorVersion)
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/MiyovCoreConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/MiyovCoreConfigVersion.cmake"
+        DESTINATION ${miyov_cmake_dir})
 endif()
 
 # ---------------------------------------------------------------------------

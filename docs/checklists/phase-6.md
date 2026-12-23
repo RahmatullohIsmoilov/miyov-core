@@ -14,7 +14,7 @@ Phase 6 finishes the feature set before the v0.1 ABI freeze:
    One 16 ms timer runs only while an animation exists; when the last one
    ends it stops, so idle is 0% CPU and no wakeups. "Reduce motion" on the
    desktop makes animations jump to their end.
-3. **Theming beyond light/dark**: named styles (`mv_app_create_style`),
+3. **Theming beyond light/dark**: named styles (`mv_style_create`),
    font family and size, accent colors. By default the accent follows the
    OS (Windows accent color, the GNOME / portal accent on Linux; Ubuntu
    24.04 has no portal accent, there it is the color of the Yaru theme

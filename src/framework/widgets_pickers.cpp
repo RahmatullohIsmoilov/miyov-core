@@ -411,7 +411,7 @@ class GridPicker : public mv_widget {
         invalidate();
         update_a11y();
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
     // Rebuild cell labels (a calendar's month changed).
     void relabel() {

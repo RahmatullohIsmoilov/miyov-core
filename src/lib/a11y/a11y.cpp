@@ -13,6 +13,7 @@
 // builders, which never call back.
 
 #include "miyov/a11y.h"
+#include <miyov_abi.hpp>
 
 #if defined(MIYOV_HAVE_ACCESSKIT)
 #  if defined(_WIN32)
@@ -170,7 +171,7 @@ bool finite_floats(const float *v, uint32_t n) {
 // Validates one run from the caller. Characters may not cut a UTF-8
 // sequence (AccessKit slices the run's string at them).
 bool valid_run(const mv_a11y_text_run &r) {
-    if (r.struct_size < sizeof(mv_a11y_text_run) || r.direction > MV_A11Y_TEXT_RTL || !finite_rect(r.bounds) ||
+    if (r.direction > MV_A11Y_TEXT_RTL || !finite_rect(r.bounds) ||
         (r.text_length > 0 && r.text_utf8 == nullptr) || (r.char_count > 0 && r.char_lengths == nullptr) ||
         (r.word_count > 0 && r.word_starts == nullptr) || (r.word_count > 0 && r.char_count > 255U)) {
         return false;
@@ -959,8 +960,19 @@ mv_result mv_a11y_node_set_text_runs(mv_a11y_node *node, const mv_a11y_text_run 
     if (node == nullptr || (count > 0 && runs == nullptr) || count >= kMaxRuns) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
+    // The caller's array steps by the size it was compiled with, which every
+    // run repeats in struct_size.
+    const size_t step = count > 0 ? runs->struct_size : 0;
+    if (count > 0 && (!miyov::abi::size_ok(runs) || step % alignof(mv_a11y_text_run) != 0)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    const auto run_at = [runs, step](uint32_t i, mv_a11y_text_run &out) {
+        const auto *p = reinterpret_cast<const mv_a11y_text_run *>(reinterpret_cast<const char *>(runs) + i * step);
+        return p->struct_size == step && miyov::abi::read(p, out);
+    };
+    mv_a11y_text_run src;
     for (uint32_t i = 0; i < count; ++i) {
-        if (!valid_run(runs[i])) {
+        if (!run_at(i, src) || !valid_run(src)) {
             return MV_ERROR_INVALID_ARGUMENT;
         }
     }
@@ -968,7 +980,7 @@ mv_result mv_a11y_node_set_text_runs(mv_a11y_node *node, const mv_a11y_text_run 
     try {
         copy.resize(count);
         for (uint32_t i = 0; i < count; ++i) {
-            const mv_a11y_text_run &src = runs[i];
+            run_at(i, src);
             TextRun &dst = copy[i];
             if (src.text_length > 0) {
                 dst.text.assign(src.text_utf8, src.text_length);
@@ -1597,8 +1609,12 @@ mv_a11y_node_id mv_a11y_tree_get_focus(const mv_a11y_tree *tree) {
 }
 
 mv_result mv_a11y_tree_dispatch_action(mv_a11y_tree *tree, const mv_a11y_action_request *request) {
-    if (tree == nullptr || request == nullptr || request->struct_size < sizeof(mv_a11y_action_request) ||
-        request->action > kMaxAction) {
+    mv_a11y_action_request given;
+    if (!miyov::abi::read(request, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    request = &given;
+    if (tree == nullptr || request->action > kMaxAction) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     mv_a11y_action_fn handler = nullptr;
@@ -1710,9 +1726,11 @@ void ensure_per_monitor_process() {
 #endif
 
 mv_result mv_a11y_tree_attach(mv_a11y_tree *tree, const mv_surface_desc *surface) {
-    if (tree == nullptr || surface == nullptr || surface->struct_size < sizeof(mv_surface_desc)) {
+    mv_surface_desc given;
+    if (tree == nullptr || !miyov::abi::read(surface, given)) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
+    surface = &given;
     {
         std::lock_guard<std::mutex> lock(tree->mutex);
         if (tree->attached) {

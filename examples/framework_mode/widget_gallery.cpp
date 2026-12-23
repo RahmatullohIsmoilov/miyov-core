@@ -192,12 +192,13 @@ mv_widget *add(mv_widget *parent, uint32_t kind, const char *text = nullptr) {
 
 void grow(mv_widget *w, float basis_width) {
     mv_layout_style st{};
-    mv_widget_get_style(w, &st);
+    st.struct_size = sizeof(st);
+    mv_widget_get_layout_style(w, &st);
     st.flex_grow = 1.0f;
     st.flex_shrink = 1.0f;
     st.flex_basis = mv_dimension{basis_width, MV_UNIT_POINTS};
     st.align_items = MV_ALIGN_STRETCH;
-    mv_widget_set_style(w, &st);
+    mv_widget_set_layout_style(w, &st);
 }
 
 void build(Gallery &g) {
@@ -206,12 +207,13 @@ void build(Gallery &g) {
     mv_widget *columns = add(root, MV_WIDGET_ROW);
     {
         mv_layout_style st{};
-        mv_widget_get_style(columns, &st);
+        st.struct_size = sizeof(st);
+        mv_widget_get_layout_style(columns, &st);
         st.align_items = MV_ALIGN_START;
         st.column_gap = 24.0f;
         st.width = mv_dimension{100.0f, MV_UNIT_PERCENT};
         st.flex_grow = 1.0f;
-        mv_widget_set_style(columns, &st);
+        mv_widget_set_layout_style(columns, &st);
     }
 
     // Left column: controls.
@@ -219,18 +221,18 @@ void build(Gallery &g) {
     grow(left, 300.0f);
     mv_widget *buttons = add(left, MV_WIDGET_ROW);
     mv_widget *save = add(buttons, MV_WIDGET_BUTTON, "Save");
-    mv_widget_connect(save, MV_WIDGET_ON_ACTIVATE, on_button, nullptr, nullptr);
+    mv_widget_connect(save, MV_WIDGET_EVENT_ACTIVATE, on_button, nullptr, nullptr);
     mv_widget *open = add(buttons, MV_WIDGET_BUTTON, "Open dialog\xE2\x80\xA6");
-    mv_widget_connect(open, MV_WIDGET_ON_ACTIVATE, on_open_dialog, nullptr, nullptr);
+    mv_widget_connect(open, MV_WIDGET_EVENT_ACTIVATE, on_open_dialog, nullptr, nullptr);
 
     g.name = add(left, MV_WIDGET_TEXT_INPUT);
     mv_widget_set_placeholder(g.name, "Your name (Enter to greet)");
     mv_widget_set_accessible_label(g.name, "Name");
     mv_widget_set_size(g.name, 280.0f, 0.0f);
-    mv_widget_connect(g.name, MV_WIDGET_ON_SUBMIT, on_submit, nullptr, nullptr);
+    mv_widget_connect(g.name, MV_WIDGET_EVENT_SUBMIT, on_submit, nullptr, nullptr);
 
     mv_widget *check = add(left, MV_WIDGET_CHECKBOX, "Remember me");
-    mv_widget_connect(check, MV_WIDGET_ON_CHANGE, on_value, const_cast<char *>("Remember me"), nullptr);
+    mv_widget_connect(check, MV_WIDGET_EVENT_CHANGE, on_value, const_cast<char *>("Remember me"), nullptr);
 
     mv_widget *dark = add(left, MV_WIDGET_TOGGLE, "Dark mode");
     mv_signal_create_number(g.app, 0.0, &g.dark);
@@ -242,7 +244,7 @@ void build(Gallery &g) {
     mv_widget_add_item(g.chrome_radio, "Windows 11");
     mv_widget_add_item(g.chrome_radio, "Linux");
     mv_widget_set_value(g.chrome_radio, static_cast<double>(preset_index(mv_ui_window_get_chrome(g.win))));
-    mv_widget_connect(g.chrome_radio, MV_WIDGET_ON_CHANGE, on_chrome_changed, nullptr, nullptr);
+    mv_widget_connect(g.chrome_radio, MV_WIDGET_EVENT_CHANGE, on_chrome_changed, nullptr, nullptr);
 
     mv_widget *volume_label = add(left, MV_WIDGET_LABEL);
     mv_widget *volume = add(left, MV_WIDGET_SLIDER, "Volume");
@@ -267,7 +269,7 @@ void build(Gallery &g) {
     for (const char *c : {"Blue", "Green", "Orange", "Purple", "Graphite"}) {
         mv_widget_add_item(color, c);
     }
-    mv_widget_connect(color, MV_WIDGET_ON_CHANGE, on_value, const_cast<char *>("Accent color"), nullptr);
+    mv_widget_connect(color, MV_WIDGET_EVENT_CHANGE, on_value, const_cast<char *>("Accent color"), nullptr);
 
     mv_widget *log = add(left, MV_WIDGET_SCROLL_VIEW, "Release notes");
     mv_widget_set_size(log, 300.0f, 120.0f);
@@ -291,13 +293,14 @@ void build(Gallery &g) {
     mv_widget_set_size(g.list, 0.0f, 360.0f);
     {
         mv_layout_style st{};
-        mv_widget_get_style(g.list, &st);
+        st.struct_size = sizeof(st);
+        mv_widget_get_layout_style(g.list, &st);
         st.align_self = MV_ALIGN_STRETCH;
         st.width = mv_dimension{0.0f, MV_UNIT_AUTO};
-        mv_widget_set_style(g.list, &st);
+        mv_widget_set_layout_style(g.list, &st);
     }
     mv_list_view_set_source(g.list, g.opt.rows, row_text, nullptr);
-    mv_widget_connect(g.list, MV_WIDGET_ON_ACTIVATE, on_row, nullptr, nullptr);
+    mv_widget_connect(g.list, MV_WIDGET_EVENT_ACTIVATE, on_row, nullptr, nullptr);
 
     g.status = add(root, MV_WIDGET_LABEL, "Ready. Tab moves between controls.");
 
@@ -306,7 +309,7 @@ void build(Gallery &g) {
     for (const char *m : {"Cut", "Copy", "Paste", "Select all"}) {
         mv_widget_add_item(menu, m);
     }
-    mv_widget_connect(menu, MV_WIDGET_ON_ACTIVATE, on_menu, nullptr, nullptr);
+    mv_widget_connect(menu, MV_WIDGET_EVENT_ACTIVATE, on_menu, nullptr, nullptr);
     mv_widget_set_context_menu(g.name, menu);
     mv_widget_set_context_menu(g.list, menu);
 
@@ -316,14 +319,15 @@ void build(Gallery &g) {
     mv_widget *actions = add(g.dialog, MV_WIDGET_ROW);
     {
         mv_layout_style st{};
-        mv_widget_get_style(actions, &st);
+        st.struct_size = sizeof(st);
+        mv_widget_get_layout_style(actions, &st);
         st.justify_content = MV_ALIGN_END;
-        mv_widget_set_style(actions, &st);
+        mv_widget_set_layout_style(actions, &st);
     }
     mv_widget *keep = add(actions, MV_WIDGET_BUTTON, "Keep editing");
     mv_widget *discard = add(actions, MV_WIDGET_BUTTON, "Discard");
-    mv_widget_connect(keep, MV_WIDGET_ON_ACTIVATE, on_dialog_button, nullptr, nullptr);
-    mv_widget_connect(discard, MV_WIDGET_ON_ACTIVATE, on_dialog_button, nullptr, nullptr);
+    mv_widget_connect(keep, MV_WIDGET_EVENT_ACTIVATE, on_dialog_button, nullptr, nullptr);
+    mv_widget_connect(discard, MV_WIDGET_EVENT_ACTIVATE, on_dialog_button, nullptr, nullptr);
 
     mv_ui_window_add_shortcut(g.win, MV_KEY_M, MV_MOD_CTRL | MV_MOD_SHIFT, cycle_chrome, nullptr, nullptr);
     mv_ui_window_add_shortcut(g.win, MV_KEY_D, MV_MOD_CTRL, toggle_dark, nullptr, nullptr);

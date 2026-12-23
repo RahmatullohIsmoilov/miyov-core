@@ -152,7 +152,7 @@ class Dropdown final : public mv_widget {
         invalidate();
         update_a11y();
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
         (void)from_user;
     }
     void items_changed() override {
@@ -600,7 +600,7 @@ class Modal final : public mv_widget {
         window->close_overlay(this); // restores the focus it had before
         window->damage(mv_rect{0.0f, 0.0f, window->width, window->height});
         refresh_tree_a11y(this);
-        emit(MV_WIDGET_ON_CLOSE);
+        emit(MV_WIDGET_EVENT_CLOSE);
         return true;
     }
     bool is_open() const override { return open_; }
@@ -612,6 +612,7 @@ class Modal final : public mv_widget {
         }
         const mv_rect area = window->content_rect();
         mv_layout_style own{};
+        own.struct_size = sizeof(own);
         mv_layout_node_get_style(node, &own);
         float max_w = std::max(120.0f, area.width - 48.0f);
         float want_w = std::min(max_w, 440.0f);
@@ -619,6 +620,7 @@ class Modal final : public mv_widget {
             want_w = std::min(max_w, own.width.value);
         }
         mv_layout_style st{};
+        st.struct_size = sizeof(st);
         mv_layout_node_get_style(content_.get(), &st);
         st.width = mv_dimension{want_w, MV_UNIT_POINTS};
         st.height = own.height.unit == MV_UNIT_POINTS && own.height.value > 0.0f
@@ -711,6 +713,7 @@ class Modal final : public mv_widget {
             title_h = std::ceil(title_.size().height) + 12.0f;
         }
         mv_layout_style st{};
+        st.struct_size = sizeof(st);
         mv_layout_node_get_style(content_.get(), &st);
         st.direction = MV_FLEX_COLUMN;
         st.row_gap = 12.0f;
@@ -799,7 +802,7 @@ class ContextMenu final : public mv_widget {
         window->close_overlay(this);
         options_.clear(*this);
         update_a11y();
-        emit(MV_WIDGET_ON_CLOSE);
+        emit(MV_WIDGET_EVENT_CLOSE);
         return true;
     }
     bool is_open() const override { return open_; }
@@ -978,7 +981,7 @@ class ContextMenu final : public mv_widget {
     void choose(long i) {
         chosen_ = i;
         close();
-        emit(MV_WIDGET_ON_ACTIVATE);
+        emit(MV_WIDGET_EVENT_ACTIVATE);
     }
     void sync_options() {
         if (!open_) {

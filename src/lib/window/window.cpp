@@ -10,6 +10,7 @@
 // into one MV_EVENT_PAINT per window per dispatch.
 
 #include "window_impl.hpp"
+#include <miyov_abi.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -640,15 +641,16 @@ mv_result mv_window_create(const mv_window_desc *desc, mv_window **out_window) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     *out_window = nullptr;
-    // Phase 4 callers pass the struct without `owner`.
-    constexpr size_t kPhase4DescSize = offsetof(mv_window_desc, owner);
-    if (desc == nullptr || desc->struct_size < kPhase4DescSize || desc->width <= 0 ||
-        desc->height <= 0 || desc->width > 16384 || desc->height > 16384 ||
+    mv_window_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (desc->width <= 0 || desc->height <= 0 || desc->width > 16384 || desc->height > 16384 ||
         desc->chrome > MV_CHROME_LINUX) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
 
-    const bool owner_given = desc->struct_size >= offsetof(mv_window_desc, owner) + sizeof(mv_window *);
     std::unique_ptr<mv_window> window(new (std::nothrow) mv_window());
     if (!window) {
         return MV_ERROR_OUT_OF_MEMORY;
@@ -669,7 +671,7 @@ mv_result mv_window_create(const mv_window_desc *desc, mv_window **out_window) {
         if (miyov::window::ensure_platform() == nullptr) {
             return MV_ERROR_UNSUPPORTED; // forced backend not available
         }
-        if (owner_given && desc->owner != nullptr) {
+        if (desc->owner != nullptr) {
             std::lock_guard<std::mutex> lock(loop.mutex);
             if (!miyov::window::is_registered_locked(desc->owner)) {
                 return MV_ERROR_INVALID_ARGUMENT;
@@ -917,22 +919,23 @@ float mv_window_get_dpi_scale(const mv_window *window) {
 }
 
 mv_result mv_window_get_surface(const mv_window *window, mv_surface_desc *out_surface) {
-    if (window == nullptr || out_surface == nullptr) {
+    if (window == nullptr || !miyov::abi::size_ok(out_surface)) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
-    *out_surface = mv_surface_desc{};
-    out_surface->struct_size = sizeof(mv_surface_desc);
-    out_surface->kind = MV_SURFACE_HEADLESS;
+    mv_surface_desc s{};
+    s.struct_size = sizeof(s);
+    s.kind = MV_SURFACE_HEADLESS;
     if (window->native) {
-        window->native->describe_surface(*out_surface);
+        window->native->describe_surface(s);
     }
     std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
-    out_surface->pixel_width = window->pixel_width;
-    out_surface->pixel_height = window->pixel_height;
-    out_surface->dpi_scale = window->dpi_scale;
+    s.pixel_width = window->pixel_width;
+    s.pixel_height = window->pixel_height;
+    s.dpi_scale = window->dpi_scale;
     if ((window->flags & MV_WINDOW_TRANSPARENT) != 0U) {
-        out_surface->flags |= MV_SURFACE_FLAG_TRANSPARENT;
+        s.flags |= MV_SURFACE_FLAG_TRANSPARENT;
     }
+    miyov::abi::write(out_surface, s);
     return MV_OK;
 }
 

@@ -11,6 +11,7 @@
 // input while one is open.
 
 #include <ui_internal.hpp>
+#include <miyov_abi.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -126,13 +127,13 @@ mv_widget *add(mv_widget *parent, uint32_t kind, const std::string &text = std::
 void grow(mv_widget *w, bool stretch_cross = true) {
     mv_layout_style st{};
     st.struct_size = sizeof(st);
-    mv_widget_get_style(w, &st);
+    mv_widget_get_layout_style(w, &st);
     st.flex_grow = 1.0f;
     st.flex_shrink = 1.0f;
     if (stretch_cross) {
         st.align_self = MV_ALIGN_STRETCH;
     }
-    mv_widget_set_style(w, &st);
+    mv_widget_set_layout_style(w, &st);
 }
 
 // Makes a window for a built-in dialog. null on failure.
@@ -217,9 +218,9 @@ mv_result show_message_box(App &app, UiWindow *parent, MessageSpec spec, mv_dial
     {
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(root, &st);
+        mv_widget_get_layout_style(root, &st);
         st.align_items = MV_ALIGN_STRETCH;
-        mv_widget_set_style(root, &st);
+        mv_widget_set_layout_style(root, &st);
     }
     static const char *const kIconWords[] = {"Information", "Warning", "Error", "Question"};
     mv_widget *message = add(root, MV_WIDGET_LABEL, box.spec.message);
@@ -236,11 +237,11 @@ mv_result show_message_box(App &app, UiWindow *parent, MessageSpec spec, mv_dial
     if (row != nullptr) {
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(row, &st);
+        mv_widget_get_layout_style(row, &st);
         st.justify_content = MV_ALIGN_END;
         st.column_gap = 8.0f;
         st.margin.top = 8.0f;
-        mv_widget_set_style(row, &st);
+        mv_widget_set_layout_style(row, &st);
     }
     std::vector<uint32_t> buttons;
     switch (box.spec.buttons) {
@@ -260,7 +261,7 @@ mv_result show_message_box(App &app, UiWindow *parent, MessageSpec spec, mv_dial
             continue;
         }
         mv_widget_connect(
-            btn, MV_WIDGET_ON_ACTIVATE,
+            btn, MV_WIDGET_EVENT_ACTIVATE,
             [](mv_widget *, uint32_t, void *u) {
                 auto *bb = static_cast<ButtonBinding *>(u);
                 bb->box->answer(bb->button, MV_OK);
@@ -583,17 +584,17 @@ mv_result show_file_dialog(App &app, UiWindow *parent, FileSpec spec, mv_dialog_
     {
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(root, &st);
+        mv_widget_get_layout_style(root, &st);
         st.align_items = MV_ALIGN_STRETCH;
         st.row_gap = 8.0f;
-        mv_widget_set_style(root, &st);
+        mv_widget_set_layout_style(root, &st);
     }
     mv_widget *top = add(root, MV_WIDGET_ROW);
     mv_widget *up = top != nullptr ? add(top, MV_WIDGET_BUTTON, "Up") : nullptr;
     if (up != nullptr) {
         mv_widget_set_accessible_label(up, "Parent folder");
         mv_widget_connect(
-            up, MV_WIDGET_ON_ACTIVATE, [](mv_widget *, uint32_t, void *u) { static_cast<FileDialog *>(u)->up(); },
+            up, MV_WIDGET_EVENT_ACTIVATE, [](mv_widget *, uint32_t, void *u) { static_cast<FileDialog *>(u)->up(); },
             &d, nullptr);
     }
     d.path_label = top != nullptr ? add(top, MV_WIDGET_LABEL) : nullptr;
@@ -602,7 +603,7 @@ mv_result show_file_dialog(App &app, UiWindow *parent, FileSpec spec, mv_dialog_
         grow(d.list);
         mv_widget_set_accessible_label(d.list, "Files and folders");
         mv_widget_connect(
-            d.list, MV_WIDGET_ON_ACTIVATE,
+            d.list, MV_WIDGET_EVENT_ACTIVATE,
             [](mv_widget *w, uint32_t, void *u) {
                 const double v = mv_widget_get_value(w);
                 if (v >= 0.0) {
@@ -611,7 +612,7 @@ mv_result show_file_dialog(App &app, UiWindow *parent, FileSpec spec, mv_dialog_
             },
             &d, nullptr);
         mv_widget_connect(
-            d.list, MV_WIDGET_ON_CHANGE,
+            d.list, MV_WIDGET_EVENT_CHANGE,
             [](mv_widget *w, uint32_t, void *u) {
                 const double v = mv_widget_get_value(w);
                 if (v >= 0.0) {
@@ -628,7 +629,7 @@ mv_result show_file_dialog(App &app, UiWindow *parent, FileSpec spec, mv_dialog_
             grow(d.name, false);
             mv_widget_set_accessible_label(d.name, d.spec.kind == MV_FILE_DIALOG_FOLDER ? "Folder" : "File name");
             mv_widget_connect(
-                d.name, MV_WIDGET_ON_SUBMIT,
+                d.name, MV_WIDGET_EVENT_SUBMIT,
                 [](mv_widget *, uint32_t, void *u) { static_cast<FileDialog *>(u)->accept(); }, &d, nullptr);
         }
         if (!d.spec.filters.empty()) {
@@ -641,7 +642,7 @@ mv_result show_file_dialog(App &app, UiWindow *parent, FileSpec spec, mv_dialog_
                 mv_widget_set_value(d.filter, d.filter_index);
                 mv_widget_set_accessible_label(d.filter, "File type");
                 mv_widget_connect(
-                    d.filter, MV_WIDGET_ON_CHANGE,
+                    d.filter, MV_WIDGET_EVENT_CHANGE,
                     [](mv_widget *w, uint32_t, void *u) {
                         auto *self = static_cast<FileDialog *>(u);
                         const double v = mv_widget_get_value(w);
@@ -659,10 +660,10 @@ mv_result show_file_dialog(App &app, UiWindow *parent, FileSpec spec, mv_dialog_
     if (buttons != nullptr) {
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(buttons, &st);
+        mv_widget_get_layout_style(buttons, &st);
         st.justify_content = MV_ALIGN_END;
         st.column_gap = 8.0f;
-        mv_widget_set_style(buttons, &st);
+        mv_widget_set_layout_style(buttons, &st);
         std::string accept = d.spec.accept;
         if (accept.empty()) {
             accept = d.spec.kind == MV_FILE_DIALOG_SAVE ? "Save" : d.spec.kind == MV_FILE_DIALOG_FOLDER ? "Select"
@@ -672,12 +673,12 @@ mv_result show_file_dialog(App &app, UiWindow *parent, FileSpec spec, mv_dialog_
         mv_widget *cancel = add(buttons, MV_WIDGET_BUTTON, "Cancel");
         if (ok != nullptr) {
             mv_widget_connect(
-                ok, MV_WIDGET_ON_ACTIVATE,
+                ok, MV_WIDGET_EVENT_ACTIVATE,
                 [](mv_widget *, uint32_t, void *u) { static_cast<FileDialog *>(u)->accept(); }, &d, nullptr);
         }
         if (cancel != nullptr) {
             mv_widget_connect(
-                cancel, MV_WIDGET_ON_ACTIVATE,
+                cancel, MV_WIDGET_EVENT_ACTIVATE,
                 [](mv_widget *, uint32_t, void *u) {
                     static_cast<FileDialog *>(u)->finish(MV_ERROR_CANCELLED, {});
                 },
@@ -748,9 +749,14 @@ using miyov::ui::UiWindow;
 
 extern "C" {
 
-mv_result mv_ui_file_dialog(mv_app *app, mv_ui_window *parent, const mv_file_dialog_desc *desc,
+mv_result mv_ui_file_dialog_show(mv_app *app, mv_ui_window *parent, const mv_file_dialog_desc *desc,
                             mv_dialog_fn callback, void *userdata) {
-    if (app == nullptr || desc == nullptr || callback == nullptr || desc->struct_size < sizeof(mv_file_dialog_desc) ||
+    mv_file_dialog_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (app == nullptr || callback == nullptr ||
         desc->kind > MV_FILE_DIALOG_FOLDER || (desc->filter_count > 0 && desc->filters == nullptr) ||
         (parent != nullptr && &parent->app != static_cast<App *>(app))) {
         return MV_ERROR_INVALID_ARGUMENT;
@@ -794,9 +800,14 @@ mv_result mv_ui_file_dialog(mv_app *app, mv_ui_window *parent, const mv_file_dia
     return r;
 }
 
-mv_result mv_ui_message_box(mv_app *app, mv_ui_window *parent, const mv_message_box_desc *desc,
+mv_result mv_ui_message_box_show(mv_app *app, mv_ui_window *parent, const mv_message_box_desc *desc,
                             mv_dialog_fn callback, void *userdata) {
-    if (app == nullptr || desc == nullptr || callback == nullptr || desc->struct_size < sizeof(mv_message_box_desc) ||
+    mv_message_box_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (app == nullptr || callback == nullptr ||
         desc->message == nullptr || desc->icon > MV_MESSAGE_QUESTION || desc->buttons > MV_MESSAGE_BUTTONS_YES_NO_CANCEL ||
         (parent != nullptr && &parent->app != static_cast<App *>(app))) {
         return MV_ERROR_INVALID_ARGUMENT;

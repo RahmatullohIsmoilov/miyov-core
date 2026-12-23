@@ -68,13 +68,17 @@
 #define MV_VERSION_PATCH(v) ((0U + (v)) & 0xFFFU)
 
 /*
- * ABI STABILITY: the C11 ABI is NOT frozen. Version 0.0.x headers may change
- * in any way until the v0.1 freeze in Phase 4 (symbol export audit, struct
- * size / vtable offset tests). Do not ship binaries against 0.0.x.
+ * ABI STABILITY: from the v0.1.0 release on, later versions with the same
+ * major version keep every function, enum value and struct field of
+ * miyov/miyov.h as it is. They only add: new functions, new enum values, and
+ * new fields at the end of structs that start with `struct_size`. A program
+ * built against an older header keeps working; a field it does not know
+ * counts as 0. Pre-releases (0.1.0-alpha, -beta, -rc) may still change.
+ * Structs without `struct_size` never grow. miyov/testing.h is not covered.
  */
 #define MV_API_VERSION_MAJOR_VALUE 0
-#define MV_API_VERSION_MINOR_VALUE 0
-#define MV_API_VERSION_PATCH_VALUE 1
+#define MV_API_VERSION_MINOR_VALUE 1
+#define MV_API_VERSION_PATCH_VALUE 0
 
 /* The ABI version these headers describe. Compare with mv_api_version(). */
 #define MV_API_VERSION                                                         \
@@ -93,10 +97,7 @@ enum mv_result_code {
     MV_ERROR_UNKNOWN = -1,
     MV_ERROR_INVALID_ARGUMENT = -2,
     MV_ERROR_OUT_OF_MEMORY = -3,
-    /* PHASE 0 PLACEHOLDER marker: the entry point is part of the ABI
-     * skeleton but its real implementation belongs to a later phase. Every
-     * such function is tagged "PHASE 0 PLACEHOLDER" in its header and source.
-     * Never treat this code as finished behavior. */
+    /* Reserved: no function returns it today. */
     MV_ERROR_NOT_IMPLEMENTED = -4,
     MV_ERROR_UNSUPPORTED = -5,
     MV_ERROR_PLATFORM = -6,
@@ -151,8 +152,8 @@ typedef struct mv_color {
 } mv_color;
 
 /* Native platform handle kinds carried by mv_surface_desc. miyov-window
- * produces HEADLESS, WIN32, X11 and WAYLAND; COCOA is reserved (no macOS
- * backend is planned before v0.3). */
+ * produces HEADLESS, WIN32, X11 and WAYLAND; COCOA is reserved for
+ * the macOS backend. */
 enum mv_surface_kind {
     MV_SURFACE_HEADLESS = 0, /* CPU framebuffer, no OS window. */
     MV_SURFACE_WIN32 = 1,    /* native_window = HWND */
@@ -237,7 +238,8 @@ MV_BASE_API const char *mv_api_version_string(void);
 
 /*
  * True when code compiled against `header_version` can use this runtime:
- * same major version and runtime minor >= header minor.
+ * same major version and runtime minor >= header minor. Headers older than
+ * 0.1 (before the ABI was stable) never match.
  */
 MV_BASE_API bool mv_api_version_compatible(uint32_t header_version);
 

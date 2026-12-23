@@ -176,7 +176,7 @@ void test_api_validation(Fixture &f) {
     MV_CHECK_EQ(mv_font_prefetch(nullptr), MV_ERROR_INVALID_ARGUMENT);
     mv_font_destroy(ok);
 
-    MV_CHECK_EQ(mv_text_set_antialias(f.ctx, 7U), MV_ERROR_INVALID_ARGUMENT);
+    MV_CHECK_EQ(mv_text_context_set_antialias(f.ctx, 7U), MV_ERROR_INVALID_ARGUMENT);
     mv_text_layout_desc d{};
     d.struct_size = sizeof(d);
     d.font = f.font;
@@ -615,12 +615,12 @@ void test_atlas_and_trim(Fixture &f) {
     MV_CHECK_EQ(mv_text_layout_draw(l, mv_point{0, 0}, 1.0f, &away, cb, &seen), MV_OK);
     MV_CHECK_EQ(seen.id, 0U);
     // Subpixel mode switches to LCD pages.
-    MV_CHECK_EQ(mv_text_set_antialias(f.ctx, MV_TEXT_AA_SUBPIXEL), MV_OK);
+    MV_CHECK_EQ(mv_text_context_set_antialias(f.ctx, MV_TEXT_AA_SUBPIXEL), MV_OK);
     MV_CHECK_EQ(mv_text_layout_draw(l, mv_point{0, 0}, 2.0f, nullptr, cb, &seen), MV_OK);
     MV_CHECK_EQ(seen.format, static_cast<uint32_t>(MV_PIXEL_LCD_RGBA));
-    MV_CHECK_EQ(mv_text_set_antialias(f.ctx, MV_TEXT_AA_NONE), MV_OK);
+    MV_CHECK_EQ(mv_text_context_set_antialias(f.ctx, MV_TEXT_AA_NONE), MV_OK);
     MV_CHECK_EQ(mv_text_layout_draw(l, mv_point{0, 0}, 1.0f, nullptr, cb, &seen), MV_OK);
-    MV_CHECK_EQ(mv_text_set_antialias(f.ctx, MV_TEXT_AA_GRAYSCALE), MV_OK);
+    MV_CHECK_EQ(mv_text_context_set_antialias(f.ctx, MV_TEXT_AA_GRAYSCALE), MV_OK);
     // Trim drops the atlas; layouts keep working.
     MV_CHECK_EQ(mv_text_context_trim(f.ctx), MV_OK);
     mv_text_context_get_stats(f.ctx, &st);

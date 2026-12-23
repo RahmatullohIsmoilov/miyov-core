@@ -8,6 +8,7 @@
 // public headers.
 
 #include "ui_test_helpers.hpp"
+#include <miyov/testing.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -149,7 +150,7 @@ void test_expander() {
     mv_widget *inner = create(ex, MV_WIDGET_CHECKBOX, "Verbose logging");
     mv_widget *after = create(f.root, MV_WIDGET_BUTTON, "OK");
     Counter c;
-    connect(ex, MV_WIDGET_ON_CHANGE, &c);
+    connect(ex, MV_WIDGET_EVENT_CHANGE, &c);
     f.update();
     mv_a11y_node *n = mv_widget_a11y_node(ex);
     MV_CHECK_EQ(role(n), static_cast<uint32_t>(MV_A11Y_ROLE_BUTTON));
@@ -264,7 +265,7 @@ void test_hyperlink() {
         mv_widget *handled = create(f.root, MV_WIDGET_HYPERLINK, "Licenses");
         MV_CHECK_EQ(mv_hyperlink_set_url(link, "https://example.org/miyov"), MV_OK);
         Counter c;
-        connect(handled, MV_WIDGET_ON_ACTIVATE, &c);
+        connect(handled, MV_WIDGET_EVENT_ACTIVATE, &c);
         f.update();
         mv_a11y_node *n = mv_widget_a11y_node(link);
         MV_CHECK_EQ(role(n), static_cast<uint32_t>(MV_A11Y_ROLE_LINK));
@@ -353,8 +354,8 @@ void test_toast() {
     mv_widget *edit = create(f.root, MV_WIDGET_TEXT_INPUT);
     mv_widget *toast = create(f.root, MV_WIDGET_TOAST);
     Counter c;
-    connect(toast, MV_WIDGET_ON_ACTIVATE, &c);
-    connect(toast, MV_WIDGET_ON_CLOSE, &c);
+    connect(toast, MV_WIDGET_EVENT_ACTIVATE, &c);
+    connect(toast, MV_WIDGET_EVENT_CLOSE, &c);
     f.update();
     key(f.win, MV_KEY_TAB);
     MV_CHECK(f.focus() == edit);
@@ -447,8 +448,8 @@ void test_combo_box() {
     }
     mv_widget *after = create(f.root, MV_WIDGET_BUTTON, "Next");
     Counter c;
-    connect(combo, MV_WIDGET_ON_CHANGE, &c);
-    connect(combo, MV_WIDGET_ON_SUBMIT, &c);
+    connect(combo, MV_WIDGET_EVENT_CHANGE, &c);
+    connect(combo, MV_WIDGET_EVENT_SUBMIT, &c);
     f.update();
     mv_a11y_node *n = mv_widget_a11y_node(combo);
     MV_CHECK_EQ(role(n), static_cast<uint32_t>(MV_A11Y_ROLE_COMBO_BOX));
@@ -547,8 +548,8 @@ void test_calendar() {
     mv_app_set_locale(f.app, "en-US");
     mv_widget *cal = create(f.root, MV_WIDGET_CALENDAR);
     Counter c;
-    connect(cal, MV_WIDGET_ON_CHANGE, &c);
-    connect(cal, MV_WIDGET_ON_ACTIVATE, &c);
+    connect(cal, MV_WIDGET_EVENT_CHANGE, &c);
+    connect(cal, MV_WIDGET_EVENT_ACTIVATE, &c);
     MV_CHECK_EQ(mv_date_picker_set_date(cal, 2026, 3, 18), MV_OK); // a Wednesday
     f.update();
     c.change = 0;

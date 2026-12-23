@@ -11,6 +11,7 @@
 // nothing changing it makes no wakeups at all once the trims are done.
 
 #include <ui_internal.hpp>
+#include <miyov_abi.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -416,7 +417,12 @@ mv_result mv_app_create(const mv_app_desc *desc, mv_app **out_app) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     *out_app = nullptr;
-    if (desc == nullptr || desc->struct_size < sizeof(mv_app_desc) || desc->chrome > MV_CHROME_LINUX) {
+    mv_app_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (desc->chrome > MV_CHROME_LINUX) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     miyov::ui::startup_mark("mv_app_create");

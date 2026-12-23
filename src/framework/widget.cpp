@@ -152,7 +152,7 @@ void mv_widget::relayout() {
 }
 
 void mv_widget::emit(uint32_t signal) {
-    if (signal == MV_WIDGET_ON_CHANGE && model_binding) {
+    if (signal == MV_WIDGET_EVENT_CHANGE && model_binding) {
         miyov::ui::model_view_changed(this); // before callbacks read the row
     }
     const std::vector<miyov::ui::Connection> copy = connections;
@@ -191,7 +191,7 @@ void mv_widget::on_hover(bool inside) {
 void mv_widget::on_focus(bool focused) {
     (void)focused;
     invalidate();
-    emit(MV_WIDGET_ON_FOCUS);
+    emit(MV_WIDGET_EVENT_FOCUS);
 }
 
 void mv_widget::paint(miyov::ui::Painter &p) { (void)p; }
@@ -318,7 +318,7 @@ void mv_widget::unbind_all() {
 
 void mv_widget::apply_style_defaults() {
     mv_layout_style st{};
-    mv_layout_style_init(&st);
+    mv_layout_style_init(&st, sizeof(st));
     switch (kind) {
     case MV_WIDGET_COLUMN:
         st.direction = MV_FLEX_COLUMN;
@@ -665,6 +665,7 @@ void set_visible_now(mv_widget *widget, bool visible) {
     widget->invalidate();
     widget->shown = visible;
     mv_layout_style st{};
+    st.struct_size = sizeof(st);
     mv_layout_node_get_style(widget->node, &st);
     st.display = visible ? (st.display == MV_DISPLAY_NONE ? static_cast<uint32_t>(MV_DISPLAY_FLEX) : st.display)
                          : static_cast<uint32_t>(MV_DISPLAY_NONE);
@@ -695,7 +696,7 @@ extern "C" {
 
 bool mv_widget_is_visible(const mv_widget *widget) { return widget != nullptr && widget->shown && !widget->exiting; }
 
-mv_result mv_widget_set_style(mv_widget *widget, const mv_layout_style *style) {
+mv_result mv_widget_set_layout_style(mv_widget *widget, const mv_layout_style *style) {
     if (widget == nullptr || style == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
@@ -710,7 +711,7 @@ mv_result mv_widget_set_style(mv_widget *widget, const mv_layout_style *style) {
     return r;
 }
 
-mv_result mv_widget_get_style(const mv_widget *widget, mv_layout_style *out_style) {
+mv_result mv_widget_get_layout_style(const mv_widget *widget, mv_layout_style *out_style) {
     if (widget == nullptr || out_style == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
@@ -722,10 +723,11 @@ mv_result mv_widget_set_size(mv_widget *widget, float width, float height) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     mv_layout_style st{};
+    st.struct_size = sizeof(st);
     mv_layout_node_get_style(widget->node, &st);
     st.width = width > 0.0f ? mv_dimension{width, MV_UNIT_POINTS} : mv_dimension{0.0f, MV_UNIT_AUTO};
     st.height = height > 0.0f ? mv_dimension{height, MV_UNIT_POINTS} : mv_dimension{0.0f, MV_UNIT_AUTO};
-    return mv_widget_set_style(widget, &st);
+    return mv_widget_set_layout_style(widget, &st);
 }
 
 mv_result mv_widget_get_frame(const mv_widget *widget, mv_rect *out_frame) {
@@ -823,7 +825,7 @@ mv_result mv_widget_set_context_menu(mv_widget *widget, mv_widget *menu) {
 
 mv_result mv_widget_connect(mv_widget *widget, uint32_t signal, mv_widget_fn callback, void *userdata,
                             uint32_t *out_connection_id) {
-    if (widget == nullptr || callback == nullptr || signal > MV_WIDGET_ON_SELECT) {
+    if (widget == nullptr || callback == nullptr || signal > MV_WIDGET_EVENT_SELECT) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     static uint32_t next_id = 1;

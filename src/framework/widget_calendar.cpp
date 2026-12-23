@@ -99,7 +99,7 @@ class Calendar final : public mv_widget {
         update_a11y(); // the month title and every cell
         invalidate();
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
         if (has_focus()) {
             window->sync_a11y_focus();
         }
@@ -420,7 +420,7 @@ class Calendar final : public mv_widget {
             invalidate();
         }
         if (activate_too) {
-            emit(MV_WIDGET_ON_ACTIVATE);
+            emit(MV_WIDGET_EVENT_ACTIVATE);
         }
     }
     mv_rect cell_rect(long i) const {

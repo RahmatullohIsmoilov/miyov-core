@@ -21,6 +21,7 @@
 #include "mv_test.hpp"
 
 #include <miyov/miyov.h>
+#include <miyov/testing.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -132,9 +133,9 @@ struct Signals {
 
 void on_signal(mv_widget *, uint32_t signal, void *userdata) {
     auto *s = static_cast<Signals *>(userdata);
-    if (signal == MV_WIDGET_ON_ACTIVATE) {
+    if (signal == MV_WIDGET_EVENT_ACTIVATE) {
         ++s->activate;
-    } else if (signal == MV_WIDGET_ON_DOCK) {
+    } else if (signal == MV_WIDGET_EVENT_DOCK) {
         ++s->dock;
     }
 }
@@ -173,7 +174,7 @@ void test_windows_and_reparent() {
     mv_widget *button = create(panel, MV_WIDGET_BUTTON, "Apply");
     mv_widget *input = create(panel, MV_WIDGET_TEXT_INPUT, "kept");
     Signals sig;
-    MV_CHECK_EQ(mv_widget_connect(button, MV_WIDGET_ON_ACTIVATE, on_signal, &sig, nullptr), MV_OK);
+    MV_CHECK_EQ(mv_widget_connect(button, MV_WIDGET_EVENT_ACTIVATE, on_signal, &sig, nullptr), MV_OK);
     update_all(app);
     MV_CHECK(mv_widget_window(panel) == w1);
     MV_CHECK(in_a11y_tree(w1, button));
@@ -226,8 +227,8 @@ void test_pop_out() {
     mv_widget *button = create(panel, MV_WIDGET_BUTTON, "Add layer");
     create(root, MV_WIDGET_LABEL, "below");
     Signals sig;
-    MV_CHECK_EQ(mv_widget_connect(panel, MV_WIDGET_ON_DOCK, on_signal, &sig, nullptr), MV_OK);
-    MV_CHECK_EQ(mv_widget_connect(button, MV_WIDGET_ON_ACTIVATE, on_signal, &sig, nullptr), MV_OK);
+    MV_CHECK_EQ(mv_widget_connect(panel, MV_WIDGET_EVENT_DOCK, on_signal, &sig, nullptr), MV_OK);
+    MV_CHECK_EQ(mv_widget_connect(button, MV_WIDGET_EVENT_ACTIVATE, on_signal, &sig, nullptr), MV_OK);
     update_all(app);
 
     MV_CHECK_EQ(mv_widget_pop_out(root, nullptr, nullptr), MV_ERROR_INVALID_ARGUMENT); // a window root
@@ -371,7 +372,7 @@ void test_drag_and_drop() {
     MV_CHECK_EQ(mv_widget_set_drop_target(target2, MV_DRAG_FORMAT_TEXT, on_drop, &t2), MV_OK);
     MV_CHECK_EQ(mv_widget_set_drop_target(files_only, MV_DRAG_FORMAT_FILES, on_drop, &tf), MV_OK);
     Signals clicks;
-    MV_CHECK_EQ(mv_widget_connect(source, MV_WIDGET_ON_ACTIVATE, on_signal, &clicks, nullptr), MV_OK);
+    MV_CHECK_EQ(mv_widget_connect(source, MV_WIDGET_EVENT_ACTIVATE, on_signal, &clicks, nullptr), MV_OK);
     update_all(app);
 
     // 1. Pointer drag inside the window.
@@ -561,7 +562,7 @@ void test_builtin_dialogs() {
     mv_ui_window *w = make_window(app, "Editor");
     mv_widget *button = create(mv_ui_window_root(w), MV_WIDGET_BUTTON, "Behind");
     Signals behind;
-    MV_CHECK_EQ(mv_widget_connect(button, MV_WIDGET_ON_ACTIVATE, on_signal, &behind, nullptr), MV_OK);
+    MV_CHECK_EQ(mv_widget_connect(button, MV_WIDGET_EVENT_ACTIVATE, on_signal, &behind, nullptr), MV_OK);
     update_all(app);
 
     // Message box: Enter takes the default (Yes), Escape cancels.
@@ -572,7 +573,7 @@ void test_builtin_dialogs() {
     m.buttons = MV_MESSAGE_BUTTONS_YES_NO_CANCEL;
     m.icon = MV_MESSAGE_QUESTION;
     DialogResult r;
-    MV_CHECK_EQ(mv_ui_message_box(app, w, &m, on_dialog, &r), MV_OK);
+    MV_CHECK_EQ(mv_ui_message_box_show(app, w, &m, on_dialog, &r), MV_OK);
     update_all(app);
     MV_CHECK_EQ(mv_app_window_count(app), 2U);
     mv_ui_window *box = newest(app);
@@ -588,7 +589,7 @@ void test_builtin_dialogs() {
 
     r = DialogResult{};
     m.default_button = MV_MESSAGE_BUTTON_NO;
-    MV_CHECK_EQ(mv_ui_message_box(app, w, &m, on_dialog, &r), MV_OK);
+    MV_CHECK_EQ(mv_ui_message_box_show(app, w, &m, on_dialog, &r), MV_OK);
     update_all(app);
     box = newest(app);
     key(box, MV_KEY_TAB); // No -> Cancel
@@ -599,7 +600,7 @@ void test_builtin_dialogs() {
     r = DialogResult{};
     m.buttons = MV_MESSAGE_BUTTONS_YES_NO;
     m.default_button = MV_MESSAGE_BUTTON_NONE;
-    MV_CHECK_EQ(mv_ui_message_box(app, w, &m, on_dialog, &r), MV_OK);
+    MV_CHECK_EQ(mv_ui_message_box_show(app, w, &m, on_dialog, &r), MV_OK);
     update_all(app);
     key(newest(app), MV_KEY_ESCAPE); // no Cancel button: Escape answers No
     update_all(app);
@@ -617,7 +618,7 @@ void test_builtin_dialogs() {
     fd.kind = MV_FILE_DIALOG_OPEN;
     fd.folder = dir_s.c_str();
     r = DialogResult{};
-    MV_CHECK_EQ(mv_ui_file_dialog(app, w, &fd, on_dialog, &r), MV_OK);
+    MV_CHECK_EQ(mv_ui_file_dialog_show(app, w, &fd, on_dialog, &r), MV_OK);
     update_all(app);
     mv_ui_window *dlg = newest(app);
     MV_CHECK(dlg != w);
@@ -630,7 +631,7 @@ void test_builtin_dialogs() {
     // Several files at once.
     r = DialogResult{};
     fd.flags = MV_FILE_DIALOG_MULTIPLE;
-    MV_CHECK_EQ(mv_ui_file_dialog(app, w, &fd, on_dialog, &r), MV_OK);
+    MV_CHECK_EQ(mv_ui_file_dialog_show(app, w, &fd, on_dialog, &r), MV_OK);
     update_all(app);
     dlg = newest(app);
     type_text(dlg, "a.txt; b.txt");
@@ -641,7 +642,7 @@ void test_builtin_dialogs() {
     // A missing file stays open with a message; Escape cancels.
     r = DialogResult{};
     fd.flags = 0;
-    MV_CHECK_EQ(mv_ui_file_dialog(app, w, &fd, on_dialog, &r), MV_OK);
+    MV_CHECK_EQ(mv_ui_file_dialog_show(app, w, &fd, on_dialog, &r), MV_OK);
     update_all(app);
     dlg = newest(app);
     type_text(dlg, "missing.txt");
@@ -657,7 +658,7 @@ void test_builtin_dialogs() {
     r = DialogResult{};
     fd.kind = MV_FILE_DIALOG_SAVE;
     fd.file_name = "a.txt";
-    MV_CHECK_EQ(mv_ui_file_dialog(app, w, &fd, on_dialog, &r), MV_OK);
+    MV_CHECK_EQ(mv_ui_file_dialog_show(app, w, &fd, on_dialog, &r), MV_OK);
     update_all(app);
     dlg = newest(app);
     key(dlg, MV_KEY_ENTER);
@@ -677,7 +678,7 @@ void test_builtin_dialogs() {
     r = DialogResult{};
     fd.kind = MV_FILE_DIALOG_FOLDER;
     fd.file_name = nullptr;
-    MV_CHECK_EQ(mv_ui_file_dialog(app, w, &fd, on_dialog, &r), MV_OK);
+    MV_CHECK_EQ(mv_ui_file_dialog_show(app, w, &fd, on_dialog, &r), MV_OK);
     update_all(app);
     dlg = newest(app);
     type_text(dlg, "sub");
@@ -689,10 +690,10 @@ void test_builtin_dialogs() {
     // Destroying the app dismisses open dialogs: each callback still runs once.
     r = DialogResult{};
     m.buttons = MV_MESSAGE_BUTTONS_OK_CANCEL;
-    MV_CHECK_EQ(mv_ui_message_box(app, w, &m, on_dialog, &r), MV_OK);
+    MV_CHECK_EQ(mv_ui_message_box_show(app, w, &m, on_dialog, &r), MV_OK);
     DialogResult rf;
     fd.kind = MV_FILE_DIALOG_OPEN;
-    MV_CHECK_EQ(mv_ui_file_dialog(app, nullptr, &fd, on_dialog, &rf), MV_OK);
+    MV_CHECK_EQ(mv_ui_file_dialog_show(app, nullptr, &fd, on_dialog, &rf), MV_OK);
     update_all(app);
     mv_app_destroy(app);
     MV_CHECK(r.called && r.status == MV_OK && r.button == MV_MESSAGE_BUTTON_CANCEL);
@@ -778,7 +779,7 @@ void test_a11y_action_opens_window_in_run() {
     t.panel = create(root, MV_WIDGET_COLUMN);
     mv_widget_set_accessible_label(t.panel, "Panel");
     create(t.panel, MV_WIDGET_LABEL, "inside");
-    MV_CHECK_EQ(mv_widget_connect(t.button, MV_WIDGET_ON_ACTIVATE, pop_panel, &t, nullptr), MV_OK);
+    MV_CHECK_EQ(mv_widget_connect(t.button, MV_WIDGET_EVENT_ACTIVATE, pop_panel, &t, nullptr), MV_OK);
     mv_ui_window_update(t.win);
     MV_CHECK_EQ(mv_loop_post(press_from_screen_reader, &t), MV_OK);
     MV_CHECK_EQ(mv_loop_post(check_popped_then_quit, &t), MV_OK);

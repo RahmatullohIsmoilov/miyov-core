@@ -254,7 +254,7 @@ void on_color(mv_widget *w, uint32_t, void *) {
 void on_table(mv_widget *w, uint32_t signal, void *) {
     char buf[64];
     std::snprintf(buf, sizeof(buf), "row %.0f", mv_widget_get_value(w) + 1.0);
-    set_status(signal == MV_WIDGET_ON_ACTIVATE ? "Opened" : "Selected", buf);
+    set_status(signal == MV_WIDGET_EVENT_ACTIVATE ? "Opened" : "Selected", buf);
 }
 
 bool quit(mv_ui_window *, uint32_t, void *) {
@@ -278,11 +278,12 @@ mv_widget *add(mv_widget *parent, uint32_t kind, const char *text = nullptr) {
 
 void grow(mv_widget *w) {
     mv_layout_style st{};
-    mv_widget_get_style(w, &st);
+    st.struct_size = sizeof(st);
+    mv_widget_get_layout_style(w, &st);
     st.flex_grow = 1.0f;
     st.flex_shrink = 1.0f;
     st.align_self = MV_ALIGN_STRETCH;
-    mv_widget_set_style(w, &st);
+    mv_widget_set_layout_style(w, &st);
 }
 
 uint32_t menu_item(mv_widget *menu, const char *text, uint32_t key = 0, uint32_t mods = 0, uint32_t flags = 0) {
@@ -299,7 +300,7 @@ void build_menus(Gallery &g, mv_widget *root) {
     menu_item(g.file_menu, "&Save", MV_KEY_S, MV_MOD_CTRL);
     mv_menu_add_separator(g.file_menu, nullptr);
     menu_item(g.file_menu, "&Quit", MV_KEY_Q, MV_MOD_CTRL);
-    mv_widget_connect(g.file_menu, MV_WIDGET_ON_ACTIVATE, on_file, nullptr, nullptr);
+    mv_widget_connect(g.file_menu, MV_WIDGET_EVENT_ACTIVATE, on_file, nullptr, nullptr);
 
     mv_widget *edit = nullptr;
     mv_menu_bar_add_menu(g.menu_bar, "&Edit", &edit);
@@ -307,7 +308,7 @@ void build_menus(Gallery &g, mv_widget *root) {
     menu_item(edit, "Select &all notes");
     mv_menu_add_separator(edit, nullptr);
     menu_item(edit, "&Word wrap", 0, 0, MV_MENU_ITEM_CHECKABLE | MV_MENU_ITEM_CHECKED);
-    mv_widget_connect(edit, MV_WIDGET_ON_ACTIVATE, on_edit, nullptr, nullptr);
+    mv_widget_connect(edit, MV_WIDGET_EVENT_ACTIVATE, on_edit, nullptr, nullptr);
 
     mv_menu_bar_add_menu(g.menu_bar, "&View", &g.view_menu);
     g.dark_item = menu_item(g.view_menu, "&Dark mode", MV_KEY_D, MV_MOD_CTRL, MV_MENU_ITEM_CHECKABLE);
@@ -317,12 +318,12 @@ void build_menus(Gallery &g, mv_widget *root) {
     menu_item(g.view_menu, "&Controls", MV_KEY_1, MV_MOD_ALT);
     menu_item(g.view_menu, "&Notes", MV_KEY_2, MV_MOD_ALT);
     menu_item(g.view_menu, "D&ata", MV_KEY_3, MV_MOD_ALT);
-    mv_widget_connect(g.view_menu, MV_WIDGET_ON_ACTIVATE, on_view, nullptr, nullptr);
+    mv_widget_connect(g.view_menu, MV_WIDGET_EVENT_ACTIVATE, on_view, nullptr, nullptr);
 
     mv_widget *help = nullptr;
     mv_menu_bar_add_menu(g.menu_bar, "&Help", &help);
     menu_item(help, "&About MiyovUI", MV_KEY_F1, 0);
-    mv_widget_connect(help, MV_WIDGET_ON_ACTIVATE, on_help, nullptr, nullptr);
+    mv_widget_connect(help, MV_WIDGET_EVENT_ACTIVATE, on_help, nullptr, nullptr);
 }
 
 void build_tree(Gallery &g, mv_widget *parent) {
@@ -346,17 +347,18 @@ void build_tree(Gallery &g, mv_widget *parent) {
             mv_tree_view_set_expanded(g.tree, folder, true);
         }
     }
-    mv_widget_connect(g.tree, MV_WIDGET_ON_CHANGE, on_tree_change, nullptr, nullptr);
-    mv_widget_connect(g.tree, MV_WIDGET_ON_ACTIVATE, on_tree_activate, nullptr, nullptr);
+    mv_widget_connect(g.tree, MV_WIDGET_EVENT_CHANGE, on_tree_change, nullptr, nullptr);
+    mv_widget_connect(g.tree, MV_WIDGET_EVENT_ACTIVATE, on_tree_activate, nullptr, nullptr);
 }
 
 mv_widget *labeled_row(mv_widget *page, const char *caption) {
     mv_widget *row = add(page, MV_WIDGET_ROW);
     mv_layout_style st{};
-    mv_widget_get_style(row, &st);
+    st.struct_size = sizeof(st);
+    mv_widget_get_layout_style(row, &st);
     st.align_items = MV_ALIGN_CENTER;
     st.column_gap = 12.0f;
-    mv_widget_set_style(row, &st);
+    mv_widget_set_layout_style(row, &st);
     mv_widget *label = add(row, MV_WIDGET_LABEL, caption);
     mv_widget_set_size(label, 110.0f, 0.0f);
     return row;
@@ -376,7 +378,7 @@ void build_pages(Gallery &g, mv_widget *parent) {
     mv_widget_set_value(g.progress, 40.0);
     g.upload = add(row, MV_WIDGET_BUTTON, "Upload more");
     mv_widget_set_tooltip(g.upload, "Adds 10% to the upload progress");
-    mv_widget_connect(g.upload, MV_WIDGET_ON_ACTIVATE, on_upload, nullptr, nullptr);
+    mv_widget_connect(g.upload, MV_WIDGET_EVENT_ACTIVATE, on_upload, nullptr, nullptr);
 
     row = labeled_row(controls, "Port");
     g.port = add(row, MV_WIDGET_NUMBER_INPUT, "Port");
@@ -384,16 +386,16 @@ void build_pages(Gallery &g, mv_widget *parent) {
     mv_widget_set_value(g.port, 8080.0);
     mv_widget_set_size(g.port, 140.0f, 0.0f);
     mv_widget_set_tooltip(g.port, "TCP port the server listens on");
-    mv_widget_connect(g.port, MV_WIDGET_ON_CHANGE, on_port, nullptr, nullptr);
+    mv_widget_connect(g.port, MV_WIDGET_EVENT_CHANGE, on_port, nullptr, nullptr);
 
     row = labeled_row(controls, "Due date");
     g.date = add(row, MV_WIDGET_DATE_PICKER, "Due date");
     mv_date_picker_set_date(g.date, 2026, 12, 15);
-    mv_widget_connect(g.date, MV_WIDGET_ON_CHANGE, on_date, nullptr, nullptr);
+    mv_widget_connect(g.date, MV_WIDGET_EVENT_CHANGE, on_date, nullptr, nullptr);
 
     row = labeled_row(controls, "Accent color");
     g.color = add(row, MV_WIDGET_COLOR_PICKER, "Accent color");
-    mv_widget_connect(g.color, MV_WIDGET_ON_CHANGE, on_color, nullptr, nullptr);
+    mv_widget_connect(g.color, MV_WIDGET_EVENT_CHANGE, on_color, nullptr, nullptr);
 
     row = labeled_row(controls, "Picture");
     g.image = add(row, MV_WIDGET_IMAGE, "Blue gradient with a white ring");
@@ -425,10 +427,10 @@ void build_pages(Gallery &g, mv_widget *parent) {
     mv_table_add_column(g.table, "Modified", 100.0f);
     mv_table_add_column(g.table, "Type", 0.0f);
     mv_table_set_source(g.table, g.opt.rows, cell_text, nullptr);
-    mv_widget_connect(g.table, MV_WIDGET_ON_CHANGE, on_table, nullptr, nullptr);
-    mv_widget_connect(g.table, MV_WIDGET_ON_ACTIVATE, on_table, nullptr, nullptr);
+    mv_widget_connect(g.table, MV_WIDGET_EVENT_CHANGE, on_table, nullptr, nullptr);
+    mv_widget_connect(g.table, MV_WIDGET_EVENT_ACTIVATE, on_table, nullptr, nullptr);
 
-    mv_widget_connect(g.tabs, MV_WIDGET_ON_CHANGE, on_tab, nullptr, nullptr);
+    mv_widget_connect(g.tabs, MV_WIDGET_EVENT_CHANGE, on_tab, nullptr, nullptr);
 }
 
 void build(Gallery &g) {

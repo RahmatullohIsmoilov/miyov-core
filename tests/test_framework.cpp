@@ -91,17 +91,17 @@ struct Counter {
 void on_any(mv_widget *w, uint32_t signal, void *userdata) {
     auto *c = static_cast<Counter *>(userdata);
     switch (signal) {
-    case MV_WIDGET_ON_ACTIVATE:
+    case MV_WIDGET_EVENT_ACTIVATE:
         ++c->activate;
         c->last_value = mv_widget_get_value(w);
         break;
-    case MV_WIDGET_ON_CHANGE:
+    case MV_WIDGET_EVENT_CHANGE:
         ++c->change;
         break;
-    case MV_WIDGET_ON_SUBMIT:
+    case MV_WIDGET_EVENT_SUBMIT:
         ++c->submit;
         break;
-    case MV_WIDGET_ON_CLOSE:
+    case MV_WIDGET_EVENT_CLOSE:
         ++c->close;
         break;
     default:
@@ -110,7 +110,7 @@ void on_any(mv_widget *w, uint32_t signal, void *userdata) {
 }
 
 void connect_all(mv_widget *w, Counter *c) {
-    for (uint32_t s = MV_WIDGET_ON_ACTIVATE; s <= MV_WIDGET_ON_CLOSE; ++s) {
+    for (uint32_t s = MV_WIDGET_EVENT_ACTIVATE; s <= MV_WIDGET_EVENT_CLOSE; ++s) {
         MV_CHECK_EQ(mv_widget_connect(w, s, on_any, c, nullptr), MV_OK);
     }
 }
@@ -729,6 +729,7 @@ struct Gauge {
     int paints = 0;
     int events = 0;
     mv_rect bounds{};
+    mv_point wheel_at{};
     bool a11y = false;
 };
 
@@ -749,6 +750,10 @@ mv_result gauge_paint(void *instance, mv_canvas *canvas, const mv_rect *) {
     return MV_OK;
 }
 bool gauge_event(void *instance, const mv_event *event) {
+    if (event->type == MV_EVENT_MOUSE_WHEEL) {
+        static_cast<Gauge *>(instance)->wheel_at = event->data.wheel.position;
+        return true;
+    }
     if (event->type == MV_EVENT_KEY || event->type == MV_EVENT_MOUSE_BUTTON) {
         ++static_cast<Gauge *>(instance)->events;
         return true;
@@ -793,6 +798,13 @@ void test_custom_widget() {
         MV_CHECK(v == 0.5);
         click(f.win, center(w));
         MV_CHECK(g->events >= 1);
+        mv_event wheel{};
+        wheel.struct_size = sizeof(wheel);
+        wheel.type = MV_EVENT_MOUSE_WHEEL;
+        wheel.data.wheel.delta_y = -1.0f;
+        wheel.data.wheel.position = center(w);
+        mv_ui_window_dispatch_event(f.win, &wheel);
+        MV_CHECK(g->wheel_at.x == center(w).x && g->wheel_at.y == center(w).y);
         MV_CHECK_EQ(mv_widget_get_kind(w), static_cast<uint32_t>(MV_WIDGET_CUSTOM));
     }
     MV_CHECK_EQ(mv_unregister_widget_class(cls), MV_OK);

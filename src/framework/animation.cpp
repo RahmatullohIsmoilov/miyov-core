@@ -17,6 +17,8 @@
 // once and transitions show and hide immediately.
 
 #include <ui_internal.hpp>
+#include <miyov_abi.hpp>
+#include <miyov/testing.h>
 
 #include <algorithm>
 #include <cmath>
@@ -123,6 +125,7 @@ void write_property(const mv_animation_desc &d, double v) {
     case MV_ANIMATE_WIDTH:
     case MV_ANIMATE_HEIGHT: {
         mv_layout_style st{};
+        st.struct_size = sizeof(st);
         mv_layout_node_get_style(w->node, &st);
         mv_dimension &dim = d.property == MV_ANIMATE_WIDTH ? st.width : st.height;
         dim = mv_dimension{static_cast<float>(std::max(0.0, v)), MV_UNIT_POINTS};
@@ -447,7 +450,12 @@ mv_result mv_animation_start(mv_app *app, const mv_animation_desc *desc, uint32_
     if (out_animation_id != nullptr) {
         *out_animation_id = 0;
     }
-    if (app == nullptr || desc == nullptr || desc->struct_size < sizeof(mv_animation_desc) ||
+    mv_animation_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (app == nullptr ||
         desc->property > MV_ANIMATE_SIGNAL || desc->easing > MV_EASE_CUBIC_BEZIER || !std::isfinite(desc->to) ||
         std::isinf(desc->from)) {
         return MV_ERROR_INVALID_ARGUMENT;
@@ -663,16 +671,17 @@ mv_result mv_app_advance_animations(mv_app *app, uint32_t ms) {
 }
 
 mv_result mv_app_get_stats(const mv_app *app, mv_app_stats *out_stats) {
-    if (app == nullptr || out_stats == nullptr || out_stats->struct_size < sizeof(mv_app_stats)) {
+    if (app == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
-    out_stats->windows = static_cast<uint32_t>(app->windows.size());
-    out_stats->timers = static_cast<uint32_t>(app->timers.size());
-    out_stats->animations = static_cast<uint32_t>(app->animations.list.size());
-    out_stats->signals = static_cast<uint32_t>(app->signals.size());
-    out_stats->models = static_cast<uint32_t>(app->models.size());
-    out_stats->animation_frames = app->animations.frames;
-    return MV_OK;
+    mv_app_stats st{};
+    st.windows = static_cast<uint32_t>(app->windows.size());
+    st.timers = static_cast<uint32_t>(app->timers.size());
+    st.animations = static_cast<uint32_t>(app->animations.list.size());
+    st.signals = static_cast<uint32_t>(app->signals.size());
+    st.models = static_cast<uint32_t>(app->models.size());
+    st.animation_frames = app->animations.frames;
+    return miyov::abi::write(out_stats, st) ? MV_OK : MV_ERROR_INVALID_ARGUMENT;
 }
 
 mv_result mv_widget_set_opacity(mv_widget *widget, float opacity) {

@@ -21,6 +21,7 @@
 // brings the user back to the window the drag started in.
 
 #include <ui_internal.hpp>
+#include <miyov_abi.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -850,7 +851,7 @@ mv_result dock(App &app, size_t index) {
         } catch (const std::bad_alloc &) {
         }
     }
-    p.widget->emit(MV_WIDGET_ON_DOCK);
+    p.widget->emit(MV_WIDGET_EVENT_DOCK);
     mv_wake_event_loop();
     return MV_OK;
 }
@@ -955,7 +956,7 @@ mv_result mv_widget_pop_out(mv_widget *widget, const mv_ui_window_desc *desc, mv
         *out_window = nullptr;
     }
     if (widget == nullptr || widget->parent == nullptr || widget->overlay ||
-        (desc != nullptr && desc->struct_size < sizeof(mv_ui_window_desc))) {
+        (desc != nullptr && !miyov::abi::size_ok(desc))) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     App &app = widget->app();
@@ -967,8 +968,7 @@ mv_result mv_widget_pop_out(mv_widget *widget, const mv_ui_window_desc *desc, mv
     std::string title;
     mv_ui_window_desc d{};
     if (desc != nullptr) {
-        d = *desc;
-        d.struct_size = sizeof(d);
+        miyov::abi::read(desc, d);
     } else {
         try {
             title = widget->a11y_label().empty() ? app.name : widget->a11y_label();
@@ -1011,7 +1011,7 @@ mv_result mv_widget_pop_out(mv_widget *widget, const mv_ui_window_desc *desc, mv
     }
     record.window = pw;
     app.popouts.push_back(record);
-    widget->emit(MV_WIDGET_ON_DOCK);
+    widget->emit(MV_WIDGET_EVENT_DOCK);
     if (out_window != nullptr) {
         *out_window = pw;
     }
@@ -1039,8 +1039,9 @@ mv_ui_window *mv_widget_popout_window(const mv_widget *widget) {
 }
 
 mv_result mv_widget_set_drag_source(mv_widget *widget, const mv_drag_source_desc *desc) {
-    if (widget == nullptr || (desc != nullptr && (desc->struct_size < sizeof(mv_drag_source_desc) ||
-                                                  desc->provide == nullptr))) {
+    mv_drag_source_desc given{};
+    if (widget == nullptr ||
+        (desc != nullptr && (!miyov::abi::read(desc, given) || given.provide == nullptr))) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     if (desc == nullptr) {
@@ -1050,8 +1051,7 @@ mv_result mv_widget_set_drag_source(mv_widget *widget, const mv_drag_source_desc
         }
         return MV_OK;
     }
-    widget->drag_source = *desc;
-    widget->drag_source.struct_size = sizeof(mv_drag_source_desc);
+    widget->drag_source = given;
     return MV_OK;
 }
 

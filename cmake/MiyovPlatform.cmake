@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The MiyovUI Authors
 #
-# Phase 1 platform dependencies for miyov-window and miyov-render.
+# Platform dependencies for miyov-window and miyov-render.
 #
 #   Blend2D (Zlib license)  CPU rasterizer for the SOFTWARE backend. Built
 #                           from source (static, no JIT) via FetchContent at a

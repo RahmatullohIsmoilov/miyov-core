@@ -6,6 +6,7 @@
 // shaper.cpp and layout_query.cpp.
 
 #include "text_impl.hpp"
+#include <miyov_abi.hpp>
 
 #include FT_LCD_FILTER_H
 #include FT_SIZES_H
@@ -87,7 +88,7 @@ void mv_text_context_destroy(mv_text_context *context) {
     std::unique_ptr<mv_text_context> owner(context);
 }
 
-mv_result mv_text_set_antialias(mv_text_context *context, uint32_t mode) {
+mv_result mv_text_context_set_antialias(mv_text_context *context, uint32_t mode) {
     if (context == nullptr || mode > MV_TEXT_AA_NONE) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
@@ -114,16 +115,16 @@ mv_result mv_text_context_trim(mv_text_context *context) {
 }
 
 mv_result mv_text_context_get_stats(const mv_text_context *context, mv_text_stats *out_stats) {
-    if (context == nullptr || out_stats == nullptr ||
-        out_stats->struct_size < sizeof(mv_text_stats)) {
+    if (context == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
-    out_stats->face_count = static_cast<uint32_t>(context->faces.size());
-    out_stats->atlas_pages = static_cast<uint32_t>(context->atlas.page_count());
-    out_stats->glyphs_cached = static_cast<uint32_t>(context->atlas.glyph_count());
-    out_stats->atlas_bytes = context->atlas.bytes();
-    out_stats->glyphs_rasterized = context->atlas.rasterized();
-    return MV_OK;
+    mv_text_stats st{};
+    st.face_count = static_cast<uint32_t>(context->faces.size());
+    st.atlas_pages = static_cast<uint32_t>(context->atlas.page_count());
+    st.glyphs_cached = static_cast<uint32_t>(context->atlas.glyph_count());
+    st.atlas_bytes = context->atlas.bytes();
+    st.glyphs_rasterized = context->atlas.rasterized();
+    return miyov::abi::write(out_stats, st) ? MV_OK : MV_ERROR_INVALID_ARGUMENT;
 }
 
 mv_result mv_font_register_memory(mv_text_context *context, const char *family, const void *data,
@@ -166,7 +167,12 @@ mv_result mv_font_create(mv_text_context *context, const mv_font_desc *desc, mv_
     if (out_font != nullptr) {
         *out_font = nullptr;
     }
-    if (context == nullptr || desc == nullptr || desc->struct_size < sizeof(mv_font_desc) ||
+    mv_font_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (context == nullptr ||
         out_font == nullptr || !std::isfinite(desc->size) || desc->size <= 0.0f ||
         desc->size > kMaxFontSize) {
         return MV_ERROR_INVALID_ARGUMENT;
@@ -231,7 +237,12 @@ mv_result mv_text_layout_create(mv_text_context *context, const mv_text_layout_d
     if (out_layout != nullptr) {
         *out_layout = nullptr;
     }
-    if (context == nullptr || desc == nullptr || desc->struct_size < sizeof(mv_text_layout_desc) ||
+    mv_text_layout_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (context == nullptr ||
         out_layout == nullptr || (desc->utf8 == nullptr && desc->utf8_length != 0) ||
         desc->font == nullptr || desc->font->context != context ||
         desc->utf8_length > kMaxTextBytes || desc->direction > MV_TEXT_DIRECTION_RTL ||

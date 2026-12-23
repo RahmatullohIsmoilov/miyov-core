@@ -5,6 +5,7 @@
 // mv_register_theme(). miyov-pro attaches only through these entry points.
 
 #include <ui_internal.hpp>
+#include <miyov_abi.hpp>
 #include <miyov/miyov.h>
 
 #include <algorithm>
@@ -60,8 +61,12 @@ mv_result mv_register_widget_class(const mv_widget_class_vtable *vtable,
     if (out_id != nullptr) {
         *out_id = 0;
     }
-    if (vtable == nullptr || vtable->struct_size < sizeof(mv_widget_class_vtable) ||
-        !non_empty(vtable->class_name) || vtable->create == nullptr ||
+    mv_widget_class_vtable given;
+    if (!miyov::abi::read(vtable, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    vtable = &given;
+    if (!non_empty(vtable->class_name) || vtable->create == nullptr ||
         vtable->destroy == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
@@ -141,8 +146,12 @@ mv_result mv_register_theme(const mv_theme_vtable *vtable, mv_theme_id *out_id) 
     if (out_id != nullptr) {
         *out_id = 0;
     }
-    if (vtable == nullptr || vtable->struct_size < sizeof(mv_theme_vtable) ||
-        !non_empty(vtable->name) || vtable->chrome > MV_CHROME_LINUX ||
+    mv_theme_vtable given;
+    if (!miyov::abi::read(vtable, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    vtable = &given;
+    if (!non_empty(vtable->name) || vtable->chrome > MV_CHROME_LINUX ||
         (vtable->tokens == nullptr && vtable->token_count != 0)) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
