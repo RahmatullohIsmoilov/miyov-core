@@ -1,0 +1,23 @@
+# Builds with:
+#   flatpak-builder --user --install-deps-from=flathub --repo=repo --force-clean build @ID@.yml
+#   flatpak build-bundle repo @PACKAGE@.flatpak @ID@
+#
+# The runtime has X11, Wayland, fontconfig, Vulkan and an emoji font.
+app-id: @ID@
+runtime: org.freedesktop.Platform
+runtime-version: "@FLATPAK_RUNTIME@"
+sdk: org.freedesktop.Sdk
+command: @PACKAGE@
+finish-args:
+@FINISH_ARGS@
+build-options:
+  strip: false
+  no-debuginfo: true
+modules:
+  - name: @PACKAGE@
+    buildsystem: simple
+    build-commands:
+      - cp -a bin lib share /app/
+    sources:
+      - type: dir
+        path: files
