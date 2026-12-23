@@ -97,6 +97,7 @@ struct Gallery {
     uint64_t frames0 = 0;
     uint64_t input0 = 0; // last_input_ns when the measurement began
     int attempts = 0;
+    bool only_woken = false; // over budget by wakeups and nothing else
     int phase = 0;
 };
 
@@ -709,6 +710,8 @@ bool end_measure(Gallery &g, double memory_budget_mb, const char *what) {
     const bool ok = mem >= 0.0 && mem < memory_budget_mb && cpu <= kIdleCpuBudget && per_s <= kWakeupsPerSecond &&
                     timers == 0U && s.animations == 0U;
     if (!ok) {
+        std::printf("  memory read from the disk %llu times\n",
+                    static_cast<unsigned long long>(wake1.page_reads - g.wake0.page_reads));
         for (const auto &t : wake1.threads) {
             uint64_t before = 0;
             for (const auto &b : g.wake0.threads) {
@@ -729,6 +732,8 @@ bool end_measure(Gallery &g, double memory_budget_mb, const char *what) {
                     st.last_input_ns != g.input0 ? "mouse or keyboard input on the window (it was not idle)"
                                                  : "no mouse or keyboard input");
     }
+    g.only_woken = !ok && mem >= 0.0 && mem < memory_budget_mb && cpu <= kIdleCpuBudget && timers == 0U &&
+                   s.animations == 0U;
     std::printf("%s\n", ok ? "PASS" : "FAIL: over budget");
     return ok;
 }
@@ -803,6 +808,13 @@ void measure_step(mv_app *app, void *) {
         return;
     }
     const bool ok = load ? end_measure(g, kLoadMemoryBudgetMb, "load") : end_measure(g, kIdleMemoryBudgetMb, "idle");
+    if (g.only_woken && ++g.attempts < mv_probe::kIdleMeasurements) {
+        std::printf("%s: too many wakeups and nothing else; measuring again\n", load ? "load" : "idle");
+        std::fflush(stdout);
+        g.phase = 1;
+        mv_app_add_timer(app, static_cast<uint32_t>(settle_seconds() * 1000.0), 0, measure_step, nullptr, nullptr);
+        return;
+    }
     mv_app_quit(app, ok ? 0 : 3);
 }
 

@@ -79,6 +79,7 @@ struct Output {
     wl_output *output = nullptr;
     uint32_t name = 0;
     int32_t scale = 1;
+    int32_t refresh_mhz = 0;
 };
 
 uint32_t xdg_edge(uint32_t region) {
@@ -126,6 +127,7 @@ class WaylandWindow final : public NativeWindow {
     void restore() override { xdg_toplevel_unset_maximized(toplevel_); }
     mv_result activate() override;
     void describe_surface(mv_surface_desc &surface) const override;
+    double refresh_rate() override;
     void before_paint() override;
     bool paint_throttled() const override {
         return frame_callback_ != nullptr && Clock::now() - frame_requested_ < kFrameTimeout;
@@ -259,7 +261,7 @@ class WaylandPlatform final : public Platform {
     const char *name() const override { return "wayland"; }
     mv_result create_window(mv_window &window, const mv_window_desc &desc) override;
     void pump() override;
-    void wait(uint32_t timeout_ms) override;
+    void wait(uint64_t timeout_ns) override;
     bool set_clipboard(mv_window &window, const std::string &utf8) override;
     bool get_clipboard(mv_window &window, std::string &out_utf8) override;
     void wake() override {
@@ -391,7 +393,7 @@ class WaylandPlatform final : public Platform {
     uint32_t button_serial = 0; // latest pointer button press (drag source)
 
   private:
-    void read_socket(int timeout_ms);
+    void read_socket(uint64_t timeout_ns);
     void post_key(uint32_t key, bool pressed, bool repeat);
     void post_key_text(uint32_t key);
     void start_repeat(uint32_t key);
@@ -526,7 +528,12 @@ const wp_fractional_scale_v1_listener kFractionalListener = {
 const wl_output_listener kOutputListener = {
     .geometry = [](void *, wl_output *, int32_t, int32_t, int32_t, int32_t, int32_t, const char *,
                    const char *, int32_t) { noop(); },
-    .mode = [](void *, wl_output *, uint32_t, int32_t, int32_t, int32_t) { noop(); },
+    .mode = [](void *data, wl_output *o, uint32_t flags, int32_t, int32_t, int32_t refresh_mhz) {
+        Output *out = static_cast<WaylandPlatform *>(data)->find_output(o);
+        if (out != nullptr && (flags & WL_OUTPUT_MODE_CURRENT) != 0U) {
+            out->refresh_mhz = refresh_mhz;
+        }
+    },
     .done = [](void *data, wl_output *) { static_cast<WaylandPlatform *>(data)->outputs_changed(); },
     .scale = [](void *data, wl_output *o, int32_t factor) {
         if (Output *out = static_cast<WaylandPlatform *>(data)->find_output(o)) {
@@ -823,6 +830,16 @@ void WaylandWindow::update_integer_scale() {
     }
     buffer_scale_ = scale;
     apply_scale(static_cast<float>(scale));
+}
+
+double WaylandWindow::refresh_rate() {
+    int32_t fastest = 0; // of the outputs the window is on
+    for (wl_output *o : entered_) {
+        if (const Output *out = platform_.find_output(o)) {
+            fastest = std::max(fastest, out->refresh_mhz);
+        }
+    }
+    return fastest / 1000.0;
 }
 
 void WaylandWindow::on_enter_output(wl_output *output) {
@@ -2049,7 +2066,7 @@ void WaylandWindow::cancel_drag() { platform_.cancel_drag(); }
 
 void WaylandWindow::drop_action_changed() { platform_.answer_dnd(this); }
 
-void WaylandPlatform::read_socket(int timeout_ms) {
+void WaylandPlatform::read_socket(uint64_t timeout_ns) {
     while (wl_display_prepare_read(display) != 0) {
         wl_display_dispatch_pending(display);
     }
@@ -2062,10 +2079,7 @@ void WaylandPlatform::read_socket(int timeout_ms) {
     pollfd fds[3] = {{wl_display_get_fd(display), POLLIN, 0},
                      {wake_fd_, POLLIN, 0},
                      {repeat_fd_, POLLIN, 0}};
-    int r = 0;
-    do {
-        r = poll(fds, 3, pending ? 0 : timeout_ms);
-    } while (r < 0 && errno == EINTR);
+    const int r = poll_ns(fds, 3, pending ? 0 : timeout_ns);
     if (r > 0 && (fds[0].revents & POLLIN) != 0) {
         wl_display_read_events(display);
     } else {
@@ -2087,25 +2101,21 @@ void WaylandPlatform::pump() {
     wl_display_flush(display);
 }
 
-void WaylandPlatform::wait(uint32_t timeout_ms) {
-    int timeout = timeout_ms == MV_WAIT_FOREVER
-                      ? -1
-                      : static_cast<int>(std::min<uint32_t>(timeout_ms, 0x7FFFFFFFU));
+void WaylandPlatform::wait(uint64_t timeout_ns) {
     // Damage held back by a frame callback must not wait forever if the
     // compositor never sends it (e.g. the app skipped a commit).
     {
         std::lock_guard<std::mutex> lock(EventLoop::instance().mutex);
         for (WaylandWindow *w : windows_) {
             if (w->window()->has_damage && w->frame_pending()) {
-                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                       w->frame_requested() + kFrameTimeout - Clock::now())
                                       .count();
-                const int ms = static_cast<int>(std::max<int64_t>(0, left)) + 1;
-                timeout = timeout < 0 ? ms : std::min(timeout, ms);
+                timeout_ns = std::min(timeout_ns, static_cast<uint64_t>(std::max<int64_t>(0, left)));
             }
         }
     }
-    read_socket(timeout);
+    read_socket(timeout_ns);
 }
 
 } // namespace

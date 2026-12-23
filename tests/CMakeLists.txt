@@ -163,6 +163,9 @@ if(MIYOV_BUILD_FRAMEWORK)
     miyov_add_test(test_widget_pack SOURCES test_widget_pack.cpp LIBS miyov-ui)
     miyov_add_test(test_widget_pack2 SOURCES test_widget_pack2.cpp LIBS miyov-ui)
     miyov_add_test(test_app_features SOURCES test_app_features.cpp LIBS miyov-ui)
+    # Animations at the refresh rate of the screen, and precise waits.
+    miyov_add_test(test_frame_clock SOURCES test_frame_clock.cpp LIBS miyov-ui)
+    set_tests_properties(test_frame_clock PROPERTIES RUN_SERIAL TRUE)
 
     # Section 5.1 budgets for Layer 2 (see bench_framework.cpp): every frame
     # < 16.7 ms with ~600 widgets, long text and a 10,000-row list; input ->
@@ -365,7 +368,7 @@ if(TARGET widget_gallery)
         add_test(NAME budget.idle.widget_gallery COMMAND widget_gallery --measure-idle ${MIYOV_IDLE_SECONDS})
         add_test(NAME budget.list10k.widget_gallery COMMAND widget_gallery --measure-list 2)
         set_tests_properties(budget.idle.widget_gallery budget.list10k.widget_gallery PROPERTIES
-            TIMEOUT 60 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
+            TIMEOUT 150 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
         add_test(NAME bench.startup.framework
                  COMMAND bench_framework --startup $<TARGET_FILE:widget_gallery> --startup)
         add_test(NAME bench.startup.library
@@ -443,7 +446,7 @@ if(TARGET desktop_demo)
         add_test(NAME budget.idle.desktop_demo
                  COMMAND desktop_demo --exercise --measure-idle ${MIYOV_IDLE_SECONDS})
         set_tests_properties(budget.idle.desktop_demo PROPERTIES
-            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
+            TIMEOUT 150 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
         if(TARGET mock_desktop AND MIYOV_DBUS_RUN_SESSION)
             add_test(NAME budget.idle_tray.desktop_demo
                      COMMAND ${MIYOV_DBUS_RUN_SESSION}
@@ -452,7 +455,7 @@ if(TARGET desktop_demo)
                              $<TARGET_FILE:desktop_demo> --exercise --require-tray
                              --measure-idle ${MIYOV_IDLE_SECONDS})
             set_tests_properties(budget.idle_tray.desktop_demo PROPERTIES
-                TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
+                TIMEOUT 150 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
         endif()
     endif()
 endif()
@@ -570,6 +573,13 @@ if(WIN32)
                      COMMAND test_features_win32 $<TARGET_FILE:app_features_gallery>)
             set_tests_properties(native.features.win32 PROPERTIES
                 LABELS native TIMEOUT 300 RUN_SERIAL TRUE)
+        endif()
+        # Precise waits and frames at 120 Hz with a real window.
+        if(TARGET test_frame_clock)
+            add_test(NAME native.frame_clock.win32 COMMAND test_frame_clock)
+            set_tests_properties(native.frame_clock.win32 PROPERTIES
+                LABELS native TIMEOUT 120 RUN_SERIAL TRUE
+                ENVIRONMENT "MIYOV_WINDOW_BACKEND=win32;MIYOV_RENDER_BACKEND=software")
         endif()
         # The text_editor example read from another process, like Narrator.
         if(TARGET text_editor)

@@ -207,7 +207,12 @@ idle loop makes no wakeups in either mode.
 Layout, drawing and waiting run with Python's GIL released. Python threads
 that compute all the time still compete for the GIL, so `frames()` starts
 each frame early and shows it on time: `python.library` prints how even 120
-frames a second are next to two such threads.
+frames a second are next to two such threads. `mvc.frames(window.refresh_rate)`
+draws as often as the screen shows a new picture.
+
+Framework animations always run at the refresh rate of the screen (the fastest
+one that shows a window of the app). `MIYOV_REFRESH_RATE=120` overrides the
+rate that the system reports.
 
 ## Targets
 

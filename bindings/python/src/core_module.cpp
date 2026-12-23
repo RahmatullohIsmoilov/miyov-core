@@ -163,6 +163,19 @@ double clock_seconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// For frame loops: wait until `due` on the clock of present_at(). Works out
+// the time left without the GIL, which another thread may have held up.
+bool wait_events_until(double due) {
+    bool open = false;
+    {
+        nb::gil_scoped_release release;
+        const double left = due - clock_seconds();
+        open = mv_wait_events_ns(left > 0.0 ? static_cast<uint64_t>(std::min(left, 3600.0) * 1e9) : 0U);
+    }
+    raise_pending();
+    return open;
+}
+
 // Called without the GIL. The first canvas of the frame waits.
 void wait_for_present_time() {
     PresentTime &t = present_time();
@@ -651,6 +664,8 @@ void register_core(nb::module_ &m) {
     m.def("poll_events", &poll_events, "Dispatch pending events without waiting (GIL released).");
     m.def("wait_events", &wait_events, nb::arg("timeout_ms") = UINT32_MAX,
           "Wait for events and dispatch them (GIL released). False when nothing keeps the loop alive.");
+    m.def("wait_events_until", &wait_events_until, nb::arg("due"),
+          "wait_events() that ends at a time on clock(), to a fraction of a millisecond.");
     m.def("clock", &clock_seconds, "Seconds on the clock of present_at().");
     m.def("present_at", [](double due) { present_time() = PresentTime{due, std::nullopt}; }, nb::arg("due"),
           "The next Canvas.end() shows its frame at this time, not before.");
@@ -699,6 +714,7 @@ void register_core(nb::module_ &m) {
             return std::make_pair(width, height);
         })
         .def_prop_ro("scale", [](const CoreWindow &w) { return mv_window_get_dpi_scale(w.get()); })
+        .def_prop_ro("refresh_rate", [](const CoreWindow &w) { return mv_window_get_refresh_rate(w.get()); })
         .def("show", [](CoreWindow &w) { check_result(mv_window_show(w.get()), "mv_window_show"); })
         .def("minimize", [](CoreWindow &w) { check_result(mv_window_minimize(w.get()), "mv_window_minimize"); })
         .def("maximize", [](CoreWindow &w) { check_result(mv_window_maximize(w.get()), "mv_window_maximize"); })

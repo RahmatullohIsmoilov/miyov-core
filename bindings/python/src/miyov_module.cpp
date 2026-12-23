@@ -1235,6 +1235,8 @@ NB_MODULE(_miyov, m) {
              nb::arg("type"), nb::arg("x"), nb::arg("y"), nb::arg("text") = nb::none(), nb::arg("files") = nb::none(),
              nb::arg("actions") = 0U, "Tests: deliver an OS drag event (miyov.core.Event.DRAG_ENTER ... DROP).")
         .def_prop_ro("is_open", &Window::is_open)
+        .def_prop_ro("refresh_rate",
+                     [](Window &w) { return mv_window_get_refresh_rate(mv_ui_window_native(w.get())); })
         .def("close", [](Window &w) {
             mv_event e = make_event(MV_EVENT_CLOSE_REQUESTED);
             w.dispatch(e);

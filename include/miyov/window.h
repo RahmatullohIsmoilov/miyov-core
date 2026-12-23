@@ -8,7 +8,7 @@
  *
  *     while (mv_poll_events()) {
  *         ... update, then block until something happens:
- *         mv_wait_events(animating ? ms_to_next_frame : MV_WAIT_FOREVER);
+ *         mv_wait_events_ns(animating ? ns_to_next_frame : MV_WAIT_FOREVER_NS);
  *     }
  *
  * Backends (chosen when the first window is created):
@@ -43,6 +43,8 @@ typedef struct mv_window mv_window;
 
 /* Pass to mv_wait_events() to block until an event arrives. */
 #define MV_WAIT_FOREVER UINT32_MAX
+/* The same for mv_wait_events_ns(). */
+#define MV_WAIT_FOREVER_NS UINT64_MAX
 
 /* Bit flags for mv_window_desc.flags. */
 enum mv_window_flags {
@@ -417,6 +419,13 @@ MV_WINDOW_API mv_result mv_window_get_pixel_size(const mv_window *window,
  * when the window moves to a monitor with another scale
  * (MV_EVENT_DPI_CHANGED). */
 MV_WINDOW_API float mv_window_get_dpi_scale(const mv_window *window);
+/*
+ * How many frames a second the monitor under the window shows (59.94, 120,
+ * 144, ...); 60 when the system does not say. Read it again now and then
+ * during an animation: the window may move to another monitor. The
+ * environment variable MIYOV_REFRESH_RATE overrides it. UI thread.
+ */
+MV_WINDOW_API double mv_window_get_refresh_rate(const mv_window *window);
 MV_WINDOW_API mv_result mv_window_get_surface(const mv_window *window,
                                               mv_surface_desc *out_surface);
 
@@ -552,6 +561,13 @@ MV_WINDOW_API bool mv_poll_events(void);
  * dispatch like mv_poll_events(). Use MV_WAIT_FOREVER for 0% idle CPU.
  */
 MV_WINDOW_API bool mv_wait_events(uint32_t timeout_ms);
+
+/*
+ * mv_wait_events() with a timeout in nanoseconds, for frame loops: 120 Hz is
+ * 8.33 ms, and Windows' ordinary timers are up to 16 ms late. It ends within
+ * a fraction of a millisecond of the timeout on an idle machine.
+ */
+MV_WINDOW_API bool mv_wait_events_ns(uint64_t timeout_ns);
 
 /* Wake a thread blocked in mv_wait_events(). Thread-safe. */
 MV_WINDOW_API void mv_wake_event_loop(void);

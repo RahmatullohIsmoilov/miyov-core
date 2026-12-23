@@ -216,6 +216,9 @@ class Window:
     @property
     def is_open(self) -> bool: ...
 
+    @property
+    def refresh_rate(self) -> float: ...
+
     def close(self) -> None: ...
 
 class Widget:

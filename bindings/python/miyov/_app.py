@@ -635,6 +635,12 @@ class Window:
         self._native.destroy()
 
     @property
+    def refresh_rate(self) -> float:
+        """Frames a second of the screen that shows the window (60.0 when the
+        system does not say). Animations run at this rate."""
+        return self._native.refresh_rate
+
+    @property
     def is_open(self) -> bool:
         return self._native.is_open
 

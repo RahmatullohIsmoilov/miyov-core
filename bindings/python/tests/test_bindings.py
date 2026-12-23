@@ -355,7 +355,7 @@ stop = True
 for t in threads:
     t.join()
 app.set_animations(mv.Animations.SYSTEM)
-assert win.frame_stats.frames >= 20, win.frame_stats  # 31 without any delay
+assert win.frame_stats.frames >= 20, win.frame_stats  # 30 at 60 Hz
 print("animation frames in 500 ms next to busy threads:", win.frame_stats.frames)
 
 # ---- asyncio: tasks, sockets, threads and async callbacks in the UI thread ----
