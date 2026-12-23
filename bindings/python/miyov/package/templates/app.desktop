@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=@NAME@
+Comment=@SUMMARY@
+Exec=@PACKAGE@
+Icon=@ID@
+Terminal=false
+Categories=@CATEGORIES@
+StartupWMClass=@ID@

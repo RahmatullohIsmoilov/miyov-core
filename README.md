@@ -214,6 +214,39 @@ Framework animations always run at the refresh rate of the screen (the fastest
 one that shows a window of the app). `MIYOV_REFRESH_RATE=120` overrides the
 rate that the system reports.
 
+## Packages of your app
+
+`miyov package` turns an app into packages that people can install. It comes
+with the wheel, needs Python 3.11 or newer, and packages apps in Python as
+well as finished programs in C and C++. Each system makes its own packages.
+
+```
+miyov package --init                  # writes miyov.toml: name, version, icon, what to start
+miyov package                         # everything this computer has the tools for, into dist/
+miyov package --format deb,appimage   # only these
+```
+
+| Format | On | Needs | What people get |
+|---|---|---|---|
+| `deb` | Linux | nothing | Debian, Ubuntu, Mint |
+| `rpm` | Linux | `rpmbuild` (package `rpm-build`, on Ubuntu `rpm`) | Fedora, openSUSE |
+| `appimage` | Linux | `mksquashfs` (package `squashfs-tools`); downloads the AppImage runtime once | one file that runs without installing |
+| `flatpak` | Linux | `flatpak-builder` and Flathub; without them, a folder that is ready for it | every distribution, Flathub |
+| `zip` | Windows | nothing | a folder that runs without installing |
+| `setup` | Windows | [NSIS](https://nsis.sourceforge.io) | an installer for the current user, without administrator rights |
+| `msix` | Windows | `signtool` from the Windows SDK, for signing | the Microsoft Store, or your own signed package |
+
+- An app in Python brings its Python and its `requirements` along, so the
+  user needs neither. The packages work with the Linux distributions of the
+  same age as the computer that made them, and newer ones: make them on the
+  oldest that you support.
+- The `.deb` and `.rpm` files require the libraries that the engine opens
+  while it runs, and recommend the distribution's color emoji font and Vulkan.
+  Flatpak runtimes have both.
+- `--certificate app.pfx` signs the Windows packages; the password comes from
+  the environment variable `MIYOV_CERTIFICATE_PASSWORD`. Windows warns about
+  installers that nobody signed, and does not install such MSIX packages.
+
 ## Targets
 
 | Target | Layer | Links | State |
@@ -347,7 +380,9 @@ ASan only.
     built with it.
 15. `wheels.yml`: the wheels for Windows and Linux (Python 3.10 to 3.14), each
     under 5 MB, without dependencies, passing the Python tests; the Linux
-    ones also run in small images without X11, Wayland or fontconfig.
+    ones also run in small images without X11, Wayland or fontconfig. Then
+    `miyov package` makes every package format of a small app with the
+    finished wheel, installs it, starts it and removes it again.
 
 **What CI cannot check:** mouse dragging, Aero Snap, double-click maximize,
 edge resizing, snap layouts and moving between monitors with different DPI.

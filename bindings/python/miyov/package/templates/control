@@ -1,0 +1,10 @@
+Package: @PACKAGE@
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: @PUBLISHER@ <@CONTACT@>
+Installed-Size: @INSTALLED_KB@
+Depends: @RUNTIME@, libfontconfig1, libwayland-client0, libx11-6, libxkbcommon0
+Recommends: fonts-noto-color-emoji, libvulkan1
+Section: misc
+Priority: optional
+@HOMEPAGE_LINE@Description: @SUMMARY@
