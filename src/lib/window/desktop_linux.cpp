@@ -47,7 +47,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
+#include <string_view>
 #include <thread>
 
 extern char **environ;
@@ -1461,11 +1463,13 @@ struct AppearanceCache {
     std::condition_variable cv;
     bool started = false;
     int pending = 0; // ReadOne replies still due for the first read
-    bool has_accent = false;
-    mv_color accent{};
+    std::optional<mv_color> portal_accent; // appearance accent-color (GNOME 47+, KDE)
+    std::optional<mv_color> yaru_accent;   // named by the GTK theme (Ubuntu 24.04)
     uint32_t scheme = MV_APPEARANCE_SCHEME_NO_PREFERENCE;
     bool reduced_motion = false;
     bool any = false;
+
+    std::optional<mv_color> accent() const { return portal_accent ? portal_accent : yaru_accent; }
 };
 
 AppearanceCache &appearance_cache() {
@@ -1473,27 +1477,68 @@ AppearanceCache &appearance_cache() {
     return c;
 }
 
+bool same_accent(const std::optional<mv_color> &a, const std::optional<mv_color> &b) {
+    return a.has_value() == b.has_value() && (!a || (a->r == b->r && a->g == b->g && a->b == b->b));
+}
+
+// Ubuntu had accent colors before the portal's accent-color key existed:
+// Settings > Appearance > Color picks a variant of the Yaru GTK theme
+// ("Yaru-blue", "Yaru-blue-dark"; plain "Yaru" is the orange default), and
+// that name is all Ubuntu 24.04 (GNOME 46) publishes. The colors are the
+// theme's own (common/accent-colors.scss.in in github.com/ubuntu/yaru).
+std::optional<mv_color> yaru_theme_accent(std::string_view theme) {
+    constexpr std::string_view kYaru = "Yaru";
+    if (theme.substr(0, kYaru.size()) != kYaru) {
+        return std::nullopt;
+    }
+    theme.remove_prefix(kYaru.size());
+    for (const std::string_view suffix : {"-xhdpi", "-hdpi", "-dark"}) {
+        if (theme.size() >= suffix.size() && theme.substr(theme.size() - suffix.size()) == suffix) {
+            theme.remove_suffix(suffix.size());
+        }
+    }
+    struct Variant {
+        std::string_view name;
+        uint32_t rgb;
+    };
+    static constexpr Variant kVariants[] = {
+        {"", 0xE95420U},          {"-bark", 0x787859U},   {"-sage", 0x657B69U}, {"-olive", 0x4B8501U},
+        {"-viridian", 0x03875BU}, {"-prussiangreen", 0x308280U}, {"-blue", 0x0073E5U}, {"-purple", 0x7764D8U},
+        {"-magenta", 0xB34CB3U},  {"-red", 0xDA3450U},
+    };
+    for (const Variant &v : kVariants) {
+        if (theme == v.name) {
+            return mv_color{static_cast<float>((v.rgb >> 16U) & 0xFFU) / 255.0f,
+                            static_cast<float>((v.rgb >> 8U) & 0xFFU) / 255.0f,
+                            static_cast<float>(v.rgb & 0xFFU) / 255.0f, 1.0f};
+        }
+    }
+    return std::nullopt; // another theme of the family: no color known
+}
+
 // Apply one setting (namespace, key, value) to the cache; true if it changed.
 bool apply_setting(const std::string &ns, const std::string &key, const Value &raw) {
     const Value &v = raw.plain();
     AppearanceCache &c = appearance_cache();
     std::lock_guard<std::mutex> lock(c.mutex);
+    const std::optional<mv_color> old_accent = c.accent();
     if (ns == "org.freedesktop.appearance" && key == "accent-color") {
-        bool has = false;
-        mv_color col{};
+        c.portal_accent.reset(); // out of range means "no accent"
         if (v.type == '(' && v.items.size() == 3) {
             const double r = v.items[0].d;
             const double g = v.items[1].d;
             const double b = v.items[2].d;
-            has = r >= 0.0 && r <= 1.0 && g >= 0.0 && g <= 1.0 && b >= 0.0 && b <= 1.0;
-            col = mv_color{static_cast<float>(r), static_cast<float>(g), static_cast<float>(b), 1.0f};
+            if (r >= 0.0 && r <= 1.0 && g >= 0.0 && g <= 1.0 && b >= 0.0 && b <= 1.0) {
+                c.portal_accent = mv_color{static_cast<float>(r), static_cast<float>(g), static_cast<float>(b), 1.0f};
+            }
         }
-        const bool changed = has != c.has_accent || (has && (col.r != c.accent.r || col.g != c.accent.g ||
-                                                             col.b != c.accent.b));
-        c.has_accent = has;
-        c.accent = has ? col : mv_color{};
-        c.any = c.any || has;
-        return changed;
+        c.any = c.any || c.portal_accent.has_value();
+        return !same_accent(old_accent, c.accent());
+    }
+    if (ns == "org.gnome.desktop.interface" && key == "gtk-theme") {
+        c.yaru_accent = v.type == 's' ? yaru_theme_accent(v.as_str()) : std::nullopt;
+        c.any = c.any || c.yaru_accent.has_value();
+        return !same_accent(old_accent, c.accent());
     }
     if (ns == "org.freedesktop.appearance" && key == "color-scheme") {
         const uint32_t scheme = v.type == 'u' ? v.as_u32() : 0U;
@@ -1531,14 +1576,16 @@ void read_setting(Bus *bus, const char *ns, const char *key, bool first) {
                       changed = apply_setting(n, k, a[0]);
                   }
                   AppearanceCache &c = appearance_cache();
+                  bool awaited = false;
                   {
                       std::lock_guard<std::mutex> lock(c.mutex);
                       if (first && c.pending > 0) {
                           --c.pending;
+                          awaited = true;
                       }
                   }
                   c.cv.notify_all();
-                  if (changed && !first) {
+                  if (changed && !awaited) { // also a first answer after the wait was over
                       appearance_changed();
                   }
               },
@@ -1553,7 +1600,7 @@ void start_appearance(bool wait) {
             return;
         }
         c.started = true;
-        c.pending = 3;
+        c.pending = 4;
     }
     Bus *bus = Bus::session();
     if (bus == nullptr) {
@@ -1575,6 +1622,7 @@ void start_appearance(bool wait) {
         read_setting(bus, "org.freedesktop.appearance", "accent-color", true);
         read_setting(bus, "org.freedesktop.appearance", "color-scheme", true);
         read_setting(bus, "org.gnome.desktop.interface", "enable-animations", true);
+        read_setting(bus, "org.gnome.desktop.interface", "gtk-theme", true);
     });
     if (wait) {
         std::unique_lock<std::mutex> lock(c.mutex);
@@ -1592,8 +1640,9 @@ bool platform_read_appearance(mv_appearance &out) {
     start_appearance(true);
     AppearanceCache &c = appearance_cache();
     std::lock_guard<std::mutex> lock(c.mutex);
-    out.has_accent = c.has_accent;
-    out.accent = c.accent;
+    const std::optional<mv_color> accent = c.accent();
+    out.has_accent = accent.has_value();
+    out.accent = accent.value_or(mv_color{});
     out.color_scheme = c.scheme;
     out.reduced_motion = c.reduced_motion;
     return c.any;

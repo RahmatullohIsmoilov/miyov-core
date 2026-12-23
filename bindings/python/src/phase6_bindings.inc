@@ -810,6 +810,13 @@ void register_phase6(nb::module_ &mod, nb::class_<App> &app_cls, nb::class_<Wind
                          check(mv_app_set_locale(a.get(), opt_c(l)), "set_locale");
                          a.raise_pending();
                      }, nb::arg("locale").none())
+        .def_prop_ro("language", [](App &a) {
+            return read_text([&](char *b, size_t n) { return mv_app_get_language(a.get(), b, n); });
+        }, "The language the app's texts are shown in, as screen readers are told (\"\": unknown).")
+        .def("set_source_language", [](App &a, std::optional<std::string> l) {
+            check(mv_app_set_source_language(a.get(), opt_c(l)), "mv_app_set_source_language");
+        }, nb::arg("language").none(),
+           "The language of the texts in the app's code (the msgids), such as \"en\".")
         .def("load_po", [](App &a, const std::string &locale, const std::string &path) {
             uint32_t line = 0;
             const mv_result r = mv_app_load_po_file(a.get(), locale.c_str(), path.c_str(), &line);

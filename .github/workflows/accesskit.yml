@@ -25,7 +25,7 @@ on:
 
 env:
   VERSION: "0.24.0"
-  BUILD: "vexel.2"
+  BUILD: "miyov.3"
   RUST_TOOLCHAIN: "1.97.0"
 
 permissions:
@@ -115,4 +115,4 @@ jobs:
           gh release create "$NAME" "$NAME.zip" \
             --title "Patched AccessKit $VERSION ($BUILD)" \
             --target "$GITHUB_SHA" \
-            --notes "accesskit-c $VERSION with MiyovUI's patches (third_party/accesskit): menu access keys and keyboard shortcuts, table row and column counts, for Narrator (UI Automation) and Orca (AT-SPI). Static libraries for Linux x86_64/x86, Windows x86_64/x86/arm64 (MSVC) and x86_64/x86 (MinGW). SHA-256: $SHA. Licensed MIT OR Apache-2.0, as AccessKit."
+            --notes "accesskit-c $VERSION with MiyovUI's patches (third_party/accesskit): menu access keys and keyboard shortcuts, table row and column counts, for Narrator (UI Automation) and Orca (AT-SPI), and the language of the texts for Orca. Static libraries for Linux x86_64/x86, Windows x86_64/x86/arm64 (MSVC) and x86_64/x86 (MinGW). SHA-256: $SHA. Licensed MIT OR Apache-2.0, as AccessKit."

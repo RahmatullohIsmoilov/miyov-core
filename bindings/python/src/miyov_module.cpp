@@ -350,6 +350,7 @@ nb::dict a11y_info(const mv_a11y_node *n) {
     d["label"] = read_text([&](char *b, size_t s) { return mv_a11y_node_get_label(n, b, s); });
     d["value"] = read_text([&](char *b, size_t s) { return mv_a11y_node_get_value(n, b, s); });
     d["description"] = read_text([&](char *b, size_t s) { return mv_a11y_node_get_description(n, b, s); });
+    d["language"] = read_text([&](char *b, size_t s) { return mv_a11y_node_get_language(n, b, s); });
     d["state"] = mv_a11y_node_get_state(n);
     d["level"] = mv_a11y_node_get_level(n);
     d["shortcut"] = read_text([&](char *b, size_t s) { return mv_a11y_node_get_keyboard_shortcut(n, b, s); });

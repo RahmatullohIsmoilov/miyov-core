@@ -387,6 +387,18 @@ std::wstring name_of(const Element &e) {
 
 std::string uname(const Element &e) { return narrow(name_of(e)); }
 
+// UI Automation's Culture: the LCID of the element's language, or 0.
+long culture_of(const Element &e) {
+    VARIANT v;
+    VariantInit(&v);
+    if (!e || FAILED(e->GetCurrentPropertyValue(UIA_CulturePropertyId, &v))) {
+        return 0;
+    }
+    const long lcid = v.vt == VT_I4 ? v.lVal : 0;
+    VariantClear(&v);
+    return lcid;
+}
+
 CONTROLTYPEID type_of(const Element &e) {
     CONTROLTYPEID t = 0;
     if (e) {
@@ -1373,6 +1385,13 @@ void step_languages(Gallery &g) {
                   }
                   return s;
               }().c_str())});
+        // The language Narrator picks its voice from, inherited from the window.
+        const LCID want_lcid = LocaleNameToLCID(widen(l.code).c_str(), LOCALE_ALLOW_NEUTRAL_NAMES);
+        for (const Element &e : {g.win, g.card()}) {
+            const long lcid = culture_of(e);
+            check(Verdict{want_lcid != 0 && lcid == static_cast<long>(want_lcid),
+                  fmt("%s: \"%s\" says it is in it (culture 0x%04lX)", l.code, uname(e).c_str(), lcid)});
+        }
         check(Verdict{uname(g.card()) == l.card, fmt("%s: the card is \"%s\"", l.code, uname(g.card()).c_str())});
         const auto labels = g.language_labels();
         const std::string date = labels.empty() ? std::string() : labels[0];

@@ -367,6 +367,16 @@ MV_A11Y_API uint32_t mv_a11y_node_get_live(const mv_a11y_node *node);
 MV_A11Y_API mv_result mv_a11y_node_set_url(mv_a11y_node *node, const char *url_utf8);
 MV_A11Y_API size_t mv_a11y_node_get_url(const mv_a11y_node *node, char *buffer, size_t buffer_size);
 
+/* The language of the node's texts, a BCP 47 tag ("de", "pt-BR",
+ * "uz-Latn"), so that screen readers pick a matching voice (UI Automation
+ * Culture, AT-SPI Locale and the "language" text attribute). Descendants
+ * without a language of their own inherit it: set the app's language on
+ * the root. NULL or "" clears it. Anything else that does not look like a
+ * tag: MV_ERROR_INVALID_ARGUMENT. get copies the node's own tag, not an
+ * inherited one, like mv_a11y_node_get_label. */
+MV_A11Y_API mv_result mv_a11y_node_set_language(mv_a11y_node *node, const char *language);
+MV_A11Y_API size_t mv_a11y_node_get_language(const mv_a11y_node *node, char *buffer, size_t buffer_size);
+
 /* enum mv_a11y_auto_complete, for an editable COMBO_BOX or its TEXT_INPUT. */
 MV_A11Y_API mv_result mv_a11y_node_set_auto_complete(mv_a11y_node *node, uint32_t mode);
 MV_A11Y_API uint32_t mv_a11y_node_get_auto_complete(const mv_a11y_node *node);

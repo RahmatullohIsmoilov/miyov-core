@@ -871,6 +871,7 @@ void inspector_paint_target(UiWindow *w, Painter &p);
 bool inspector_pick(UiWindow *w, mv_point p); // true: consumed by Pick
 bool inspector_key(UiWindow *w, const mv_event_key &k); // Ctrl+Shift+I
 void locale_changed_all(App &app);           // relabel and re-translate
+void apply_language(App &app, UiWindow &w);  // tell screen readers the texts' language
 void model_destroy_all(App &app);
 void styles_destroy_all(App &app);
 

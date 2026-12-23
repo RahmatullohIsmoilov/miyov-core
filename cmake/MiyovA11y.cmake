@@ -26,14 +26,14 @@ option(MIYOV_WITH_ACCESSKIT "Publish accessibility trees through AccessKit (UIA 
 # a new pin (a cached SHA-256 would keep the old one and fail the download).
 # For a local build of the library use FETCHCONTENT_SOURCE_DIR_MIYOV_ACCESSKIT.
 set(MIYOV_ACCESSKIT_VERSION "0.24.0")
-set(MIYOV_ACCESSKIT_BUILD "vexel.2")
+set(MIYOV_ACCESSKIT_BUILD "miyov.3")
 set(MIYOV_ACCESSKIT_URL
-    "https://github.com/RahmatullohIsmoilov/vexel-core/releases/download/accesskit-c-${MIYOV_ACCESSKIT_VERSION}-${MIYOV_ACCESSKIT_BUILD}/accesskit-c-${MIYOV_ACCESSKIT_VERSION}-${MIYOV_ACCESSKIT_BUILD}.zip")
-set(MIYOV_ACCESSKIT_SHA256 "8ddfc9706f569c1b3d3cde551b90c692c74e70fbaedddfd1c74ddad865748631")
+    "https://github.com/RahmatullohIsmoilov/miyov-core/releases/download/accesskit-c-${MIYOV_ACCESSKIT_VERSION}-${MIYOV_ACCESSKIT_BUILD}/accesskit-c-${MIYOV_ACCESSKIT_VERSION}-${MIYOV_ACCESSKIT_BUILD}.zip")
+set(MIYOV_ACCESSKIT_SHA256 "d779fd457ccf0babc883f36d9d6fd9f5e24a8b4f466f00016a98fe9ac5c53ab2")
 # A local copy of that archive, used instead of the download (checked
 # against the same SHA-256): for a private repository, whose release URL
 # answers 404 without credentials, fetch it first with
-#   gh release download accesskit-c-0.24.0-vexel.2 -R <owner>/miyov-core -p "*.zip" -O accesskit.zip
+#   gh release download accesskit-c-0.24.0-miyov.3 -R <owner>/miyov-core -p "*.zip" -O accesskit.zip
 # and pass -DMIYOV_ACCESSKIT_ARCHIVE=<path> (or set the environment variable).
 # A relative path is relative to the source folder.
 set(MIYOV_ACCESSKIT_ARCHIVE "$ENV{MIYOV_ACCESSKIT_ARCHIVE}" CACHE FILEPATH

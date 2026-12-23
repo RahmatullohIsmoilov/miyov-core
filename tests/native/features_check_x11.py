@@ -10,7 +10,8 @@
 #   x11_session.sh wm sh atspi_session.sh sh with_mock_desktop.sh <mock_desktop> \
 #       sh features_x11.sh <app_features_gallery> features_check_x11.py
 #
-#   1. the desktop's accent color (mock Settings portal): followed live, the
+#   1. the desktop's accent color (mock Settings portal, first the way
+#      Ubuntu 24.04 stores it, as a Yaru theme name): followed live, the
 #      Accent button's presets, then back to the desktop's color
 #   2. animations: the Shipping card slides out and back, Details opens
 #      smoothly (frames in between on screen); with "reduce animation" on
@@ -345,6 +346,14 @@ def step_accent(g):
         return
     purple = (0.55, 0.25, 0.85)
     teal = (0.05, 0.50, 0.55)
+    # Ubuntu 24.04 first: no accent color in the portal, only the name of the
+    # GTK theme (Settings > Appearance > Color). Later the portal's wins.
+    for theme, c in (("Yaru-magenta", "#B34CB3"), ("Yaru-blue-dark", "#0073E5")):
+        mock("SetGtkTheme", GLib.Variant("(s)", (theme,)))
+        c = tuple(int(c[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+        check(wait_for(lambda: same_hue(day_color(g), c), 4.0),
+              "Ubuntu 24.04's %s theme, accent %s: the selected day follows (%s)"
+              % (theme, hexs(to_rgb(c)), hexs(day_color(g))))
     for name, c in (("purple", purple), ("teal", teal)):
         mock("SetAccent", GLib.Variant("(ddd)", c))
         check(wait_for(lambda: same_hue(day_color(g), c), 4.0),
@@ -595,6 +604,22 @@ def type_filter(g, text):
     pump(0.1)
 
 
+a11y_bus = None
+
+
+def locale_of(node):
+    """The node's AT-SPI Locale, straight from the app: libatspi asks once
+    per object and then repeats its first answer."""
+    global a11y_bus
+    if a11y_bus is None:
+        a11y_bus = Gio.DBusConnection.new_for_address_sync(
+            os.environ["AT_SPI_BUS_ADDRESS"], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+            | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    return a11y_bus.call_sync(node.app.bus_name, node.path, "org.freedesktop.DBus.Properties", "Get",
+                              GLib.Variant("(ss)", ("org.a11y.atspi.Accessible", "Locale")), None,
+                              Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+
+
 def step_languages(g):
     print("---- 3. languages: labels, plurals, date, currency, first weekday", flush=True)
     today = datetime.date.today()
@@ -605,6 +630,10 @@ def step_languages(g):
         check(wait_for(lambda: [n.name for n in children(g.toolbar) if n is not None
                                 and n.getRoleName() != "separator"] == TOOLBAR[code], 2.0),
               "%s: the toolbar reads %s" % (code, " | ".join(names)))
+        # The language Orca picks its voice from, inherited from the window.
+        locales = [locale_of(n) for n in (g.win, g.toolbar, g.status)]
+        check(locales == [code] * 3, "%s: the window, toolbar and status bar say they are in it (%s)"
+              % (code, ", ".join(locales)))
         card = g.card()
         check(card is not None and card.name == {"en": "Shipping", "de": "Versand", "fr": "Livraison",
                                                  "ru": "Доставка", "uz": "Yetkazish"}[code],

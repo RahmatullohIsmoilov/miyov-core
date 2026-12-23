@@ -133,6 +133,23 @@ MV_I18N_API mv_result mv_app_set_locale(struct mv_app *app, const char *locale);
 /* The resolved tag in effect ("de"), valid until the next set_locale. */
 MV_I18N_API const char *mv_app_get_locale(const struct mv_app *app);
 
+/* The language of the texts written in the app's code (the msgids), a
+ * BCP 47 tag such as "en". Screen readers are told it while no catalog
+ * matches the locale. NULL or "": not known (the default). Anything that
+ * is not a tag: MV_ERROR_INVALID_ARGUMENT. */
+MV_I18N_API mv_result mv_app_set_source_language(struct mv_app *app, const char *language);
+/* The language the app's texts are shown in, which every window tells
+ * screen readers so that they pick a matching voice:
+ *   1. the locale, when a catalog for it is loaded;
+ *   2. else the source language, when it was set;
+ *   3. else the locale given to mv_app_set_locale, when no catalogs are
+ *      loaded at all (an app written in that language);
+ *   4. else "": unknown, and screen readers keep their own voice. The
+ *      process locale alone does not count, because an untranslated app
+ *      stays in its own language on every system.
+ * snprintf style. */
+MV_I18N_API size_t mv_app_get_language(const struct mv_app *app, char *buffer, size_t buffer_size);
+
 /* Load a gettext .po catalog for `locale` (merged into what is loaded):
  * msgctxt, msgid, msgid_plural, msgstr[n] and the Plural-Forms header,
  * whose expression is evaluated (otherwise the locale's CLDR rule picks

@@ -931,6 +931,56 @@ void test_translations() {
     MV_CHECK(mv_app_load_po_file(f.app, "de", path.c_str(), nullptr) == MV_ERROR_NOT_FOUND);
 }
 
+// The language screen readers are told: the root node of every window.
+void test_text_language() {
+    Fixture f;
+    const auto told = [&f] {
+        char tag[64];
+        mv_app_get_language(f.app, tag, sizeof(tag));
+        char root[64];
+        mv_a11y_node_get_language(mv_a11y_tree_root(mv_ui_window_a11y_tree(f.win)), root, sizeof(root));
+        MV_CHECK_STR(std::string(root), std::string(tag));
+        return std::string(root);
+    };
+    // Nothing known: the process locale says nothing about the texts.
+    MV_CHECK_STR(told(), "");
+    // No catalogs: an app written in the language it asks for.
+    mv_app_set_locale(f.app, "uz_UZ.UTF-8");
+    MV_CHECK_STR(told(), "uz-UZ");
+    mv_app_set_locale(f.app, "not a tag");
+    MV_CHECK_STR(told(), "");
+    // A catalog for the locale, with the locale's region.
+    mv_app_add_translation(f.app, "de", nullptr, "Open", "Öffnen");
+    mv_app_set_locale(f.app, "de-AT");
+    MV_CHECK_STR(told(), "de-AT");
+    // Catalogs, but none for the locale: the texts stay as written.
+    mv_app_set_locale(f.app, "fr");
+    MV_CHECK_STR(told(), "");
+    MV_CHECK_EQ(mv_app_set_source_language(f.app, "en_US"), MV_OK);
+    MV_CHECK_STR(told(), "en-US");
+    mv_app_add_translation(f.app, "fr", nullptr, "Open", "Ouvrir");
+    MV_CHECK_STR(told(), "fr");
+    MV_CHECK_EQ(mv_app_set_source_language(f.app, "English, please"), MV_ERROR_INVALID_ARGUMENT);
+    MV_CHECK_EQ(mv_app_set_source_language(nullptr, "en"), MV_ERROR_INVALID_ARGUMENT);
+    mv_app_clear_translations(f.app);
+    MV_CHECK_STR(told(), "en-US"); // the failed call changed nothing
+
+    // A window opened later is told at once.
+    mv_ui_window_desc wd{};
+    wd.struct_size = sizeof(wd);
+    wd.title = "Second";
+    wd.width = 200;
+    wd.height = 100;
+    mv_ui_window *second = nullptr;
+    MV_CHECK_EQ(mv_ui_window_create(f.app, &wd, &second), MV_OK);
+    char tag[64];
+    mv_a11y_node_get_language(mv_a11y_tree_root(mv_ui_window_a11y_tree(second)), tag, sizeof(tag));
+    MV_CHECK_STR(std::string(tag), "en-US");
+    mv_ui_window_destroy(second);
+    MV_CHECK_EQ(mv_app_set_source_language(f.app, nullptr), MV_OK);
+    MV_CHECK_STR(told(), "fr"); // no catalogs again: the locale asked for
+}
+
 // ---- printing --------------------------------------------------------------------------
 
 struct PrintLog {
@@ -1383,6 +1433,7 @@ int main() {
     test_number_formats();
     test_date_formats();
     test_translations();
+    test_text_language();
     test_pdf_writer();
     test_print_direct();
     test_print_preview();

@@ -380,6 +380,7 @@ int main(int argc, char **argv) {
     mv_a11y_tree_create(&app.tree);
     mv_a11y_tree *tree = app.tree;
     mv_a11y_node *root = mv_a11y_tree_root(tree);
+    mv_a11y_node_set_language(root, "pt-BR");
     mv_a11y_node_set_label(root, kName);
     mv_a11y_node *button = nullptr;
     mv_a11y_node_add_child(root, MV_A11Y_ROLE_BUTTON, &button);

@@ -128,6 +128,28 @@ std::string normalize_tag(const char *in) {
     return out;
 }
 
+// Looks like a BCP 47 tag (what mv_a11y_node_set_language accepts).
+bool is_language_tag(const std::string &tag) {
+    size_t start = 0;
+    while (true) {
+        const size_t end = std::min(tag.find('-', start), tag.size());
+        const size_t length = end - start;
+        if (length < (start == 0 ? 2U : 1U) || length > 8U) {
+            return false;
+        }
+        for (size_t i = start; i < end; ++i) {
+            const auto c = static_cast<unsigned char>(tag[i]);
+            if (c > 127U || std::isalnum(c) == 0 || (start == 0 && std::isdigit(c) != 0)) {
+                return false;
+            }
+        }
+        if (end == tag.size()) {
+            return true;
+        }
+        start = end + 1;
+    }
+}
+
 bool has_subtag(const std::string &tag, const char *sub) {
     std::string t = "-" + tag + "-";
     return t.find(std::string("-") + sub + "-") != std::string::npos;
@@ -619,6 +641,7 @@ struct I18n {
     std::string requested;  // normalized tag the app asked for ("" = system)
     std::string effective;  // normalized tag in use ("de-AT")
     std::string resolved;   // built-in data tag ("de")
+    std::string source;     // language of the msgids ("" = unknown)
     struct Catalog {
         bool has_plural_forms = false;
         uint32_t nplurals = 2;
@@ -652,6 +675,8 @@ std::string key_of(const char *context, const char *msgid) {
     return k;
 }
 
+std::string language_of(const std::string &tag) { return tag.substr(0, tag.find('-')); }
+
 // Catalogs to search for the app locale: exact tag, its language, the
 // built-in tag ("pt-BR", "pt"; "de-AT", "de").
 std::vector<const I18n::Catalog *> catalogs_for(const I18n &s) {
@@ -663,7 +688,7 @@ std::vector<const I18n::Catalog *> catalogs_for(const I18n &s) {
         }
     };
     add(s.effective);
-    add(s.effective.substr(0, s.effective.find('-')));
+    add(language_of(s.effective));
     add(s.resolved);
     return out;
 }
@@ -679,6 +704,22 @@ const std::vector<std::string> *lookup(const I18n &s, const std::string &key, co
         }
     }
     return nullptr;
+}
+
+// The language the texts are shown in; see mv_app_get_language.
+std::string text_language(const I18n &s) {
+    for (const std::string &tag : {s.effective, language_of(s.effective), s.resolved}) {
+        const auto it = s.catalogs.find(tag);
+        if (it != s.catalogs.end() && !it->second.entries.empty()) {
+            // Keep the region ("de-AT" shown from "de"), unless the catalog
+            // is another language's ("en" for an unknown one).
+            return language_of(tag) == language_of(s.effective) ? s.effective : tag;
+        }
+    }
+    if (!s.source.empty()) {
+        return s.source;
+    }
+    return s.catalogs.empty() ? s.requested : std::string();
 }
 
 std::string catalog_tag(const char *locale) {
@@ -1296,8 +1337,19 @@ void relabel(mv_widget *w) {
 
 } // namespace
 
+void apply_language(App &app, UiWindow &w) {
+    if (w.a11y_tree == nullptr) {
+        return;
+    }
+    mv_a11y_node *root = mv_a11y_tree_root(w.a11y_tree);
+    const std::string tag = text_language(app.i18n_state());
+    // A locale that is no tag says nothing.
+    mv_a11y_node_set_language(root, is_language_tag(tag) ? tag.c_str() : nullptr);
+}
+
 void locale_changed_all(App &app) {
     for (auto &win : app.windows) {
+        apply_language(app, *win);
         if (!win->root) {
             continue;
         }
@@ -1479,6 +1531,27 @@ const char *mv_app_get_locale(const mv_app *app) {
         return "en";
     }
     return const_cast<mv_app *>(app)->i18n_state().resolved.c_str();
+}
+
+mv_result mv_app_set_source_language(mv_app *app, const char *language) {
+    if (app == nullptr) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    const std::string tag = language != nullptr ? miyov::ui::normalize_tag(language) : std::string();
+    if (language != nullptr && language[0] != '\0' && !miyov::ui::is_language_tag(tag)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    app->i18n_state().source = tag;
+    miyov::ui::locale_changed_all(*app);
+    return MV_OK;
+}
+
+size_t mv_app_get_language(const mv_app *app, char *buffer, size_t buffer_size) {
+    if (app == nullptr) {
+        return miyov::ui::copy_out(std::string(), buffer, buffer_size);
+    }
+    const std::string tag = miyov::ui::text_language(const_cast<mv_app *>(app)->i18n_state());
+    return miyov::ui::copy_out(miyov::ui::is_language_tag(tag) ? tag : std::string(), buffer, buffer_size);
 }
 
 mv_result mv_app_load_po_file(mv_app *app, const char *locale, const char *path_utf8, uint32_t *out_error_line) {

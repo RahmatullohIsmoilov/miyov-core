@@ -34,6 +34,21 @@ index 2181ee6..9fd6f60 100644
  
          Ok(())
      }
+diff --git a/src/atspi/interfaces/accessible.rs b/src/atspi/interfaces/accessible.rs
+index ad61060..539ab0f 100644
+--- a/src/atspi/interfaces/accessible.rs
++++ b/src/atspi/interfaces/accessible.rs
+@@ -62,8 +62,8 @@ impl NodeAccessibleInterface {
+     }
+ 
+     #[zbus(property)]
+-    fn locale(&self) -> &str {
+-        ""
++    fn locale(&self) -> fdo::Result<String> {
++        self.node.locale().map_err(self.map_error())
+     }
+ 
+     #[zbus(property)]
 diff --git a/src/atspi/interfaces/action.rs b/src/atspi/interfaces/action.rs
 index e982468..5c3876a 100644
 --- a/src/atspi/interfaces/action.rs
@@ -49,6 +64,19 @@ index e982468..5c3876a 100644
      }
  
      fn get_actions(&self) -> fdo::Result<Vec<Action>> {
+diff --git a/src/atspi/interfaces/document.rs b/src/atspi/interfaces/document.rs
+index 84c87f4..13b6858 100644
+--- a/src/atspi/interfaces/document.rs
++++ b/src/atspi/interfaces/document.rs
+@@ -47,7 +47,7 @@ impl DocumentInterface {
+     }
+ 
+     fn get_locale(&self) -> fdo::Result<String> {
+-        Err(unsupported())
++        self.0.locale().map_err(self.map_error())
+     }
+ 
+     fn get_text_selections(&self) -> fdo::Result<Vec<TextSelection>> {
 diff --git a/src/atspi/interfaces/mod.rs b/src/atspi/interfaces/mod.rs
 index 239413b..ff85241 100644
 --- a/src/atspi/interfaces/mod.rs

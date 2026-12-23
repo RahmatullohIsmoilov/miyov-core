@@ -155,7 +155,7 @@ def build(args):
 
 def merge(args):
     archive = pathlib.Path(args.zip).resolve()
-    root = archive.stem  # accesskit-c-<version>-vexel.<n>/
+    root = archive.stem  # accesskit-c-<version>-miyov.<n>/
     files = {}
     for directory in args.merge:
         base = pathlib.Path(directory).resolve()
