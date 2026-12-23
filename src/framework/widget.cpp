@@ -531,7 +531,7 @@ mv_result mv_widget_set_placeholder(mv_widget *widget, const char *text_utf8) {
     if (widget->a11y != nullptr) {
         mv_a11y_node_set_description(widget->a11y, widget->placeholder.c_str());
     }
-    widget->invalidate();
+    widget->placeholder_changed();
     return MV_OK;
 }
 

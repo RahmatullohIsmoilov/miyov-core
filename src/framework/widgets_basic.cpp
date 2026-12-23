@@ -72,16 +72,20 @@ class Label final : public mv_widget {
             }
         }
         block_.update(text_context(), f, text, width);
+        block_width_ = width;
         const mv_size s = ceil_size(block_.size());
         sizes_[sizes_count_ < 2 ? sizes_count_++ : 1] = SizeAt{width, s};
         return s;
     }
     void paint(Painter &p) override {
         // Layout measured the text at the width it was given; reshape only
-        // if that result no longer fits (or the font or text changed).
+        // if that result does not fit, if it was wrapped for less room than
+        // the label got in the end, or if the font or text changed.
         if (block_.layout() == nullptr || block_.size().width > frame.width + 0.5f ||
+            (block_width_ >= 0.0f && block_width_ < frame.width - 0.5f) ||
             block_.font() != font() || block_.text() != text) {
-            block_.update(text_context(), font(), text, wrap_width(frame.width + 0.5f));
+            block_width_ = wrap_width(frame.width + 0.5f);
+            block_.update(text_context(), font(), text, block_width_);
         }
         p.text(block_, mv_point{frame.x, frame.y}, ink(*this), &visible);
     }
@@ -96,6 +100,7 @@ class Label final : public mv_widget {
     const mv_font *sizes_font_ = nullptr;
     std::string sizes_text_;
     TextBlock block_;
+    float block_width_ = -1.0f; // the wrap width of block_, below 0: none
 };
 
 // ---- Button -----------------------------------------------------------------

@@ -18,6 +18,7 @@ os.environ["MIYOV_WINDOW_BACKEND"] = "headless"
 os.environ["MIYOV_RENDER_BACKEND"] = "software"
 
 import miyov as mv  # noqa: E402
+import miyov.core as mvc  # noqa: E402
 
 EXAMPLES = pathlib.Path(__file__).resolve().parents[3] / "examples"
 
@@ -105,6 +106,61 @@ def test_settings():
     app.destroy()
 
 
+def descendants(widget):
+    for child in widget.children:
+        yield child
+        yield from descendants(child)
+
+
+def test_gallery():
+    gallery = load(EXAMPLES / "framework_mode" / "gallery.py")
+    run(gallery, "--page", "Lists", "--style", "macos", "--seconds", "0.3")
+
+    app = mv.App("Gallery test")
+    app.set_animations(mv.Animations.OFF)
+    ui = gallery.Gallery(app)
+    everything = list(descendants(ui.window.root))
+
+    # It says "every widget": so every class of the package has to be in it.
+    kinds = {name for name in mv.__all__ if isinstance(getattr(mv, name), type)
+             and issubclass(getattr(mv, name), mv.Widget)} - {"Widget", "Container"}
+    missing = kinds - {type(widget).__name__ for widget in everything}
+    assert not missing, missing
+
+    # Every page draws.
+    for index in range(len(ui.pages())):
+        ui.tabs.current = index
+        ui.window.reset_frame_stats()
+        ui.window.update()
+        assert ui.window.frame_stats.last_widgets_painted > 5, index
+
+    # Every button does something without an error, first on, then off.
+    app.message_box = lambda message, callback=None, **options: callback(mv.MessageButton.YES)
+    app.file_dialog = lambda callback, **options: callback(mv.DialogResult(mv.Result.OK, [], 0, mv.MessageButton.OK, "test"))
+    gallery.mvc.notify = lambda title, body, **options: ui.say("notified")
+    for button in [widget for widget in everything if isinstance(widget, mv.Button)]:
+        for _ in range(2):
+            if button.on_click is not None and button.enabled:
+                button.on_click()
+                app.advance_animations(2000)
+    gallery.mvc.notify = mvc.notify
+    for window in app.windows:
+        if window != ui.window:
+            window.destroy()
+
+    ui.dropped(DropEvent())
+    assert ui.status.value == "Dropped: a.txt"
+    ui.close()
+    app.destroy()
+
+
+class DropEvent:
+    type = mv.EventType.DROP
+    text = None
+    files = ["a.txt"]
+
+
 test_profiler()
 test_settings()
+test_gallery()
 print("python examples: all checks passed")

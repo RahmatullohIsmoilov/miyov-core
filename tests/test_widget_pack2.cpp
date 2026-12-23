@@ -457,6 +457,11 @@ void test_combo_box() {
     Fixture f;
     mv_widget *combo = create(f.root, MV_WIDGET_COMBO_BOX);
     mv_widget_set_accessible_label(combo, "Country");
+    // Its text field shows the hint.
+    MV_CHECK_EQ(mv_widget_set_placeholder(combo, "Type a country"), MV_OK);
+    char hint[64] = {0};
+    mv_a11y_node_get_description(mv_widget_a11y_node(mv_widget_child_at(combo, 0)), hint, sizeof(hint));
+    MV_CHECK_STR(std::string(hint), "Type a country");
     const char *items[] = {"Uzbekistan", "Ukraine", "United Kingdom", "United States", "Germany", "Uruguay"};
     for (const char *i : items) {
         mv_widget_add_item(combo, i);
