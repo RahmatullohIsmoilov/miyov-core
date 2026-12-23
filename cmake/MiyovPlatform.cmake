@@ -35,9 +35,8 @@ set(MIYOV_BLEND2D_COMMIT "58ca9460b4138af6e793184682e9324e0a8053b2"
 # Blend2D
 # ---------------------------------------------------------------------------
 function(miyov_add_blend2d)
-    find_package(blend2d CONFIG QUIET)
-    if(TARGET blend2d::blend2d)
-        message(STATUS "MiyovUI: using installed Blend2D")
+    if(MIYOV_SYSTEM_DEPS)
+        find_package(blend2d CONFIG REQUIRED)
         return()
     endif()
     set(BLEND2D_STATIC ON CACHE BOOL "" FORCE)
@@ -55,7 +54,7 @@ function(miyov_add_blend2d)
         add_library(blend2d::blend2d ALIAS blend2d)
     endif()
     # Third-party code: never let our -Werror policy reach it.
-    set_target_properties(blend2d PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    set_target_properties(blend2d PROPERTIES POSITION_INDEPENDENT_CODE ON OUTPUT_NAME miyov_blend2d)
 endfunction()
 
 # ---------------------------------------------------------------------------

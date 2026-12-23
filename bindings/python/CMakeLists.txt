@@ -60,8 +60,8 @@ set_target_properties(_miyov PROPERTIES
 # What goes into a wheel besides miyov/*.py: the native module and the license
 # texts of the libraries linked into it.
 miyov_third_party_licenses("${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt")
-install(TARGETS _miyov LIBRARY DESTINATION miyov COMPONENT python)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt" DESTINATION miyov COMPONENT python)
+install(TARGETS _miyov LIBRARY DESTINATION miyov COMPONENT python EXCLUDE_FROM_ALL)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt" DESTINATION miyov COMPONENT python EXCLUDE_FROM_ALL)
 
 # Pure-Python package files next to the native module, so
 # PYTHONPATH=<build>/bindings/python works without installing.

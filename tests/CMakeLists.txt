@@ -244,8 +244,7 @@ if(MIYOV_BUILD_FRAMEWORK)
             -P ${PROJECT_SOURCE_DIR}/cmake/CheckLayering.cmake)
 endif()
 
-# Shared builds: nothing but the public API is exported, and an installed
-# copy works for a separate project and a plugin it loads.
+# Shared builds: nothing but the public API is exported.
 if(BUILD_SHARED_LIBS)
     if(MSVC)
         find_program(MIYOV_DUMPBIN dumpbin)
@@ -254,24 +253,33 @@ if(BUILD_SHARED_LIBS)
         set(MIYOV_EXPORTS_TOOL "${CMAKE_NM}")
     endif()
     if(MIYOV_EXPORTS_TOOL)
-        foreach(module base window render layout text a11y ui)
-            if(TARGET miyov-${module})
+        set(libraries miyov-base miyov-window miyov-render miyov-layout miyov-text miyov-a11y miyov-ui)
+        if(MIYOV_SINGLE_LIBRARY)
+            set(libraries miyov)
+        endif()
+        foreach(library IN LISTS libraries)
+            if(TARGET ${library})
+                string(REPLACE "miyov-" "" module "${library}")
                 add_test(NAME exports.${module}
-                    COMMAND ${CMAKE_COMMAND} -DLIBRARY=$<TARGET_FILE:miyov-${module}>
+                    COMMAND ${CMAKE_COMMAND} -DLIBRARY=$<TARGET_FILE:${library}>
                         "-DTOOL=${MIYOV_EXPORTS_TOOL}" -P ${PROJECT_SOURCE_DIR}/cmake/CheckExports.cmake)
             endif()
         endforeach()
     endif()
-    if(MIYOV_BUILD_FRAMEWORK AND NOT MIYOV_ENABLE_SANITIZERS)
-        add_test(NAME install.consumer
-            COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${PROJECT_BINARY_DIR}
-                -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/consumer
-                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/consumer
-                "-DGENERATOR=${CMAKE_GENERATOR}" "-DBUILD_TYPE=${CMAKE_BUILD_TYPE}"
-                "-DC_COMPILER=${CMAKE_C_COMPILER}"
-                -P ${PROJECT_SOURCE_DIR}/cmake/CheckInstall.cmake)
-        set_tests_properties(install.consumer PROPERTIES TIMEOUT 120)
-    endif()
+endif()
+
+# An installed copy works for a separate project, and with shared libraries
+# for a plugin it loads.
+if(MIYOV_INSTALL AND MIYOV_BUILD_FRAMEWORK AND NOT MIYOV_ENABLE_SANITIZERS)
+    add_test(NAME install.consumer
+        COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${PROJECT_BINARY_DIR}
+            -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/consumer
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/consumer
+            "-DGENERATOR=${CMAKE_GENERATOR}" "-DBUILD_TYPE=${CMAKE_BUILD_TYPE}"
+            "-DC_COMPILER=${CMAKE_C_COMPILER}" "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DSHARED=$<BOOL:${BUILD_SHARED_LIBS}>"
+            -P ${PROJECT_SOURCE_DIR}/cmake/CheckInstall.cmake)
+    set_tests_properties(install.consumer PROPERTIES TIMEOUT 120)
 endif()
 
 # Gate 3: stripped hello_window must stay under the size ceiling. The

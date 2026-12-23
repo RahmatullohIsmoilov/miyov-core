@@ -1,9 +1,25 @@
 # find_package(MiyovCore 0.1 REQUIRED)
 # target_link_libraries(app PRIVATE Miyov::ui)      Framework mode
-# target_link_libraries(app PRIVATE Miyov::window)  one Library mode module
+# target_link_libraries(app PRIVATE Miyov::window)  one Library Mode module
+#
+# With static libraries the project has to enable C++ (project(app LANGUAGES
+# C CXX)), also when its own code is C: the linker needs the C++ runtime.
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
+if(NOT "@BUILD_SHARED_LIBS@" AND "@MIYOV_SYSTEM_DEPS@")
+    find_dependency(blend2d CONFIG)
+    find_dependency(harfbuzz CONFIG)
+    find_dependency(Freetype)
+    find_dependency(SheenBidi CONFIG)
+    find_dependency(libunibreak CONFIG)
+endif()
+if("@miyov_bundled_accesskit@" AND NOT TARGET miyov_accesskit)
+    add_library(miyov_accesskit STATIC IMPORTED)
+    set_target_properties(miyov_accesskit PROPERTIES
+        IMPORTED_LOCATION "@PACKAGE_miyov_libdir@/@miyov_accesskit_name@"
+        INTERFACE_LINK_LIBRARIES "@miyov_accesskit_syslibs@")
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/MiyovCoreTargets.cmake")
 check_required_components(MiyovCore)
