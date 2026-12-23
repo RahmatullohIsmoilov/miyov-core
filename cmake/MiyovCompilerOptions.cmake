@@ -28,12 +28,14 @@ endfunction()
 # miyov_setup_size()
 #   GCC/Clang: one section per function, so the linker drops the ones nobody
 #   calls (MSVC does both in Release builds by itself). Directory-wide, for
-#   the third-party code above all.
+#   the third-party code above all. Not in Debug builds, whose links would
+#   take much more memory.
 macro(miyov_setup_size)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
-        add_compile_options(-ffunction-sections -fdata-sections)
+        add_compile_options($<$<NOT:$<CONFIG:Debug>>:-ffunction-sections>
+                            $<$<NOT:$<CONFIG:Debug>>:-fdata-sections>)
         if(NOT APPLE)
-            add_link_options("LINKER:--gc-sections")
+            add_link_options("$<$<NOT:$<CONFIG:Debug>>:LINKER:--gc-sections>")
         endif()
     endif()
 endmacro()
