@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The MiyovUI Authors
 
-set(MIYOV_PUBLIC_HEADERS base window desktop print render text layout a11y ui i18n miyov)
+set(MIYOV_PUBLIC_HEADERS base window desktop print render text layout a11y ui i18n testing miyov)
 set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/header_check")
 
 # ---------------------------------------------------------------------------
@@ -153,6 +153,9 @@ set_tests_properties(bench_long_document.scale2 PROPERTIES LABELS bench TIMEOUT 
 
 if(MIYOV_BUILD_FRAMEWORK)
     miyov_add_test(test_plugins SOURCES test_plugins.cpp LIBS miyov-ui)
+    # The public ABI: struct layout, enum values, functions, struct_size.
+    miyov_add_test(test_abi SOURCES test_abi.cpp LIBS miyov-ui)
+    target_include_directories(test_abi PRIVATE "${PROJECT_SOURCE_DIR}/src/common")
     miyov_add_test(test_framework SOURCES test_framework.cpp LIBS miyov-ui)
     # Phase 5 in Framework mode: windows, reparenting, pop-outs, widget drag
     # and drop (pointer, keyboard, OS), built-in dialogs, last-window quit.
@@ -239,6 +242,36 @@ if(MIYOV_BUILD_FRAMEWORK)
         COMMAND ${CMAKE_COMMAND}
             -DFRAMEWORK_DIR=${PROJECT_SOURCE_DIR}/src/framework
             -P ${PROJECT_SOURCE_DIR}/cmake/CheckLayering.cmake)
+endif()
+
+# Shared builds: nothing but the public API is exported, and an installed
+# copy works for a separate project and a plugin it loads.
+if(BUILD_SHARED_LIBS)
+    if(MSVC)
+        find_program(MIYOV_DUMPBIN dumpbin)
+        set(MIYOV_EXPORTS_TOOL "${MIYOV_DUMPBIN}")
+    else()
+        set(MIYOV_EXPORTS_TOOL "${CMAKE_NM}")
+    endif()
+    if(MIYOV_EXPORTS_TOOL)
+        foreach(module base window render layout text a11y ui)
+            if(TARGET miyov-${module})
+                add_test(NAME exports.${module}
+                    COMMAND ${CMAKE_COMMAND} -DLIBRARY=$<TARGET_FILE:miyov-${module}>
+                        "-DTOOL=${MIYOV_EXPORTS_TOOL}" -P ${PROJECT_SOURCE_DIR}/cmake/CheckExports.cmake)
+            endif()
+        endforeach()
+    endif()
+    if(MIYOV_BUILD_FRAMEWORK AND NOT MIYOV_ENABLE_SANITIZERS)
+        add_test(NAME install.consumer
+            COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${PROJECT_BINARY_DIR}
+                -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/consumer
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/consumer
+                "-DGENERATOR=${CMAKE_GENERATOR}" "-DBUILD_TYPE=${CMAKE_BUILD_TYPE}"
+                "-DC_COMPILER=${CMAKE_C_COMPILER}"
+                -P ${PROJECT_SOURCE_DIR}/cmake/CheckInstall.cmake)
+        set_tests_properties(install.consumer PROPERTIES TIMEOUT 120)
+    endif()
 endif()
 
 # Gate 3: stripped hello_window must stay under the size ceiling. The

@@ -6,6 +6,8 @@
 // (dialogs, tray events, notification events). See miyov/desktop.h.
 
 #include "desktop_impl.hpp"
+#include <miyov_abi.hpp>
+#include <miyov/testing.h>
 
 #include <algorithm>
 #include <atomic>
@@ -397,7 +399,12 @@ mv_result mv_desktop_set_app_info(const char *app_id, const char *display_name) 
 }
 
 mv_result mv_file_dialog_show(const mv_file_dialog_desc *desc, mv_dialog_fn callback, void *userdata) {
-    if (desc == nullptr || callback == nullptr || desc->struct_size < sizeof(mv_file_dialog_desc) ||
+    mv_file_dialog_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (callback == nullptr ||
         desc->kind > MV_FILE_DIALOG_FOLDER || (desc->flags & ~static_cast<uint32_t>(MV_FILE_DIALOG_MULTIPLE)) != 0U ||
         (desc->filter_count > 0 && desc->filters == nullptr) || desc->filter_count > 64) {
         return MV_ERROR_INVALID_ARGUMENT;
@@ -437,7 +444,12 @@ mv_result mv_file_dialog_show(const mv_file_dialog_desc *desc, mv_dialog_fn call
 }
 
 mv_result mv_message_box_show(const mv_message_box_desc *desc, mv_dialog_fn callback, void *userdata) {
-    if (desc == nullptr || callback == nullptr || desc->struct_size < sizeof(mv_message_box_desc) ||
+    mv_message_box_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (callback == nullptr ||
         desc->icon > MV_MESSAGE_QUESTION || desc->buttons > MV_MESSAGE_BUTTONS_YES_NO_CANCEL ||
         desc->default_button > MV_MESSAGE_BUTTON_NO || desc->message == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
@@ -475,9 +487,11 @@ mv_result mv_tray_create(const mv_tray_desc *desc, mv_tray **out_tray) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     *out_tray = nullptr;
-    if (desc == nullptr || desc->struct_size < sizeof(mv_tray_desc)) {
+    mv_tray_desc given;
+    if (!miyov::abi::read(desc, given)) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
+    desc = &given;
     try {
         IconData icon;
         if (!dk::copy_icon(desc->icon, icon, true)) {
@@ -630,7 +644,12 @@ mv_result mv_notification_show(const mv_notification_desc *desc, uint32_t *out_i
     if (out_id != nullptr) {
         *out_id = 0;
     }
-    if (desc == nullptr || desc->struct_size < sizeof(mv_notification_desc) || desc->title == nullptr ||
+    mv_notification_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (desc->title == nullptr ||
         desc->action_count > 3 || (desc->action_count > 0 && desc->actions == nullptr) ||
         desc->urgency > MV_NOTIFICATION_CRITICAL) {
         return MV_ERROR_INVALID_ARGUMENT;

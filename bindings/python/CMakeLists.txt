@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The MiyovUI Authors
 #
-# Phase 0: nanobind module skeleton `miyov._miyov`, importable as
+# nanobind module `miyov._miyov`, importable as
 #   import miyov.core   (Library mode, Layer 1)
 #   import miyov        (Framework mode, Layer 2)
-# The real Python API is Phase 4 (after the C11 ABI freeze).
 
 find_package(Python 3.9 REQUIRED COMPONENTS Interpreter Development.Module)
 
@@ -55,13 +54,13 @@ if(MIYOV_BUILD_TESTS)
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bindings.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(python.bindings PROPERTIES TIMEOUT 60)
-    # Phase 5: miyov.core (windows, drag and drop, dialogs, tray,
+    # miyov.core (windows, drag and drop, dialogs, tray,
     # notifications) and miyov (pop-outs, widget drag and drop, dialogs).
     add_test(NAME python.desktop
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_desktop.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(python.desktop PROPERTIES TIMEOUT 60)
-    # Phase 6: widget pack 2, animations, theming, models, i18n, printing,
+    # widget pack 2, animations, theming, models, i18n, printing,
     # the inspector and hot reload.
     add_test(NAME python.phase6
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_phase6.py"

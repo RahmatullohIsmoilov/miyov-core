@@ -6,6 +6,7 @@
 // in solver.cpp.
 
 #include "layout_impl.hpp"
+#include <miyov_abi.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -65,28 +66,30 @@ bool style_valid(const mv_layout_style &s) {
 
 extern "C" {
 
-void mv_layout_style_init(mv_layout_style *out_style) {
-    if (out_style == nullptr) {
-        return;
+mv_result mv_layout_style_init(mv_layout_style *out_style, uint32_t struct_size) {
+    if (out_style == nullptr || struct_size < miyov::abi::V01Size<mv_layout_style>::value) {
+        return MV_ERROR_INVALID_ARGUMENT;
     }
-    *out_style = mv_layout_style{};
-    out_style->struct_size = sizeof(mv_layout_style);
-    out_style->display = MV_DISPLAY_FLEX;
-    out_style->position = MV_POSITION_RELATIVE;
-    out_style->direction = MV_FLEX_ROW;
-    out_style->wrap = MV_FLEX_NOWRAP;
-    out_style->justify_content = MV_ALIGN_AUTO; // CSS "normal"
-    out_style->align_items = MV_ALIGN_AUTO;
-    out_style->align_self = MV_ALIGN_AUTO;
-    out_style->align_content = MV_ALIGN_AUTO;
-    out_style->justify_items = MV_ALIGN_AUTO;
-    out_style->justify_self = MV_ALIGN_AUTO;
-    out_style->flex_grow = 0.0f;
-    out_style->flex_shrink = 1.0f;
-    out_style->grid_column_span = 1;
-    out_style->grid_row_span = 1;
-    out_style->grid_auto_columns = mv_grid_track{{0.0f, MV_TRACK_AUTO}, {0.0f, MV_TRACK_AUTO}};
-    out_style->grid_auto_rows = mv_grid_track{{0.0f, MV_TRACK_AUTO}, {0.0f, MV_TRACK_AUTO}};
+    mv_layout_style initial{};
+    initial.display = MV_DISPLAY_FLEX;
+    initial.position = MV_POSITION_RELATIVE;
+    initial.direction = MV_FLEX_ROW;
+    initial.wrap = MV_FLEX_NOWRAP;
+    initial.justify_content = MV_ALIGN_AUTO; // CSS "normal"
+    initial.align_items = MV_ALIGN_AUTO;
+    initial.align_self = MV_ALIGN_AUTO;
+    initial.align_content = MV_ALIGN_AUTO;
+    initial.justify_items = MV_ALIGN_AUTO;
+    initial.justify_self = MV_ALIGN_AUTO;
+    initial.flex_grow = 0.0f;
+    initial.flex_shrink = 1.0f;
+    initial.grid_column_span = 1;
+    initial.grid_row_span = 1;
+    initial.grid_auto_columns = mv_grid_track{{0.0f, MV_TRACK_AUTO}, {0.0f, MV_TRACK_AUTO}};
+    initial.grid_auto_rows = mv_grid_track{{0.0f, MV_TRACK_AUTO}, {0.0f, MV_TRACK_AUTO}};
+    out_style->struct_size = struct_size;
+    miyov::abi::write(out_style, initial);
+    return MV_OK;
 }
 
 mv_result mv_layout_node_create(mv_layout_node **out_node) {
@@ -98,7 +101,7 @@ mv_result mv_layout_node_create(mv_layout_node **out_node) {
         *out_node = nullptr;
         return MV_ERROR_OUT_OF_MEMORY;
     }
-    mv_layout_style_init(&node->style);
+    mv_layout_style_init(&node->style, sizeof(node->style));
     *out_node = node.release(); // ownership passes to the caller
     return MV_OK;
 }
@@ -121,7 +124,12 @@ void mv_layout_node_destroy(mv_layout_node *node) {
 }
 
 mv_result mv_layout_node_set_style(mv_layout_node *node, const mv_layout_style *style) {
-    if (node == nullptr || style == nullptr || style->struct_size < sizeof(mv_layout_style) ||
+    mv_layout_style given;
+    if (!miyov::abi::read(style, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    style = &given;
+    if (node == nullptr ||
         !miyov::layout::style_valid(*style)) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
@@ -132,10 +140,9 @@ mv_result mv_layout_node_set_style(mv_layout_node *node, const mv_layout_style *
 }
 
 mv_result mv_layout_node_get_style(const mv_layout_node *node, mv_layout_style *out_style) {
-    if (node == nullptr || out_style == nullptr) {
+    if (node == nullptr || !miyov::abi::write(out_style, node->style)) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
-    *out_style = node->style;
     return MV_OK;
 }
 

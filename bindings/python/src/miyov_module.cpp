@@ -33,6 +33,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <miyov/miyov.h>
+#include <miyov/testing.h>
 
 #include <cstdint>
 #include <cstring>
@@ -800,13 +801,13 @@ NB_MODULE(_miyov, m) {
         kind.attr(k.first) = k.second;
     }
 
-    auto sig = m.def_submodule("Signal", "Widget notifications (enum mv_widget_signal).");
-    sig.attr("ACTIVATE") = static_cast<uint32_t>(MV_WIDGET_ON_ACTIVATE);
-    sig.attr("CHANGE") = static_cast<uint32_t>(MV_WIDGET_ON_CHANGE);
-    sig.attr("SUBMIT") = static_cast<uint32_t>(MV_WIDGET_ON_SUBMIT);
-    sig.attr("CLOSE") = static_cast<uint32_t>(MV_WIDGET_ON_CLOSE);
-    sig.attr("FOCUS") = static_cast<uint32_t>(MV_WIDGET_ON_FOCUS);
-    sig.attr("DOCK") = static_cast<uint32_t>(MV_WIDGET_ON_DOCK);
+    auto sig = m.def_submodule("WidgetEvent", "Widget notifications (enum mv_widget_event).");
+    sig.attr("ACTIVATE") = static_cast<uint32_t>(MV_WIDGET_EVENT_ACTIVATE);
+    sig.attr("CHANGE") = static_cast<uint32_t>(MV_WIDGET_EVENT_CHANGE);
+    sig.attr("SUBMIT") = static_cast<uint32_t>(MV_WIDGET_EVENT_SUBMIT);
+    sig.attr("CLOSE") = static_cast<uint32_t>(MV_WIDGET_EVENT_CLOSE);
+    sig.attr("FOCUS") = static_cast<uint32_t>(MV_WIDGET_EVENT_FOCUS);
+    sig.attr("DOCK") = static_cast<uint32_t>(MV_WIDGET_EVENT_DOCK);
 
     auto mod = m.def_submodule("Mod", "Modifier flags (enum mv_modifier_flags).");
     mod.attr("SHIFT") = static_cast<uint32_t>(MV_MOD_SHIFT);
@@ -972,10 +973,10 @@ NB_MODULE(_miyov, m) {
                  mv_result r = MV_OK;
                  {
                      nb::gil_scoped_release release; // a built-in dialog lays out its window
-                     r = mv_ui_file_dialog(a.get(), pw, &d, ui_dialog_trampoline, cb);
+                     r = mv_ui_file_dialog_show(a.get(), pw, &d, ui_dialog_trampoline, cb);
                  }
                  a.raise_pending();
-                 check(r, "mv_ui_file_dialog");
+                 check(r, "mv_ui_file_dialog_show");
              },
              nb::arg("callback"), nb::arg("kind") = 0U, nb::arg("parent") = nb::none(), nb::arg("title") = nb::none(),
              nb::arg("folder") = nb::none(), nb::arg("file_name") = nb::none(), nb::arg("filters") = nb::none(),
@@ -999,10 +1000,10 @@ NB_MODULE(_miyov, m) {
                  mv_result r = MV_OK;
                  {
                      nb::gil_scoped_release release;
-                     r = mv_ui_message_box(a.get(), pw, &d, ui_dialog_trampoline, cb);
+                     r = mv_ui_message_box_show(a.get(), pw, &d, ui_dialog_trampoline, cb);
                  }
                  a.raise_pending();
-                 check(r, "mv_ui_message_box");
+                 check(r, "mv_ui_message_box_show");
              },
              nb::arg("callback"), nb::arg("message"), nb::arg("parent") = nb::none(), nb::arg("title") = nb::none(),
              nb::arg("detail") = nb::none(), nb::arg("icon") = 0U, nb::arg("buttons") = 0U,
@@ -1187,12 +1188,12 @@ NB_MODULE(_miyov, m) {
         .def("connect", &connect, nb::arg("signal"), nb::arg("callback"),
              "Call `callback(widget)` on the signal; returns a connection id.")
         .def("disconnect", [](Widget &w, uint32_t id) { check(mv_widget_disconnect(w.get(), id), "disconnect"); })
-        .def("on_activate", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_ON_ACTIVATE, std::move(fn)); return w; })
-        .def("on_change", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_ON_CHANGE, std::move(fn)); return w; })
-        .def("on_submit", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_ON_SUBMIT, std::move(fn)); return w; })
-        .def("on_close", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_ON_CLOSE, std::move(fn)); return w; })
+        .def("on_activate", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_ACTIVATE, std::move(fn)); return w; })
+        .def("on_change", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_CHANGE, std::move(fn)); return w; })
+        .def("on_submit", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_SUBMIT, std::move(fn)); return w; })
+        .def("on_close", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_CLOSE, std::move(fn)); return w; })
         // ---- Phase 5: windows, pop-outs, drag and drop ----
-        .def("on_dock", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_ON_DOCK, std::move(fn)); return w; })
+        .def("on_dock", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_DOCK, std::move(fn)); return w; })
         .def_prop_ro("window", [](Widget &w) { return wrap_window(w.app_obj(), w.app(), mv_widget_window(w.get())); })
         .def("reparent", [](Widget &w, Widget &parent, int64_t index) {
             mv_widget *c = w.get();

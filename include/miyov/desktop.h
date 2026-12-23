@@ -261,15 +261,6 @@ MV_WINDOW_API uint32_t mv_tray_get_status(const mv_tray *tray);
 /* Number of live tray icons. */
 MV_WINDOW_API uint32_t mv_tray_count(void);
 
-/*
- * Tests and automation: act as the tray host would. `type` ACTIVATE or
- * SECONDARY clicks the icon; MENU_ITEM chooses `item_id` from its menu (it
- * must exist and be enabled). On Linux this goes through the real D-Bus
- * objects (StatusNotifierItem.Activate, com.canonical.dbusmenu Event), on
- * Windows through the icon's real window messages.
- */
-MV_WINDOW_API mv_result mv_tray_simulate(mv_tray *tray, uint32_t type, uint32_t item_id);
-
 MV_EXTERN_C_END
 
 /* ========================================================================= */
@@ -326,7 +317,7 @@ MV_WINDOW_API mv_result mv_notification_close(uint32_t id);
 MV_EXTERN_C_END
 
 /* ========================================================================= */
-/* Phase 6: appearance, opening links, watching files                       */
+/* Appearance, opening links, watching files                                */
 /* ========================================================================= */
 
 /* What the desktop says about how apps should look (mv_desktop_get_appearance).
@@ -380,10 +371,6 @@ MV_WINDOW_API mv_result mv_desktop_get_appearance(mv_appearance *out_appearance)
 MV_WINDOW_API mv_result mv_desktop_watch_appearance(mv_appearance_fn callback, void *userdata,
                                                     uint32_t *out_watch_id);
 MV_WINDOW_API mv_result mv_desktop_unwatch_appearance(uint32_t watch_id);
-/* Test hook: deliver `appearance` to the watchers (and to later
- * mv_desktop_get_appearance calls) as if the desktop had sent it; NULL
- * returns to the desktop's own values. */
-MV_WINDOW_API mv_result mv_desktop_simulate_appearance(const mv_appearance *appearance);
 
 /*
  * Open `url` (http, https, mailto or file) with the desktop's handler:

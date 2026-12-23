@@ -4,9 +4,7 @@
  *
  * miyov/a11y.h -- Layer 1 accessibility tree (miyov-a11y).
  *
- * The shape of this API follows the AccessKit C bridge that Phase 2
- * integrates (accesskit-c), so the Phase 2 implementation is a direct
- * translation:
+ * The shape of this API follows the AccessKit C bridge (accesskit-c):
  *
  *   mv_a11y_node_id            -> accesskit_node_id (uint64_t)
  *   enum mv_a11y_role          -> accesskit_role
@@ -99,7 +97,6 @@ enum mv_a11y_role {
     MV_A11Y_ROLE_GRID = 35,         /* accesskit: Grid (table size) */
     MV_A11Y_ROLE_GRID_CELL = 36,    /* accesskit: GridCell (table index) */
     MV_A11Y_ROLE_MENU_ITEM_CHECKBOX = 37, /* accesskit: MenuItemCheckBox (CHECKED) */
-    /* Phase 6 widget pack 2. */
     MV_A11Y_ROLE_TOOLBAR = 38,      /* accesskit: Toolbar (orientation) */
     MV_A11Y_ROLE_STATUS = 39,       /* accesskit: Status (a polite live region) */
     MV_A11Y_ROLE_LINK = 40,         /* accesskit: Link (mv_a11y_node_set_url) */

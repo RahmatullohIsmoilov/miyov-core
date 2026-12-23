@@ -19,14 +19,16 @@
 namespace {
 
 mv_canvas *make_canvas(int32_t w, int32_t h, float scale = 1.0f) {
+    mv_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
     mv_canvas_desc d{};
     d.struct_size = sizeof(d);
+    d.surface = &surface;
     d.backend = MV_RENDER_BACKEND_AUTO;
-    d.surface.struct_size = sizeof(mv_surface_desc);
-    d.surface.kind = MV_SURFACE_HEADLESS;
-    d.surface.pixel_width = w;
-    d.surface.pixel_height = h;
-    d.surface.dpi_scale = scale;
+    surface.kind = MV_SURFACE_HEADLESS;
+    surface.pixel_width = w;
+    surface.pixel_height = h;
+    surface.dpi_scale = scale;
     mv_canvas *c = nullptr;
     MV_CHECK_EQ(mv_canvas_create(&d, &c), MV_OK);
     return c;
@@ -77,13 +79,15 @@ void test_backend_info() {
     mv_canvas_destroy(c);
 
     // Native backends refuse surfaces they cannot drive.
+    mv_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
     mv_canvas_desc d{};
     d.struct_size = sizeof(d);
-    d.surface.struct_size = sizeof(mv_surface_desc);
-    d.surface.kind = MV_SURFACE_HEADLESS;
-    d.surface.pixel_width = 8;
-    d.surface.pixel_height = 8;
-    d.surface.dpi_scale = 1.0f;
+    d.surface = &surface;
+    surface.kind = MV_SURFACE_HEADLESS;
+    surface.pixel_width = 8;
+    surface.pixel_height = 8;
+    surface.dpi_scale = 1.0f;
     mv_canvas *out = nullptr;
     d.backend = MV_RENDER_BACKEND_DIRECT2D;
     MV_CHECK_EQ(mv_canvas_create(&d, &out), MV_ERROR_UNSUPPORTED);
@@ -93,10 +97,10 @@ void test_backend_info() {
     MV_CHECK_EQ(mv_canvas_create(&d, &out), MV_ERROR_UNSUPPORTED);
     MV_CHECK(out == nullptr);
     d.backend = MV_RENDER_BACKEND_SOFTWARE;
-    d.surface.pixel_width = 0;
+    surface.pixel_width = 0;
     MV_CHECK_EQ(mv_canvas_create(&d, &out), MV_ERROR_INVALID_ARGUMENT);
-    d.surface.pixel_width = 8;
-    d.surface.dpi_scale = 0.0f;
+    surface.pixel_width = 8;
+    surface.dpi_scale = 0.0f;
     MV_CHECK_EQ(mv_canvas_create(&d, &out), MV_ERROR_INVALID_ARGUMENT);
 }
 

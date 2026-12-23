@@ -25,6 +25,19 @@ function(miyov_configure_target target)
     endif()
 endfunction()
 
+# miyov_export_only_api(<target>)
+#   A shared module exports the public mv_* functions and nothing else: not
+#   the symbols of the static libraries linked into it (FreeType, HarfBuzz,
+#   AccessKit...), which would clash with an app's own copies. On Windows
+#   __declspec(dllexport) already does this.
+function(miyov_export_only_api target)
+    if(BUILD_SHARED_LIBS AND UNIX AND NOT APPLE)
+        set(script "${PROJECT_SOURCE_DIR}/cmake/exports.map")
+        target_link_options(${target} PRIVATE "LINKER:--version-script=${script}")
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${script}")
+    endif()
+endfunction()
+
 # miyov_setup_sanitizers()
 #   Applies directory-wide so every library, test and example in this build is
 #   instrumented consistently (mixing instrumented and plain objects produces

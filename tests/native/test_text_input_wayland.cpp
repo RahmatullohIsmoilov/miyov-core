@@ -54,6 +54,7 @@ bool on_event(const mv_event *ev, void *userdata) {
         ++st.compositions;
     } else if (ev->type == MV_EVENT_RESIZE && st.canvas != nullptr) {
         mv_surface_desc surface{};
+        surface.struct_size = sizeof(surface);
         mv_window_get_surface(st.window, &surface);
         mv_canvas_resize(st.canvas, &surface);
     } else if (ev->type == MV_EVENT_PAINT && st.canvas != nullptr) {
@@ -320,10 +321,13 @@ int main(int argc, char **argv) {
     }
     State st;
     st.window = window;
+    mv_surface_desc canvas_surface{};
+    canvas_surface.struct_size = sizeof(canvas_surface);
+    mv_window_get_surface(window, &canvas_surface);
     mv_canvas_desc cdesc{};
     cdesc.struct_size = sizeof(cdesc);
     cdesc.backend = MV_RENDER_BACKEND_SOFTWARE;
-    mv_window_get_surface(window, &cdesc.surface);
+    cdesc.surface = &canvas_surface;
     if (mv_canvas_create(&cdesc, &st.canvas) != MV_OK) {
         std::puts("FAIL  mv_canvas_create");
         return 1;

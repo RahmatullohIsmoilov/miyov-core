@@ -14,7 +14,7 @@
  *     mv_ui_window *win; mv_ui_window_create(app, &wdesc, &win);
  *     mv_widget *ok; mv_widget_create(mv_ui_window_root(win), MV_WIDGET_BUTTON, &ok);
  *     mv_widget_set_text(ok, "OK");
- *     mv_widget_connect(ok, MV_WIDGET_ON_ACTIVATE, on_ok, NULL, NULL);
+ *     mv_widget_connect(ok, MV_WIDGET_EVENT_ACTIVATE, on_ok, NULL, NULL);
  *     mv_ui_window_show(win);
  *     return mv_app_run(app);  // blocks in the OS between frames (0% idle CPU)
  *
@@ -259,26 +259,25 @@ enum mv_widget_kind {
     MV_WIDGET_CUSTOM = 0,       /* a registered widget class (plugin) */
     MV_WIDGET_COLUMN = 1,       /* container, children top to bottom */
     MV_WIDGET_ROW = 2,          /* container, children left to right */
-    MV_WIDGET_BUTTON = 3,       /* text; ON_ACTIVATE */
+    MV_WIDGET_BUTTON = 3,       /* text; EVENT_ACTIVATE */
     MV_WIDGET_LABEL = 4,        /* wrapped text */
     MV_WIDGET_TEXT_INPUT = 5,   /* single line: caret, selection, clipboard,
-                                   undo/redo, IME; text; ON_CHANGE, ON_SUBMIT */
+                                   undo/redo, IME; text; EVENT_CHANGE, EVENT_SUBMIT */
     MV_WIDGET_SCROLL_VIEW = 6,  /* column whose content scrolls; value = offset */
     MV_WIDGET_LIST_VIEW = 7,    /* virtualized rows (mv_list_view_set_source);
-                                   value = selected row or -1; ON_ACTIVATE */
-    MV_WIDGET_CHECKBOX = 8,     /* text; value 0/1; ON_CHANGE */
-    MV_WIDGET_TOGGLE = 9,       /* switch; text; value 0/1; ON_CHANGE */
-    MV_WIDGET_SLIDER = 10,      /* value in range; ON_CHANGE */
-    MV_WIDGET_DROPDOWN = 11,    /* items; value = selected item or -1; ON_CHANGE */
+                                   value = selected row or -1; EVENT_ACTIVATE */
+    MV_WIDGET_CHECKBOX = 8,     /* text; value 0/1; EVENT_CHANGE */
+    MV_WIDGET_TOGGLE = 9,       /* switch; text; value 0/1; EVENT_CHANGE */
+    MV_WIDGET_SLIDER = 10,      /* value in range; EVENT_CHANGE */
+    MV_WIDGET_DROPDOWN = 11,    /* items; value = selected item or -1; EVENT_CHANGE */
     MV_WIDGET_MODAL = 12,       /* dialog: text = title, children = content;
-                                   mv_widget_open / mv_widget_close; ON_CLOSE */
-    MV_WIDGET_CONTEXT_MENU = 13,/* items; ON_ACTIVATE with value = chosen item;
-                                   ON_CLOSE */
-    MV_WIDGET_RADIO_GROUP = 14, /* items as radio buttons; value = selected; ON_CHANGE */
+                                   mv_widget_open / mv_widget_close; EVENT_CLOSE */
+    MV_WIDGET_CONTEXT_MENU = 13,/* items; EVENT_ACTIVATE with value = chosen item;
+                                   EVENT_CLOSE */
+    MV_WIDGET_RADIO_GROUP = 14, /* items as radio buttons; value = selected; EVENT_CHANGE */
 
-    /* Phase 4 widget pack. */
     MV_WIDGET_TAB_VIEW = 15,    /* pages under a tab strip (mv_tab_view_add_page);
-                                   value = current page; ON_CHANGE */
+                                   value = current page; EVENT_CHANGE */
     MV_WIDGET_PROGRESS_BAR = 16,/* value in range (mv_widget_set_range,
                                    default 0..100); text = accessible name */
     MV_WIDGET_TOOLTIP = 17,     /* text shown while its parent is hovered or
@@ -286,30 +285,29 @@ enum mv_widget_kind {
                                    (or mv_widget_set_tooltip) */
     MV_WIDGET_TREE_VIEW = 18,   /* virtualized expandable nodes
                                    (mv_tree_view_add_node); value = selected
-                                   node id or 0; ON_CHANGE, ON_ACTIVATE */
+                                   node id or 0; EVENT_CHANGE, EVENT_ACTIVATE */
     MV_WIDGET_MENU_BAR = 19,    /* menus (mv_menu_bar_add_menu); F10, Alt or
                                    Alt+mnemonic open them */
     MV_WIDGET_MENU = 20,        /* popup menu: items with mnemonics, shortcuts,
                                    checks and separators (mv_menu_add_item);
-                                   ON_ACTIVATE with value = item; ON_CLOSE */
+                                   EVENT_ACTIVATE with value = item; EVENT_CLOSE */
     MV_WIDGET_SPIN_BOX = 21,    /* number input: value in range by step,
                                    typed or stepped; text = accessible name;
-                                   ON_CHANGE */
+                                   EVENT_CHANGE */
     MV_WIDGET_TEXT_AREA = 22,   /* multi-line text: caret, selection,
-                                   clipboard, undo/redo, IME; text; ON_CHANGE */
+                                   clipboard, undo/redo, IME; text; EVENT_CHANGE */
     MV_WIDGET_SPLITTER = 23,    /* its first two children with a divider
                                    between them; value = first pane's size */
     MV_WIDGET_IMAGE = 24,       /* pixels (mv_image_set_pixels); text =
                                    alternative text */
     MV_WIDGET_TABLE = 25,       /* virtualized rows of columns (mv_table_*);
-                                   value = selected row or -1; ON_CHANGE,
-                                   ON_ACTIVATE */
+                                   value = selected row or -1; EVENT_CHANGE,
+                                   EVENT_ACTIVATE */
     MV_WIDGET_DATE_PICKER = 26, /* date field with a calendar popup; value =
-                                   days since 1970-01-01; ON_CHANGE */
+                                   days since 1970-01-01; EVENT_CHANGE */
     MV_WIDGET_COLOR_PICKER = 27,/* color field with a palette popup; value =
-                                   0xRRGGBB; ON_CHANGE */
+                                   0xRRGGBB; EVENT_CHANGE */
 
-    /* Phase 6 widget pack 2. */
     MV_WIDGET_TOOLBAR = 28,     /* a row of buttons and other controls: one Tab
                                    stop, arrows / Home / End move between its
                                    items; buttons in it are drawn flat */
@@ -319,42 +317,42 @@ enum mv_widget_kind {
     MV_WIDGET_GROUP_BOX = 30,   /* framed group with a caption (text) */
     MV_WIDGET_CARD = 31,        /* raised surface with an optional title (text) */
     MV_WIDGET_EXPANDER = 32,    /* header (text) that shows or hides its
-                                   children; value 0/1 = expanded; ON_CHANGE */
+                                   children; value 0/1 = expanded; EVENT_CHANGE */
     MV_WIDGET_ACCORDION = 33,   /* its EXPANDER children, at most one open
                                    (mv_accordion_set_multiple); Up/Down/Home/
                                    End move between headers */
     MV_WIDGET_HYPERLINK = 34,   /* text link (mv_hyperlink_set_url); Enter or a
-                                   click: ON_ACTIVATE, or opens the URL when
+                                   click: EVENT_ACTIVATE, or opens the URL when
                                    nothing is connected */
     MV_WIDGET_SPINNER = 35,     /* busy indicator, spinning while shown with
                                    value != 0 (default 1); text = accessible
                                    name */
     MV_WIDGET_TOAST = 36,       /* transient message over the window bottom
-                                   (mv_toast_show); a live region; ON_ACTIVATE
-                                   (its action), ON_CLOSE */
+                                   (mv_toast_show); a live region; EVENT_ACTIVATE
+                                   (its action), EVENT_CLOSE */
     MV_WIDGET_SEPARATOR = 37,   /* a line: vertical in a row or toolbar,
                                    horizontal elsewhere */
     MV_WIDGET_COMBO_BOX = 38,   /* editable text with suggestions (items)
                                    filtered as you type; text; value = the
-                                   item the text matches or -1; ON_CHANGE
-                                   (text), ON_SUBMIT */
+                                   item the text matches or -1; EVENT_CHANGE
+                                   (text), EVENT_SUBMIT */
     MV_WIDGET_CALENDAR = 39     /* month grid; value = days since 1970-01-01;
-                                   ON_CHANGE, ON_ACTIVATE (Enter, double click) */
+                                   EVENT_CHANGE, EVENT_ACTIVATE (Enter, double click) */
 };
 
 /* Another name for MV_WIDGET_SPIN_BOX. */
 #define MV_WIDGET_NUMBER_INPUT MV_WIDGET_SPIN_BOX
 
 /* Notifications (mv_widget_connect). */
-enum mv_widget_signal {
-    MV_WIDGET_ON_ACTIVATE = 0, /* button pressed, row or menu item chosen */
-    MV_WIDGET_ON_CHANGE = 1,   /* value or text changed by the user or code */
-    MV_WIDGET_ON_SUBMIT = 2,   /* Enter in a text input */
-    MV_WIDGET_ON_CLOSE = 3,    /* dialog or menu closed */
-    MV_WIDGET_ON_FOCUS = 4,    /* gained or lost keyboard focus */
-    MV_WIDGET_ON_DOCK = 5,     /* popped out into its own window or docked
+enum mv_widget_event {
+    MV_WIDGET_EVENT_ACTIVATE = 0, /* button pressed, row or menu item chosen */
+    MV_WIDGET_EVENT_CHANGE = 1,   /* value or text changed by the user or code */
+    MV_WIDGET_EVENT_SUBMIT = 2,   /* Enter in a text input */
+    MV_WIDGET_EVENT_CLOSE = 3,    /* dialog or menu closed */
+    MV_WIDGET_EVENT_FOCUS = 4,    /* gained or lost keyboard focus */
+    MV_WIDGET_EVENT_DOCK = 5,     /* popped out into its own window or docked
                                   back (mv_widget_popout_window tells which) */
-    MV_WIDGET_ON_SELECT = 6    /* a model-bound view selected another row
+    MV_WIDGET_EVENT_SELECT = 6    /* a model-bound view selected another row
                                   (mv_widget_get_model_row) */
 };
 
@@ -367,7 +365,7 @@ enum mv_widget_property {
     MV_WIDGET_PROP_OPACITY = 4  /* number signal 0..1 (mv_widget_set_opacity) */
 };
 
-typedef void (*mv_widget_fn)(mv_widget *widget, uint32_t signal, void *userdata);
+typedef void (*mv_widget_fn)(mv_widget *widget, uint32_t event, void *userdata);
 
 /* Row text for a virtualized list: write row `index` as UTF-8 into
  * `buffer` (NUL-terminated) and return its length, snprintf style. Called
@@ -405,7 +403,7 @@ MV_UI_API mv_result mv_widget_set_placeholder(mv_widget *widget, const char *tex
 
 /* Numeric state: checkbox/toggle 0 or 1, slider value, selected index of a
  * list, dropdown or radio group (-1 = none), scroll offset of a scroll
- * view. Clamped to the widget's range. ON_CHANGE fires when it changes. */
+ * view. Clamped to the widget's range. EVENT_CHANGE fires when it changes. */
 MV_UI_API mv_result mv_widget_set_value(mv_widget *widget, double value);
 MV_UI_API double mv_widget_get_value(const mv_widget *widget);
 /* Range of a slider, spin box or progress bar; step 0 = continuous (keys
@@ -424,8 +422,8 @@ MV_UI_API mv_result mv_widget_set_visible(mv_widget *widget, bool visible);
 MV_UI_API bool mv_widget_is_visible(const mv_widget *widget);
 
 /* Layout (miyov-layout flexbox/grid style of the widget's node). */
-MV_UI_API mv_result mv_widget_set_style(mv_widget *widget, const mv_layout_style *style);
-MV_UI_API mv_result mv_widget_get_style(const mv_widget *widget, mv_layout_style *out_style);
+MV_UI_API mv_result mv_widget_set_layout_style(mv_widget *widget, const mv_layout_style *style);
+MV_UI_API mv_result mv_widget_get_layout_style(const mv_widget *widget, mv_layout_style *out_style);
 /* Convenience: fixed width and/or height in logical pixels (<= 0 = auto). */
 MV_UI_API mv_result mv_widget_set_size(mv_widget *widget, float width, float height);
 /* Final bounds in logical window coordinates, after the last layout. */
@@ -455,7 +453,7 @@ MV_UI_API bool mv_widget_is_open(const mv_widget *widget);
  * MENU widget; NULL removes it). */
 MV_UI_API mv_result mv_widget_set_context_menu(mv_widget *widget, mv_widget *menu);
 
-MV_UI_API mv_result mv_widget_connect(mv_widget *widget, uint32_t signal, mv_widget_fn callback,
+MV_UI_API mv_result mv_widget_connect(mv_widget *widget, uint32_t event, mv_widget_fn callback,
                                       void *userdata, uint32_t *out_connection_id);
 MV_UI_API mv_result mv_widget_disconnect(mv_widget *widget, uint32_t connection_id);
 
@@ -476,7 +474,7 @@ MV_UI_API mv_result mv_widget_scroll_into_view(mv_widget *widget);
 MV_EXTERN_C_END
 
 /* ========================================================================= */
-/* Phase 4 widget pack                                                       */
+/* Tooltips, tabs, trees, menus, images, tables and pickers                  */
 /* ========================================================================= */
 
 /* Cell text for a virtualized table, like mv_list_text_fn. */
@@ -541,7 +539,7 @@ MV_UI_API mv_result mv_tree_view_scroll_to(mv_widget *tree, uint32_t id);
  * shortcut: it chooses the item from anywhere in the window (after the
  * focused widget, like window shortcuts) and is shown at the right of the
  * item. `out_index` (optional) receives the item's index, which
- * ON_ACTIVATE reports as the menu's value; separators take an index too. */
+ * EVENT_ACTIVATE reports as the menu's value; separators take an index too. */
 MV_UI_API mv_result mv_menu_bar_add_menu(mv_widget *bar, const char *title_utf8, mv_widget **out_menu);
 MV_UI_API mv_result mv_menu_add_item(mv_widget *menu, const char *text_utf8, uint32_t key, uint32_t modifiers,
                                      uint32_t flags, uint32_t *out_index);
@@ -670,7 +668,7 @@ MV_UI_API mv_result mv_widget_reparent(mv_widget *widget, mv_widget *new_parent,
  * (desc NULL: a resizable window titled with the widget's accessible label,
  * as large as the widget). The window closes and the widget goes back to
  * its place on mv_widget_dock(), when the window's close button is used,
- * or when its owner closes. ON_DOCK is emitted on the widget both ways.
+ * or when its owner closes. EVENT_DOCK is emitted on the widget both ways.
  */
 MV_UI_API mv_result mv_widget_pop_out(mv_widget *widget, const mv_ui_window_desc *desc,
                                       mv_ui_window **out_window);
@@ -715,9 +713,9 @@ MV_UI_API bool mv_app_drag_active(const mv_app *app);
  * then reports backend "builtin". MIYOV_DIALOG_BACKEND=builtin forces them.
  * `parent` may be NULL. The callback runs on the UI thread.
  */
-MV_UI_API mv_result mv_ui_file_dialog(mv_app *app, mv_ui_window *parent, const mv_file_dialog_desc *desc,
+MV_UI_API mv_result mv_ui_file_dialog_show(mv_app *app, mv_ui_window *parent, const mv_file_dialog_desc *desc,
                                       mv_dialog_fn callback, void *userdata);
-MV_UI_API mv_result mv_ui_message_box(mv_app *app, mv_ui_window *parent, const mv_message_box_desc *desc,
+MV_UI_API mv_result mv_ui_message_box_show(mv_app *app, mv_ui_window *parent, const mv_message_box_desc *desc,
                                       mv_dialog_fn callback, void *userdata);
 
 MV_EXTERN_C_END
@@ -762,9 +760,8 @@ MV_UI_API mv_result mv_signal_unsubscribe(mv_signal *signal, uint32_t subscripti
 
 MV_EXTERN_C_END
 
-
 /* ========================================================================= */
-/* Phase 6 widget pack 2                                                     */
+/* Accordions, links, toasts, combo boxes; widget opacity and translation    */
 /* ========================================================================= */
 
 /* Completion of a COMBO_BOX (mv_combo_box_set_completion). */
@@ -791,7 +788,7 @@ MV_UI_API mv_result mv_accordion_add_section(mv_widget *accordion, const char *t
 MV_UI_API mv_result mv_accordion_set_multiple(mv_widget *accordion, bool multiple);
 
 /* Hyperlink: the link target (published to assistive technology as its
- * URL). Activating a link with no ON_ACTIVATE connection opens it with
+ * URL). Activating a link with no EVENT_ACTIVATE connection opens it with
  * mv_desktop_open_url. Visited links are drawn in text.secondary. */
 MV_UI_API mv_result mv_hyperlink_set_url(mv_widget *link, const char *url_utf8);
 MV_UI_API size_t mv_hyperlink_get_url(const mv_widget *link, char *buffer, size_t buffer_size);
@@ -802,7 +799,7 @@ MV_UI_API size_t mv_hyperlink_get_url(const mv_widget *link, char *buffer, size_
  * assertive live region when `urgent`, else polite). A toast with an
  * action (mv_toast_set_action) shows a button: F6 moves the focus to it,
  * Escape closes the toast and returns the focus, Enter runs the action
- * (ON_ACTIVATE, then the toast closes). ON_CLOSE fires however it closes. */
+ * (EVENT_ACTIVATE, then the toast closes). EVENT_CLOSE fires however it closes. */
 MV_UI_API mv_result mv_toast_show(mv_widget *toast, const char *text_utf8, uint32_t duration_ms, bool urgent);
 MV_UI_API mv_result mv_toast_set_action(mv_widget *toast, const char *label_utf8);
 
@@ -944,9 +941,6 @@ MV_UI_API mv_result mv_widget_destroy_animated(mv_widget *widget);
 MV_UI_API mv_result mv_app_set_animations(mv_app *app, uint32_t mode);
 /* Whether animations run now (the mode, and the desktop for SYSTEM). */
 MV_UI_API bool mv_app_animations_enabled(const mv_app *app);
-/* Advance every animation by `ms` now, as if that time had passed (tests,
- * screenshots); runs one frame clock tick. */
-MV_UI_API mv_result mv_app_advance_animations(mv_app *app, uint32_t ms);
 MV_UI_API mv_result mv_app_get_stats(const mv_app *app, mv_app_stats *out_stats);
 
 MV_EXTERN_C_END
@@ -988,7 +982,7 @@ MV_UI_API mv_result mv_app_set_font_size(mv_app *app, float size);
 
 /*
  * A style: theme token overrides under a name, applied to widgets with
- * mv_widget_set_style and inherited by their descendants (the nearest
+ * mv_widget_set_style_name and inherited by their descendants (the nearest
  * styled ancestor wins). Tokens are the theme's (ui.h, "Built-in themes"):
  * colors ("accent", "control.background", "text"...), numbers
  * ("control.radius", "font.size"), plus "font.family" (mv_style_set_font).
@@ -1035,7 +1029,7 @@ MV_EXTERN_C_END
  * views update as it changes), and mv_model_count_signal gives a number
  * signal of the rows that pass the filter, to bind to a label or compute
  * from. A view's selection is reported as a row id (mv_widget_get_model_row,
- * ON_SELECT) and can be bound two-way to a number signal holding a row id
+ * EVENT_SELECT) and can be bound two-way to a number signal holding a row id
  * (mv_widget_bind_model_row).
  */
 
@@ -1118,10 +1112,9 @@ MV_EXTERN_C_END
 /* Printing and print preview                                                */
 /* ========================================================================= */
 
-/* Draw page `page` (from 0) of a document onto `canvas`: a headless
- * software canvas of info->width x info->height logical pixels at
- * info->scale (logical pixels are points, 1/72 inch, times the zoom of
- * the preview). The page is white before the call. Use `text` for text
+/* Draw page `page` (from 0) of a document onto `canvas`, which is
+ * info->width x info->height logical pixels at info->scale (logical pixels
+ * are points, 1/72 inch, times the zoom of the preview). The page is white before the call. Use `text` for text
  * (mv_text_layout_draw). Return false to stop printing (an error). */
 typedef struct mv_print_page_info {
     uint32_t struct_size;  /* sizeof(mv_print_page_info) */
@@ -1147,9 +1140,10 @@ typedef struct mv_ui_print_desc {
     mv_print_page_fn draw_page;
     void *userdata;
     mv_print_result_fn on_done; /* optional */
-    mv_print_job_desc job; /* paper, printer, dpi (0 = 300 for printers,
-                              150 for PDF), copies, flags; struct_size 0
-                              = defaults (A4 or Letter, default printer) */
+    const mv_print_job_desc *job; /* paper, printer, dpi (0 = 300 for
+                              printers, 150 for PDF), copies, flags; NULL =
+                              defaults (A4 or Letter, default printer).
+                              Copied */
     float margin_mm;       /* page margins (info->content); 0 = 15 mm */
 } mv_ui_print_desc;
 

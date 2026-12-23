@@ -45,7 +45,7 @@
 /* Opaque canvas handle bound to one surface. */
 typedef struct mv_canvas mv_canvas;
 
-/* METAL is reserved (no macOS backend before v0.3): MV_ERROR_UNSUPPORTED. */
+/* METAL is reserved for the macOS backend: MV_ERROR_UNSUPPORTED. */
 enum mv_render_backend {
     MV_RENDER_BACKEND_AUTO = 0,
     MV_RENDER_BACKEND_SOFTWARE = 1,
@@ -57,7 +57,7 @@ enum mv_render_backend {
 typedef struct mv_canvas_desc {
     uint32_t struct_size; /* sizeof(mv_canvas_desc) */
     uint32_t backend;     /* enum mv_render_backend */
-    mv_surface_desc surface;
+    const mv_surface_desc *surface; /* required; copied */
 } mv_canvas_desc;
 
 typedef struct mv_corner_radii {

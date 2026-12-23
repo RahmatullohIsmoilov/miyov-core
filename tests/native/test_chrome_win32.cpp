@@ -85,6 +85,7 @@ void mouse_to(int x, int y) { send({mouse_input(x, y, 0)}); }
 
 HWND hwnd_of(const App &app) {
     mv_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
     mv_window_get_surface(app.window, &surface);
     return static_cast<HWND>(surface.native_window);
 }
@@ -673,6 +674,7 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
         return;
     }
     mv_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
     mv_window_get_surface(app.window, &surface);
     HWND hwnd = static_cast<HWND>(surface.native_window);
     SetWindowPos(hwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
@@ -804,6 +806,7 @@ void backdrop_matrix(Report &report) {
                 continue;
             }
             mv_surface_desc surface{};
+            surface.struct_size = sizeof(surface);
             mv_window_get_surface(glass.window, &surface);
             HWND hwnd = static_cast<HWND>(surface.native_window);
             SetWindowPos(hwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
@@ -853,6 +856,7 @@ int main() {
     report.check(mv_canvas_backend(app.canvas) == MV_RENDER_BACKEND_DIRECT2D,
                  std::string("renderer is Direct2D: ") + mv_canvas_backend_description(app.canvas));
     mv_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
     mv_window_get_surface(app.window, &surface);
     HWND hwnd = static_cast<HWND>(surface.native_window);
     SetWindowPos(hwnd, nullptr, 60, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER);

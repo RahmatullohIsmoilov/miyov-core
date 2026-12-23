@@ -157,6 +157,7 @@ void test_event_flow() {
     MV_CHECK_EQ(mv_window_open_count(), 0U);
 
     mv_surface_desc s{};
+    s.struct_size = sizeof(s);
     MV_CHECK_EQ(mv_window_get_surface(w, &s), MV_OK);
     MV_CHECK_EQ(s.kind, static_cast<uint32_t>(MV_SURFACE_HEADLESS));
     MV_CHECK_EQ(s.pixel_width, phys(320));
@@ -196,6 +197,7 @@ void test_hit_test_and_state() {
     MV_CHECK(std::none_of(rec.events.begin(), rec.events.end(),
                           [](const mv_event &e) { return e.type == MV_EVENT_MOVE; }));
     mv_surface_desc s{};
+    s.struct_size = sizeof(s);
     MV_CHECK_EQ(mv_window_get_surface(w, &s), MV_OK);
     MV_CHECK_EQ(s.pixel_width, pw);
     MV_CHECK(std::fabs(s.dpi_scale - scale) < 1e-4f);

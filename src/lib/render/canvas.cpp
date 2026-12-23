@@ -8,6 +8,7 @@
 
 #if defined(__linux__)
 #include <malloc.h>
+#include <miyov_abi.hpp>
 #endif
 #include "render_impl.hpp"
 
@@ -42,7 +43,7 @@ constexpr int32_t kMaxDimension = 16384;
 constexpr size_t kMaxGradientStops = 64;
 
 bool valid_surface(const mv_surface_desc *s) {
-    return s != nullptr && s->struct_size >= sizeof(mv_surface_desc) && s->pixel_width > 0 &&
+    return miyov::abi::size_ok(s) && s->pixel_width > 0 &&
            s->pixel_height > 0 && s->pixel_width <= kMaxDimension &&
            s->pixel_height <= kMaxDimension && std::isfinite(s->dpi_scale) && s->dpi_scale > 0.0f &&
            s->kind <= MV_SURFACE_COCOA;
@@ -172,16 +173,19 @@ mv_result mv_canvas_create(const mv_canvas_desc *desc, mv_canvas **out_canvas) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     *out_canvas = nullptr;
-    if (desc == nullptr || desc->struct_size < sizeof(mv_canvas_desc) ||
-        !miyov::render::valid_surface(&desc->surface) || desc->backend > MV_RENDER_BACKEND_METAL) {
+    mv_canvas_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (!miyov::render::valid_surface(desc->surface) || desc->backend > MV_RENDER_BACKEND_METAL) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     std::unique_ptr<mv_canvas> canvas(new (std::nothrow) mv_canvas());
     if (!canvas) {
         return MV_ERROR_OUT_OF_MEMORY;
     }
-    canvas->surface = desc->surface;
-    canvas->surface.struct_size = sizeof(mv_surface_desc);
+    miyov::abi::read(desc->surface, canvas->surface);
     try {
         miyov::render::BackendResult created =
             miyov::render::create_backend(desc->backend, canvas->surface);
@@ -208,8 +212,8 @@ mv_result mv_canvas_resize(mv_canvas *canvas, const mv_surface_desc *surface) {
     if (canvas->in_frame) {
         return MV_ERROR_INVALID_STATE;
     }
-    mv_surface_desc s = *surface;
-    s.struct_size = sizeof(mv_surface_desc);
+    mv_surface_desc s;
+    miyov::abi::read(surface, s);
     const mv_result r = canvas->backend->resize(s);
     if (r == MV_OK) {
         canvas->surface = s;
@@ -428,11 +432,13 @@ uint32_t mv_canvas_clip_depth(const mv_canvas *canvas) {
 
 mv_result mv_canvas_draw_image_quads(mv_canvas *canvas, const mv_image_view *image,
                                      const mv_image_quad *quads, size_t count, mv_color color) {
-    if (canvas == nullptr || image == nullptr || (quads == nullptr && count > 0) ||
+    mv_image_view given;
+    if (canvas == nullptr || !miyov::abi::read(image, given) || (quads == nullptr && count > 0) ||
         !miyov::render::finite_color(color)) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
-    if (image->struct_size < sizeof(mv_image_view) || image->format > MV_PIXEL_RGBA8_PREMUL ||
+    image = &given;
+    if (image->format > MV_PIXEL_RGBA8_PREMUL ||
         image->width <= 0 || image->height <= 0 || image->width > miyov::render::kMaxDimension ||
         image->height > miyov::render::kMaxDimension || image->pixels == nullptr || image->id == 0) {
         return MV_ERROR_INVALID_ARGUMENT;

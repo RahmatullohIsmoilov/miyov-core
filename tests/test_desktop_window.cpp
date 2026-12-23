@@ -13,6 +13,7 @@
 #include "mv_test.hpp"
 
 #include <miyov/desktop.h>
+#include <miyov/testing.h>
 #include <miyov/window.h>
 
 #include <chrono>
@@ -98,20 +99,19 @@ void test_owner() {
     MV_CHECK(mv_window_get_owner(tool) == nullptr);
     MV_CHECK_EQ(mv_window_set_owner(tool, main), MV_OK);
 
-    // A Phase 4 caller (smaller struct_size) gets no owner and still works.
+    // v0.1 is the oldest layout: a desc without `owner` is from before it.
     mv_window_desc old{};
     old.struct_size = static_cast<uint32_t>(offsetof(mv_window_desc, owner));
     old.width = 100;
     old.height = 100;
     mv_window *legacy = nullptr;
-    MV_CHECK_EQ(mv_window_create(&old, &legacy), MV_OK);
-    MV_CHECK(mv_window_get_owner(legacy) == nullptr);
+    MV_CHECK_EQ(mv_window_create(&old, &legacy), MV_ERROR_INVALID_ARGUMENT);
+    MV_CHECK(legacy == nullptr);
 
     // Destroying the owner makes owned windows top-level.
     mv_window_destroy(main);
     MV_CHECK(mv_window_get_owner(tool) == nullptr);
     mv_window_destroy(tool);
-    mv_window_destroy(legacy);
     pump();
 }
 

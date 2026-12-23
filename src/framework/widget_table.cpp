@@ -98,7 +98,7 @@ class Table final : public mv_widget {
         if (selected_ >= static_cast<long>(count_)) {
             selected_ = -1;
             notify_value_binding();
-            emit(MV_WIDGET_ON_CHANGE);
+            emit(MV_WIDGET_EVENT_CHANGE);
         }
         s_.content = static_cast<float>(count_) * row_height();
         s_.clamp();
@@ -187,7 +187,7 @@ class Table final : public mv_widget {
         case MV_KEY_KP_ENTER:
         case MV_KEY_SPACE:
             if (selected_ >= 0) {
-                emit(MV_WIDGET_ON_ACTIVATE);
+                emit(MV_WIDGET_EVENT_ACTIVATE);
             } else {
                 select(0, true);
             }
@@ -218,7 +218,7 @@ class Table final : public mv_widget {
                 window->sync_a11y_focus();
             }
             if (e.clicks >= 2) {
-                emit(MV_WIDGET_ON_ACTIVATE);
+                emit(MV_WIDGET_EVENT_ACTIVATE);
             }
         }
         return false;
@@ -539,7 +539,7 @@ class Table final : public mv_widget {
             window->sync_a11y_focus();
         }
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
     void ensure_visible(long row) {
         if (s_.viewport <= 0.0f) {

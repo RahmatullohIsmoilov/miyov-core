@@ -167,7 +167,7 @@ class Button final : public mv_widget {
             activate();
         }
     }
-    void activate() override { emit(MV_WIDGET_ON_ACTIVATE); }
+    void activate() override { emit(MV_WIDGET_EVENT_ACTIVATE); }
     void update_a11y() override {
         mv_widget::update_a11y();
         if (a11y != nullptr) {
@@ -208,7 +208,7 @@ class CheckLike : public mv_widget {
         invalidate();
         update_a11y();
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
         (void)from_user;
     }
     void activate() override { set_value(checked_ ? 0.0 : 1.0, true); }
@@ -361,7 +361,7 @@ class RadioGroup final : public mv_widget {
             window->sync_a11y_focus();
         }
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
         (void)from_user;
     }
     void items_changed() override {
@@ -612,7 +612,7 @@ class Slider final : public mv_widget {
         invalidate();
         update_a11y();
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
         (void)from_user;
     }
     bool on_key(const mv_event_key &k) override {
@@ -811,9 +811,9 @@ class CustomWidget final : public mv_widget {
         forward(ev);
     }
     bool on_wheel(const mv_event_wheel &w, mv_point p) override {
-        (void)p;
         mv_event ev = make(MV_EVENT_MOUSE_WHEEL);
         ev.data.wheel = w;
+        ev.data.wheel.position = p;
         return forward(ev);
     }
     void activate() override {

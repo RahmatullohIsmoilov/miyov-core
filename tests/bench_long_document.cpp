@@ -115,19 +115,21 @@ class Document {
         fd.size = 16.0f;
         MV_CHECK_EQ(mv_font_create(ctx_, &fd, &font_), MV_OK);
 
+        mv_surface_desc surface{};
+        surface.struct_size = sizeof(surface);
         mv_canvas_desc cd{};
         cd.struct_size = sizeof(cd);
+        cd.surface = &surface;
         cd.backend = MV_RENDER_BACKEND_SOFTWARE;
-        cd.surface.struct_size = sizeof(mv_surface_desc);
-        cd.surface.kind = MV_SURFACE_HEADLESS;
-        cd.surface.pixel_width = static_cast<int32_t>(std::lround(kWidth * scale));
-        cd.surface.pixel_height = static_cast<int32_t>(std::lround(kHeight * scale));
-        cd.surface.dpi_scale = scale;
+        surface.kind = MV_SURFACE_HEADLESS;
+        surface.pixel_width = static_cast<int32_t>(std::lround(kWidth * scale));
+        surface.pixel_height = static_cast<int32_t>(std::lround(kHeight * scale));
+        surface.dpi_scale = scale;
         MV_CHECK_EQ(mv_canvas_create(&cd, &canvas_), MV_OK);
 
         // root (column): toolbar, body (row): sidebar, editor (column of paragraphs)
         mv_layout_style s;
-        mv_layout_style_init(&s);
+        mv_layout_style_init(&s, sizeof(s));
         MV_CHECK_EQ(mv_layout_node_create(&root_), MV_OK);
         s.direction = MV_FLEX_COLUMN;
         s.width = mv_dimension{kWidth, MV_UNIT_POINTS};
@@ -136,14 +138,14 @@ class Document {
 
         mv_layout_node *toolbar = nullptr;
         mv_layout_node_create(&toolbar);
-        mv_layout_style_init(&s);
+        mv_layout_style_init(&s, sizeof(s));
         s.height = mv_dimension{kToolbar, MV_UNIT_POINTS};
         mv_layout_node_set_style(toolbar, &s);
         mv_layout_node_append_child(root_, toolbar);
 
         mv_layout_node *body = nullptr;
         mv_layout_node_create(&body);
-        mv_layout_style_init(&s);
+        mv_layout_style_init(&s, sizeof(s));
         s.direction = MV_FLEX_ROW;
         s.flex_grow = 1.0f;
         s.flex_basis = mv_dimension{0.0f, MV_UNIT_POINTS};
@@ -153,7 +155,7 @@ class Document {
 
         mv_layout_node *sidebar = nullptr;
         mv_layout_node_create(&sidebar);
-        mv_layout_style_init(&s);
+        mv_layout_style_init(&s, sizeof(s));
         s.width = mv_dimension{kSidebar, MV_UNIT_POINTS};
         mv_layout_node_set_style(sidebar, &s);
         mv_layout_node_append_child(body, sidebar);
@@ -162,7 +164,7 @@ class Document {
         // overflow container) and holds one auto-height content column.
         mv_layout_node *view = nullptr;
         mv_layout_node_create(&view);
-        mv_layout_style_init(&s);
+        mv_layout_style_init(&s, sizeof(s));
         s.direction = MV_FLEX_COLUMN;
         s.flex_grow = 1.0f;
         s.flex_shrink = 1.0f;
@@ -173,7 +175,7 @@ class Document {
         mv_layout_node_append_child(body, view);
 
         mv_layout_node_create(&editor_);
-        mv_layout_style_init(&s);
+        mv_layout_style_init(&s, sizeof(s));
         s.direction = MV_FLEX_COLUMN;
         s.flex_shrink = 0.0f;
         s.row_gap = kParagraphGap;
@@ -189,7 +191,7 @@ class Document {
                 p.text += " " + lines[static_cast<size_t>(i + 3) % lines.size()];
             }
             mv_layout_node_create(&p.node);
-            mv_layout_style_init(&s);
+            mv_layout_style_init(&s, sizeof(s));
             s.flex_shrink = 0.0f;
             mv_layout_node_set_style(p.node, &s);
             mv_layout_node_set_measure(p.node, measure_paragraph, &p);

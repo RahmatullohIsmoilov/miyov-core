@@ -69,7 +69,7 @@ class ProgressBar final : public mv_widget {
         invalidate();
         update_a11y();
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
     void paint(Painter &p) override {
         const Theme &t = theme();
@@ -511,7 +511,7 @@ class Splitter final : public mv_widget {
         const float total = span();
         const float first = std::round(clamp_pos(pos_ < 0.0f ? total * 0.5f : pos_));
         mv_layout_style cs{};
-        mv_layout_style_init(&cs);
+        mv_layout_style_init(&cs, sizeof(cs));
         cs.direction = vertical_ ? MV_FLEX_COLUMN : MV_FLEX_ROW;
         cs.align_items = MV_ALIGN_STRETCH;
         cs.column_gap = vertical_ ? 0.0f : kDivider;
@@ -525,6 +525,7 @@ class Splitter final : public mv_widget {
                 continue;
             }
             mv_layout_style st{};
+            st.struct_size = sizeof(st);
             mv_layout_node_get_style(c->node, &st);
             const bool first_pane = pane == 0;
             const mv_dimension basis = first_pane ? mv_dimension{first, MV_UNIT_POINTS}
@@ -718,7 +719,7 @@ class Splitter final : public mv_widget {
         pos_ = c;
         relayout();
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
     void update_divider_node() {
         if (divider_ == nullptr) {
@@ -789,6 +790,7 @@ class TabView final : public mv_widget {
     void on_theme_changed() override {
         titles_.clear();
         mv_layout_style st{};
+        st.struct_size = sizeof(st);
         mv_layout_node_get_style(node, &st);
         st.padding.top = strip_height() + 10.0f;
         mv_layout_node_set_style(node, &st);
@@ -825,7 +827,7 @@ class TabView final : public mv_widget {
             window->sync_a11y_focus();
         }
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
         (void)from_user;
     }
 

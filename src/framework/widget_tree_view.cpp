@@ -124,7 +124,7 @@ class TreeView final : public mv_widget {
         shape_changed();
         if (had) {
             notify_value_binding();
-            emit(MV_WIDGET_ON_CHANGE);
+            emit(MV_WIDGET_EVENT_CHANGE);
         }
         return MV_OK;
     }
@@ -263,7 +263,7 @@ class TreeView final : public mv_widget {
                 if (k.keycode == MV_KEY_SPACE && !nodes_.at(selected_).children.empty()) {
                     toggle(selected_, true);
                 } else {
-                    emit(MV_WIDGET_ON_ACTIVATE);
+                    emit(MV_WIDGET_EVENT_ACTIVATE);
                 }
             } else {
                 go(0);
@@ -306,7 +306,7 @@ class TreeView final : public mv_widget {
         if (on_chevron || (e.clicks >= 2 && !n.children.empty())) {
             toggle(id, true);
         } else if (e.clicks >= 2) {
-            emit(MV_WIDGET_ON_ACTIVATE);
+            emit(MV_WIDGET_EVENT_ACTIVATE);
         }
         return false;
     }
@@ -656,7 +656,7 @@ class TreeView final : public mv_widget {
             window->sync_a11y_focus();
         }
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
     void ensure_visible(long row) {
         if (row < 0) {

@@ -995,6 +995,7 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             ev.data.wheel.delta_x = delta;
         }
         ev.data.wheel.modifiers = current_modifiers();
+        ev.data.wheel.position = screen_to_logical(lp);
         post_event(window_, ev);
         return 0;
     }

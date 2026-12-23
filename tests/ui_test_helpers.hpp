@@ -225,19 +225,19 @@ inline void on_any(mv_widget *w, uint32_t signal, void *userdata) {
     (void)w;
     auto *c = static_cast<Counter *>(userdata);
     switch (signal) {
-    case MV_WIDGET_ON_ACTIVATE:
+    case MV_WIDGET_EVENT_ACTIVATE:
         ++c->activate;
         break;
-    case MV_WIDGET_ON_CHANGE:
+    case MV_WIDGET_EVENT_CHANGE:
         ++c->change;
         break;
-    case MV_WIDGET_ON_SUBMIT:
+    case MV_WIDGET_EVENT_SUBMIT:
         ++c->submit;
         break;
-    case MV_WIDGET_ON_CLOSE:
+    case MV_WIDGET_EVENT_CLOSE:
         ++c->close;
         break;
-    case MV_WIDGET_ON_SELECT:
+    case MV_WIDGET_EVENT_SELECT:
         ++c->select;
         break;
     default:

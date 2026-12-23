@@ -76,7 +76,7 @@ class SpinBox final : public mv_widget {
         update_a11y();
         if (value_ != before) {
             notify_value_binding();
-            emit(MV_WIDGET_ON_CHANGE);
+            emit(MV_WIDGET_EVENT_CHANGE);
         }
     }
     void set_value(double v, bool from_user) override {
@@ -96,7 +96,7 @@ class SpinBox final : public mv_widget {
         value_ = c;
         update_a11y();
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
 
     // ---- input --------------------------------------------------------------------
@@ -183,7 +183,7 @@ class SpinBox final : public mv_widget {
         case MV_KEY_ENTER:
         case MV_KEY_KP_ENTER:
             commit();
-            emit(MV_WIDGET_ON_SUBMIT);
+            emit(MV_WIDGET_EVENT_SUBMIT);
             return true;
         case MV_KEY_ESCAPE:
             if (editing_) {

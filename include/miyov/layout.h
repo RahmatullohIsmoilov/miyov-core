@@ -201,8 +201,9 @@ MV_EXTERN_C_BEGIN
 /* Fills `out_style` with the CSS initial values: display flex, row,
  * nowrap, auto sizes, grow 0, shrink 1, basis auto, every alignment AUTO
  * (CSS "normal"), spans 1, auto implicit grid tracks. Sizes are border-box
- * sizes (they include padding and border), as in Yoga. */
-MV_LAYOUT_API void mv_layout_style_init(mv_layout_style *out_style);
+ * sizes (they include padding and border), as in Yoga. `struct_size` is
+ * sizeof(mv_layout_style): it says how much of `out_style` may be written. */
+MV_LAYOUT_API mv_result mv_layout_style_init(mv_layout_style *out_style, uint32_t struct_size);
 
 MV_LAYOUT_API mv_result mv_layout_node_create(mv_layout_node **out_node);
 /* Destroys `node` and all of its descendants. Detaches it from its parent. */

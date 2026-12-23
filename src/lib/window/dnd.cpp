@@ -13,6 +13,8 @@
 // are driven by mv_window_simulate_drop().
 
 #include "window_impl.hpp"
+#include <miyov_abi.hpp>
+#include <miyov/testing.h>
 
 #include <algorithm>
 #include <cstring>
@@ -69,9 +71,11 @@ bool payload_from(const mv_drag_data *data, DragPayload &out) {
     if (data == nullptr) {
         return true;
     }
-    if (data->struct_size < sizeof(mv_drag_data)) {
+    mv_drag_data given;
+    if (!miyov::abi::read(data, given)) {
         return false;
     }
+    data = &given;
     if (data->text != nullptr) {
         const size_t n = data->text_length == SIZE_MAX ? std::strlen(data->text) : data->text_length;
         out.text.assign(data->text, n);

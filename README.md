@@ -121,15 +121,12 @@ Phase 1 recap:
   caller-owned `while (mv_poll_events())` loop, 120 Hz while animating and
   0% CPU and at most 1 wakeup per second (all threads) when idle.
 
-> **Placeholders:** every entry point whose real implementation belongs to a
-> later phase is tagged `PHASE 0 PLACEHOLDER` in its header and source, with
-> the phase that implements it. Most return `MV_ERROR_NOT_IMPLEMENTED`; a few
-> (headless window backend, CPU canvas, stored-but-unused callbacks) are
-> stand-ins. Search for that tag before relying on any behavior:
-> `grep -rn "PHASE 0 PLACEHOLDER" include src`.
-
-> **ABI status: unfrozen.** The C11 ABI (`MV_API_VERSION` 0.0.x) may change
-> in any way until the v0.1 freeze, which follows Phase 6.
+> **ABI status: 0.1.0, not released yet.** From the v0.1.0 release on, later
+> versions with the same major version only add to `miyov/miyov.h`: programs
+> and plugins built against an older header keep working. The rules are at
+> the top of [`include/miyov/base.h`](include/miyov/base.h) and
+> `tests/test_abi.cpp` checks them against `tests/abi_layout.inc`. Until that
+> release the API may still change. `miyov/testing.h` is never covered.
 
 ## Layout
 
@@ -141,6 +138,8 @@ include/miyov/          Public C11 ABI (the only thing consumers and miyov-pro s
   a11y.h                accessibility tree, published through AccessKit (UIA / AT-SPI)
   ui.h                  Layer 2: mv_app_run, windows with chrome presets, widgets, signals
   miyov.h               master header: includes all of the above + plugin hooks
+  testing.h             simulated input for tests; not part of the stable ABI
+src/common/             struct_size handling shared by both layers, header-only
 src/lib/<module>/       Layer 1 (libmiyov), C++20, private *_impl.hpp per module
 src/framework/          Layer 2 (miyov-ui), includes only <miyov/*.h>
 bindings/python/        nanobind bindings: import miyov (Layer 2), import miyov.core (Layer 1)
@@ -221,7 +220,8 @@ SHA-256; `MIYOV_WITH_ACCESSKIT=OFF` leaves it out). Offline builds: set
 | Option | Default | Effect |
 |---|---|---|
 | `MIYOV_ENABLE_SANITIZERS` | OFF | GCC/Clang: ASan + UBSan (+ LeakSanitizer on Linux). MSVC: ASan only. |
-| `MIYOV_BUILD_PYTHON` | OFF | Builds the nanobind module skeleton (`pip install nanobind` first). |
+| `BUILD_SHARED_LIBS` | OFF | Shared libraries plus install rules (see "Use from another CMake project"). |
+| `MIYOV_BUILD_PYTHON` | OFF | Builds the Python module (`pip install nanobind` first). |
 | `MIYOV_BUILD_FRAMEWORK` | ON | Build `miyov-ui`. OFF proves Layer 1 stands alone. |
 | `MIYOV_BUILD_EXAMPLES` / `MIYOV_BUILD_TESTS` | ON at top level | |
 | `MIYOV_WARNINGS_AS_ERRORS` | ON | `-Werror` / `/WX` |
@@ -253,7 +253,7 @@ ASan only.
 5. Stripped `hello_window` (Library mode) must be under 5 MB (about 2 MB with Blend2D linked in). The minimal Framework-mode app `hello_app` is reported against the same budget but not gated: AccessKit's screen-reader stack makes it about 7 MB on Linux and 3.8 MB on Windows.
 6. Idle budget: `hello_window --measure-idle` (at startup) and `hello_window --exercise --measure-idle` (after maximize, sidebar animation and restore, twice) must report **< 20 MB private working set when idle** (the Task Manager "Memory" column on Windows; Private_Dirty, its equivalent, on Linux; shared library pages are not counted) ~0% CPU and at most 1 wakeup per second counted over every thread in the process (frequent wakeups keep the CPU out of deep sleep even at 0% CPU; the output lists any thread that woke) on headless (ctest), X11 (Xvfb), Wayland (weston headless) and a real Win32 window with Direct2D. On Windows the 20 MB includes the GPU driver's memory in the process: an idle window releases its GPU device after 10 s, or at once when minimized or in the background, and draws the next frame on the CPU while the GPU comes back on a background thread (no stall; `--verbose` prints the measured times); ctest `budget.own_memory.*` repeats the run on WARP (`MIYOV_D3D_DRIVER=warp`) to show MiyovUI's own share, and `tools\mem_matrix.cmd` compares the GPU settings on one machine. Numbers go to the job summary. Budgets planned for later phases (frame time, input latency, startup, memory under load, and a comparison with Win32, Dear ImGui, Qt, Tauri and Electron) are in [docs/roadmap-performance.md](docs/roadmap-performance.md).
 7. Vulkan renderer on lavapipe with `VK_LAYER_KHRONOS_validation`: any validation message fails the job.
-8. `layering` test: `src/framework` may include only `<miyov/*.h>`.
+8. `layering` test: `src/framework` may include only `<miyov/*.h>` (and `<miyov_abi.hpp>`, which is built on those alone).
 9. `MIYOV_BUILD_PYTHON` builds and imports on Windows and Linux.
 10. Phase 2: text, layout (with a fuzz test) and accessibility unit tests;
     IME tests on Win32 (IMM32), X11 (XIM and a real IBus pinyin engine) and
@@ -276,6 +276,9 @@ ASan only.
     for the galleries; idle and under-load memory budgets for
     `widget_pack_gallery`, `desktop_demo` and `app_features_gallery` on
     headless, Xvfb, weston and Win32; the Python tests for each phase.
+13. Shared libraries on Linux and Windows: the whole test suite again, only
+    `mv_*` exported (`exports.*`), and an installed copy used by a separate
+    app and its plugin (`install.consumer`).
 
 **What CI cannot check:** mouse dragging, Aero Snap, double-click maximize,
 edge resizing, snap layouts and moving between monitors with different DPI.
@@ -333,5 +336,29 @@ for an incompatible ABI (`MV_ERROR_ABI_MISMATCH`):
 - `mv_register_render_pass(const mv_render_pass_vtable*, mv_render_pass_id*)`
 - `mv_register_theme(const mv_theme_vtable*, mv_theme_id*)`
 
-Dynamic plugin loading and `find_package(MiyovCore)` packaging come with
-miyov-pro in Phase 5.
+A plugin in its own `.dll` or `.so` must share one copy of MiyovUI with the
+app that loads it, so both need the shared build below.
+`tests/consumer` is a small app with a plugin.
+
+## Use from another CMake project
+
+Install the shared libraries once:
+
+```bash
+cmake --preset linux-release -DBUILD_SHARED_LIBS=ON     # windows-release on Windows
+cmake --build --preset linux-release
+cmake --install build/linux-release --prefix /path/to/miyov
+```
+
+Then, with `-DCMAKE_PREFIX_PATH=/path/to/miyov`:
+
+```cmake
+find_package(MiyovCore 0.1 CONFIG REQUIRED)
+target_link_libraries(app PRIVATE Miyov::ui)      # Framework mode
+target_link_libraries(app PRIVATE Miyov::window)  # or single Library mode modules
+```
+
+The libraries export the `mv_*` functions and nothing else, so an app can
+use its own FreeType, HarfBuzz or libpng. On Windows, put `bin` on `PATH` or
+copy the DLLs next to the program. For a static build, add this repository
+with `add_subdirectory` or `FetchContent` instead.

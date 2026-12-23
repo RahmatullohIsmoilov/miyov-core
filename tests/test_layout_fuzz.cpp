@@ -135,7 +135,7 @@ mv_size measure_leaf(mv_layout_node *node, mv_size avail, void *) {
 
 mv_layout_style random_style(Bytes &b, bool is_root) {
     mv_layout_style s;
-    mv_layout_style_init(&s);
+    mv_layout_style_init(&s, sizeof(s));
     s.display = b.pick(10) < 6 ? MV_DISPLAY_FLEX : (b.chance(80) ? MV_DISPLAY_GRID : MV_DISPLAY_NONE);
     if (is_root && s.display == MV_DISPLAY_NONE) {
         s.display = MV_DISPLAY_FLEX;
@@ -543,7 +543,7 @@ Case reduce(Case c) {
 
 void dump_style(const char *label, const mv_layout_style &s) {
     mv_layout_style d;
-    mv_layout_style_init(&d);
+    mv_layout_style_init(&d, sizeof(d));
     std::fprintf(stderr, "  %s:", label);
     auto u = [&](const char *name, uint32_t v, uint32_t def) {
         if (v != def) {

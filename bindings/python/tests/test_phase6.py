@@ -289,7 +289,7 @@ btn.destroy()
 
 # ---- reactive values and models -------------------------------------------------------------------
 
-v = miyov.Value(app, 3.0)
+v = miyov.Signal(app, 3.0)
 changes = []
 v.on_change(lambda: changes.append(v.value))
 lbl = root.add(Kind.LABEL)
@@ -307,7 +307,7 @@ assert len(model) == 3 and model.row(b) == ["beta.png", "2048"]
 events = []
 model.subscribe(lambda change, row: events.append(change))
 search = root.add(Kind.TEXT_INPUT)
-query = miyov.Value(app, "")
+query = miyov.Signal(app, "")
 search.bind(Prop.TEXT, query)
 model.set_filter(query)
 lst = root.add(Kind.LIST_VIEW)
@@ -340,7 +340,7 @@ assert lst.model_row == b
 model.set_cell(b, 0, "BETA.png")
 win.update()
 assert nodes(win, Role.LIST_ITEM)[0]["label"] == "BETA.png", [n["label"] for n in nodes(win, Role.LIST_ITEM)]
-row = miyov.Value(app, 0)
+row = miyov.Signal(app, 0)
 table.bind_model_row(row)
 row.value = c
 assert table.model_row == c

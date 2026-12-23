@@ -28,6 +28,9 @@ const char *mv_api_version_string(void) { return kVersionString; }
 
 bool mv_api_version_compatible(uint32_t header_version) {
     const uint32_t runtime = MV_API_VERSION;
+    if (header_version < MV_MAKE_VERSION(0, 1, 0)) {
+        return false; // built before the ABI was stable
+    }
     return MV_VERSION_MAJOR(header_version) == MV_VERSION_MAJOR(runtime) &&
            MV_VERSION_MINOR(header_version) <= MV_VERSION_MINOR(runtime);
 }

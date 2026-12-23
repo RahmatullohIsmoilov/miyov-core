@@ -26,6 +26,7 @@
 #include "mv_test.hpp"
 
 #include <miyov/miyov.h>
+#include <miyov/testing.h>
 
 #include <algorithm>
 #include <cctype>
@@ -96,11 +97,12 @@ mv_widget *add(mv_widget *parent, uint32_t kind, const char *text = nullptr) {
 
 void grow(mv_widget *w) {
     mv_layout_style st{};
-    mv_widget_get_style(w, &st);
+    st.struct_size = sizeof(st);
+    mv_widget_get_layout_style(w, &st);
     st.flex_grow = 1.0f;
     st.flex_shrink = 1.0f;
     st.align_self = MV_ALIGN_STRETCH;
-    mv_widget_set_style(w, &st);
+    mv_widget_set_layout_style(w, &st);
 }
 
 const char *const kFolders[] = {"src", "include", "docs", "tests", "examples", "assets", "tools", "bindings"};

@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
     mv_widget *button = nullptr;
     mv_widget_create(root, MV_WIDGET_BUTTON, &button);
     mv_widget_set_text(button, "Click me");
-    mv_widget_connect(button, MV_WIDGET_ON_ACTIVATE, on_click, &s, nullptr);
+    mv_widget_connect(button, MV_WIDGET_EVENT_ACTIVATE, on_click, &s, nullptr);
     if (s.frames > 0) {
         mv_app_add_timer(s.app, 10, 10, tick, &s, nullptr);
     }

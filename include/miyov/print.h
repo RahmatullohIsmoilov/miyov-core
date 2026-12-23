@@ -88,7 +88,8 @@ typedef struct mv_print_dialog_desc {
     mv_window *parent;     /* may be NULL */
     const char *title;     /* UTF-8 document name */
     uint32_t page_count;   /* pages in the document (the range's upper bound) */
-    mv_print_job_desc initial; /* printer, copies, flags to start from */
+    const mv_print_job_desc *initial; /* printer, copies, flags to start from;
+                              NULL = defaults. Copied */
 } mv_print_dialog_desc;
 
 MV_EXTERN_C_BEGIN

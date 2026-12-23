@@ -1051,6 +1051,7 @@ bool on_event(const mv_event *ev, void *userdata) {
     switch (ev->type) {
     case MV_EVENT_RESIZE: {
         mv_surface_desc surface{};
+        surface.struct_size = sizeof(surface);
         mv_window_get_surface(app.window, &surface);
         if (mv_canvas_resize(app.canvas, &surface) != MV_OK) {
             app.failed = true;
@@ -1211,10 +1212,13 @@ int main(int argc, char **argv) {
     app.os_rounds_corners = std::strcmp(mv_window_backend_name(), "win32") == 0;
     mv_window_set_hit_test_callback(app.window, hit_test, &app);
 
+    mv_surface_desc canvas_surface{};
+    canvas_surface.struct_size = sizeof(canvas_surface);
+    mv_window_get_surface(app.window, &canvas_surface);
     mv_canvas_desc cdesc{};
     cdesc.struct_size = sizeof(cdesc);
     cdesc.backend = MV_RENDER_BACKEND_AUTO;
-    mv_window_get_surface(app.window, &cdesc.surface);
+    cdesc.surface = &canvas_surface;
     r = mv_canvas_create(&cdesc, &app.canvas);
     g_trace.mark("canvas created (GPU device)");
     if (r != MV_OK) {

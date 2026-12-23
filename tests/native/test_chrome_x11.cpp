@@ -423,6 +423,7 @@ int scale_change_test() {
         return 1;
     }
     mv_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
     mv_window_get_surface(app.window, &surface);
     Display *dpy = static_cast<Display *>(surface.native_display);
     const Window win = static_cast<Window>(reinterpret_cast<uintptr_t>(surface.native_window));
@@ -575,6 +576,7 @@ int main(int argc, char **argv) {
     }
     report.check(std::strcmp(mv_window_backend_name(), "x11") == 0, "window backend is x11");
     mv_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
     mv_window_get_surface(app.window, &surface);
     Display *dpy = static_cast<Display *>(surface.native_display);
     const Window win = static_cast<Window>(reinterpret_cast<uintptr_t>(surface.native_window));

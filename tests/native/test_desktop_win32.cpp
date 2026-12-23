@@ -22,6 +22,7 @@
 // against WindowFromPoint first.
 
 #include <miyov/desktop.h>
+#include <miyov/testing.h>
 #include <miyov/window.h>
 
 #ifndef WIN32_LEAN_AND_MEAN

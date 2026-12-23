@@ -41,6 +41,7 @@ bool is_row(const mv_widget *w) {
         return false;
     }
     mv_layout_style st{};
+    st.struct_size = sizeof(st);
     mv_layout_node_get_style(w->node, &st);
     return st.direction == MV_FLEX_ROW || st.direction == MV_FLEX_ROW_REVERSE;
 }
@@ -172,6 +173,7 @@ class StatusBar final : public mv_widget {
         }
         block_.update(text_context(), font(0.93f), text, -1.0f);
         mv_layout_style st{};
+        st.struct_size = sizeof(st);
         mv_layout_node_get_style(node, &st);
         const float want = text.empty() ? 8.0f : std::ceil(block_.size().width) + 24.0f;
         if (st.padding.left != want) {
@@ -241,6 +243,7 @@ class Framed final : public mv_widget {
         block_.update(text_context(), font(1.0f, MV_FONT_WEIGHT_SEMIBOLD), text, -1.0f);
         const float caption = text.empty() ? 0.0f : std::ceil(block_.size().height);
         mv_layout_style st{};
+        st.struct_size = sizeof(st);
         mv_layout_node_get_style(node, &st);
         const float want = kind == MV_WIDGET_CARD ? (text.empty() ? 16.0f : caption + 26.0f)
                                                   : (text.empty() ? 12.0f : caption + 6.0f);
@@ -274,6 +277,7 @@ class Expander final : public mv_widget {
             return;
         }
         mv_layout_style st{};
+        st.struct_size = sizeof(st);
         mv_layout_node_get_style(content_->node, &st);
         st.padding = mv_edges{28.0f, 4.0f, 8.0f, 8.0f};
         mv_layout_node_set_style(content_->node, &st);
@@ -287,6 +291,7 @@ class Expander final : public mv_widget {
         block_.reset();
         if (node != nullptr) {
             mv_layout_style st{};
+            st.struct_size = sizeof(st);
             mv_layout_node_get_style(node, &st);
             st.padding.top = header_height();
             mv_layout_node_set_style(node, &st);
@@ -311,7 +316,7 @@ class Expander final : public mv_widget {
         invalidate();
         update_a11y();
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
         if (e && parent != nullptr && parent->kind == MV_WIDGET_ACCORDION) {
             parent->child_expanded(this);
         }
@@ -540,10 +545,10 @@ class Hyperlink final : public mv_widget {
         visited_ = true;
         invalidate();
         const bool handled = std::any_of(connections.begin(), connections.end(), [](const Connection &c) {
-            return c.signal == MV_WIDGET_ON_ACTIVATE && c.fn != nullptr;
+            return c.signal == MV_WIDGET_EVENT_ACTIVATE && c.fn != nullptr;
         });
         if (handled) {
-            emit(MV_WIDGET_ON_ACTIVATE);
+            emit(MV_WIDGET_EVENT_ACTIVATE);
         } else if (!url.empty()) {
             mv_desktop_open_url(url.c_str());
         }
@@ -592,7 +597,7 @@ class Spinner final : public mv_widget {
         invalidate();
         update_a11y();
         notify_value_binding();
-        emit(MV_WIDGET_ON_CHANGE);
+        emit(MV_WIDGET_EVENT_CHANGE);
     }
     void update_a11y() override {
         mv_widget::update_a11y();
@@ -686,6 +691,7 @@ class Separator final : public mv_widget {
     void default_style(mv_layout_style &st) override { st.align_self = MV_ALIGN_STRETCH; }
     void attached() override {
         mv_layout_style st{};
+        st.struct_size = sizeof(st);
         mv_layout_node_get_style(node, &st);
         st.margin = vertical() ? mv_edges{4.0f, 2.0f, 4.0f, 2.0f} : mv_edges{0.0f, 4.0f, 0.0f, 4.0f};
         mv_layout_node_set_style(node, &st);

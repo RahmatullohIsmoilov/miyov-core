@@ -12,7 +12,7 @@
  *       mv_register_render_pass   (miyov-render)
  *       mv_register_theme         (miyov-ui)
  *
- * The ABI is unfrozen until Phase 4 (see base.h).
+ * ABI stability: see base.h.
  *
  * Every vtable starts with `struct_size` and `abi_version` so the host can
  * reject plugins built against an incompatible ABI and so that new trailing
@@ -122,7 +122,7 @@ typedef struct mv_theme_vtable {
 } mv_theme_vtable;
 
 /* ========================================================================= */
-/* Plugin entry point (PHASE 0 PLACEHOLDER: the loader is Phase 5)                             */
+/* Plugin entry point                                                        */
 /* ========================================================================= */
 
 typedef struct mv_plugin_info {
@@ -135,7 +135,10 @@ typedef struct mv_plugin_info {
 /*
  * A plugin shared library exports this symbol with C linkage. The host passes
  * its mv_api_version(); the plugin fills `out_info` and performs its
- * registrations through the hooks below.
+ * registrations through the hooks below. The host loads the library itself
+ * (LoadLibrary, dlopen). Host and plugin must use the same shared MiyovUI
+ * libraries: a plugin cannot reach a MiyovUI linked statically into the
+ * program.
  */
 #define MV_PLUGIN_ENTRY_SYMBOL "mv_plugin_entry"
 typedef mv_result (*mv_plugin_entry_fn)(uint32_t host_api_version,

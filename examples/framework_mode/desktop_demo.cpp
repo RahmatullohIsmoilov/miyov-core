@@ -255,7 +255,7 @@ void file_dialog(Demo &d, uint32_t kind) {
         fd.filters = filters;
         fd.filter_count = 2;
     }
-    if (mv_ui_file_dialog(d.app, d.main, &fd, on_file_dialog, &d) != MV_OK) {
+    if (mv_ui_file_dialog_show(d.app, d.main, &fd, on_file_dialog, &d) != MV_OK) {
         set_status(d, "Could not open the dialog");
     }
 }
@@ -284,7 +284,7 @@ void message_box(Demo &d) {
     md.icon = MV_MESSAGE_QUESTION;
     md.buttons = MV_MESSAGE_BUTTONS_YES_NO_CANCEL;
     md.default_button = MV_MESSAGE_BUTTON_NO;
-    if (mv_ui_message_box(d.app, d.main, &md, on_message_box, &d) != MV_OK) {
+    if (mv_ui_message_box_show(d.app, d.main, &md, on_message_box, &d) != MV_OK) {
         set_status(d, "Could not open the message box");
     }
 }
@@ -399,7 +399,7 @@ void on_button(mv_widget *, uint32_t, void *userdata) {
 void add_button(Demo &d, mv_widget *row, const char *text, Action action) {
     mv_widget *b = create(row, MV_WIDGET_BUTTON, text);
     g_buttons.push_back(ButtonCtx{&d, action});
-    mv_widget_connect(b, MV_WIDGET_ON_ACTIVATE, on_button, &g_buttons.back(), nullptr);
+    mv_widget_connect(b, MV_WIDGET_EVENT_ACTIVATE, on_button, &g_buttons.back(), nullptr);
 }
 
 bool build(Demo &d) {
@@ -441,7 +441,7 @@ bool build(Demo &d) {
     mv_widget_set_accessible_label(d.inspector, "Inspector");
     create(d.inspector, MV_WIDGET_LABEL, "Inspector");
     d.inspector_text = create(d.inspector, MV_WIDGET_LABEL, "Pop me out into my own window and back.");
-    mv_widget_connect(d.inspector, MV_WIDGET_ON_DOCK, on_dock, &d, nullptr);
+    mv_widget_connect(d.inspector, MV_WIDGET_EVENT_DOCK, on_dock, &d, nullptr);
 
     d.status = create(root, MV_WIDGET_LABEL, "Ready");
 

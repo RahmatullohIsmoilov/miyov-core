@@ -154,6 +154,7 @@ struct App {
         switch (ev->type) {
         case MV_EVENT_RESIZE: {
             mv_surface_desc surface{};
+            surface.struct_size = sizeof(surface);
             mv_window_get_surface(app.window, &surface);
             app.failed = app.failed || mv_canvas_resize(app.canvas, &surface) != MV_OK;
             break;
@@ -367,10 +368,13 @@ int main(int argc, char **argv) {
     const float scale = mv_window_get_dpi_scale(app.window);
     std::printf("NOTE  scale %.2f, %s window\n", static_cast<double>(scale),
                 decorated ? "decorated (window manager frame)" : "borderless");
+    mv_surface_desc canvas_surface{};
+    canvas_surface.struct_size = sizeof(canvas_surface);
+    mv_window_get_surface(app.window, &canvas_surface);
     mv_canvas_desc cdesc{};
     cdesc.struct_size = sizeof(cdesc);
     cdesc.backend = MV_RENDER_BACKEND_AUTO;
-    mv_window_get_surface(app.window, &cdesc.surface);
+    cdesc.surface = &canvas_surface;
     if (mv_canvas_create(&cdesc, &app.canvas) != MV_OK) {
         std::puts("FAIL  mv_canvas_create");
         return 1;

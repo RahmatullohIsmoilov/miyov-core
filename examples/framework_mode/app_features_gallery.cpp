@@ -37,6 +37,7 @@
 //   --chrome NAME      macos | win11 | linux | native (default: per OS)
 
 #include <miyov/miyov.h>
+#include <miyov/testing.h>
 
 #include "../common/process_probe.hpp"
 
@@ -123,10 +124,10 @@ mv_widget *add_key(mv_widget *parent, uint32_t kind, const char *msgid) {
 void grow(mv_widget *w, float grow_factor) {
     mv_layout_style st{};
     st.struct_size = sizeof(st);
-    mv_widget_get_style(w, &st);
+    mv_widget_get_layout_style(w, &st);
     st.flex_grow = grow_factor;
     st.align_self = MV_ALIGN_STRETCH;
-    mv_widget_set_style(w, &st);
+    mv_widget_set_layout_style(w, &st);
 }
 
 // ---- translations ------------------------------------------------------------------------
@@ -366,26 +367,26 @@ void build(Gallery &g) {
     {
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(root, &st);
+        mv_widget_get_layout_style(root, &st);
         st.align_items = MV_ALIGN_STRETCH;
         st.row_gap = 0.0f;
-        mv_widget_set_style(root, &st);
+        mv_widget_set_layout_style(root, &st);
     }
     // Toolbar.
     g.toolbar = add(root, MV_WIDGET_TOOLBAR);
     mv_widget_set_accessible_label(g.toolbar, "Main");
-    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_BUTTON, "Animate"), MV_WIDGET_ON_ACTIVATE, on_animate, nullptr,
+    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_BUTTON, "Animate"), MV_WIDGET_EVENT_ACTIVATE, on_animate, nullptr,
                       nullptr);
-    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_BUTTON, "Accent"), MV_WIDGET_ON_ACTIVATE, on_accent, nullptr,
+    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_BUTTON, "Accent"), MV_WIDGET_EVENT_ACTIVATE, on_accent, nullptr,
                       nullptr);
-    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_TOGGLE, "Bigger text"), MV_WIDGET_ON_CHANGE, on_bigger, nullptr,
+    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_TOGGLE, "Bigger text"), MV_WIDGET_EVENT_CHANGE, on_bigger, nullptr,
                       nullptr);
     add(g.toolbar, MV_WIDGET_SEPARATOR);
-    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_BUTTON, "Notify"), MV_WIDGET_ON_ACTIVATE, on_notify, nullptr,
+    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_BUTTON, "Notify"), MV_WIDGET_EVENT_ACTIVATE, on_notify, nullptr,
                       nullptr);
-    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_BUTTON, "Print"), MV_WIDGET_ON_ACTIVATE, on_print_button, nullptr,
+    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_BUTTON, "Print"), MV_WIDGET_EVENT_ACTIVATE, on_print_button, nullptr,
                       nullptr);
-    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_BUTTON, "Inspector"), MV_WIDGET_ON_ACTIVATE, on_inspector, nullptr,
+    mv_widget_connect(add_key(g.toolbar, MV_WIDGET_BUTTON, "Inspector"), MV_WIDGET_EVENT_ACTIVATE, on_inspector, nullptr,
                       nullptr);
 
     mv_widget *body = add(root, MV_WIDGET_ROW);
@@ -393,11 +394,11 @@ void build(Gallery &g) {
     {
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(body, &st);
+        mv_widget_get_layout_style(body, &st);
         st.align_items = MV_ALIGN_STRETCH;
         st.column_gap = 12.0f;
         st.padding = mv_edges{12.0f, 12.0f, 12.0f, 12.0f};
-        mv_widget_set_style(body, &st);
+        mv_widget_set_layout_style(body, &st);
     }
 
     // Left: settings accordion.
@@ -413,7 +414,7 @@ void build(Gallery &g) {
         mv_widget_add_item(g.language, n);
     }
     mv_widget_set_value(g.language, 0.0);
-    mv_widget_connect(g.language, MV_WIDGET_ON_CHANGE, on_language, nullptr, nullptr);
+    mv_widget_connect(g.language, MV_WIDGET_EVENT_CHANGE, on_language, nullptr, nullptr);
     g.date_label = add(lang, MV_WIDGET_LABEL);
     g.money_label = add(lang, MV_WIDGET_LABEL);
     mv_widget *look = nullptr;
@@ -446,7 +447,7 @@ void build(Gallery &g) {
     }
     add_key(g.card, MV_WIDGET_LABEL, "Delivery date");
     g.calendar = add(g.card, MV_WIDGET_CALENDAR);
-    mv_widget_connect(g.calendar, MV_WIDGET_ON_CHANGE, on_calendar, nullptr, nullptr);
+    mv_widget_connect(g.calendar, MV_WIDGET_EVENT_CHANGE, on_calendar, nullptr, nullptr);
     g.details = add_key(g.card, MV_WIDGET_EXPANDER, "Details");
     mv_widget *opts = add(g.details, MV_WIDGET_GROUP_BOX);
     mv_widget_set_text_key(opts, nullptr, "Shipping");

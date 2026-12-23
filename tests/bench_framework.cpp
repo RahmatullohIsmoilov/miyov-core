@@ -187,9 +187,10 @@ class Bench {
 
         mv_widget *columns = add(root, MV_WIDGET_ROW);
         mv_layout_style st{};
-        mv_widget_get_style(columns, &st);
+        st.struct_size = sizeof(st);
+        mv_widget_get_layout_style(columns, &st);
         st.align_items = MV_ALIGN_START;
-        mv_widget_set_style(columns, &st);
+        mv_widget_set_layout_style(columns, &st);
 
         // Many widgets: a scrolling form of 60 rows x 10 controls.
         scroll = add(columns, MV_WIDGET_SCROLL_VIEW, "Form");

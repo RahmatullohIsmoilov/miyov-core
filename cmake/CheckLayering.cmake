@@ -30,7 +30,8 @@ endforeach()
 
 if(violations)
     message(FATAL_ERROR
-        "Layering violation: src/framework may include only <miyov/*.h> public headers "
+        "Layering violation: src/framework may include only <miyov/*.h> public headers, "
+        "<miyov_abi.hpp> (built on those alone) "
         "and standard headers:${violations}")
 endif()
 list(LENGTH sources n)

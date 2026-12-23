@@ -21,6 +21,7 @@
 // results reach the UI thread through post_ui(). Nothing runs while idle.
 
 #include "desktop_impl.hpp"
+#include <miyov_abi.hpp>
 #include "miyov/print.h"
 
 #include <algorithm>
@@ -961,7 +962,12 @@ mv_result mv_print_enumerate_printers(mv_printer_fn callback, void *userdata) {
 }
 
 mv_result mv_print_page_pixels(const mv_print_job_desc *desc, mv_print_page_size *out_size) {
-    if (desc == nullptr || out_size == nullptr || desc->struct_size < sizeof(mv_print_job_desc)) {
+    mv_print_job_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (out_size == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     return pr::page_size_of(*desc, *out_size);
@@ -971,7 +977,12 @@ mv_result mv_print_job_create(const mv_print_job_desc *desc, mv_print_job **out_
     if (out_job != nullptr) {
         *out_job = nullptr;
     }
-    if (desc == nullptr || out_job == nullptr || desc->struct_size < sizeof(mv_print_job_desc) ||
+    mv_print_job_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (out_job == nullptr ||
         desc->copies > 999) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
@@ -1073,7 +1084,12 @@ mv_result mv_print_job_write_pdf(const mv_print_job *job, const char *path_utf8)
 }
 
 mv_result mv_print_dialog_show(const mv_print_dialog_desc *desc, mv_print_dialog_fn callback, void *userdata) {
-    if (desc == nullptr || callback == nullptr || desc->struct_size < sizeof(mv_print_dialog_desc)) {
+    mv_print_dialog_desc given;
+    if (!miyov::abi::read(desc, given)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    desc = &given;
+    if (callback == nullptr) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     // The answer, applied to a copy of the initial settings on the UI thread.
@@ -1085,8 +1101,11 @@ mv_result mv_print_dialog_show(const mv_print_dialog_desc *desc, mv_print_dialog
         uint32_t first = 0;
         uint32_t last = 0;
     };
-    mv_print_job_desc initial = desc->initial;
-    initial.struct_size = sizeof(mv_print_job_desc);
+    mv_print_job_desc initial{};
+    initial.struct_size = sizeof(initial);
+    if (desc->initial != nullptr && !miyov::abi::read(desc->initial, initial)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
     const std::string title = desc->title != nullptr ? desc->title : "";
     const std::string printer0 = initial.printer != nullptr ? initial.printer : "";
     const std::string output0 = initial.output_file != nullptr ? initial.output_file : "";

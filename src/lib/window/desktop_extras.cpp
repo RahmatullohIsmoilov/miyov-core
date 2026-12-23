@@ -17,6 +17,8 @@
 //                 a burst of writes into one callback.
 
 #include "desktop_impl.hpp"
+#include <miyov_abi.hpp>
+#include <miyov/testing.h>
 
 #include <algorithm>
 #include <atomic>
@@ -572,11 +574,10 @@ namespace dk = miyov::window::desktop;
 extern "C" {
 
 mv_result mv_desktop_get_appearance(mv_appearance *out_appearance) {
-    if (out_appearance == nullptr || out_appearance->struct_size < sizeof(mv_appearance)) {
-        return MV_ERROR_INVALID_ARGUMENT;
+    if (!miyov::abi::size_ok(out_appearance)) {
+        return MV_ERROR_INVALID_ARGUMENT; // before asking the desktop
     }
-    *out_appearance = dk::effective();
-    out_appearance->struct_size = sizeof(mv_appearance);
+    miyov::abi::write(out_appearance, dk::effective());
     return MV_OK;
 }
 
@@ -610,14 +611,14 @@ mv_result mv_desktop_unwatch_appearance(uint32_t watch_id) {
 }
 
 mv_result mv_desktop_simulate_appearance(const mv_appearance *appearance) {
-    if (appearance != nullptr && appearance->struct_size < sizeof(mv_appearance)) {
+    mv_appearance given{};
+    if (appearance != nullptr && !miyov::abi::read(appearance, given)) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
     dk::AppearanceState &s = dk::appearance_state();
     if (appearance != nullptr) {
         s.simulated = true;
-        s.simulation = *appearance;
-        s.simulation.struct_size = sizeof(mv_appearance);
+        s.simulation = given;
         dk::notify_watchers(s.simulation);
     } else if (s.simulated) {
         s.simulated = false;

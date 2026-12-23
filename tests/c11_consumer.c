@@ -81,6 +81,9 @@ int main(void) {
     wd.flags = MV_WINDOW_BORDERLESS;
     wd.chrome = MV_CHROME_MACOS;
     CHECK(mv_window_create(&wd, &win) == MV_OK);
+    surface.struct_size = 4; /* too small to be a mv_surface_desc */
+    CHECK(mv_window_get_surface(win, &surface) == MV_ERROR_INVALID_ARGUMENT);
+    surface.struct_size = (uint32_t)sizeof surface;
     CHECK(mv_window_get_surface(win, &surface) == MV_OK);
     {
         /* Headless: no screen position, reported as such (zeroed). */
@@ -100,7 +103,7 @@ int main(void) {
     memset(&cd, 0, sizeof cd);
     cd.struct_size = (uint32_t)sizeof cd;
     cd.backend = MV_RENDER_BACKEND_AUTO;
-    cd.surface = surface;
+    cd.surface = &surface;
     st.canvas = NULL;
     st.frames = 0;
     CHECK(mv_canvas_create(&cd, &st.canvas) == MV_OK);
@@ -126,7 +129,7 @@ int main(void) {
     mv_window_destroy(win);
 
     CHECK(mv_layout_node_create(&root) == MV_OK);
-    mv_layout_style_init(&style);
+    mv_layout_style_init(&style, sizeof(style));
     style.direction = MV_FLEX_COLUMN;
     CHECK(mv_layout_node_set_style(root, &style) == MV_OK);
     {

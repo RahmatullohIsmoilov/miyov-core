@@ -118,11 +118,12 @@ mv_widget *add(mv_widget *parent, uint32_t kind, const char *text = nullptr) {
 
 void grow(mv_widget *w) {
     mv_layout_style st{};
-    mv_widget_get_style(w, &st);
+    st.struct_size = sizeof(st);
+    mv_widget_get_layout_style(w, &st);
     st.flex_grow = 1.0f;
     st.flex_shrink = 1.0f;
     st.align_self = MV_ALIGN_STRETCH;
-    mv_widget_set_style(w, &st);
+    mv_widget_set_layout_style(w, &st);
 }
 
 size_t cell_text(size_t row, size_t column, char *buffer, size_t size, void *) {
@@ -756,7 +757,7 @@ int main() {
     {
         Bench b;
         b.build();
-        mv_widget_connect(b.button, MV_WIDGET_ON_ACTIVATE, on_upload, b.progress, nullptr);
+        mv_widget_connect(b.button, MV_WIDGET_EVENT_ACTIVATE, on_upload, b.progress, nullptr);
         b.run();
         b.report(name.c_str());
     }

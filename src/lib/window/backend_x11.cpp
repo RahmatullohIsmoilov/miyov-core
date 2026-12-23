@@ -1753,6 +1753,7 @@ void X11Window::handle(XEvent &ev) {
                 out.data.wheel.delta_y = e.button == 4 ? 1.0f : (e.button == 5 ? -1.0f : 0.0f);
                 out.data.wheel.delta_x = e.button == 7 ? 1.0f : (e.button == 6 ? -1.0f : 0.0f);
                 out.data.wheel.modifiers = x_modifiers(e.state);
+                out.data.wheel.position = logical(e.x, e.y);
                 post_event(window_, out);
             }
             break;

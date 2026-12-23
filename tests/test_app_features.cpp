@@ -11,6 +11,7 @@
 // PDF writer). Uses only public headers.
 
 #include "ui_test_helpers.hpp"
+#include <miyov/testing.h>
 
 #include <cmath>
 #include <cstdint>
@@ -622,7 +623,7 @@ void test_model_views() {
     MV_CHECK(mv_widget_get_model(list) == m);
     MV_CHECK(mv_widget_set_model(search, m) == MV_ERROR_UNSUPPORTED);
     Counter cl;
-    connect(list, MV_WIDGET_ON_SELECT, &cl);
+    connect(list, MV_WIDGET_EVENT_SELECT, &cl);
     // The search box filters every view through a text signal.
     mv_signal *q = nullptr;
     mv_signal_create_text(f.app, "", &q);
@@ -1097,9 +1098,11 @@ void test_print_direct() {
     d.draw_page = draw_page;
     d.userdata = &log;
     d.on_done = print_done;
-    d.job.struct_size = sizeof(d.job);
-    d.job.output_file = path.c_str();
-    d.job.dpi = 72.0f;
+    mv_print_job_desc job{};
+    job.struct_size = sizeof(job);
+    d.job = &job;
+    job.output_file = path.c_str();
+    job.dpi = 72.0f;
     MV_CHECK_EQ(mv_ui_print(f.app, &d), MV_OK);
     wait_print(f.app, log);
     MV_CHECK_EQ(log.done, 1);
@@ -1112,7 +1115,7 @@ void test_print_direct() {
     // To a printer with printing off: an error, still reported once.
     PrintLog log2;
     d.userdata = &log2;
-    d.job.output_file = nullptr;
+    job.output_file = nullptr;
     const mv_result r = mv_ui_print(f.app, &d);
     if (r == MV_OK) {
         wait_print(f.app, log2);
@@ -1137,9 +1140,11 @@ void test_print_preview() {
     d.draw_page = draw_page;
     d.userdata = &log;
     d.on_done = print_done;
-    d.job.struct_size = sizeof(d.job);
-    d.job.output_file = path.c_str();
-    d.job.dpi = 72.0f;
+    mv_print_job_desc job{};
+    job.struct_size = sizeof(job);
+    d.job = &job;
+    job.output_file = path.c_str();
+    job.dpi = 72.0f;
     mv_ui_window *pw = nullptr;
     MV_CHECK_EQ(mv_ui_print_preview(f.win, &d, &pw), MV_OK);
     MV_CHECK(pw != nullptr);
@@ -1272,7 +1277,7 @@ void test_inspector() {
         a11y_do(iw, mv_widget_a11y_node(pick), MV_A11Y_ACTION_CLICK);
     }
     Counter c;
-    connect(check, MV_WIDGET_ON_CHANGE, &c);
+    connect(check, MV_WIDGET_EVENT_CHANGE, &c);
     click(f.win, center_of(check));
     mv_ui_window_update(iw);
     MV_CHECK(mv_ui_inspector_selected(f.app) == check);

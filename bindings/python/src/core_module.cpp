@@ -27,6 +27,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <miyov/desktop.h>
+#include <miyov/testing.h>
 #include <miyov/print.h>
 #include <miyov/window.h>
 

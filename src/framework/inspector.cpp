@@ -364,12 +364,12 @@ mv_widget *add(mv_widget *parent, uint32_t kind, const char *text = nullptr) {
 void grow(mv_widget *w) {
     mv_layout_style st{};
     st.struct_size = sizeof(st);
-    mv_widget_get_style(w, &st);
+    mv_widget_get_layout_style(w, &st);
     st.flex_grow = 1.0f;
     st.flex_shrink = 1.0f;
     st.flex_basis = mv_dimension{0.0f, MV_UNIT_POINTS};
     st.align_self = MV_ALIGN_STRETCH;
-    mv_widget_set_style(w, &st);
+    mv_widget_set_layout_style(w, &st);
 }
 
 } // namespace
@@ -418,9 +418,9 @@ mv_result mv_ui_inspector_open(mv_ui_window *target, mv_ui_window **out_inspecto
     {
         mv_layout_style st{};
         st.struct_size = sizeof(st);
-        mv_widget_get_style(root, &st);
+        mv_widget_get_layout_style(root, &st);
         st.align_items = MV_ALIGN_STRETCH;
-        mv_widget_set_style(root, &st);
+        mv_widget_set_layout_style(root, &st);
     }
     mv_widget *bar = add(root, MV_WIDGET_TOOLBAR);
     in->pick = add(bar, MV_WIDGET_BUTTON, "Pick");
@@ -441,7 +441,7 @@ mv_result mv_ui_inspector_open(mv_ui_window *target, mv_ui_window **out_inspecto
     }
     Inspector *raw = in.get();
     mv_widget_connect(
-        in->pick, MV_WIDGET_ON_ACTIVATE,
+        in->pick, MV_WIDGET_EVENT_ACTIVATE,
         [](mv_widget *, uint32_t, void *u) {
             auto *i = static_cast<Inspector *>(u);
             i->picking = !i->picking;
@@ -449,7 +449,7 @@ mv_result mv_ui_inspector_open(mv_ui_window *target, mv_ui_window **out_inspecto
         },
         raw, nullptr);
     mv_widget_connect(
-        in->tree, MV_WIDGET_ON_CHANGE,
+        in->tree, MV_WIDGET_EVENT_CHANGE,
         [](mv_widget *t, uint32_t, void *u) {
             auto *i = static_cast<Inspector *>(u);
             if (i->rebuilding) {

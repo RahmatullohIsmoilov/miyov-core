@@ -163,18 +163,18 @@ struct Counter {
 
 void on_any(mv_widget *w, uint32_t signal, void *userdata) {
     auto *c = static_cast<Counter *>(userdata);
-    if (signal == MV_WIDGET_ON_ACTIVATE) {
+    if (signal == MV_WIDGET_EVENT_ACTIVATE) {
         ++c->activate;
         c->last_value = mv_widget_get_value(w);
-    } else if (signal == MV_WIDGET_ON_CHANGE) {
+    } else if (signal == MV_WIDGET_EVENT_CHANGE) {
         ++c->change;
-    } else if (signal == MV_WIDGET_ON_CLOSE) {
+    } else if (signal == MV_WIDGET_EVENT_CLOSE) {
         ++c->close;
     }
 }
 
 void connect_all(mv_widget *w, Counter *c) {
-    for (uint32_t s = MV_WIDGET_ON_ACTIVATE; s <= MV_WIDGET_ON_CLOSE; ++s) {
+    for (uint32_t s = MV_WIDGET_EVENT_ACTIVATE; s <= MV_WIDGET_EVENT_CLOSE; ++s) {
         MV_CHECK_EQ(mv_widget_connect(w, s, on_any, c, nullptr), MV_OK);
     }
 }
