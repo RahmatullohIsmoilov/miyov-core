@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 import zlib
 
@@ -338,10 +339,24 @@ def test_windows(tmp):
         assert winreg.QueryValueEx(entry, "DisplayName")[0] == 'Päckage & "Test" $5'
     start([where / "p-ckage-test-5.exe"], tmp, "setup")
     (where / "mine.txt").write_text("not from the installer", encoding="utf-8")
-    # `_?=` keeps the uninstaller in this process, so that it can be waited for.
-    subprocess.run(f'"{where / "uninstall.exe"}" /S _?={where}', check=True, timeout=300)
-    left = [path.name for path in where.rglob("*")]
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as entry:
+        uninstall = winreg.QueryValueEx(entry, "QuietUninstallString")[0]
+    subprocess.run(uninstall, check=True, timeout=300)
+    # The uninstaller goes on as a copy of itself, to delete its own file too.
+    for _ in range(600):
+        left = [path.name for path in where.rglob("*")]
+        if left == ["mine.txt"]:
+            break
+        time.sleep(0.1)
     assert left == ["mine.txt"], left
+    for _ in range(100):  # the last thing it does
+        try:
+            winreg.OpenKey(winreg.HKEY_CURRENT_USER, key).Close()
+        except FileNotFoundError:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("still in the list of installed apps")
     shutil.rmtree(where)
 
     # An MSIX package installs when it is signed by someone the computer trusts.
