@@ -395,7 +395,14 @@ class Bench {
             std::printf("  font file opened: %-14s frame #%zu opened %u font file(s)\n", p.widget,
                         p.frames.ms.size() + 1U, faces_after - faces_before);
         }
-        if (font_pages_after > font_pages_before) {
+        // Pages can also land here from the read-ahead, on a slow disk that
+        // paused longer than settle_font_reads() waits. The frame read them
+        // itself, or waited for them, only if its thread took a major page
+        // fault or left the CPU.
+        if (font_pages_after > font_pages_before && u1.major_faults == u0.major_faults && u1.switches == u0.switches) {
+            std::printf("  late font read-ahead: %-14s %zu page(s) landed during frame #%zu, which didn't wait\n",
+                        p.widget, font_pages_after - font_pages_before, p.frames.ms.size() + 1U);
+        } else if (font_pages_after > font_pages_before) {
             ++frames_reading_fonts;
             std::printf("  font read from disk: %-14s frame #%zu read %zu page(s), %.2f ms\n", p.widget,
                         p.frames.ms.size() + 1U, font_pages_after - font_pages_before,
