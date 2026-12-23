@@ -11,7 +11,7 @@ import subprocess
 import sys
 import sysconfig
 
-TESTS = ("test_bindings.py", "test_library.py", "test_desktop.py", "test_phase6.py")
+TESTS = ("test_bindings.py", "test_library.py", "test_desktop.py", "test_phase6.py", "test_examples.py")
 
 
 def main() -> int:

@@ -140,6 +140,21 @@ void test_group_box_and_card() {
     MV_CHECK(frame_of(check).x >= frame_of(group).x + 8.0f);
     MV_CHECK(frame_of(bar).y > frame_of(card).y + 20.0f);
     MV_CHECK(mv_a11y_node_parent(mv_widget_a11y_node(check)) == mv_widget_a11y_node(group));
+    // The app's own padding holds, also at the top and next to a title.
+    mv_layout_style st{};
+    st.struct_size = sizeof(st);
+    mv_widget *label_in_plain = mv_widget_child_at(plain, 0);
+    MV_CHECK_EQ(mv_widget_get_layout_style(plain, &st), MV_OK);
+    st.padding = mv_edges{4.0f, 4.0f, 4.0f, 4.0f};
+    MV_CHECK_EQ(mv_widget_set_layout_style(plain, &st), MV_OK);
+    f.update();
+    MV_CHECK_EQ(frame_of(label_in_plain).y, frame_of(plain).y + 4.0f);
+    mv_widget_set_text(plain, "Now a title");
+    f.update();
+    MV_CHECK(frame_of(label_in_plain).y > frame_of(plain).y + 20.0f);
+    mv_widget_set_text(plain, "");
+    f.update();
+    MV_CHECK_EQ(frame_of(label_in_plain).y, frame_of(plain).y + 4.0f);
     key(f.win, MV_KEY_TAB);
     MV_CHECK(f.focus() == check); // groups are not Tab stops themselves
 }
@@ -442,6 +457,11 @@ void test_combo_box() {
     Fixture f;
     mv_widget *combo = create(f.root, MV_WIDGET_COMBO_BOX);
     mv_widget_set_accessible_label(combo, "Country");
+    // Its text field shows the hint.
+    MV_CHECK_EQ(mv_widget_set_placeholder(combo, "Type a country"), MV_OK);
+    char hint[64] = {0};
+    mv_a11y_node_get_description(mv_widget_a11y_node(mv_widget_child_at(combo, 0)), hint, sizeof(hint));
+    MV_CHECK_STR(std::string(hint), "Type a country");
     const char *items[] = {"Uzbekistan", "Ukraine", "United Kingdom", "United States", "Germany", "Uruguay"};
     for (const char *i : items) {
         mv_widget_add_item(combo, i);

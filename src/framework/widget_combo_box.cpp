@@ -104,6 +104,11 @@ class ComboBox final : public mv_widget {
         }
         choose_item(static_cast<size_t>(i), from_user);
     }
+    void placeholder_changed() override {
+        if (input_ != nullptr) { // it draws the hint
+            mv_widget_set_placeholder(input_, placeholder.c_str());
+        }
+    }
     void items_changed() override {
         refilter();
         update_value();

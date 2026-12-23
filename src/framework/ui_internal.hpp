@@ -507,6 +507,7 @@ struct mv_widget {
     }
     virtual void text_changed(bool from_user);
     virtual void items_changed() { relayout(); }
+    virtual void placeholder_changed() { invalidate(); }
     // Overlay widgets.
     virtual bool open(const mv_point *at) {
         (void)at;

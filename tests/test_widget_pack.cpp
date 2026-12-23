@@ -663,6 +663,23 @@ std::vector<uint8_t> grab(mv_ui_window *w, mv_rect r, float logical_width) {
     return out;
 }
 
+// A label that layout first measured in no room at all (basis 0) is drawn on
+// one line when it gets the room, like the same label anywhere else.
+void test_label_in_splitter() {
+    Fixture f;
+    mv_widget *plain = create(f.root, MV_WIDGET_LABEL, "The other side.");
+    mv_widget *splitter = create(f.root, MV_WIDGET_SPLITTER);
+    create(splitter, MV_WIDGET_LABEL, "One side.");
+    mv_widget *pane = create(splitter, MV_WIDGET_LABEL, "The other side.");
+    mv_ui_window_update(f.win);
+    const mv_rect at = frame_of(plain);
+    const mv_rect in_pane = frame_of(pane);
+    MV_CHECK(in_pane.width > at.width);
+    const std::vector<uint8_t> want = grab(f.win, at, 900.0f);
+    MV_CHECK(!want.empty());
+    MV_CHECK(want == grab(f.win, mv_rect{in_pane.x, in_pane.y, at.width, at.height}, 900.0f));
+}
+
 // Access-key underlines are drawn the native way: hidden until Alt is held
 // or a menu is used from the keyboard. The access keys work either way.
 void test_menu_access_key_underlines() {
@@ -1307,6 +1324,7 @@ int main() {
     test_tree_view();
     test_tree_view_virtualized();
     test_menu_bar();
+    test_label_in_splitter();
     test_menu_access_key_underlines();
     test_modal_dims_in_place();
     test_spin_box();
