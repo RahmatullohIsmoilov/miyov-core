@@ -717,9 +717,27 @@ void test_shortcuts_and_run() {
     MV_CHECK_EQ(mv_app_run(f.app), 5);
     MV_CHECK_EQ(ran, 1);
 
+    // The same loop, one turn at a time.
+    ran = 0;
+    int32_t code = -1;
+    MV_CHECK(mv_app_step(f.app, 0, &code)); // nothing pending: returns at once
+    MV_CHECK_EQ(code, 0);
+    MV_CHECK_EQ(mv_app_add_timer(f.app, 20, 0, quit_task, &ran, nullptr), MV_OK);
+    int turns = 0;
+    while (mv_app_step(f.app, 5, &code)) {
+        MV_CHECK(++turns < 1000);
+    }
+    MV_CHECK(turns >= 2); // the waits ended after 5 ms, before the timer
+    MV_CHECK_EQ(code, 5);
+    MV_CHECK_EQ(ran, 1);
+    MV_CHECK(mv_app_step(f.app, 0, nullptr)); // the quit was used up
+    MV_CHECK(!mv_app_step(nullptr, 0, &code));
+
     // Closing the last window ends the run loop.
     mv_event close = make(MV_EVENT_CLOSE_REQUESTED);
     mv_ui_window_dispatch_event(f.win, &close);
+    MV_CHECK(!mv_app_step(f.app, MV_WAIT_FOREVER, &code));
+    MV_CHECK_EQ(code, 0);
     MV_CHECK_EQ(mv_app_run(f.app), 0);
 }
 
