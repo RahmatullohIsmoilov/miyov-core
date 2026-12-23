@@ -198,6 +198,19 @@ void client(Shared *s) {
                   "description is exposed as FullDescription");
             VariantClear(&desc);
 
+            // The language set on the window, inherited by what is in it:
+            // Culture is the LCID Narrator picks its voice from.
+            for (IUIAutomationElement *e : {window.p, button.p, entry.p}) {
+                VARIANT culture;
+                VariantInit(&culture);
+                e->GetCurrentPropertyValue(UIA_CulturePropertyId, &culture);
+                const long lcid = culture.vt == VT_I4 ? culture.lVal : 0L;
+                char text[96];
+                std::snprintf(text, sizeof(text), "Culture is Portuguese (Brazil), 0x0416 (got 0x%04lX)", lcid);
+                check(lcid == 0x0416L, text);
+                VariantClear(&culture);
+            }
+
             Com<IUIAutomationTogglePattern> toggle;
             box->GetCurrentPatternAs(UIA_TogglePatternId, __uuidof(IUIAutomationTogglePattern),
                                      reinterpret_cast<void **>(toggle.out()));
@@ -282,6 +295,7 @@ int main() {
     mv_a11y_tree *tree = nullptr;
     mv_a11y_tree_create(&tree);
     mv_a11y_node *root = mv_a11y_tree_root(tree);
+    mv_a11y_node_set_language(root, "pt-BR");
     mv_a11y_node_set_label(root, "MiyovUI a11y test");
     mv_a11y_node *button = nullptr;
     mv_a11y_node_add_child(root, MV_A11Y_ROLE_BUTTON, &button);

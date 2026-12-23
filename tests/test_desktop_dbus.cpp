@@ -18,10 +18,14 @@
 
 #include "mv_test.hpp"
 
+#include "dbus.hpp" // miyov-window's D-Bus client, to tell the mock what to change
+
 #include <miyov/desktop.h>
 #include <miyov/window.h>
 
+#include <atomic>
 #include <cerrno>
+#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -384,6 +388,107 @@ void test_zenity(const std::string &dir) {
     unsetenv("MIYOV_DIALOG_BACKEND");
 }
 
+// ---- the desktop's accent color ----------------------------------------------------------
+
+// Change a setting of the mock desktop (org.miyov.MockDesktop) and wait for
+// its answer, which comes before the SettingChanged signal.
+bool tell_mock(const char *method, const char *signature = "", std::string body = std::string()) {
+    using namespace miyov::window::dbus;
+    Bus *bus = Bus::session();
+    if (bus == nullptr) {
+        return false;
+    }
+    std::atomic<int> answer{0};
+    bus->run([&answer, bus, method, signature, body] {
+        Message m = Message::call("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                                  "org.miyov.MockDesktop", method);
+        m.signature = signature;
+        m.body = body;
+        bus->call(std::move(m), [&answer](const Message &r) { answer.store(r.is_error() ? -1 : 1); }, 3000);
+    });
+    MV_CHECK(pump_until([&answer] { return answer.load() != 0; }));
+    return answer.load() == 1;
+}
+
+bool set_gtk_theme(const char *name) {
+    miyov::window::dbus::Writer w;
+    w.str(name);
+    return tell_mock("SetGtkTheme", "s", std::move(w.bytes()));
+}
+
+// Waits until the desktop's accent is `rgb` (-1: none).
+bool accent_becomes(long rgb) {
+    return pump_until([rgb] {
+        mv_appearance a{};
+        a.struct_size = sizeof(a);
+        if (mv_desktop_get_appearance(&a) != MV_OK) {
+            return false;
+        }
+        const auto byte = [](float v) { return std::lround(v * 255.0f); };
+        return (a.has_accent ? (byte(a.accent.r) << 16) | (byte(a.accent.g) << 8) | byte(a.accent.b) : -1L) == rgb;
+    });
+}
+
+void test_accent(pid_t mock_pid) {
+    unsetenv("MIYOV_APPEARANCE"); // the mock's settings, not the machine's
+    // Ubuntu 24.04: no accent-color in the portal, the color is in the name
+    // of the GTK theme. The portal is slow to answer, as when it has just
+    // been started: the first call does not wait for it, and the color
+    // arrives as a change.
+    MV_CHECK(set_gtk_theme("Yaru-blue-dark"));
+    kill(mock_pid, SIGSTOP);
+    mv_appearance first{};
+    first.struct_size = sizeof(first);
+    MV_CHECK_EQ(mv_desktop_get_appearance(&first), MV_OK);
+    MV_CHECK(!first.has_accent);
+    kill(mock_pid, SIGCONT);
+    MV_CHECK(accent_becomes(0x0073E5));
+    // Settings > Appearance > Color, live; watchers hear of real changes only.
+    int calls = 0;
+    uint32_t watch = 0;
+    MV_CHECK_EQ(mv_desktop_watch_appearance([](const mv_appearance *, void *n) { ++*static_cast<int *>(n); }, &calls,
+                                            &watch),
+                MV_OK);
+    const struct {
+        const char *theme;
+        long rgb;
+    } kThemes[] = {{"Yaru", 0xE95420},         {"Yaru-bark", 0x787859},          {"Yaru-sage-dark", 0x657B69},
+                   {"Yaru-olive", 0x4B8501},   {"Yaru-viridian", 0x03875B},      {"Yaru-prussiangreen-dark", 0x308280},
+                   {"Yaru-purple", 0x7764D8},  {"Yaru-magenta-dark", 0xB34CB3},  {"Yaru-red", 0xDA3450},
+                   {"Yaru-dark-hdpi", 0xE95420}};
+    int changes = 0;
+    for (const auto &t : kThemes) {
+        MV_CHECK(set_gtk_theme(t.theme));
+        MV_CHECK(accent_becomes(t.rgb));
+        ++changes;
+    }
+    MV_CHECK(pump_until([&] { return calls == changes; }));
+    MV_CHECK(set_gtk_theme("Yaru-dark")); // light to dark: the same orange
+    // Themes that say nothing about an accent.
+    for (const char *theme : {"HighContrast", "Yarrow", "Yaru-unknown", "Adwaita-dark", ""}) {
+        MV_CHECK(set_gtk_theme("Yaru-blue"));
+        MV_CHECK(accent_becomes(0x0073E5));
+        MV_CHECK(set_gtk_theme(theme));
+        MV_CHECK(accent_becomes(-1));
+        changes += 2;
+    }
+    MV_CHECK(pump_until([&] { return calls == changes; }));
+    // GNOME 47 and later: the portal's own accent color wins.
+    miyov::window::dbus::Writer w;
+    for (const double c : {1.0, 0.0, 1.0}) {
+        w.f64(c);
+    }
+    MV_CHECK(tell_mock("SetAccent", "ddd", std::move(w.bytes())));
+    MV_CHECK(accent_becomes(0xFF00FF));
+    MV_CHECK(set_gtk_theme("Yaru-blue"));
+    MV_CHECK(tell_mock("UnsetAccent"));
+    MV_CHECK(accent_becomes(0x0073E5));
+    changes += 2; // the theme's change under the portal color was none
+    MV_CHECK(pump_until([&] { return calls == changes; }));
+    MV_CHECK_EQ(calls, changes);
+    mv_desktop_unwatch_appearance(watch);
+}
+
 // ---- 3. the mock desktop ---------------------------------------------------------------
 
 void test_with_services(mv_tray *tray, TrayLog *tray_log) {
@@ -394,6 +499,8 @@ void test_with_services(mv_tray *tray, TrayLog *tray_log) {
         mock.stop();
         return;
     }
+
+    test_accent(mock.pid);
 
     // The waiting tray icon registers as soon as the watcher appears, and
     // the mock host activates it and clicks "Mock Click".

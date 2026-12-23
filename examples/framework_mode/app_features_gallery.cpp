@@ -855,6 +855,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     load_translations(g.app);
+    mv_app_set_source_language(g.app, "en"); // the msgids: read with an English voice
     mv_app_set_locale(g.app, "en");
     mv_ui_window_desc wd{};
     wd.struct_size = sizeof(wd);

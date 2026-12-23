@@ -17,12 +17,15 @@
 //                                     "button" presses action a1, "expire"
 //                                     times out; CloseNotification closes.
 //   org.freedesktop.portal.Settings   ReadOne of the accent color,
-//                                     color scheme and enable-animations;
-//                                     the test changes them with
+//                                     color scheme, enable-animations and
+//                                     gtk-theme; the test changes them with
 //                                     org.miyov.MockDesktop.SetAccent(ddd),
-//                                     UnsetAccent() and SetAnimations(b),
+//                                     UnsetAccent(), SetAnimations(b) and
+//                                     SetGtkTheme(s),
 //                                     which emit SettingChanged like a desktop
-//                                     whose settings were changed.
+//                                     whose settings were changed. Until
+//                                     the first SetAccent the accent-color
+//                                     key does not exist, as on Ubuntu 24.04.
 //   org.freedesktop.portal.Print      PreparePrint: answers printer
 //                                     "miyov-test-pdf", 1 copy, all pages
 //                                     (the print dialog, as if the person
@@ -69,14 +72,16 @@ std::string sender_path(const std::string &unique) {
 // ---- portal: settings ---------------------------------------------------------
 
 struct Settings {
+    bool accent_key = false; // GNOME before 47 (Ubuntu 24.04) has no accent-color
     bool has_accent = false;
     double accent[3] = {0.0, 0.0, 0.0};
     bool animations = true;
+    std::string gtk_theme = "Adwaita";
 } settings;
 
 // One setting's value as a variant; false if the portal does not know it.
 bool write_setting(Writer &w, const std::string &ns, const std::string &key) {
-    if (ns == "org.freedesktop.appearance" && key == "accent-color") {
+    if (ns == "org.freedesktop.appearance" && key == "accent-color" && settings.accent_key) {
         w.variant("(ddd)");
         w.begin_struct();
         for (const double c : settings.accent) {
@@ -91,6 +96,10 @@ bool write_setting(Writer &w, const std::string &ns, const std::string &key) {
     }
     if (ns == "org.gnome.desktop.interface" && key == "enable-animations") {
         w.variant_bool(settings.animations);
+        return true;
+    }
+    if (ns == "org.gnome.desktop.interface" && key == "gtk-theme") {
+        w.variant_str(settings.gtk_theme);
         return true;
     }
     return false;
@@ -128,6 +137,7 @@ bool on_test_control(const Message &call) {
     std::vector<Value> a;
     call.args(a);
     if (call.member == "SetAccent" && a.size() >= 3) {
+        settings.accent_key = true;
         settings.has_accent = true;
         for (size_t i = 0; i < 3; ++i) {
             settings.accent[i] = a[i].d;
@@ -137,6 +147,7 @@ bool on_test_control(const Message &call) {
         return true;
     }
     if (call.member == "UnsetAccent") {
+        settings.accent_key = true;
         settings.has_accent = false;
         bus->reply(call, "", std::string());
         setting_changed("org.freedesktop.appearance", "accent-color");
@@ -146,6 +157,12 @@ bool on_test_control(const Message &call) {
         settings.animations = a[0].as_bool();
         bus->reply(call, "", std::string());
         setting_changed("org.gnome.desktop.interface", "enable-animations");
+        return true;
+    }
+    if (call.member == "SetGtkTheme" && !a.empty()) {
+        settings.gtk_theme = a[0].as_str();
+        bus->reply(call, "", std::string());
+        setting_changed("org.gnome.desktop.interface", "gtk-theme");
         return true;
     }
     return false;

@@ -285,11 +285,46 @@ void test_text_runs() {
     mv_a11y_tree_destroy(tree);
 }
 
+void test_language() {
+    mv_a11y_tree *tree = nullptr;
+    MV_CHECK_EQ(mv_a11y_tree_create(&tree), MV_OK);
+    mv_a11y_node *root = mv_a11y_tree_root(tree);
+    mv_a11y_node *label = nullptr;
+    MV_CHECK_EQ(mv_a11y_node_add_child(root, MV_A11Y_ROLE_LABEL, &label), MV_OK);
+    MV_CHECK_EQ(mv_a11y_tree_publish(tree), MV_OK);
+
+    char buf[32];
+    MV_CHECK_EQ(mv_a11y_node_get_language(root, buf, sizeof(buf)), 0U);
+    MV_CHECK_EQ(mv_a11y_node_set_language(root, "uz-Latn"), MV_OK);
+    MV_CHECK_EQ(mv_a11y_tree_pending_count(tree), 1U); // descendants inherit it
+    MV_CHECK_EQ(mv_a11y_node_get_language(root, buf, sizeof(buf)), 7U);
+    MV_CHECK(std::strcmp(buf, "uz-Latn") == 0);
+    MV_CHECK_EQ(mv_a11y_node_get_language(label, buf, sizeof(buf)), 0U); // its own: none
+    MV_CHECK_EQ(mv_a11y_tree_publish(tree), MV_OK);
+    MV_CHECK_EQ(mv_a11y_node_set_language(root, "uz-Latn"), MV_OK);
+    MV_CHECK_EQ(mv_a11y_tree_pending_count(tree), 0U); // unchanged
+
+    for (const char *good : {"de", "pt-BR", "es-419", "zh-Hant-TW", "de-DE-u-co-phonebk"}) {
+        MV_CHECK_EQ(mv_a11y_node_set_language(label, good), MV_OK);
+    }
+    for (const char *bad : {"d", "de_DE", "de-", "-de", "de--DE", "German language", "1de", "de-DE.UTF-8", "abcdefghi",
+                            "\xC3\xA9n"}) {
+        MV_CHECK_EQ(mv_a11y_node_set_language(label, bad), MV_ERROR_INVALID_ARGUMENT);
+    }
+    MV_CHECK_EQ(mv_a11y_node_get_language(label, nullptr, 0), std::strlen("de-DE-u-co-phonebk")); // kept
+    MV_CHECK_EQ(mv_a11y_node_set_language(label, nullptr), MV_OK);
+    MV_CHECK_EQ(mv_a11y_node_get_language(label, buf, sizeof(buf)), 0U);
+    MV_CHECK_EQ(mv_a11y_node_set_language(nullptr, "de"), MV_ERROR_INVALID_ARGUMENT);
+    MV_CHECK_EQ(mv_a11y_node_get_language(nullptr, buf, sizeof(buf)), 0U);
+    mv_a11y_tree_destroy(tree);
+}
+
 int main() {
     test_a11y();
     test_dirty_tracking();
     test_validation();
     test_deep_and_wide();
     test_text_runs();
+    test_language();
     MV_TEST_MAIN_END();
 }

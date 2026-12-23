@@ -84,6 +84,32 @@ bool valid_utf8(const char *s) {
     return true;
 }
 
+// The shape of a BCP 47 tag: a language of 2 to 8 letters, then subtags of
+// 1 to 8 letters or digits.
+bool valid_language(const char *tag) {
+    size_t length = 0;
+    bool first = true;
+    for (const char *p = tag;; ++p) {
+        const char c = *p;
+        if (c == '-' || c == '\0') {
+            if (length < (first ? 2U : 1U) || length > 8U) {
+                return false;
+            }
+            if (c == '\0') {
+                return true;
+            }
+            first = false;
+            length = 0;
+            continue;
+        }
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (!letter && (first || c < '0' || c > '9')) {
+            return false;
+        }
+        ++length;
+    }
+}
+
 bool finite_rect(const mv_rect &r) {
     return std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height) &&
            r.width >= 0.0f && r.height >= 0.0f;
@@ -205,6 +231,7 @@ struct mv_a11y_node {
     uint32_t live = MV_A11Y_LIVE_OFF;
     uint32_t auto_complete = MV_A11Y_AUTO_COMPLETE_NONE;
     std::string url;
+    std::string language; // BCP 47; empty: inherited
     std::vector<mv_a11y_node *> children; // non-owning; the tree owns nodes
     std::vector<TextRun> runs;            // text content, if any
     TextSelection selection;
@@ -586,6 +613,9 @@ accesskit_node *build_node(const mv_a11y_tree &t, const mv_a11y_node &n) {
     }
     if (!n.url.empty()) {
         accesskit_node_set_url(node, n.url.c_str());
+    }
+    if (!n.language.empty()) {
+        accesskit_node_set_language(node, n.language.c_str());
     }
     if (n.orientation == MV_A11Y_ORIENTATION_HORIZONTAL) {
         accesskit_node_set_orientation(node, ACCESSKIT_ORIENTATION_HORIZONTAL);
@@ -1441,6 +1471,17 @@ mv_result mv_a11y_node_set_url(mv_a11y_node *node, const char *url_utf8) {
 
 size_t mv_a11y_node_get_url(const mv_a11y_node *node, char *buffer, size_t buffer_size) {
     return get_text(node, &mv_a11y_node::url, buffer, buffer_size);
+}
+
+mv_result mv_a11y_node_set_language(mv_a11y_node *node, const char *language) {
+    if (language != nullptr && language[0] != '\0' && !valid_language(language)) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    return set_text(node, &mv_a11y_node::language, language);
+}
+
+size_t mv_a11y_node_get_language(const mv_a11y_node *node, char *buffer, size_t buffer_size) {
+    return get_text(node, &mv_a11y_node::language, buffer, buffer_size);
 }
 
 mv_result mv_a11y_node_set_auto_complete(mv_a11y_node *node, uint32_t mode) {

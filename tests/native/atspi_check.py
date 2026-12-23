@@ -15,6 +15,7 @@ import sys
 import time
 
 import pyatspi
+from gi.repository import Atspi
 
 failures = 0
 
@@ -128,6 +129,13 @@ def main():
     if button is None or box is None or entry is None:
         return
     check(entry.description == "Find in document", "description is exposed")
+
+    # The window's language, inherited by everything in it, as a Unix locale
+    # (what Orca picks its voice from) and as a text attribute.
+    locales = [Atspi.Accessible.get_object_locale(n) for n in (window, button, entry)]
+    check(locales == ["pt_BR"] * 3, "window, button and entry are in pt_BR (got %s)" % locales)
+    attributes = Atspi.Text.get_default_attributes(entry)
+    check(attributes.get("language") == "pt-BR", "the entry's text is in pt-BR (got %s)" % attributes)
 
     states = button.getState()
     check(states.contains(pyatspi.STATE_FOCUSABLE), "button is focusable")

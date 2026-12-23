@@ -21,12 +21,12 @@ Phase 6, widget pack 2 and app features
   runs only while something animates, so idle stays at 0% CPU and no
   wakeups; reduced motion on the desktop is honored.
 - **Theming:** named styles, fonts and font size, accent colors following
-  the OS accent by default.
+  the OS accent by default (on Ubuntu 24.04 the Yaru theme's).
 - **Model/view:** `mv_model` lists, trees and tables on reactive signals,
   bound to List, Tree, Table and ComboBox, with sorting and live filtering.
 - **Localization** ([`include/miyov/i18n.h`](include/miyov/i18n.h)):
   gettext `.po` catalogs, CLDR 46 plural rules, locale-aware numbers,
-  currencies, dates and times.
+  currencies, dates and times. Screen readers are told the language shown.
 - **Printing** ([`include/miyov/print.h`](include/miyov/print.h)): printers
   and the system print dialog on Windows and Linux, a built-in PDF writer,
   and a print preview window in Framework mode.

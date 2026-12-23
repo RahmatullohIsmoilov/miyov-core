@@ -334,7 +334,11 @@ MV_EXTERN_C_END
  *                 Windows                          Linux
  *   accent        HKCU ...\Explorer\Accent         XDG Desktop Portal Settings
  *                 AccentColorMenu (DWM fallback)   org.freedesktop.appearance
- *                                                  accent-color
+ *                                                  accent-color; without it
+ *                                                  (Ubuntu 24.04)
+ *                                                  the Yaru theme's color, from
+ *                                                  org.gnome.desktop.interface
+ *                                                  gtk-theme
  *   color scheme  ...\Themes\Personalize           org.freedesktop.appearance
  *                 AppsUseLightTheme                color-scheme
  *   motion        SPI_GETCLIENTAREAANIMATION       org.gnome.desktop.interface

@@ -16,14 +16,19 @@ Phase 6 finishes the feature set before the v0.1 ABI freeze:
    desktop makes animations jump to their end.
 3. **Theming beyond light/dark**: named styles (`mv_app_create_style`),
    font family and size, accent colors. By default the accent follows the
-   OS (Windows accent color, the GNOME / portal accent on Linux).
+   OS (Windows accent color, the GNOME / portal accent on Linux; Ubuntu
+   24.04 has no portal accent, there it is the color of the Yaru theme
+   chosen in Settings > Appearance).
 4. **Model/view**: `mv_model` (lists, trees, tables of values) on reactive
    signals, bound to List, Tree, Table and ComboBox widgets; rows are
    created only for what is visible.
 5. **Localization** (`include/miyov/i18n.h`): gettext `.po` catalogs and
    translations added in code, CLDR 46 plural rules, locale-aware numbers,
    percentages, currencies, dates and times, first weekday and month /
-   weekday names (CLDR data built in, `third_party/cldr/LICENSE`).
+   weekday names (CLDR data built in, `third_party/cldr/LICENSE`). Every
+   window tells screen readers the language its texts are shown in: the
+   locale when a catalog for it is loaded, else the language given to
+   `mv_app_set_source_language`.
 6. **Printing** (`include/miyov/print.h`): printers and the system print
    dialog (Windows GDI / PrintDlgEx, Linux CUPS / XDG portal), a built-in PDF
    writer, and in Framework mode `mv_ui_print` and a print preview window.

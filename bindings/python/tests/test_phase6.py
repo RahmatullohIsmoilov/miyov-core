@@ -391,6 +391,7 @@ app.load_po_data("de", textwrap.dedent('''\
     '''))
 app.locale = "de-DE"
 assert app.locale == "de"
+assert app.language == "de-DE" and win.a11y_nodes()[0]["language"] == "de-DE"
 assert app.tr("Open") == "Öffnen" and app.tr("Close") == "Close"
 assert app.tr_plural("{n} file", "{n} files", 1234) == "1.234 Dateien"
 app.add_plural_translation("ru", "{n} file", "{n} files", ["{n} файл", "{n} файла", "{n} файлов", "{n} файла"])
@@ -408,6 +409,11 @@ try:
     raise AssertionError("bad .po accepted")
 except ValueError as e:
     assert "line 3" in str(e), e
+app.locale = "ja"  # no catalog: the texts stay in the code's language
+assert app.language == ""
+app.set_source_language("en")
+assert app.language == "en" and win.a11y_nodes()[0]["language"] == "en"
+app.set_source_language(None)
 app.locale = None
 opener.destroy()
 

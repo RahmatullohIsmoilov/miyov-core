@@ -171,6 +171,7 @@ mv_result UiWindow::init(const mv_ui_window_desc &desc) {
     }
     mv_a11y_node *a11y_root = mv_a11y_tree_root(a11y_tree);
     mv_a11y_node_set_label(a11y_root, title.c_str());
+    apply_language(app, *this);
     mv_a11y_tree_set_action_handler(a11y_tree, a11y_action_handler, this);
     static const char *const kCaptionLabels[3] = {"Minimize", "Maximize", "Close"};
     static const uint32_t kRegions[3] = {MV_HIT_MINIMIZE, MV_HIT_MAXIMIZE, MV_HIT_CLOSE};

@@ -75,7 +75,7 @@ env:
   # While the repository is private its public download URL answers 404, so
   # every job fetches it with the workflow token first and CMake uses that
   # copy (same SHA-256 pin). Keep the tag in step with cmake/MiyovA11y.cmake.
-  MIYOV_ACCESSKIT_TAG: accesskit-c-0.24.0-vexel.2
+  MIYOV_ACCESSKIT_TAG: accesskit-c-0.24.0-miyov.3
   MIYOV_ACCESSKIT_ARCHIVE: .ci-deps/accesskit.zip
   # Headers for the X11, Wayland and Vulkan backends, fontconfig for system
   # font lookup, and Noto fonts so the font-fallback tests have CJK/Arabic/
