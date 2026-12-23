@@ -63,10 +63,37 @@ miyov_third_party_licenses("${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt
 install(TARGETS _miyov LIBRARY DESTINATION miyov COMPONENT python EXCLUDE_FROM_ALL)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt" DESTINATION miyov COMPONENT python EXCLUDE_FROM_ALL)
 
+# `miyov package` puts this program, which starts an app in Python, into the
+# packages for Windows. It runs before any other file of the app is loaded,
+# so it brings its C runtime.
+if(WIN32)
+    enable_language(C)
+    add_executable(miyov_launcher WIN32 miyov/package/launcher.c)
+    target_compile_definitions(miyov_launcher PRIVATE UNICODE _UNICODE)
+    set_target_properties(miyov_launcher PROPERTIES OUTPUT_NAME launcher
+        MSVC_RUNTIME_LIBRARY "MultiThreaded")
+    foreach(config "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
+        set_target_properties(miyov_launcher PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY${config} "${MIYOV_PY_PACKAGE_DIR}/package")
+    endforeach()
+    if(MSVC)
+        target_compile_options(miyov_launcher PRIVATE /W4 /WX /wd4996)
+    else()
+        target_compile_options(miyov_launcher PRIVATE -Wall -Wextra -Werror)
+        target_link_options(miyov_launcher PRIVATE -municode -static)
+    endif()
+    target_link_libraries(miyov_launcher PRIVATE shell32 user32)
+    install(TARGETS miyov_launcher RUNTIME DESTINATION miyov/package COMPONENT python EXCLUDE_FROM_ALL)
+endif()
+
 # Pure-Python package files next to the native module, so
 # PYTHONPATH=<build>/bindings/python works without installing.
 foreach(py __init__.py _aio.py _app.py _base.py _enums.py _locale.py _style.py _widgets.py core.py reload.py py.typed
-           _miyov/__init__.pyi _miyov/core.pyi)
+           _miyov/__init__.pyi _miyov/core.pyi __main__.py
+           package/__init__.py package/_bundle.py package/_config.py package/_icon.py package/_linux.py
+           package/_windows.py package/templates/app.desktop package/templates/app.metainfo.xml
+           package/templates/app.spec package/templates/AppxManifest.xml package/templates/control
+           package/templates/flatpak.yml package/templates/setup.nsi)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/miyov/${py}" "${MIYOV_PY_PACKAGE_DIR}/${py}" COPYONLY)
 endforeach()
 
@@ -98,6 +125,15 @@ if(MIYOV_BUILD_TESTS)
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_examples.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(python.examples PROPERTIES TIMEOUT 60)
+    # `miyov package`: makes packages of a small app and starts what is in
+    # them. The tool is written in Python, so a sanitizer build, whose
+    # programs need their runtime loaded first, has nothing to add.
+    if(NOT MIYOV_ENABLE_SANITIZERS)
+        add_test(NAME python.package
+            COMMAND "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_package.py"
+                    "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(python.package PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+    endif()
     # nanobind reports, when Python exits, objects that a reference cycle or
     # a lost reference kept alive.
     set_tests_properties(python.bindings python.library python.desktop python.phase6 python.examples PROPERTIES

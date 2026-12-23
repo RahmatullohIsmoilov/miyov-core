@@ -17,7 +17,8 @@ import tempfile
 import zipfile
 
 MAX_BYTES = 5_000_000
-REQUIRED = ("miyov/__init__.py", "miyov/core.py", "miyov/py.typed", "miyov/THIRD_PARTY_LICENSES.txt")
+REQUIRED = ("miyov/__init__.py", "miyov/core.py", "miyov/py.typed", "miyov/THIRD_PARTY_LICENSES.txt",
+            "miyov/package/__init__.py", "miyov/package/templates/control")
 LINUX_RUNTIME = re.compile(
     r"(libc|libm|libdl|libpthread|librt|libgcc_s|libstdc\+\+|ld-linux-x86-64)\.so\.\d+")
 
@@ -39,6 +40,8 @@ def check(path: pathlib.Path) -> list[str]:
         problems += [f"{name} is missing" for name in REQUIRED if name not in names]
         metadata = next(n for n in names if n.endswith(".dist-info/METADATA"))
         problems += re.findall(r"^Requires-Dist: .*", wheel.read(metadata).decode("utf-8"), re.M)
+        if "win" in path.name and "miyov/package/launcher.exe" not in names:
+            problems.append("miyov/package/launcher.exe is missing")
         if "linux" in path.name:
             if "manylinux" not in path.name:
                 problems.append("not a manylinux wheel")

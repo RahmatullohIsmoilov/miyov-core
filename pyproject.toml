@@ -27,6 +27,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+miyov = "miyov.package:main"
+
 [project.urls]
 Homepage = "https://miyovui.dev"
 
@@ -35,7 +38,7 @@ minimum-version = "0.11"
 cmake.version = ">=3.24"
 cmake.build-type = "Release"
 wheel.packages = ["bindings/python/miyov"]
-wheel.exclude = ["miyov/_miyov/**.pyc"]
+wheel.exclude = ["miyov/_miyov/**.pyc", "miyov/package/launcher.c"]
 # Python 3.12 and newer share one wheel (stable ABI).
 wheel.py-api = "cp312"
 install.components = ["python"]
