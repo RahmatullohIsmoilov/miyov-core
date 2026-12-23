@@ -1,0 +1,92 @@
+# A version tag (docs/releasing.md): builds and tests the wheels and the test
+# programs for beta testers, and puts them into a draft release that only
+# maintainers see. It publishes nothing: not the release, nothing to PyPI.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  MIYOV_ACCESSKIT_TAG: accesskit-c-0.24.0-miyov.3 # see ci.yml
+  MIYOV_ACCESSKIT_ARCHIVE: .ci-deps/accesskit.zip
+
+jobs:
+  version:
+    name: Tag and version agree
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 tools/release_version.py "$GITHUB_REF_NAME"
+
+  wheels:
+    needs: version
+    uses: ./.github/workflows/wheels.yml
+
+  test-programs:
+    name: Test programs (${{ matrix.os }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, preset: linux-release }
+          - { os: windows-2022, preset: windows-release }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch the AccessKit archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
+      - name: Install backend headers
+        if: runner.os == 'Linux'
+        run: tools/ci_apt.sh ninja-build libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libfontconfig-dev libvulkan-dev
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Build
+        run: |
+          cmake --preset ${{ matrix.preset }} -DMIYOV_REQUIRE_LINUX_BACKENDS=ON
+          cmake --build --preset ${{ matrix.preset }} --target hello_window hello_app widget_gallery widget_pack_gallery app_features_gallery desktop_demo
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir miyov-test-programs
+          cp build/${{ matrix.preset }}/examples/{hello_window,hello_app,widget_gallery,widget_pack_gallery,app_features_gallery,desktop_demo}${{ runner.os == 'Windows' && '.exe' || '' }} miyov-test-programs
+          cp docs/beta.md LICENSE NOTICE miyov-test-programs
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp tools/mem_matrix.cmd miyov-test-programs
+            7z a miyov-test-programs-windows.zip miyov-test-programs
+          else
+            strip miyov-test-programs/*_*
+            tar czf miyov-test-programs-linux.tar.gz miyov-test-programs
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-programs-${{ matrix.os }}
+          path: miyov-test-programs-*
+
+  draft:
+    name: Draft release
+    needs: [wheels, test-programs]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: files
+          merge-multiple: true
+          pattern: "{wheels,test-programs}-*"
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$GITHUB_REF_NAME" in *-*) kind=--prerelease ;; *) kind= ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft $kind \
+            --title "MiyovUI ${GITHUB_REF_NAME#v}" --generate-notes files/*

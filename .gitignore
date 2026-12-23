@@ -13,3 +13,4 @@ __pycache__/
 /tests/tools/axe_scan/obj/
 .ci-deps/
 /benchmarks/compare/tauri/gen/
+/docs/reference/

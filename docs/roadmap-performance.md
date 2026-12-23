@@ -66,7 +66,7 @@ and frame time with a real window and compositor (present and vsync).
 
 ## Comparison benchmark (Phase 7)
 
-In [benchmarks/compare](../benchmarks/compare/README.md).
+In `benchmarks/compare`, whose README says what is measured and how.
 
 The same small window (sidebar, title bar, a list of rows) built with:
 

@@ -1,0 +1,58 @@
+# The documentation as a web site:
+#   pip install zensical
+#   python tools/gen_docs.py        writes docs/reference from the code
+#   zensical serve
+site_name: MiyovUI
+site_description: Small, fast native user interfaces for C++, C and Python
+docs_dir: docs
+site_dir: build/site
+strict: true
+exclude_docs: |
+  releasing.md
+  checklists/
+theme:
+  name: material
+  font: false
+  features: [content.code.copy, navigation.sections, navigation.footer, toc.follow]
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: black
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+plugins: [search]
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.highlight
+  - pymdownx.superfences
+nav:
+  - Start:
+      - Overview: index.md
+      - Install: guide/install.md
+      - Two modes: guide/modes.md
+  - Tutorials:
+      - A notes app: tutorial/notes.md
+      - A live chart with your own loop: tutorial/live-chart.md
+      - A window in C++: tutorial/cpp.md
+  - Guides:
+      - Layout: guide/layout.md
+      - Signals: guide/signals.md
+      - Lists, tables and trees: guide/models.md
+      - Looks: guide/looks.md
+      - Threads and asyncio: guide/threads.md
+      - Windows and the desktop: guide/desktop.md
+      - Accessibility: guide/accessibility.md
+      - Languages: guide/languages.md
+      - Printing: guide/printing.md
+      - Hot reload, inspector, tests: guide/tools.md
+      - Packages of your app: guide/packages.md
+      - Memory, CPU and frame rate: guide/performance.md
+  - Reference:
+      - "Python: miyov": reference/python-miyov.md
+      - "Python: miyov.core": reference/python-core.md
+      - C headers: reference/c.md
+  - Performance budgets: roadmap-performance.md
+  - Beta notes: beta.md
