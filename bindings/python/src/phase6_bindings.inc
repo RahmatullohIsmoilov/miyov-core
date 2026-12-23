@@ -89,6 +89,7 @@ class Value {
         }
     }
     ~Value() { destroy(); }
+    static void destroy_native(mv_app *, void *s) { mv_signal_destroy(static_cast<mv_signal *>(s)); }
     Value(const Value &) = delete;
     Value &operator=(const Value &) = delete;
 
@@ -119,7 +120,7 @@ class Value {
     }
     void destroy() {
         if (sig_ != nullptr && app_obj_.is_valid() && app_->alive()) {
-            mv_signal_destroy(sig_);
+            app_->free_native<destroy_native>(sig_);
         }
         sig_ = nullptr;
     }
@@ -158,6 +159,7 @@ class Model {
         }
     }
     ~Model() { destroy(); }
+    static void destroy_native(mv_app *, void *m) { mv_model_destroy(static_cast<mv_model *>(m)); }
     Model(const Model &) = delete;
     Model &operator=(const Model &) = delete;
 
@@ -170,7 +172,7 @@ class Model {
     App *app() const { return app_; }
     void destroy() {
         if (m_ != nullptr && app_obj_.is_valid() && app_->alive()) {
-            mv_model_destroy(m_);
+            app_->free_native<destroy_native>(m_);
         }
         m_ = nullptr;
     }
@@ -403,10 +405,13 @@ bool print_page_trampoline(mv_canvas *canvas, const mv_print_page_info *info, vo
 
 void print_done_trampoline(mv_app *, mv_result status, void *userdata) {
     auto *cb = static_cast<Callback *>(userdata);
-    if (!cb->fn2.is_valid() || cb->fn2.is_none()) {
-        return;
-    }
-    call_python(cb, [&] { cb->fn2(static_cast<int32_t>(status)); });
+    call_python(cb, [&] {
+        const nb::object done = cb->fn2;
+        cb->app->retire(cb); // runs once, after the last page
+        if (done.is_valid() && !done.is_none()) {
+            done(static_cast<int32_t>(status));
+        }
+    });
 }
 
 struct PrintArgs {
@@ -460,10 +465,13 @@ void anim_update_trampoline(mv_app *, uint32_t, double v, void *userdata) {
 
 void anim_finish_trampoline(mv_app *, uint32_t, double v, void *userdata) {
     auto *cb = static_cast<Callback *>(userdata);
-    if (!cb->fn2.is_valid() || cb->fn2.is_none()) {
-        return;
-    }
-    call_python(cb, [&] { cb->fn2(v); });
+    call_python(cb, [&] {
+        const nb::object done = cb->fn2;
+        cb->app->retire(cb); // runs once, after the last update
+        if (done.is_valid() && !done.is_none()) {
+            done(v);
+        }
+    });
 }
 
 nb::dict stats_dict(const mv_app *a) {
@@ -485,97 +493,6 @@ nb::dict stats_dict(const mv_app *a) {
 void register_phase6(nb::module_ &mod, nb::class_<App> &app_cls, nb::class_<Window> &win_cls,
                      nb::class_<Widget> &widget_cls) {
     (void)win_cls;
-    // Constants.
-    nb::module_ kind = nb::borrow<nb::module_>(mod.attr("Kind"));
-    const std::pair<const char *, uint32_t> kinds[] = {
-        {"TOOLBAR", MV_WIDGET_TOOLBAR},   {"STATUS_BAR", MV_WIDGET_STATUS_BAR}, {"GROUP_BOX", MV_WIDGET_GROUP_BOX},
-        {"CARD", MV_WIDGET_CARD},         {"EXPANDER", MV_WIDGET_EXPANDER},     {"ACCORDION", MV_WIDGET_ACCORDION},
-        {"HYPERLINK", MV_WIDGET_HYPERLINK}, {"SPINNER", MV_WIDGET_SPINNER},     {"TOAST", MV_WIDGET_TOAST},
-        {"SEPARATOR", MV_WIDGET_SEPARATOR}, {"COMBO_BOX", MV_WIDGET_COMBO_BOX}, {"CALENDAR", MV_WIDGET_CALENDAR},
-    };
-    for (const auto &k : kinds) {
-        kind.attr(k.first) = k.second;
-    }
-    nb::module_ sig = nb::borrow<nb::module_>(mod.attr("WidgetEvent"));
-    sig.attr("SELECT") = static_cast<uint32_t>(MV_WIDGET_EVENT_SELECT);
-    nb::module_ role = nb::borrow<nb::module_>(mod.attr("Role"));
-    const std::pair<const char *, uint32_t> roles[] = {
-        {"TOOLBAR", MV_A11Y_ROLE_TOOLBAR},     {"STATUS", MV_A11Y_ROLE_STATUS},
-        {"LINK", MV_A11Y_ROLE_LINK},           {"ALERT", MV_A11Y_ROLE_ALERT},
-        {"SEPARATOR", MV_A11Y_ROLE_SEPARATOR}, {"HEADING", MV_A11Y_ROLE_HEADING},
-        {"LIST_BOX", MV_A11Y_ROLE_LIST_BOX},   {"LIST_BOX_OPTION", MV_A11Y_ROLE_LIST_BOX_OPTION},
-        {"MENU_ITEM_CHECKBOX", MV_A11Y_ROLE_MENU_ITEM_CHECKBOX},
-    };
-    for (const auto &r : roles) {
-        role.attr(r.first) = r.second;
-    }
-    nb::borrow<nb::module_>(mod.attr("State")).attr("BUSY") = static_cast<uint32_t>(MV_A11Y_STATE_BUSY);
-
-    auto prop = mod.def_submodule("Prop", "Bindable widget properties (enum mv_widget_property).");
-    prop.attr("TEXT") = static_cast<uint32_t>(MV_WIDGET_PROP_TEXT);
-    prop.attr("VALUE") = static_cast<uint32_t>(MV_WIDGET_PROP_VALUE);
-    prop.attr("ENABLED") = static_cast<uint32_t>(MV_WIDGET_PROP_ENABLED);
-    prop.attr("VISIBLE") = static_cast<uint32_t>(MV_WIDGET_PROP_VISIBLE);
-    prop.attr("OPACITY") = static_cast<uint32_t>(MV_WIDGET_PROP_OPACITY);
-
-    auto ease = mod.def_submodule("Easing", "Easing curves (enum mv_easing).");
-    const std::pair<const char *, uint32_t> eases[] = {
-        {"LINEAR", MV_EASE_LINEAR},   {"IN", MV_EASE_IN},           {"OUT", MV_EASE_OUT},
-        {"IN_OUT", MV_EASE_IN_OUT},   {"STANDARD", MV_EASE_STANDARD}, {"OUT_BACK", MV_EASE_OUT_BACK},
-        {"SPRING", MV_EASE_SPRING},
-    };
-    for (const auto &e : eases) {
-        ease.attr(e.first) = e.second;
-    }
-    auto anim = mod.def_submodule("Animate", "What Widget.animate drives (enum mv_animation_property).");
-    anim.attr("OPACITY") = static_cast<uint32_t>(MV_ANIMATE_OPACITY);
-    anim.attr("TRANSLATE_X") = static_cast<uint32_t>(MV_ANIMATE_TRANSLATE_X);
-    anim.attr("TRANSLATE_Y") = static_cast<uint32_t>(MV_ANIMATE_TRANSLATE_Y);
-    anim.attr("VALUE") = static_cast<uint32_t>(MV_ANIMATE_VALUE);
-    anim.attr("WIDTH") = static_cast<uint32_t>(MV_ANIMATE_WIDTH);
-    anim.attr("HEIGHT") = static_cast<uint32_t>(MV_ANIMATE_HEIGHT);
-    auto tr = mod.def_submodule("Transition", "Enter / exit transitions (enum mv_transition).");
-    tr.attr("NONE") = static_cast<uint32_t>(MV_TRANSITION_NONE);
-    tr.attr("FADE") = static_cast<uint32_t>(MV_TRANSITION_FADE);
-    tr.attr("SLIDE_UP") = static_cast<uint32_t>(MV_TRANSITION_SLIDE_UP);
-    tr.attr("SLIDE_DOWN") = static_cast<uint32_t>(MV_TRANSITION_SLIDE_DOWN);
-    tr.attr("SLIDE_LEFT") = static_cast<uint32_t>(MV_TRANSITION_SLIDE_LEFT);
-    tr.attr("SLIDE_RIGHT") = static_cast<uint32_t>(MV_TRANSITION_SLIDE_RIGHT);
-    auto am = mod.def_submodule("Animations", "App animation modes (enum mv_animation_mode).");
-    am.attr("SYSTEM") = static_cast<uint32_t>(MV_ANIMATIONS_SYSTEM);
-    am.attr("ON") = static_cast<uint32_t>(MV_ANIMATIONS_ON);
-    am.attr("OFF") = static_cast<uint32_t>(MV_ANIMATIONS_OFF);
-    auto follow = mod.def_submodule("Follow", "Desktop settings the app follows (enum mv_follow_system_flags).");
-    follow.attr("ACCENT") = static_cast<uint32_t>(MV_FOLLOW_ACCENT);
-    follow.attr("COLOR_SCHEME") = static_cast<uint32_t>(MV_FOLLOW_COLOR_SCHEME);
-    follow.attr("REDUCED_MOTION") = static_cast<uint32_t>(MV_FOLLOW_REDUCED_MOTION);
-    auto combo = mod.def_submodule("Completion", "ComboBox completion (enum mv_combo_completion).");
-    combo.attr("PREFIX") = static_cast<uint32_t>(MV_COMBO_PREFIX);
-    combo.attr("CONTAINS") = static_cast<uint32_t>(MV_COMBO_CONTAINS);
-    combo.attr("NONE") = static_cast<uint32_t>(MV_COMBO_NONE);
-    auto change = mod.def_submodule("ModelChange", "Model change kinds (enum mv_model_change).");
-    change.attr("ROWS_INSERTED") = static_cast<uint32_t>(MV_MODEL_ROWS_INSERTED);
-    change.attr("ROWS_REMOVED") = static_cast<uint32_t>(MV_MODEL_ROWS_REMOVED);
-    change.attr("CELLS_CHANGED") = static_cast<uint32_t>(MV_MODEL_CELLS_CHANGED);
-    change.attr("RESET") = static_cast<uint32_t>(MV_MODEL_RESET);
-    auto plural = mod.def_submodule("Plural", "CLDR plural categories (enum mv_plural_category).");
-    plural.attr("ZERO") = static_cast<uint32_t>(MV_PLURAL_ZERO);
-    plural.attr("ONE") = static_cast<uint32_t>(MV_PLURAL_ONE);
-    plural.attr("TWO") = static_cast<uint32_t>(MV_PLURAL_TWO);
-    plural.attr("FEW") = static_cast<uint32_t>(MV_PLURAL_FEW);
-    plural.attr("MANY") = static_cast<uint32_t>(MV_PLURAL_MANY);
-    plural.attr("OTHER") = static_cast<uint32_t>(MV_PLURAL_OTHER);
-    auto ds = mod.def_submodule("DateStyle", "Date format lengths (enum mv_date_style).");
-    ds.attr("SHORT") = static_cast<uint32_t>(MV_DATE_SHORT);
-    ds.attr("MEDIUM") = static_cast<uint32_t>(MV_DATE_MEDIUM);
-    ds.attr("LONG") = static_cast<uint32_t>(MV_DATE_LONG);
-    ds.attr("FULL") = static_cast<uint32_t>(MV_DATE_FULL);
-    auto nw = mod.def_submodule("NameWidth", "Month and weekday name widths (enum mv_name_width).");
-    nw.attr("WIDE") = static_cast<uint32_t>(MV_NAME_WIDE);
-    nw.attr("ABBREVIATED") = static_cast<uint32_t>(MV_NAME_ABBREVIATED);
-    nw.attr("NARROW") = static_cast<uint32_t>(MV_NAME_NARROW);
-    nw.attr("SHORT") = static_cast<uint32_t>(MV_NAME_SHORT);
-
     // ---- localization functions ----
     mod.def("easing", [](uint32_t e, double t, std::optional<std::tuple<float, float, float, float>> bezier) {
         float b[4] = {0.0f, 0.0f, 1.0f, 1.0f};
@@ -645,12 +562,21 @@ void register_phase6(nb::module_ &mod, nb::class_<App> &app_cls, nb::class_<Wind
         .def_prop_rw("value", &Value::read, &Value::write)
         .def_prop_ro("is_text", &Value::is_text)
         .def("on_change", [](Value &v, nb::object fn) {
-            Callback *cb = v.app()->keep(std::move(fn));
+            mv_signal *sig = v.get();
+            Callback *cb = v.app()->keep(std::move(fn), sig);
             uint32_t id = 0;
-            check(mv_signal_subscribe(v.get(), value_trampoline, cb, &id), "mv_signal_subscribe");
+            const mv_result r = mv_signal_subscribe(sig, value_trampoline, cb, &id);
+            if (r != MV_OK) {
+                v.app()->retire(cb);
+            }
+            check(r, "mv_signal_subscribe");
+            cb->slot = id;
             return id;
         }, "Call fn() after every change; returns a subscription id.")
-        .def("unsubscribe", [](Value &v, uint32_t id) { check(mv_signal_unsubscribe(v.get(), id), "unsubscribe"); })
+        .def("unsubscribe", [](Value &v, uint32_t id) {
+            check(mv_signal_unsubscribe(v.get(), id), "unsubscribe");
+            v.app()->retire(v.get(), id);
+        })
         .def("destroy", &Value::destroy);
 
     // ---- Model ----
@@ -701,12 +627,21 @@ void register_phase6(nb::module_ &mod, nb::class_<App> &app_cls, nb::class_<Wind
         }, nb::arg("widget"), nb::arg("property") = static_cast<uint32_t>(MV_WIDGET_PROP_TEXT),
            "Show the visible row count in a widget property.")
         .def("subscribe", [](Model &m, nb::object fn) {
-            Callback *cb = m.app()->keep(std::move(fn));
+            mv_model *model = m.get();
+            Callback *cb = m.app()->keep(std::move(fn), model);
             uint32_t id = 0;
-            check(mv_model_subscribe(m.get(), model_trampoline, cb, &id), "mv_model_subscribe");
+            const mv_result r = mv_model_subscribe(model, model_trampoline, cb, &id);
+            if (r != MV_OK) {
+                m.app()->retire(cb);
+            }
+            check(r, "mv_model_subscribe");
+            cb->slot = id;
             return id;
         }, "fn(change, row_id) after every change (ModelChange.*).")
-        .def("unsubscribe", [](Model &m, uint32_t id) { check(mv_model_unsubscribe(m.get(), id), "unsubscribe"); })
+        .def("unsubscribe", [](Model &m, uint32_t id) {
+            check(mv_model_unsubscribe(m.get(), id), "unsubscribe");
+            m.app()->retire(m.get(), id);
+        })
         .def("destroy", &Model::destroy);
 
     // ---- Style ----
@@ -944,7 +879,6 @@ void register_phase6(nb::module_ &mod, nb::class_<App> &app_cls, nb::class_<Wind
             check(mv_widget_bind(w.get(), property, v && *v != nullptr ? (*v)->get() : nullptr), "mv_widget_bind");
             w.app()->raise_pending();
         }, nb::arg("property"), nb::arg("value").none(), "Follow a Value (two-way for inputs); None unbinds.")
-        .def("on_select", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_SELECT, std::move(fn)); return w; })
         .def("set_model", [](Widget &w, std::optional<Model *> model) {
             check(mv_widget_set_model(w.get(), model && *model != nullptr ? (*model)->get() : nullptr),
                   "mv_widget_set_model");
@@ -1005,8 +939,10 @@ void register_phase6(nb::module_ &mod, nb::class_<App> &app_cls, nb::class_<Wind
         }, nb::arg("transition"), nb::arg("duration_ms") = 200U, nb::arg("easing") = static_cast<uint32_t>(MV_EASE_STANDARD))
         .def("destroy_animated", [](Widget &w) {
             mv_widget *p = w.get();
-            w.app()->forget_tree(p); // gone for Python now; the C widget goes after its exit transition
+            std::vector<mv_widget *> gone;
+            App::collect(p, gone);
             check(mv_widget_destroy_animated(p), "mv_widget_destroy_animated");
+            w.app()->forget(gone, false); // for Python they are gone; the C widgets go after the transition
         })
         // Theming
         .def_prop_rw("style",

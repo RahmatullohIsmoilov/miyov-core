@@ -157,10 +157,6 @@ class PrintJob {
 };
 
 void register_core_phase6(nb::module_ &m) {
-    set_constants(m, "ColorScheme", "Desktop color scheme (enum mv_appearance_scheme).",
-                  {{"NO_PREFERENCE", MV_APPEARANCE_SCHEME_NO_PREFERENCE},
-                   {"DARK", MV_APPEARANCE_SCHEME_DARK},
-                   {"LIGHT", MV_APPEARANCE_SCHEME_LIGHT}});
     m.def("appearance", [] {
         mv_appearance a{};
         a.struct_size = sizeof(a);

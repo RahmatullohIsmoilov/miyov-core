@@ -45,7 +45,8 @@ set_target_properties(_miyov PROPERTIES
 
 # Pure-Python package files next to the native module, so
 # PYTHONPATH=<build>/bindings/python works without installing.
-foreach(py __init__.py core.py reload.py)
+foreach(py __init__.py _aio.py _app.py _base.py _enums.py _locale.py _style.py _widgets.py core.py reload.py py.typed
+           _miyov/__init__.pyi _miyov/core.pyi)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/miyov/${py}" "${MIYOV_PY_PACKAGE_DIR}/${py}" COPYONLY)
 endforeach()
 
@@ -54,6 +55,12 @@ if(MIYOV_BUILD_TESTS)
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bindings.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(python.bindings PROPERTIES TIMEOUT 60)
+    # miyov.core: drawing, text, layout, the frame loop next to busy Python
+    # threads, asyncio.
+    add_test(NAME python.library
+        COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_library.py"
+                "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(python.library PROPERTIES TIMEOUT 60)
     # miyov.core (windows, drag and drop, dialogs, tray,
     # notifications) and miyov (pop-outs, widget drag and drop, dialogs).
     add_test(NAME python.desktop
@@ -66,6 +73,38 @@ if(MIYOV_BUILD_TESTS)
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_phase6.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(python.phase6 PROPERTIES TIMEOUT 120)
+    # nanobind reports, when Python exits, objects that a reference cycle or
+    # a lost reference kept alive.
+    set_tests_properties(python.bindings python.library python.desktop python.phase6 PROPERTIES
+        FAIL_REGULAR_EXPRESSION "nanobind: leaked")
+    if(MIYOV_ENABLE_SANITIZERS)
+        # Python itself is not instrumented: the runtime has to be there
+        # before it starts. It frees little at exit, so LeakSanitizer stays
+        # off here; the C++ tests run with it.
+        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libasan.so
+            OUTPUT_VARIABLE mv_asan OUTPUT_STRIP_TRAILING_WHITESPACE)
+        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libstdc++.so
+            OUTPUT_VARIABLE mv_stdcxx OUTPUT_STRIP_TRAILING_WHITESPACE)
+        set_tests_properties(python.bindings python.library python.desktop python.phase6 PROPERTIES
+            TIMEOUT 300 ENVIRONMENT
+            "LD_PRELOAD=${mv_asan} ${mv_stdcxx};ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
+    endif()
+    # The generated files are up to date with the headers and the bindings.
+    add_test(NAME python.enums
+        COMMAND "${Python_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/gen_python_enums.py" --check)
+    add_test(NAME python.stubs
+        COMMAND "${Python_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/gen_python_stubs.py" --check
+                "${CMAKE_CURRENT_BINARY_DIR}")
+    if(MIYOV_ENABLE_SANITIZERS)
+        set_tests_properties(python.stubs PROPERTIES
+            ENVIRONMENT "LD_PRELOAD=${mv_asan} ${mv_stdcxx};ASAN_OPTIONS=detect_leaks=0")
+    endif()
+    set_tests_properties(python.stubs PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+    # The package passes mypy --strict, and wrong use of it is reported.
+    add_test(NAME python.types
+        COMMAND "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_types.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(python.types PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
     # docs/checklists/phase-6.md step 7 on a real window: `python -m
     # miyov.reload ui.py`, ui.py edited and saved, the window read like a
     # screen reader reads it. Labels native (it opens a real window) and

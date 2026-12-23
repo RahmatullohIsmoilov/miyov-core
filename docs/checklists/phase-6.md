@@ -164,11 +164,11 @@ The seven checks below run as `native.features.*` and `native.hot_reload.*`
 Step 7 for trying it by hand: save this as `ui.py` in any folder:
 
 ```python
-import miyov
+import miyov as mv
 
-def build(root):
-    root.add(miyov.Kind.LABEL, "Hello")
-    root.add(miyov.Kind.BUTTON, "Click me")
+def build(window):
+    mv.Label("Hello")
+    mv.Button("Click me")
 ```
 
 With the Python build's `miyov` package on `PYTHONPATH`, run

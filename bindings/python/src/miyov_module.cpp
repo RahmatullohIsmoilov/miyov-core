@@ -2,14 +2,9 @@
 // Copyright (c) 2026 The MiyovUI Authors
 //
 // nanobind module `miyov._miyov`: Framework mode (Layer 2) for Python.
-//
-//   import miyov
-//   app = miyov.App("Demo")
-//   win = miyov.Window(app, "Demo", 640, 480)
-//   tabs = win.root.add(miyov.Kind.TAB_VIEW)
-//   page = tabs.add_page("General")
-//   page.add(miyov.Kind.BUTTON, "Save").on_activate(lambda w: print("saved"))
-//   app.run()
+// Private: the public, typed API is the Python code in miyov/ (App, Window,
+// one class per widget), which keeps one Python object per widget here
+// (Widget.object).
 //
 // Built strictly on the public C11 headers (include/miyov/*.h).
 //
@@ -19,6 +14,10 @@
 // timers, shortcuts, list and table cells) take the GIL back with
 // nb::gil_scoped_acquire. An exception raised in a callback is kept and
 // re-raised from the call that triggered it (App.run stops first).
+//
+// Callbacks: each belongs to a C object (a widget, a timer, a signal) and is
+// freed with it, but only from the top of the loop (App::purge), never while
+// C code may still be walking a list that names it.
 //
 // Lifetime: the App owns every window and widget (as in C). Window and
 // Widget objects keep their App alive; a Widget whose C widget was
@@ -41,10 +40,14 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
+
+#include "layout_style.hpp"
 
 namespace nb = nanobind;
 
@@ -116,12 +119,30 @@ size_t copy_out(const std::string &s, char *buffer, size_t size) {
 
 class App;
 
-// A Python callable the C side calls back. Owned by its App.
+// The rows of a list or table given as Python lists: copied, so painting
+// them never needs the GIL.
+struct Cells {
+    std::vector<std::vector<std::string>> rows;
+};
+
+// A Python callable the C side calls back. Owned by its App; `owner` is the
+// C object that calls it and `slot` which of that object's callbacks it is.
 struct Callback {
     App *app = nullptr;
     nb::object fn;
     nb::object fn2; // a second callable where a C API takes two (drag source: provide, finished)
+    const void *owner = nullptr;
+    uint64_t slot = 0;
+    bool retired = false; // its C object is gone: never call it again
 };
+
+// Callback slots. Shortcuts, subscriptions and timers use their C ids; a
+// widget's connections their ids plus SLOT_CONNECTION, apart from these:
+enum : uint64_t { SLOT_SOURCE = 1, SLOT_DRAG = 2, SLOT_DROP = 3, SLOT_CONNECTION = 1ULL << 32U };
+// Owner of the timers' callbacks; the slot is the timer id.
+const char timer_owner = 0;
+
+void purge_task(mv_app *, void *userdata);
 
 class App {
   public:
@@ -145,6 +166,17 @@ class App {
     }
     bool alive() const { return app_ != nullptr; }
 
+    // A signal or model that Python no longer needs. Its garbage collector
+    // runs on any thread, but the C object belongs to the UI thread.
+    template <void (*Destroy)(mv_app *, void *)> void free_native(void *native) {
+        if (std::this_thread::get_id() == thread_) {
+            Destroy(app_, native);
+        } else if (mv_app_post(app_, Destroy, native) != MV_OK) {
+            return; // no memory: it stays until the App goes
+        }
+        retire(native);
+    }
+
     // Windows made with miyov.Window(...): they stay allocated, closed or
     // not, until Window.destroy() or the App goes. Every other window (a
     // pop-out, a built-in dialog) the App frees once it closes.
@@ -152,12 +184,19 @@ class App {
 
     void destroy() {
         if (app_ != nullptr) {
-            mv_app_destroy(app_);
-            app_ = nullptr;
+            // Forget it first: a dialog dismissed by this must not find an
+            // App that is half gone.
+            mv_app_destroy(std::exchange(app_, nullptr));
         }
-        live_.clear();
         user_windows.clear();
-        callbacks_.clear(); // after the C objects that call them are gone
+        // After the C objects that use them are gone. Moved out first:
+        // freeing a Python object can run code that comes back here.
+        auto live = std::move(live_);
+        auto callbacks = std::move(callbacks_);
+        auto retired = std::move(retired_);
+        live_.clear();
+        callbacks_.clear();
+        retired_.clear();
     }
 
     int32_t run() {
@@ -172,14 +211,58 @@ class App {
         raise_pending();
         return code;
     }
+    // One turn of the loop: None to go on, else the exit code.
+    std::optional<int32_t> step(uint32_t timeout_ms) {
+        mv_app *a = get();
+        int32_t code = 0;
+        bool more = false;
+        {
+            nb::gil_scoped_release release;
+            more = mv_app_step(a, timeout_ms, &code);
+        }
+        raise_pending();
+        if (more) {
+            return std::nullopt;
+        }
+        return code;
+    }
     void quit(int32_t code) { mv_app_quit(get(), code); }
 
-    Callback *keep(nb::object fn) {
+    // Keep a callable for `owner`; one that is already in a non-zero slot
+    // is replaced.
+    Callback *keep(nb::object fn, const void *owner = nullptr, uint64_t slot = NO_SLOT) {
+        if (slot != NO_SLOT) {
+            retire(owner, slot);
+        }
         auto cb = std::make_unique<Callback>();
         cb->app = this;
         cb->fn = std::move(fn);
-        callbacks_.push_back(std::move(cb));
-        return callbacks_.back().get();
+        cb->owner = owner;
+        cb->slot = slot;
+        return callbacks_.emplace(owner, std::move(cb))->second.get();
+    }
+    // The C object is gone (or replaced the callback): never call these
+    // again, and free them from the top of the loop.
+    void retire(const void *owner, uint64_t slot = NO_SLOT) {
+        auto range = callbacks_.equal_range(owner);
+        for (auto it = range.first; it != range.second;) {
+            it = slot == NO_SLOT || it->second->slot == slot ? retire_at(it) : std::next(it);
+        }
+    }
+    void retire(Callback *cb) {
+        auto range = callbacks_.equal_range(cb->owner);
+        for (auto it = range.first; it != range.second; ++it) {
+            if (it->second.get() == cb) {
+                retire_at(it);
+                return;
+            }
+        }
+    }
+    size_t callback_count() const { return callbacks_.size(); }
+    void purge() {
+        purge_posted_ = false;
+        const auto gone = std::move(retired_);
+        retired_.clear();
     }
 
     // Called with the GIL held, from a C callback.
@@ -199,64 +282,133 @@ class App {
     }
 
     // Widgets known to Python, with a generation so a reused address is
-    // never mistaken for the old widget.
+    // never mistaken for the old widget, and the Python object that stands
+    // for the widget.
+    struct Live {
+        uint64_t generation = 0;
+        uint32_t kind = 0;
+        nb::object object;
+        std::optional<mv_layout_style> layout; // before the first set_layout
+        std::unique_ptr<Cells> cells;          // rows given as a list
+    };
     uint64_t track(mv_widget *w) {
+        const uint32_t kind = mv_widget_get_kind(w);
         auto it = live_.find(w);
-        if (it != live_.end()) {
-            return it->second;
+        if (it != live_.end() && it->second.kind == kind) {
+            return it->second.generation;
         }
-        const uint64_t gen = ++generation_;
-        live_.emplace(w, gen);
-        return gen;
+        Live entry;
+        entry.generation = ++generation_;
+        entry.kind = kind;
+        std::swap(live_[w], entry);
+        return generation_;
+    }
+    Live *live(mv_widget *w) {
+        auto it = live_.find(w);
+        return it != live_.end() ? &it->second : nullptr;
     }
     bool is_live(mv_widget *w, uint64_t gen) const {
         auto it = live_.find(w);
-        return app_ != nullptr && it != live_.end() && it->second == gen;
+        return app_ != nullptr && it != live_.end() && it->second.generation == gen;
     }
     void clear() { destroy(); }
 
     // Garbage collector support: callbacks may refer back to widgets, and
     // widgets keep the App alive.
     int traverse(visitproc visit, void *arg) const {
-        for (const auto &cb : callbacks_) {
+        for (const auto &c : callbacks_) {
+            Py_VISIT(c.second->fn.ptr());
+            Py_VISIT(c.second->fn2.ptr());
+        }
+        for (const auto &cb : retired_) {
             Py_VISIT(cb->fn.ptr());
             Py_VISIT(cb->fn2.ptr());
+        }
+        for (const auto &l : live_) {
+            Py_VISIT(l.second.object.ptr());
         }
         return 0;
     }
 
-    // Before a C widget is destroyed: forget it and its descendants.
-    void forget_tree(mv_widget *w) {
+    // The widget and its descendants, to forget them once they are destroyed.
+    static void collect(mv_widget *w, std::vector<mv_widget *> &out) {
+        out.push_back(w);
         const size_t n = mv_widget_child_count(w);
         for (size_t i = 0; i < n; ++i) {
-            forget_tree(mv_widget_child_at(w, i));
+            collect(mv_widget_child_at(w, i), out);
         }
-        live_.erase(w);
+    }
+    // `destroyed` false: the C widgets still live for a while (an exit
+    // transition) and may ask for rows or call back until the App goes.
+    void forget(const std::vector<mv_widget *> &widgets, bool destroyed = true) {
+        std::vector<nb::object> objects; // freed last: that can run Python code
+        for (mv_widget *w : widgets) {
+            auto it = live_.find(w);
+            if (it != live_.end()) {
+                objects.push_back(std::move(it->second.object));
+                if (!destroyed && it->second.cells) {
+                    leaving_cells_.push_back(std::move(it->second.cells));
+                }
+                live_.erase(it);
+            }
+            if (destroyed) {
+                retire(w);
+            }
+        }
     }
 
   private:
+    static constexpr uint64_t NO_SLOT = UINT64_MAX;
+    using Callbacks = std::unordered_multimap<const void *, std::unique_ptr<Callback>>;
+
+    Callbacks::iterator retire_at(Callbacks::iterator it) {
+        it->second->retired = true;
+        retired_.push_back(std::move(it->second));
+        if (!purge_posted_ && app_ != nullptr) {
+            purge_posted_ = mv_app_post(app_, purge_task, this) == MV_OK;
+        }
+        return callbacks_.erase(it);
+    }
+
     mv_app *app_ = nullptr;
-    std::vector<std::unique_ptr<Callback>> callbacks_;
+    Callbacks callbacks_;
+    std::vector<std::unique_ptr<Callback>> retired_;
+    std::vector<std::unique_ptr<Cells>> leaving_cells_;
+    std::thread::id thread_ = std::this_thread::get_id();
+    bool purge_posted_ = false;
     std::unique_ptr<nb::python_error> pending_;
     bool running_ = false;
-    std::unordered_map<mv_widget *, uint64_t> live_;
+    std::unordered_map<mv_widget *, Live> live_;
     uint64_t generation_ = 0;
 };
 
 // Run a Python callable from C: GIL taken, errors kept for later.
 template <typename F> void call_python(Callback *cb, F &&invoke) {
     nb::gil_scoped_acquire acquire;
+    if (cb->retired) {
+        return;
+    }
+    // `cb` may be freed before invoke() returns: a one-shot callback, or
+    // one that destroys its own widget and then runs a nested loop.
+    App *app = cb->app;
+    const nb::object fn = cb->fn;
+    const nb::object fn2 = cb->fn2;
     try {
         invoke();
     } catch (nb::python_error &e) {
-        cb->app->callback_failed(e);
+        app->callback_failed(e);
     } catch (const std::exception &e) {
         nb::python_error err = [&] {
             PyErr_SetString(PyExc_RuntimeError, e.what());
             return nb::python_error();
         }();
-        cb->app->callback_failed(err);
+        app->callback_failed(err);
     }
+}
+
+void purge_task(mv_app *, void *userdata) {
+    nb::gil_scoped_acquire acquire;
+    static_cast<App *>(userdata)->purge();
 }
 
 void task_trampoline(mv_app *, void *userdata) {
@@ -264,7 +416,29 @@ void task_trampoline(mv_app *, void *userdata) {
     call_python(cb, [&] { cb->fn(); });
 }
 
+// Runs once: App.post and timers without an interval.
+void once_trampoline(mv_app *, void *userdata) {
+    auto *cb = static_cast<Callback *>(userdata);
+    call_python(cb, [&] {
+        const nb::object fn = cb->fn;
+        cb->app->retire(cb);
+        fn();
+    });
+}
+
 // ---- Widget ------------------------------------------------------------------------------
+
+size_t list_cells_trampoline(size_t index, char *buffer, size_t size, void *userdata) {
+    const auto &rows = static_cast<const Cells *>(userdata)->rows;
+    static const std::string none;
+    return copy_out(index < rows.size() && !rows[index].empty() ? rows[index][0] : none, buffer, size);
+}
+
+size_t table_cells_trampoline(size_t row, size_t col, char *buffer, size_t size, void *userdata) {
+    const auto &rows = static_cast<const Cells *>(userdata)->rows;
+    static const std::string none;
+    return copy_out(row < rows.size() && col < rows[row].size() ? rows[row][col] : none, buffer, size);
+}
 
 class Widget {
   public:
@@ -288,6 +462,44 @@ class Widget {
     void clear() { app_obj_.reset(); }
     uintptr_t id() const { return reinterpret_cast<uintptr_t>(w_); }
 
+    // The Python object that stands for this widget (None: none yet).
+    nb::object object() const {
+        App::Live *l = alive() ? app_->live(w_) : nullptr;
+        return l != nullptr && l->object.is_valid() ? l->object : nb::none();
+    }
+    void set_object(nb::object o) {
+        get();
+        app_->live(w_)->object = std::move(o);
+    }
+    // The widget's own layout with `fields` changed, so a field left out
+    // goes back to what the widget had before the first call.
+    void set_layout(const nb::dict &fields) {
+        mv_layout_style now{};
+        now.struct_size = sizeof(now);
+        check(mv_widget_get_layout_style(get(), &now), "mv_widget_get_layout_style");
+        std::optional<mv_layout_style> &base = app_->live(w_)->layout;
+        if (!base) {
+            base = now;
+        }
+        mv_layout_style st = *base;
+        st.display = now.display; // hidden widgets stay hidden
+        miyov_py::update_layout_style(st, fields);
+        check(mv_widget_set_layout_style(w_, &st), "mv_widget_set_layout_style");
+    }
+
+    // Show copied rows; the old ones are freed once the widget has the new.
+    void set_cells(std::vector<std::vector<std::string>> rows, bool table) {
+        mv_widget *w = get();
+        auto cells = std::make_unique<Cells>();
+        cells->rows = std::move(rows);
+        const size_t n = cells->rows.size();
+        check(table ? mv_table_set_source(w, n, table_cells_trampoline, cells.get())
+                    : mv_list_view_set_source(w, n, list_cells_trampoline, cells.get()),
+              table ? "mv_table_set_source" : "mv_list_view_set_source");
+        app_->live(w)->cells = std::move(cells);
+        app_->retire(w, SLOT_SOURCE);
+    }
+
     Widget wrap(mv_widget *w) const { return Widget(app_obj_, app_, w); }
     std::optional<Widget> wrap_or_none(mv_widget *w) const {
         if (w == nullptr) {
@@ -298,8 +510,10 @@ class Widget {
 
     void destroy() {
         mv_widget *w = get();
-        app_->forget_tree(w);
+        std::vector<mv_widget *> gone;
+        App::collect(w, gone);
         mv_widget_destroy(w);
+        app_->forget(gone);
     }
 
   private:
@@ -309,13 +523,9 @@ class Widget {
     uint64_t gen_ = 0;
 };
 
-void widget_trampoline(mv_widget *widget, uint32_t, void *userdata) {
+void widget_trampoline(mv_widget *, uint32_t, void *userdata) {
     auto *cb = static_cast<Callback *>(userdata);
-    call_python(cb, [&] {
-        // The App's Python object is alive while its widgets call back.
-        nb::handle app_obj = nb::find(cb->app);
-        cb->fn(Widget(nb::borrow(app_obj), cb->app, widget));
-    });
+    call_python(cb, [&] { cb->fn(); });
 }
 
 size_t list_trampoline(size_t index, char *buffer, size_t size, void *userdata) {
@@ -394,7 +604,7 @@ mv_event make_event(uint32_t type) {
 
 class Window {
   public:
-    Window(nb::object app_obj, const std::string &title, int32_t width, int32_t height, uint32_t chrome, bool hidden)
+    Window(nb::object app_obj, const std::string &title, int32_t width, int32_t height, uint32_t chrome, uint32_t flags)
         : app_obj_(std::move(app_obj)), app_(nb::cast<App *>(app_obj_)) {
         mv_ui_window_desc d{};
         d.struct_size = sizeof(d);
@@ -402,7 +612,7 @@ class Window {
         d.width = width;
         d.height = height;
         d.chrome = chrome;
-        d.flags = MV_WINDOW_RESIZABLE | (hidden ? static_cast<uint32_t>(MV_WINDOW_HIDDEN) : 0U);
+        d.flags = flags;
         mv_ui_window *w = nullptr;
         {
             nb::gil_scoped_release release;
@@ -460,8 +670,11 @@ class Window {
 
     void destroy() {
         mv_ui_window *w = get();
-        app_->forget_tree(mv_ui_window_root(w));
+        std::vector<mv_widget *> gone;
+        App::collect(mv_ui_window_root(w), gone);
         mv_ui_window_destroy(w);
+        app_->forget(gone);
+        app_->retire(w);
         app_->user_windows.erase(w);
         win_ = nullptr;
     }
@@ -495,12 +708,21 @@ class Window {
         app_->raise_pending();
     }
     uint32_t add_shortcut(uint32_t key, uint32_t mods, nb::object fn) {
-        Callback *cb = app_->keep(std::move(fn));
+        mv_ui_window *w = get();
+        Callback *cb = app_->keep(std::move(fn), w);
         uint32_t id = 0;
-        check(mv_ui_window_add_shortcut(get(), key, mods, shortcut_trampoline, cb, &id), "add_shortcut");
+        const mv_result r = mv_ui_window_add_shortcut(w, key, mods, shortcut_trampoline, cb, &id);
+        if (r != MV_OK) {
+            app_->retire(cb);
+        }
+        check(r, "add_shortcut");
+        cb->slot = id;
         return id;
     }
-    void remove_shortcut(uint32_t id) { check(mv_ui_window_remove_shortcut(get(), id), "remove_shortcut"); }
+    void remove_shortcut(uint32_t id) {
+        check(mv_ui_window_remove_shortcut(get(), id), "remove_shortcut");
+        app_->retire(win_, id);
+    }
 
     // ---- input injection (tests, automation, embedding) ----
     bool dispatch(const mv_event &e) {
@@ -607,6 +829,8 @@ class Window {
         d["worst_frame_ms"] = s.worst_frame_ms;
         d["last_layout_ms"] = s.last_layout_ms;
         d["last_widgets_painted"] = s.last_widgets_painted;
+        d["last_present_ns"] = s.last_present_ns;
+        d["last_input_ns"] = s.last_input_ns;
         return d;
     }
 
@@ -631,9 +855,15 @@ uint32_t connect(Widget &self, uint32_t signal, nb::object fn) {
     if (!PyCallable_Check(fn.ptr())) {
         throw nb::type_error("callback must be callable");
     }
-    Callback *cb = self.app()->keep(std::move(fn));
+    mv_widget *w = self.get();
+    Callback *cb = self.app()->keep(std::move(fn), w);
     uint32_t id = 0;
-    check(mv_widget_connect(self.get(), signal, widget_trampoline, cb, &id), "mv_widget_connect");
+    const mv_result r = mv_widget_connect(w, signal, widget_trampoline, cb, &id);
+    if (r != MV_OK) {
+        self.app()->retire(cb);
+    }
+    check(r, "mv_widget_connect");
+    cb->slot = SLOT_CONNECTION | id;
     return id;
 }
 
@@ -647,9 +877,9 @@ std::optional<Window> wrap_window(const nb::object &app_obj, App *app, mv_ui_win
     return Window(app_obj, app, w);
 }
 
-// Drag source: fn = provide(widget) -> None | (text, files, actions);
-// fn2 = finished(widget, action) or None.
-bool drag_provide_trampoline(mv_widget *source, mv_drag_data *data, uint32_t *actions, void *userdata) {
+// Drag source: fn = provide() -> None | (text, files, actions);
+// fn2 = finished(action) or None.
+bool drag_provide_trampoline(mv_widget *, mv_drag_data *data, uint32_t *actions, void *userdata) {
     auto *cb = static_cast<Callback *>(userdata);
     // Copied by the framework right after this returns.
     static thread_local std::string text;
@@ -657,8 +887,7 @@ bool drag_provide_trampoline(mv_widget *source, mv_drag_data *data, uint32_t *ac
     static thread_local std::vector<const char *> ptrs;
     bool start = false;
     call_python(cb, [&] {
-        nb::handle app_obj = nb::find(cb->app);
-        nb::object r = cb->fn(Widget(nb::borrow(app_obj), cb->app, source));
+        nb::object r = cb->fn();
         if (r.is_none()) {
             return;
         }
@@ -681,23 +910,20 @@ bool drag_provide_trampoline(mv_widget *source, mv_drag_data *data, uint32_t *ac
     return start;
 }
 
-void drag_finished_trampoline(mv_widget *source, uint32_t action, void *userdata) {
+void drag_finished_trampoline(mv_widget *, uint32_t action, void *userdata) {
     auto *cb = static_cast<Callback *>(userdata);
     if (!cb->fn2.is_valid() || cb->fn2.is_none()) {
         return;
     }
-    call_python(cb, [&] {
-        nb::handle app_obj = nb::find(cb->app);
-        cb->fn2(Widget(nb::borrow(app_obj), cb->app, source), action);
-    });
+    call_python(cb, [&] { cb->fn2(action); });
 }
 
-uint32_t drop_trampoline(mv_widget *target, const mv_drop_event *ev, void *userdata) {
+uint32_t drop_trampoline(mv_widget *, const mv_drop_event *ev, void *userdata) {
     auto *cb = static_cast<Callback *>(userdata);
     uint32_t answer = MV_DRAG_ACTION_NONE;
     call_python(cb, [&] {
-        nb::handle app_obj = nb::find(cb->app);
-        nb::object app_ref = nb::borrow(app_obj);
+        // The App's Python object is alive while its widgets call back.
+        nb::object app_ref = nb::borrow(nb::find(cb->app));
         nb::dict d;
         d["type"] = ev->type;
         d["x"] = ev->position.x;
@@ -720,7 +946,7 @@ uint32_t drop_trampoline(mv_widget *target, const mv_drop_event *ev, void *userd
             }
             d["files"] = files;
         }
-        nb::object r = cb->fn(Widget(app_ref, cb->app, target), d);
+        nb::object r = cb->fn(d);
         answer = r.is_none() ? static_cast<uint32_t>(MV_DRAG_ACTION_NONE) : nb::cast<uint32_t>(r);
     });
     return answer;
@@ -739,7 +965,9 @@ void ui_dialog_trampoline(const mv_dialog_result *r, void *userdata) {
         d["filter_index"] = r->filter_index;
         d["button"] = r->button;
         d["backend"] = std::string(r->backend != nullptr ? r->backend : "");
-        cb->fn(d);
+        const nb::object fn = cb->fn;
+        cb->app->retire(cb); // runs once
+        fn(d);
     });
 }
 
@@ -779,128 +1007,6 @@ NB_MODULE(_miyov, m) {
     nb::module_ core = m.def_submodule("core", "Library mode (Layer 1).");
     miyov_py::register_core(core);
 
-    // ---- constants ----
-    auto kind = m.def_submodule("Kind", "Widget kinds (enum mv_widget_kind).");
-    const std::pair<const char *, uint32_t> kinds[] = {
-        {"COLUMN", MV_WIDGET_COLUMN},           {"ROW", MV_WIDGET_ROW},
-        {"BUTTON", MV_WIDGET_BUTTON},           {"LABEL", MV_WIDGET_LABEL},
-        {"TEXT_INPUT", MV_WIDGET_TEXT_INPUT},   {"CHECKBOX", MV_WIDGET_CHECKBOX},
-        {"TOGGLE", MV_WIDGET_TOGGLE},           {"SLIDER", MV_WIDGET_SLIDER},
-        {"SCROLL_VIEW", MV_WIDGET_SCROLL_VIEW}, {"LIST_VIEW", MV_WIDGET_LIST_VIEW},
-        {"DROPDOWN", MV_WIDGET_DROPDOWN},       {"MODAL", MV_WIDGET_MODAL},
-        {"CONTEXT_MENU", MV_WIDGET_CONTEXT_MENU}, {"RADIO_GROUP", MV_WIDGET_RADIO_GROUP},
-        {"TAB_VIEW", MV_WIDGET_TAB_VIEW},       {"PROGRESS_BAR", MV_WIDGET_PROGRESS_BAR},
-        {"TOOLTIP", MV_WIDGET_TOOLTIP},         {"TREE_VIEW", MV_WIDGET_TREE_VIEW},
-        {"MENU_BAR", MV_WIDGET_MENU_BAR},       {"MENU", MV_WIDGET_MENU},
-        {"SPIN_BOX", MV_WIDGET_SPIN_BOX},       {"NUMBER_INPUT", MV_WIDGET_NUMBER_INPUT},
-        {"TEXT_AREA", MV_WIDGET_TEXT_AREA},     {"SPLITTER", MV_WIDGET_SPLITTER},
-        {"IMAGE", MV_WIDGET_IMAGE},             {"TABLE", MV_WIDGET_TABLE},
-        {"DATE_PICKER", MV_WIDGET_DATE_PICKER}, {"COLOR_PICKER", MV_WIDGET_COLOR_PICKER},
-    };
-    for (const auto &k : kinds) {
-        kind.attr(k.first) = k.second;
-    }
-
-    auto sig = m.def_submodule("WidgetEvent", "Widget notifications (enum mv_widget_event).");
-    sig.attr("ACTIVATE") = static_cast<uint32_t>(MV_WIDGET_EVENT_ACTIVATE);
-    sig.attr("CHANGE") = static_cast<uint32_t>(MV_WIDGET_EVENT_CHANGE);
-    sig.attr("SUBMIT") = static_cast<uint32_t>(MV_WIDGET_EVENT_SUBMIT);
-    sig.attr("CLOSE") = static_cast<uint32_t>(MV_WIDGET_EVENT_CLOSE);
-    sig.attr("FOCUS") = static_cast<uint32_t>(MV_WIDGET_EVENT_FOCUS);
-    sig.attr("DOCK") = static_cast<uint32_t>(MV_WIDGET_EVENT_DOCK);
-
-    auto mod = m.def_submodule("Mod", "Modifier flags (enum mv_modifier_flags).");
-    mod.attr("SHIFT") = static_cast<uint32_t>(MV_MOD_SHIFT);
-    mod.attr("CTRL") = static_cast<uint32_t>(MV_MOD_CTRL);
-    mod.attr("ALT") = static_cast<uint32_t>(MV_MOD_ALT);
-    mod.attr("SUPER") = static_cast<uint32_t>(MV_MOD_SUPER);
-
-    auto key = m.def_submodule("Key", "Physical keys (enum mv_key).");
-    for (uint32_t i = 0; i < 26; ++i) {
-        const char name[2] = {static_cast<char>('A' + i), '\0'};
-        key.attr(name) = static_cast<uint32_t>(MV_KEY_A + i);
-    }
-    for (uint32_t i = 1; i <= 9; ++i) {
-        const std::string name = "D" + std::to_string(i);
-        key.attr(name.c_str()) = static_cast<uint32_t>(MV_KEY_1 + i - 1);
-    }
-    key.attr("D0") = static_cast<uint32_t>(MV_KEY_0);
-    for (uint32_t i = 1; i <= 12; ++i) {
-        const std::string name = "F" + std::to_string(i);
-        key.attr(name.c_str()) = static_cast<uint32_t>(MV_KEY_F1 + i - 1);
-    }
-    const std::pair<const char *, uint32_t> keys[] = {
-        {"ENTER", MV_KEY_ENTER},         {"ESCAPE", MV_KEY_ESCAPE},       {"BACKSPACE", MV_KEY_BACKSPACE},
-        {"TAB", MV_KEY_TAB},             {"SPACE", MV_KEY_SPACE},         {"INSERT", MV_KEY_INSERT},
-        {"DELETE", MV_KEY_DELETE},       {"HOME", MV_KEY_HOME},           {"END", MV_KEY_END},
-        {"PAGE_UP", MV_KEY_PAGE_UP},     {"PAGE_DOWN", MV_KEY_PAGE_DOWN}, {"LEFT", MV_KEY_LEFT},
-        {"RIGHT", MV_KEY_RIGHT},         {"UP", MV_KEY_UP},               {"DOWN", MV_KEY_DOWN},
-        {"LEFT_ALT", MV_KEY_LEFT_ALT},   {"KP_ENTER", MV_KEY_KP_ENTER},   {"KP_MULTIPLY", MV_KEY_KP_MULTIPLY},
-        {"MINUS", MV_KEY_MINUS},         {"EQUAL", MV_KEY_EQUAL},         {"COMMA", MV_KEY_COMMA},
-        {"PERIOD", MV_KEY_PERIOD},       {"SLASH", MV_KEY_SLASH},
-    };
-    for (const auto &k : keys) {
-        key.attr(k.first) = k.second;
-    }
-
-    auto menu_flag = m.def_submodule("MenuItem", "Menu item flags (enum mv_menu_item_flags).");
-    menu_flag.attr("DISABLED") = static_cast<uint32_t>(MV_MENU_ITEM_DISABLED);
-    menu_flag.attr("CHECKABLE") = static_cast<uint32_t>(MV_MENU_ITEM_CHECKABLE);
-    menu_flag.attr("CHECKED") = static_cast<uint32_t>(MV_MENU_ITEM_CHECKED);
-
-    auto fit = m.def_submodule("ImageFit", "How an image fills its widget (enum mv_image_fit).");
-    fit.attr("CONTAIN") = static_cast<uint32_t>(MV_IMAGE_FIT_CONTAIN);
-    fit.attr("COVER") = static_cast<uint32_t>(MV_IMAGE_FIT_COVER);
-    fit.attr("STRETCH") = static_cast<uint32_t>(MV_IMAGE_FIT_STRETCH);
-    fit.attr("NONE") = static_cast<uint32_t>(MV_IMAGE_FIT_NONE);
-
-    auto chrome = m.def_submodule("Chrome", "Window chrome presets (enum mv_chrome_preset).");
-    chrome.attr("NATIVE") = static_cast<uint32_t>(MV_CHROME_NATIVE);
-    chrome.attr("MACOS") = static_cast<uint32_t>(MV_CHROME_MACOS);
-    chrome.attr("WIN11") = static_cast<uint32_t>(MV_CHROME_WIN11);
-    chrome.attr("LINUX") = static_cast<uint32_t>(MV_CHROME_LINUX);
-    chrome.attr("APP_DEFAULT") = static_cast<uint32_t>(MV_CHROME_APP_DEFAULT);
-
-    auto role = m.def_submodule("Role", "Accessibility roles (enum mv_a11y_role).");
-    const std::pair<const char *, uint32_t> roles[] = {
-        {"WINDOW", MV_A11Y_ROLE_WINDOW},       {"GROUP", MV_A11Y_ROLE_GROUP},
-        {"BUTTON", MV_A11Y_ROLE_BUTTON},       {"LABEL", MV_A11Y_ROLE_LABEL},
-        {"TEXT_INPUT", MV_A11Y_ROLE_TEXT_INPUT}, {"CHECKBOX", MV_A11Y_ROLE_CHECKBOX},
-        {"SLIDER", MV_A11Y_ROLE_SLIDER},       {"LIST", MV_A11Y_ROLE_LIST},
-        {"LIST_ITEM", MV_A11Y_ROLE_LIST_ITEM}, {"MENU", MV_A11Y_ROLE_MENU},
-        {"MENU_ITEM", MV_A11Y_ROLE_MENU_ITEM}, {"DIALOG", MV_A11Y_ROLE_DIALOG},
-        {"COMBO_BOX", MV_A11Y_ROLE_COMBO_BOX}, {"MULTILINE_TEXT_INPUT", MV_A11Y_ROLE_MULTILINE_TEXT_INPUT},
-        {"TAB_LIST", MV_A11Y_ROLE_TAB_LIST},   {"TAB", MV_A11Y_ROLE_TAB},
-        {"TAB_PANEL", MV_A11Y_ROLE_TAB_PANEL}, {"PROGRESS_BAR", MV_A11Y_ROLE_PROGRESS_BAR},
-        {"TOOLTIP", MV_A11Y_ROLE_TOOLTIP},     {"TREE", MV_A11Y_ROLE_TREE},
-        {"TREE_ITEM", MV_A11Y_ROLE_TREE_ITEM}, {"MENU_BAR", MV_A11Y_ROLE_MENU_BAR},
-        {"SPIN_BUTTON", MV_A11Y_ROLE_SPIN_BUTTON}, {"SPLITTER", MV_A11Y_ROLE_SPLITTER},
-        {"IMAGE", MV_A11Y_ROLE_IMAGE},         {"TABLE", MV_A11Y_ROLE_TABLE},
-        {"ROW", MV_A11Y_ROLE_ROW},             {"CELL", MV_A11Y_ROLE_CELL},
-        {"COLUMN_HEADER", MV_A11Y_ROLE_COLUMN_HEADER}, {"GRID", MV_A11Y_ROLE_GRID},
-        {"GRID_CELL", MV_A11Y_ROLE_GRID_CELL},
-    };
-    for (const auto &r : roles) {
-        role.attr(r.first) = r.second;
-    }
-    auto st = m.def_submodule("State", "Accessibility state flags.");
-    st.attr("FOCUSABLE") = static_cast<uint32_t>(MV_A11Y_STATE_FOCUSABLE);
-    st.attr("DISABLED") = static_cast<uint32_t>(MV_A11Y_STATE_DISABLED);
-    st.attr("CHECKED") = static_cast<uint32_t>(MV_A11Y_STATE_CHECKED);
-    st.attr("EXPANDED") = static_cast<uint32_t>(MV_A11Y_STATE_EXPANDED);
-    st.attr("HIDDEN") = static_cast<uint32_t>(MV_A11Y_STATE_HIDDEN);
-    st.attr("SELECTED") = static_cast<uint32_t>(MV_A11Y_STATE_SELECTED);
-    st.attr("MODAL") = static_cast<uint32_t>(MV_A11Y_STATE_MODAL);
-    st.attr("EXPANDABLE") = static_cast<uint32_t>(MV_A11Y_STATE_EXPANDABLE);
-    auto act = m.def_submodule("Action", "Accessibility actions.");
-    act.attr("CLICK") = static_cast<uint32_t>(MV_A11Y_ACTION_CLICK);
-    act.attr("FOCUS") = static_cast<uint32_t>(MV_A11Y_ACTION_FOCUS);
-    act.attr("INCREMENT") = static_cast<uint32_t>(MV_A11Y_ACTION_INCREMENT);
-    act.attr("DECREMENT") = static_cast<uint32_t>(MV_A11Y_ACTION_DECREMENT);
-    act.attr("SET_VALUE") = static_cast<uint32_t>(MV_A11Y_ACTION_SET_VALUE);
-    act.attr("EXPAND") = static_cast<uint32_t>(MV_A11Y_ACTION_EXPAND);
-    act.attr("COLLAPSE") = static_cast<uint32_t>(MV_A11Y_ACTION_COLLAPSE);
-
     // ---- App ----
     nb::class_<App> app_cls(m, "App", "The application: owns windows and runs the loop (mv_app).",
                             nb::type_slots(gc_slots<App>()));
@@ -912,6 +1018,21 @@ NB_MODULE(_miyov, m) {
              nb::arg("name") = "MiyovUI", nb::arg("chrome") = static_cast<uint32_t>(MV_CHROME_NATIVE),
              nb::arg("theme") = "")
         .def("run", &App::run, "Run the loop until quit() or the last window closes (GIL released).")
+        .def("step", &App::step, nb::arg("timeout_ms") = 0U,
+             "One turn of the loop, waiting at most timeout_ms (GIL released): None to go on, else the exit code.")
+        .def("post",
+             [](App &a, nb::object fn) {
+                 mv_app *p = a.get();
+                 Callback *cb = a.keep(std::move(fn));
+                 const mv_result r = mv_app_post(p, once_trampoline, cb);
+                 if (r != MV_OK) {
+                     a.retire(cb);
+                 }
+                 check(r, "mv_app_post");
+             },
+             "Thread-safe: run fn() on the UI thread soon.")
+        .def_prop_ro("callback_count", &App::callback_count, "Python callables the App keeps (tests).")
+        .def_prop_ro("alive", &App::alive)
         .def("quit", &App::quit, nb::arg("exit_code") = 0)
         .def("destroy", &App::destroy, "Destroy every window and widget now.")
         .def("set_theme", [](App &a, const std::string &t) { check(mv_app_set_theme(a.get(), t.c_str()), "set_theme"); })
@@ -919,19 +1040,38 @@ NB_MODULE(_miyov, m) {
         .def("set_dark", [](App &a, bool dark) {
             check(mv_app_set_color_scheme(a.get(), dark ? MV_COLOR_SCHEME_DARK : MV_COLOR_SCHEME_LIGHT), "set_color_scheme");
         })
+        .def_prop_ro("is_dark", [](App &a) { return mv_app_get_color_scheme(a.get()) == MV_COLOR_SCHEME_DARK; })
+        .def("register_font", [](App &a, const std::string &family, const std::string &path) {
+            check(mv_font_register_file(mv_app_text_context(a.get()), family.c_str(), path.c_str()),
+                  "mv_font_register_file");
+        }, nb::arg("family"), nb::arg("path"))
+        .def("register_font_data", [](App &a, const std::string &family, const nb::bytes &data) {
+            check(mv_font_register_memory(mv_app_text_context(a.get()), family.c_str(), data.c_str(), data.size()),
+                  "mv_font_register_memory");
+        }, nb::arg("family"), nb::arg("data"))
         .def("set_font_family", [](App &a, const std::string &f) {
             check(mv_app_set_font_family(a.get(), f.c_str()), "set_font_family");
         })
         .def("add_timer",
              [](App &a, uint32_t delay_ms, uint32_t interval_ms, nb::object fn) {
-                 Callback *cb = a.keep(std::move(fn));
+                 mv_app *p = a.get();
+                 Callback *cb = a.keep(std::move(fn), &timer_owner);
                  uint32_t id = 0;
-                 check(mv_app_add_timer(a.get(), delay_ms, interval_ms, task_trampoline, cb, &id), "add_timer");
+                 const mv_result r = mv_app_add_timer(p, delay_ms, interval_ms,
+                                                      interval_ms == 0U ? once_trampoline : task_trampoline, cb, &id);
+                 if (r != MV_OK) {
+                     a.retire(cb);
+                 }
+                 check(r, "add_timer");
+                 cb->slot = id;
                  return id;
              },
              nb::arg("delay_ms"), nb::arg("interval_ms"), nb::arg("callback"),
              "Call `callback()` after delay_ms, then every interval_ms if non-zero.")
-        .def("remove_timer", [](App &a, uint32_t id) { check(mv_app_remove_timer(a.get(), id), "remove_timer"); })
+        .def("remove_timer", [](App &a, uint32_t id) {
+            check(mv_app_remove_timer(a.get(), id), "remove_timer");
+            a.retire(&timer_owner, id);
+        })
         // ---- Phase 5 ----
         .def_prop_ro("windows", [](nb::object self) {
             App &a = nb::cast<App &>(self);
@@ -968,12 +1108,15 @@ NB_MODULE(_miyov, m) {
                  d.filters = f.empty() ? nullptr : f.data();
                  d.filter_count = static_cast<uint32_t>(f.size());
                  d.filter_index = filter_index;
-                 Callback *cb = a.keep(std::move(callback));
                  mv_ui_window *pw = parent && *parent != nullptr ? (*parent)->get() : nullptr;
+                 Callback *cb = a.keep(std::move(callback));
                  mv_result r = MV_OK;
                  {
                      nb::gil_scoped_release release; // a built-in dialog lays out its window
                      r = mv_ui_file_dialog_show(a.get(), pw, &d, ui_dialog_trampoline, cb);
+                 }
+                 if (r != MV_OK) {
+                     a.retire(cb);
                  }
                  a.raise_pending();
                  check(r, "mv_ui_file_dialog_show");
@@ -995,12 +1138,15 @@ NB_MODULE(_miyov, m) {
                  d.icon = icon;
                  d.buttons = buttons;
                  d.default_button = default_button;
-                 Callback *cb = a.keep(std::move(callback));
                  mv_ui_window *pw = parent && *parent != nullptr ? (*parent)->get() : nullptr;
+                 Callback *cb = a.keep(std::move(callback));
                  mv_result r = MV_OK;
                  {
                      nb::gil_scoped_release release;
                      r = mv_ui_message_box_show(a.get(), pw, &d, ui_dialog_trampoline, cb);
+                 }
+                 if (r != MV_OK) {
+                     a.retire(cb);
                  }
                  a.raise_pending();
                  check(r, "mv_ui_message_box_show");
@@ -1017,10 +1163,15 @@ NB_MODULE(_miyov, m) {
     win_cls
         .def("__init__",
              [](Window *self, nb::object app, const std::string &title, int32_t width, int32_t height,
-                uint32_t chrome_preset, bool hidden) { new (self) Window(app, title, width, height, chrome_preset, hidden); },
+                uint32_t chrome_preset, uint32_t flags) {
+                 new (self) Window(app, title, width, height, chrome_preset, flags);
+             },
              nb::arg("app"), nb::arg("title") = "", nb::arg("width") = 800, nb::arg("height") = 600,
-             nb::arg("chrome") = static_cast<uint32_t>(MV_CHROME_APP_DEFAULT), nb::arg("hidden") = false)
+             nb::arg("chrome") = static_cast<uint32_t>(MV_CHROME_APP_DEFAULT), nb::arg("flags") = static_cast<uint32_t>(MV_WINDOW_RESIZABLE))
         .def_prop_ro("root", &Window::root)
+        .def_prop_ro("id", &Window::id)
+        .def_prop_ro("app", [](Window &w) { return w.app_obj(); })
+        .def("reset_frame_stats", [](Window &w) { mv_ui_window_reset_frame_stats(w.get()); })
         .def("show", &Window::show)
         .def("destroy", &Window::destroy)
         .def("update", &Window::update, "Lay out and paint pending damage now (GIL released).")
@@ -1143,15 +1294,17 @@ NB_MODULE(_miyov, m) {
         })
         .def("set_tooltip", [](Widget &w, std::optional<std::string> t) {
             mv_widget *p = w.get();
+            std::vector<mv_widget *> gone;
             if (!t || t->empty()) {
                 for (size_t i = 0; i < mv_widget_child_count(p); ++i) {
                     mv_widget *c = mv_widget_child_at(p, i);
                     if (mv_widget_get_kind(c) == MV_WIDGET_TOOLTIP) {
-                        w.app()->forget_tree(c);
+                        App::collect(c, gone);
                     }
                 }
             }
             check(mv_widget_set_tooltip(p, t ? t->c_str() : nullptr), "set_tooltip");
+            w.app()->forget(gone);
         })
         .def("set_range", [](Widget &w, double mn, double mx, double step) {
             check(mv_widget_set_range(w.get(), mn, mx, step), "set_range");
@@ -1184,16 +1337,20 @@ NB_MODULE(_miyov, m) {
         .def("set_context_menu", [](Widget &w, std::optional<Widget> menu) {
             check(mv_widget_set_context_menu(w.get(), menu ? menu->get() : nullptr), "set_context_menu");
         })
+        .def_prop_ro("id", &Widget::id)
+        .def_prop_ro("app", [](Widget &w) { return w.app_obj(); })
+        .def_prop_rw("peer", &Widget::object, &Widget::set_object, nb::arg("peer").none(),
+                     "The miyov.Widget that stands for this widget.")
+        .def("set_layout", &Widget::set_layout, nb::arg("fields"),
+             "Set mv_layout_style fields; the others go back to the widget's own.")
         .def("scroll_into_view", [](Widget &w) { check(mv_widget_scroll_into_view(w.get()), "scroll_into_view"); })
         .def("connect", &connect, nb::arg("signal"), nb::arg("callback"),
-             "Call `callback(widget)` on the signal; returns a connection id.")
-        .def("disconnect", [](Widget &w, uint32_t id) { check(mv_widget_disconnect(w.get(), id), "disconnect"); })
-        .def("on_activate", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_ACTIVATE, std::move(fn)); return w; })
-        .def("on_change", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_CHANGE, std::move(fn)); return w; })
-        .def("on_submit", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_SUBMIT, std::move(fn)); return w; })
-        .def("on_close", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_CLOSE, std::move(fn)); return w; })
+             "Call `callback()` on the event (enum mv_widget_event); returns a connection id.")
+        .def("disconnect", [](Widget &w, uint32_t id) {
+            check(mv_widget_disconnect(w.get(), id), "mv_widget_disconnect");
+            w.app()->retire(w.get(), SLOT_CONNECTION | id);
+        })
         // ---- Phase 5: windows, pop-outs, drag and drop ----
-        .def("on_dock", [](Widget &w, nb::object fn) { connect(w, MV_WIDGET_EVENT_DOCK, std::move(fn)); return w; })
         .def_prop_ro("window", [](Widget &w) { return wrap_window(w.app_obj(), w.app(), mv_widget_window(w.get())); })
         .def("reparent", [](Widget &w, Widget &parent, int64_t index) {
             mv_widget *c = w.get();
@@ -1243,12 +1400,13 @@ NB_MODULE(_miyov, m) {
         .def("set_drag_source", [](Widget &w, nb::object provide, nb::object finished) {
             if (provide.is_none()) {
                 check(mv_widget_set_drag_source(w.get(), nullptr), "mv_widget_set_drag_source");
+                w.app()->retire(w.get(), SLOT_DRAG);
                 return;
             }
             if (!PyCallable_Check(provide.ptr()) || (!finished.is_none() && !PyCallable_Check(finished.ptr()))) {
                 throw nb::type_error("set_drag_source: provide and finished must be callable");
             }
-            Callback *cb = w.app()->keep(std::move(provide));
+            Callback *cb = w.app()->keep(std::move(provide), w.get(), SLOT_DRAG);
             cb->fn2 = std::move(finished);
             mv_drag_source_desc d{};
             d.struct_size = sizeof(d);
@@ -1257,19 +1415,20 @@ NB_MODULE(_miyov, m) {
             d.userdata = cb;
             check(mv_widget_set_drag_source(w.get(), &d), "mv_widget_set_drag_source");
         }, nb::arg("provide").none(), nb::arg("finished") = nb::none(),
-           "provide(widget) -> None or (text, files, actions); finished(widget, action).")
+           "provide() -> None or (text, files, actions); finished(action).")
         .def("set_drop_target", [](Widget &w, uint32_t formats, nb::object fn) {
             if (formats == 0U || fn.is_none()) {
                 check(mv_widget_set_drop_target(w.get(), 0U, nullptr, nullptr), "mv_widget_set_drop_target");
+                w.app()->retire(w.get(), SLOT_DROP);
                 return;
             }
             if (!PyCallable_Check(fn.ptr())) {
                 throw nb::type_error("set_drop_target: callback must be callable");
             }
-            Callback *cb = w.app()->keep(std::move(fn));
+            Callback *cb = w.app()->keep(std::move(fn), w.get(), SLOT_DROP);
             check(mv_widget_set_drop_target(w.get(), formats, drop_trampoline, cb), "mv_widget_set_drop_target");
         }, nb::arg("formats"), nb::arg("callback").none(),
-           "callback(widget, event: dict) -> action (miyov.core.DragAction) for ENTER/OVER/DROP.")
+           "callback(event: dict) -> action (miyov.core.DragAction) for ENTER/OVER/DROP.")
         .def("start_keyboard_drag", [](Widget &w) {
             mv_widget *c = w.get();
             mv_result r = MV_OK;
@@ -1284,10 +1443,21 @@ NB_MODULE(_miyov, m) {
              "This widget's accessibility node, as a dict.")
         // ListView
         .def("set_list_source", [](Widget &w, size_t count, nb::object fn) {
-            Callback *cb = w.app()->keep(std::move(fn));
+            Callback *cb = w.app()->keep(std::move(fn), w.get(), SLOT_SOURCE);
             check(mv_list_view_set_source(w.get(), count, list_trampoline, cb), "set_list_source");
         }, nb::arg("count"), nb::arg("text_fn"), "Rows come from `text_fn(index) -> str` (only rows on screen).")
         .def("list_scroll_to", [](Widget &w, size_t row) { check(mv_list_view_scroll_to(w.get(), row), "list_scroll_to"); })
+        .def("set_list_items", [](Widget &w, const std::vector<std::string> &items) {
+            std::vector<std::vector<std::string>> rows;
+            rows.reserve(items.size());
+            for (const std::string &i : items) {
+                rows.push_back({i});
+            }
+            w.set_cells(std::move(rows), false);
+        }, nb::arg("items"), "Rows copied from a list; painting them needs no Python.")
+        .def("set_table_rows", [](Widget &w, std::vector<std::vector<std::string>> rows) {
+            w.set_cells(std::move(rows), true);
+        }, nb::arg("rows"), "Cells copied from lists; painting them needs no Python.")
         // TabView
         .def("add_page", [](Widget &w, const std::string &title) {
             mv_widget *page = nullptr;
@@ -1361,7 +1531,7 @@ NB_MODULE(_miyov, m) {
         }, nb::arg("title"), nb::arg("width") = 0.0f)
         .def_prop_ro("column_count", [](Widget &w) { return mv_table_column_count(w.get()); })
         .def("set_table_source", [](Widget &w, size_t rows, nb::object fn) {
-            Callback *cb = w.app()->keep(std::move(fn));
+            Callback *cb = w.app()->keep(std::move(fn), w.get(), SLOT_SOURCE);
             check(mv_table_set_source(w.get(), rows, table_trampoline, cb), "set_table_source");
         }, nb::arg("rows"), nb::arg("text_fn"), "Cells come from `text_fn(row, column) -> str` (only rows on screen).")
         .def("table_scroll_to", [](Widget &w, size_t row) { check(mv_table_scroll_to(w.get(), row), "table_scroll_to"); })

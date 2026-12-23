@@ -1,37 +1,36 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 The MiyovUI Authors
-"""Hot reload for MiyovUI apps written in Python.
+"""Hot reload: see a change as soon as you save the file.
 
-Put the UI in a function of its own module, ``build(root)``, and let
-:func:`hot_reload` rebuild it whenever you save the file::
+Put the widgets in a function ``build(window)`` of a module of its own::
 
     # ui.py
-    import miyov
+    import miyov as mv
 
-    def build(root):
-        root.add(miyov.Kind.LABEL, "Hello")
-        root.add(miyov.Kind.BUTTON, "Click me")
+    def build(window):
+        mv.Label("Hello")
+        mv.Button("Click me")
 
     # main.py
-    import miyov, miyov.reload, ui
+    import miyov as mv
+    import miyov.reload
+    import ui
 
-    app = miyov.App("Demo")
-    win = miyov.Window(app, "Demo", 640, 480)
-    ui.build(win.root)
-    miyov.reload.hot_reload(app, win, ui)   # edit ui.py and save
+    app = mv.App("Demo")
+    window = mv.Window("Demo", 640, 480)
+    with window:
+        ui.build(window)
+    miyov.reload.hot_reload(window, ui)  # now edit ui.py and save it
     app.run()
 
 Or without a main.py: ``python -m miyov.reload ui.py`` opens a window and
-calls ``ui.build(root)`` (and ``ui.setup(app, window)`` first, if the
-module has one).
+builds it, after calling ``ui.setup(app, window)`` if there is one.
 
-Files are watched with ``miyov.core.file_watch_add`` (inotify on Linux,
-ReadDirectoryChangesW on Windows: one helper thread asleep in the kernel,
-so watching costs no wakeups while nothing changes). Saves are coalesced
-over 100 ms. A reload that fails (a syntax error, an exception in
-``build``) prints the traceback and keeps the app running: the previous
-UI stays if the module did not import, or an error label shows what went
-wrong if ``build`` failed half way.
+Files are watched by the system, which costs nothing while they do not
+change, and saves within 100 ms count as one. When a reload fails, the
+traceback is printed and the app goes on: with the old widgets if the
+module could not be imported, or with the error in the window if ``build``
+failed.
 """
 
 from __future__ import annotations
@@ -42,20 +41,21 @@ import os
 import sys
 import traceback
 import types
-from typing import Callable, Iterable, Optional, Union
+from typing import Callable, Iterable, List, Optional, Sequence, Union
 
 from . import core as _core
-from ._miyov import App, Kind, Widget, Window
+from ._app import App, Window
+from ._widgets import Label
 
 __all__ = ["HotReloader", "hot_reload", "main"]
 
 
 class HotReloader:
-    """Watches files and rebuilds a window's UI from a module. Made by hot_reload()."""
+    """Watches files and rebuilds a window from a module; made by
+    ``hot_reload()``."""
 
-    def __init__(self, app: App, window: Window, module: types.ModuleType, build: str,
-                 paths: Iterable[str], on_reload: Optional[Callable[["HotReloader"], None]]):
-        self.app = app
+    def __init__(self, window: Window, module: types.ModuleType, build: str, paths: Iterable[str],
+                 on_reload: "Optional[Callable[[HotReloader], object]]") -> None:
         self.window = window
         self.module = module
         self.build_name = build
@@ -63,67 +63,58 @@ class HotReloader:
         self.reloads = 0
         self.failures = 0
         self.last_error: Optional[str] = None
-        self._watches = []
-        self._paths = []
-        for p in paths:
-            p = os.path.abspath(p)
-            if p in self._paths:
-                continue
-            self._paths.append(p)
-            self._watches.append(_core.file_watch_add(p, self._changed))
-
-    @property
-    def paths(self):
-        """The files and folders watched."""
-        return list(self._paths)
+        self.paths: List[str] = []
+        self._watches: List[int] = []
+        for path in map(os.path.abspath, paths):
+            if path not in self.paths:
+                self.paths.append(path)
+                self._watches.append(_core.file_watch_add(path, self._changed))
 
     @property
     def watching(self) -> bool:
         return bool(self._watches)
 
     def stop(self) -> None:
-        """Stop watching (also when the App goes away)."""
-        for w in self._watches:
+        """Stop watching."""
+        for watch in self._watches:
             try:
-                _core.file_watch_remove(w)
-            except (KeyError, RuntimeError):
-                pass
+                _core.file_watch_remove(watch)
+            except (KeyError, ValueError, RuntimeError):
+                pass  # the last window is gone, and the watches with it
         self._watches = []
 
     def _changed(self, path: str) -> None:
-        if not self._watches:
-            return
-        if not self.app.windows or not self.window.is_open:
+        if not self.window.is_open:
             self.stop()
-            return
-        self.reload()
+        elif self._watches:
+            self.reload()
 
     def reload(self) -> bool:
-        """Re-import the module and rebuild the UI now; True if it worked."""
+        """Import the module again and rebuild the window now; True if that
+        worked."""
         try:
             self.module = importlib.reload(self.module)
-        except Exception:  # noqa: BLE001 - keep the app alive and the old UI shown
-            self._failed("reloading " + getattr(self.module, "__name__", "?"))
+        except Exception:  # keep the app alive and the old widgets shown
+            self._failed(f"reloading {self.module.__name__}")
             return False
         build = getattr(self.module, self.build_name, None)
         if not callable(build):
-            self.last_error = f"{self.module.__name__} has no {self.build_name}(root)"
+            self.last_error = f"{self.module.__name__} has no {self.build_name}(window)"
             self.failures += 1
             print("miyov.reload: " + self.last_error, file=sys.stderr)
             return False
+        focus = _focus_path(self.window)
         root = self.window.root
-        focus_path = _focus_path(self.window)
-        for child in root.children:
-            child.destroy()
+        root.clear()
         try:
-            build(root)
-        except Exception:  # noqa: BLE001
-            self._failed(f"{self.module.__name__}.{self.build_name}(root)")
-            for child in root.children:
-                child.destroy()
-            root.add(Kind.LABEL, "Reload failed:\n" + (self.last_error or ""))
+            with self.window:
+                build(self.window)
+        except Exception:
+            self._failed(f"{self.module.__name__}.{self.build_name}(window)")
+            root.clear()
+            Label(f"Reload failed:\n{self.last_error}", parent=root)
             return False
-        _restore_focus(root, focus_path)
+        _restore_focus(self.window, focus)
         self.window.update()
         self.reloads += 1
         self.last_error = None
@@ -137,47 +128,45 @@ class HotReloader:
         print(f"miyov.reload: {what} failed:\n{self.last_error}", file=sys.stderr)
 
 
-def _focus_path(window: Window):
-    """Child indexes from the root down to the focused widget, or None."""
-    f = window.focus
-    path = []
-    while f is not None and f.parent is not None:
-        siblings = f.parent.children
-        path.append(siblings.index(f) if f in siblings else 0)
-        f = f.parent
-    return list(reversed(path)) if path else None
+def _focus_path(window: Window) -> List[int]:
+    """Child indexes from the root down to the focused widget."""
+    path: List[int] = []
+    widget = window.focus
+    while widget is not None and widget.parent is not None:
+        siblings = widget.parent.children
+        path.append(siblings.index(widget) if widget in siblings else 0)
+        widget = widget.parent
+    return path[::-1]
 
 
-def _restore_focus(root: Widget, path) -> None:
-    if not path:
-        return
-    w = root
-    for i in path:
-        kids = w.children
-        if i >= len(kids):
+def _restore_focus(window: Window, path: Sequence[int]) -> None:
+    widget = window.root
+    for index in path:
+        children = widget.children
+        if index >= len(children):
             return
-        w = kids[i]
-    try:
-        w.focus()
-    except (ValueError, RuntimeError):
-        pass  # not focusable any more
+        widget = children[index]  # type: ignore[assignment]
+    if path:
+        try:
+            widget.focus()
+        except (ValueError, RuntimeError):
+            pass  # another widget now, which takes no focus
 
 
-def hot_reload(app: App, window: Window, module: Union[types.ModuleType, str], build: str = "build",
-               paths: Optional[Iterable[str]] = None,
-               on_reload: Optional[Callable[[HotReloader], None]] = None) -> HotReloader:
-    """Rebuild ``window.root`` with ``module.build(root)`` whenever the module's
-    file (or any of ``paths``) changes. Returns the HotReloader (keep it to
-    stop watching or to read ``reloads`` / ``last_error``)."""
+def hot_reload(window: Window, module: Union[types.ModuleType, str], *, build: str = "build",
+               paths: Iterable[str] = (),
+               on_reload: Optional[Callable[[HotReloader], object]] = None) -> HotReloader:
+    """Rebuild ``window`` with ``module.build(window)`` whenever the module's
+    file or one of ``paths`` changes."""
     if isinstance(module, str):
         module = importlib.import_module(module)
-    files = list(paths) if paths is not None else []
-    src = getattr(module, "__file__", None)
-    if src:
-        files.insert(0, src)
+    files = list(paths)
+    source = getattr(module, "__file__", None)
+    if source:
+        files.insert(0, source)
     if not files:
         raise ValueError("hot_reload: the module has no file; pass paths=")
-    return HotReloader(app, window, module, build, files, on_reload)
+    return HotReloader(window, module, build, files, on_reload)
 
 
 def _import_path(path: str) -> types.ModuleType:
@@ -189,27 +178,29 @@ def _import_path(path: str) -> types.ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot import {path}")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
-def main(argv=None) -> int:
-    """``python -m miyov.reload app.py [title]``: run app.build(root) with hot reload."""
-    argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0] in ("-h", "--help"):
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """python -m miyov.reload ui.py [title]: show ui.build(window) and
+    rebuild it whenever the file is saved."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args or args[0] in ("-h", "--help"):
         print(main.__doc__)
-        return 0 if argv else 2
-    module = _import_path(argv[0])
-    title = argv[1] if len(argv) > 1 else module.__name__
+        return 0 if args else 2
+    module = _import_path(args[0])
+    title = args[1] if len(args) > 1 else module.__name__
     app = App(title)
-    window = Window(app, title, 800, 600)
+    window = Window(title, 800, 600)
     setup = getattr(module, "setup", None)
     if callable(setup):
         setup(app, window)
-    module.build(window.root)
-    reloader = hot_reload(app, window, module)
+    with window:
+        module.build(window)
+    reloader = hot_reload(window, module)
     try:
         return app.run()
     finally:

@@ -27,10 +27,11 @@ option(MIYOV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 option(BUILD_SHARED_LIBS "Build Layer 1/2 modules as shared libraries" OFF)
 set(MIYOV_MAX_BINARY_BYTES "5000000" CACHE STRING "Ceiling for the stripped hello_window binary (bytes)")
 
-if(MIYOV_BUILD_PYTHON AND MIYOV_ENABLE_SANITIZERS)
+if(MIYOV_BUILD_PYTHON AND MIYOV_ENABLE_SANITIZERS
+   AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
     message(FATAL_ERROR
-        "MIYOV_BUILD_PYTHON and MIYOV_ENABLE_SANITIZERS cannot be combined: an ASan-instrumented "
-        "extension needs the sanitizer runtime preloaded into the Python interpreter.")
+        "MIYOV_BUILD_PYTHON and MIYOV_ENABLE_SANITIZERS can be combined only with GCC on Linux: an "
+        "ASan-instrumented extension needs the sanitizer runtime preloaded into the Python interpreter.")
 endif()
 if(MIYOV_BUILD_PYTHON AND NOT MIYOV_BUILD_FRAMEWORK)
     message(FATAL_ERROR "MIYOV_BUILD_PYTHON requires MIYOV_BUILD_FRAMEWORK=ON")

@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 The MiyovUI Authors
 //
-// `miyov.core` (Library mode, Layer 1) for Python: the caller-owned loop,
-// bare windows with drag and drop and owners, and the desktop services of
-// miyov/desktop.h (native dialogs, tray icons, notifications).
-//
-//   import miyov.core as mvc
-//   win = mvc.Window("Drop files here", 480, 320)
-//   win.set_drop_target(mvc.DragFormat.FILES)
-//   win.on_event(lambda e: e["type"] == mvc.Event.DROP and print(win.drop_files()))
-//   mvc.file_dialog(lambda r: print(r["paths"]), title="Open")
-//   while mvc.wait_events():
-//       pass
+// `miyov._miyov.core` (Library mode, Layer 1) for Python: the caller-owned
+// loop, windows, drawing, text, layout, and the desktop services of
+// miyov/desktop.h (dialogs, tray icons, notifications). Private: the public,
+// typed API is miyov/core.py.
 //
 // Built strictly on the public C11 headers. Every call that waits for or
 // dispatches events (poll_events, wait_events, start_drag, which runs the
@@ -29,17 +22,28 @@
 #include <miyov/desktop.h>
 #include <miyov/testing.h>
 #include <miyov/print.h>
+#include <miyov/render.h>
+#include <miyov/text.h>
 #include <miyov/window.h>
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+#include "layout_style.hpp"
 
 namespace nb = nanobind;
 
@@ -140,6 +144,51 @@ void loop_post(nb::object fn) {
     held.release(); // loop_task owns it now
 }
 
+// ---- frames on time -----------------------------------------------------------------------------
+
+// Recording a frame needs the GIL, which busy Python threads may hold up.
+// miyov.core.frames() therefore starts a frame early, and the finished frame
+// waits for its time here, where Python cannot delay it any more.
+struct PresentTime {
+    std::optional<double> due;
+    std::optional<double> slack;
+};
+
+PresentTime &present_time() {
+    static PresentTime t;
+    return t;
+}
+
+double clock_seconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Called without the GIL. The first canvas of the frame waits.
+void wait_for_present_time() {
+    PresentTime &t = present_time();
+    if (!t.due) {
+        return;
+    }
+    const double due = *std::exchange(t.due, std::nullopt);
+    t.slack = due - clock_seconds();
+    for (;;) {
+        const double left = due - clock_seconds();
+        if (left <= 0.0) {
+            return;
+        }
+#if defined(_WIN32)
+        // Sleeps end up to a millisecond late there.
+        if (left > 0.002) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } else {
+            std::this_thread::yield();
+        }
+#else
+        std::this_thread::sleep_for(std::chrono::duration<double>(left));
+#endif
+    }
+}
+
 // ---- events as dicts ----------------------------------------------------------------------------
 
 nb::dict event_dict(const mv_event &e) {
@@ -157,10 +206,37 @@ nb::dict event_dict(const mv_event &e) {
         d["button"] = e.data.mouse.button;
         d["pressed"] = e.data.mouse.pressed;
         d["modifiers"] = e.data.mouse.modifiers;
+        d["clicks"] = e.data.mouse.clicks;
+        break;
+    case MV_EVENT_MOUSE_WHEEL:
+        d["x"] = e.data.wheel.position.x;
+        d["y"] = e.data.wheel.position.y;
+        d["delta_x"] = e.data.wheel.delta_x;
+        d["delta_y"] = e.data.wheel.delta_y;
+        d["modifiers"] = e.data.wheel.modifiers;
+        break;
+    case MV_EVENT_PAINT:
+        d["damage"] = std::make_tuple(e.data.paint.damage.x, e.data.paint.damage.y, e.data.paint.damage.width,
+                                      e.data.paint.damage.height);
+        break;
+    case MV_EVENT_DPI_CHANGED:
+        d["scale"] = e.data.dpi.scale;
+        break;
+    case MV_EVENT_FOCUS:
+        d["focused"] = e.data.focus.focused;
+        break;
+    case MV_EVENT_WINDOW_STATE:
+        d["maximized"] = e.data.state.maximized;
+        d["minimized"] = e.data.state.minimized;
+        break;
+    case MV_EVENT_MOVE:
+        d["x"] = static_cast<float>(e.data.move.x);
+        d["y"] = static_cast<float>(e.data.move.y);
         break;
     case MV_EVENT_KEY:
         d["keycode"] = e.data.key.keycode;
         d["pressed"] = e.data.key.pressed;
+        d["repeat"] = e.data.key.repeat;
         d["modifiers"] = e.data.key.modifiers;
         break;
     case MV_EVENT_TEXT_INPUT:
@@ -206,15 +282,27 @@ struct DragStrings {
 
 // ---- Window -------------------------------------------------------------------------------------
 
+// Something that must go before the window it belongs to (a Canvas).
+class WindowPart {
+  public:
+    WindowPart() = default;
+    virtual ~WindowPart() = default;
+    WindowPart(const WindowPart &) = delete;
+    WindowPart &operator=(const WindowPart &) = delete;
+    virtual void window_gone() = 0;
+};
+
 class CoreWindow {
   public:
-    CoreWindow(const std::string &title, int32_t width, int32_t height, uint32_t flags, CoreWindow *owner) {
+    CoreWindow(const std::string &title, int32_t width, int32_t height, uint32_t flags, CoreWindow *owner,
+               uint32_t chrome) {
         mv_window_desc d{};
         d.struct_size = sizeof(d);
         d.title = title.c_str();
         d.width = width;
         d.height = height;
         d.flags = flags;
+        d.chrome = chrome;
         d.owner = owner != nullptr ? owner->get() : nullptr;
         mv_result r = MV_OK;
         {
@@ -234,7 +322,13 @@ class CoreWindow {
         }
         return w_;
     }
+    void attach(WindowPart *part) { parts_.push_back(part); }
+    void detach(WindowPart *part) { parts_.erase(std::remove(parts_.begin(), parts_.end(), part), parts_.end()); }
     void destroy() {
+        const std::vector<WindowPart *> parts = std::exchange(parts_, {});
+        for (WindowPart *part : parts) {
+            part->window_gone();
+        }
         if (w_ != nullptr) {
             mv_window_destroy(w_);
             w_ = nullptr;
@@ -303,14 +397,16 @@ class CoreWindow {
     static bool trampoline(const mv_event *ev, void *userdata) {
         auto *self = static_cast<CoreWindow *>(userdata);
         guarded([&] {
-            if (self->callback_.is_valid() && !self->callback_.is_none()) {
-                self->callback_(event_dict(*ev));
+            const nb::object fn = self->callback_; // it may destroy `self`
+            if (fn.is_valid() && !fn.is_none()) {
+                fn(event_dict(*ev));
             }
         });
         return true;
     }
 
     mv_window *w_ = nullptr;
+    std::vector<WindowPart *> parts_;
     nb::object callback_;
 };
 
@@ -452,13 +548,14 @@ class Tray {
     static void trampoline(const mv_tray_event *ev, void *userdata) {
         auto *self = static_cast<Tray *>(userdata);
         guarded([&] {
-            if (self->callback_.is_valid() && !self->callback_.is_none()) {
+            const nb::object fn = self->callback_; // it may destroy `self`
+            if (fn.is_valid() && !fn.is_none()) {
                 nb::dict d;
                 d["type"] = ev->type;
                 d["item_id"] = ev->item_id;
                 d["x"] = ev->x;
                 d["y"] = ev->y;
-                self->callback_(d);
+                fn(d);
             }
         });
     }
@@ -542,14 +639,7 @@ template <typename T> PyType_Slot *core_gc_slots() {
     return slots;
 }
 
-void set_constants(nb::module_ &m, const char *name, const char *doc,
-                   std::initializer_list<std::pair<const char *, uint32_t>> values) {
-    nb::module_ sub = m.def_submodule(name, doc);
-    for (const auto &v : values) {
-        sub.attr(v.first) = v.second;
-    }
-}
-
+#include "core_draw.inc"
 #include "core_phase6.inc"
 
 } // namespace
@@ -557,76 +647,15 @@ void set_constants(nb::module_ &m, const char *name, const char *doc,
 void register_core(nb::module_ &m) {
     m.doc() = "MiyovUI Library mode (Layer 1): caller-owned loop, windows, drag and drop, dialogs, tray, "
               "notifications.";
-    set_constants(m, "Event", "Window event types (enum mv_event_type).",
-                  {{"CLOSE_REQUESTED", MV_EVENT_CLOSE_REQUESTED},
-                   {"RESIZE", MV_EVENT_RESIZE},
-                   {"PAINT", MV_EVENT_PAINT},
-                   {"MOUSE_MOVE", MV_EVENT_MOUSE_MOVE},
-                   {"MOUSE_BUTTON", MV_EVENT_MOUSE_BUTTON},
-                   {"KEY", MV_EVENT_KEY},
-                   {"TEXT_INPUT", MV_EVENT_TEXT_INPUT},
-                   {"DRAG_ENTER", MV_EVENT_DRAG_ENTER},
-                   {"DRAG_OVER", MV_EVENT_DRAG_OVER},
-                   {"DRAG_LEAVE", MV_EVENT_DRAG_LEAVE},
-                   {"DROP", MV_EVENT_DROP},
-                   {"DRAG_FINISHED", MV_EVENT_DRAG_FINISHED}});
-    set_constants(m, "DragFormat", "What dragged data holds (enum mv_drag_format).",
-                  {{"TEXT", MV_DRAG_FORMAT_TEXT}, {"FILES", MV_DRAG_FORMAT_FILES}});
-    set_constants(m, "DragAction", "Drag and drop actions (enum mv_drag_action).",
-                  {{"NONE", MV_DRAG_ACTION_NONE},
-                   {"COPY", MV_DRAG_ACTION_COPY},
-                   {"MOVE", MV_DRAG_ACTION_MOVE},
-                   {"LINK", MV_DRAG_ACTION_LINK}});
-    set_constants(m, "FileDialog", "File dialog kinds (enum mv_file_dialog_kind).",
-                  {{"OPEN", MV_FILE_DIALOG_OPEN}, {"SAVE", MV_FILE_DIALOG_SAVE}, {"FOLDER", MV_FILE_DIALOG_FOLDER}});
-    set_constants(m, "MessageIcon", "Message box icons.",
-                  {{"INFO", MV_MESSAGE_INFO},
-                   {"WARNING", MV_MESSAGE_WARNING},
-                   {"ERROR", MV_MESSAGE_ERROR},
-                   {"QUESTION", MV_MESSAGE_QUESTION}});
-    set_constants(m, "MessageButtons", "Message box button sets.",
-                  {{"OK", MV_MESSAGE_BUTTONS_OK},
-                   {"OK_CANCEL", MV_MESSAGE_BUTTONS_OK_CANCEL},
-                   {"YES_NO", MV_MESSAGE_BUTTONS_YES_NO},
-                   {"YES_NO_CANCEL", MV_MESSAGE_BUTTONS_YES_NO_CANCEL}});
-    set_constants(m, "MessageButton", "The button that closed a message box.",
-                  {{"NONE", MV_MESSAGE_BUTTON_NONE},
-                   {"OK", MV_MESSAGE_BUTTON_OK},
-                   {"CANCEL", MV_MESSAGE_BUTTON_CANCEL},
-                   {"YES", MV_MESSAGE_BUTTON_YES},
-                   {"NO", MV_MESSAGE_BUTTON_NO}});
-    set_constants(m, "Result", "Result codes (mv_result) seen in dialog results.",
-                  {{"OK", static_cast<uint32_t>(MV_OK)}});
-    m.attr("Result").attr("CANCELLED") = static_cast<int32_t>(MV_ERROR_CANCELLED);
-    m.attr("Result").attr("UNSUPPORTED") = static_cast<int32_t>(MV_ERROR_UNSUPPORTED);
-    set_constants(m, "TrayEvent", "Tray icon events (enum mv_tray_event_type).",
-                  {{"ACTIVATE", MV_TRAY_EVENT_ACTIVATE},
-                   {"SECONDARY", MV_TRAY_EVENT_SECONDARY},
-                   {"MENU_ITEM", MV_TRAY_EVENT_MENU_ITEM},
-                   {"STATUS", MV_TRAY_EVENT_STATUS}});
-    set_constants(m, "TrayStatus", "Tray icon status (enum mv_tray_status).",
-                  {{"PENDING", MV_TRAY_STATUS_PENDING},
-                   {"VISIBLE", MV_TRAY_STATUS_VISIBLE},
-                   {"UNAVAILABLE", MV_TRAY_STATUS_UNAVAILABLE}});
-    set_constants(m, "TrayItem", "Tray menu item flags (enum mv_tray_item_flags).",
-                  {{"DISABLED", MV_TRAY_ITEM_DISABLED},
-                   {"CHECKABLE", MV_TRAY_ITEM_CHECKABLE},
-                   {"CHECKED", MV_TRAY_ITEM_CHECKED},
-                   {"SEPARATOR", MV_TRAY_ITEM_SEPARATOR}});
-    set_constants(m, "Notification", "Notification events (enum mv_notification_event_type).",
-                  {{"ACTIVATED", MV_NOTIFICATION_EVENT_ACTIVATED},
-                   {"ACTION", MV_NOTIFICATION_EVENT_ACTION},
-                   {"DISMISSED", MV_NOTIFICATION_EVENT_DISMISSED},
-                   {"FAILED", MV_NOTIFICATION_EVENT_FAILED}});
-    set_constants(m, "Urgency", "Notification urgency.",
-                  {{"LOW", MV_NOTIFICATION_LOW}, {"NORMAL", MV_NOTIFICATION_NORMAL}, {"CRITICAL", MV_NOTIFICATION_CRITICAL}});
-    set_constants(m, "WindowFlag", "Window flags (enum mv_window_flags).",
-                  {{"RESIZABLE", MV_WINDOW_RESIZABLE}, {"HIDDEN", MV_WINDOW_HIDDEN}});
-
     m.def("backend_name", [] { return std::string(mv_window_backend_name()); });
     m.def("poll_events", &poll_events, "Dispatch pending events without waiting (GIL released).");
     m.def("wait_events", &wait_events, nb::arg("timeout_ms") = UINT32_MAX,
           "Wait for events and dispatch them (GIL released). False when nothing keeps the loop alive.");
+    m.def("clock", &clock_seconds, "Seconds on the clock of present_at().");
+    m.def("present_at", [](double due) { present_time() = PresentTime{due, std::nullopt}; }, nb::arg("due"),
+          "The next Canvas.end() shows its frame at this time, not before.");
+    m.def("present_slack", [] { return std::exchange(present_time(), PresentTime{}).slack; },
+          "How long that frame was ready before its time (negative: late), None if there was none.");
     m.def("wake", [] { mv_wake_event_loop(); }, "Wake wait_events from another thread.");
     m.def("loop_post", &loop_post, nb::arg("fn"), "Thread-safe: run fn() on the UI thread soon.");
     m.def("loop_retain", [] { mv_loop_retain(); }, "Keep wait_events running with no window open.");
@@ -637,11 +666,12 @@ void register_core(nb::module_ &m) {
                            nb::type_slots(core_gc_slots<CoreWindow>()))
         .def("__init__",
              [](CoreWindow *self, const std::string &title, int32_t width, int32_t height, uint32_t flags,
-                std::optional<CoreWindow *> owner) {
-                 new (self) CoreWindow(title, width, height, flags, owner ? *owner : nullptr);
+                std::optional<CoreWindow *> owner, uint32_t chrome) {
+                 new (self) CoreWindow(title, width, height, flags, owner ? *owner : nullptr, chrome);
              },
              nb::arg("title") = "", nb::arg("width") = 640, nb::arg("height") = 480,
-             nb::arg("flags") = static_cast<uint32_t>(MV_WINDOW_RESIZABLE), nb::arg("owner") = nb::none())
+             nb::arg("flags") = static_cast<uint32_t>(MV_WINDOW_RESIZABLE), nb::arg("owner") = nb::none(),
+             nb::arg("chrome") = static_cast<uint32_t>(MV_CHROME_NATIVE))
         .def("destroy", &CoreWindow::destroy)
         .def_prop_ro("alive", &CoreWindow::alive)
         .def("on_event", &CoreWindow::on_event, nb::arg("callback").none(),
@@ -649,6 +679,76 @@ void register_core(nb::module_ &m) {
         .def("set_owner", &CoreWindow::set_owner, nb::arg("owner").none())
         .def("is_owned_by", [](const CoreWindow &w, const CoreWindow &o) { return w.owner_id() == o.id(); })
         .def_prop_ro("has_owner", [](const CoreWindow &w) { return w.owner_id() != 0U; })
+        .def_prop_ro("is_closed", [](const CoreWindow &w) { return !w.alive() || mv_window_is_closed(w.get()); })
+        .def("set_title", [](CoreWindow &w, const std::string &t) {
+            check_result(mv_window_set_title(w.get(), t.c_str()), "mv_window_set_title");
+        })
+        .def("set_chrome", [](CoreWindow &w, uint32_t c) {
+            check_result(mv_window_set_chrome(w.get(), c), "mv_window_set_chrome");
+        })
+        .def_prop_ro("size", [](const CoreWindow &w) {
+            int32_t width = 0;
+            int32_t height = 0;
+            check_result(mv_window_get_size(w.get(), &width, &height), "mv_window_get_size");
+            return std::make_pair(width, height);
+        })
+        .def_prop_ro("pixel_size", [](const CoreWindow &w) {
+            int32_t width = 0;
+            int32_t height = 0;
+            check_result(mv_window_get_pixel_size(w.get(), &width, &height), "mv_window_get_pixel_size");
+            return std::make_pair(width, height);
+        })
+        .def_prop_ro("scale", [](const CoreWindow &w) { return mv_window_get_dpi_scale(w.get()); })
+        .def("show", [](CoreWindow &w) { check_result(mv_window_show(w.get()), "mv_window_show"); })
+        .def("minimize", [](CoreWindow &w) { check_result(mv_window_minimize(w.get()), "mv_window_minimize"); })
+        .def("maximize", [](CoreWindow &w) { check_result(mv_window_maximize(w.get()), "mv_window_maximize"); })
+        .def("restore", [](CoreWindow &w) { check_result(mv_window_restore(w.get()), "mv_window_restore"); })
+        .def("activate", [](CoreWindow &w) { check_result(mv_window_activate(w.get()), "mv_window_activate"); })
+        .def_prop_ro("is_maximized", [](const CoreWindow &w) { return mv_window_is_maximized(w.get()); })
+        .def_prop_ro("is_focused", [](const CoreWindow &w) { return mv_window_is_focused(w.get()); })
+        .def("invalidate", [](CoreWindow &w, std::optional<std::tuple<float, float, float, float>> r) {
+            mv_rect q{};
+            if (r) {
+                q = mv_rect{std::get<0>(*r), std::get<1>(*r), std::get<2>(*r), std::get<3>(*r)};
+            }
+            check_result(mv_window_invalidate_rect(w.get(), r ? &q : nullptr), "mv_window_invalidate_rect");
+        }, nb::arg("rect") = nb::none())
+        .def("set_drag_regions", [](CoreWindow &w, const std::vector<std::tuple<float, float, float, float>> &rects) {
+            std::vector<mv_rect> q;
+            for (const auto &r : rects) {
+                q.push_back(mv_rect{std::get<0>(r), std::get<1>(r), std::get<2>(r), std::get<3>(r)});
+            }
+            check_result(mv_window_set_drag_regions(w.get(), q.empty() ? nullptr : q.data(),
+                                                    static_cast<uint32_t>(q.size())),
+                         "mv_window_set_drag_regions");
+        })
+        .def("set_text_input", [](CoreWindow &w, bool on,
+                                   std::optional<std::tuple<float, float, float, float>> caret) {
+            check_result(mv_window_set_text_input_enabled(w.get(), on), "mv_window_set_text_input_enabled");
+            if (caret) {
+                const mv_rect r{std::get<0>(*caret), std::get<1>(*caret), std::get<2>(*caret), std::get<3>(*caret)};
+                check_result(mv_window_set_text_input_rect(w.get(), &r), "mv_window_set_text_input_rect");
+            }
+        }, nb::arg("enabled"), nb::arg("caret") = nb::none())
+        .def_prop_ro("composition", [](const CoreWindow &w) {
+            int32_t cursor = -1;
+            const size_t n = mv_window_get_ime_composition(w.get(), nullptr, 0, &cursor);
+            std::string out(n + 1, '\0');
+            mv_window_get_ime_composition(w.get(), out.data(), out.size(), &cursor);
+            out.resize(n);
+            return std::make_pair(out, cursor);
+        })
+        .def_prop_rw("clipboard",
+                     [](CoreWindow &w) {
+                         const size_t n = mv_clipboard_get_text(w.get(), nullptr, 0);
+                         std::string out(n + 1, '\0');
+                         const size_t got = mv_clipboard_get_text(w.get(), out.data(), out.size());
+                         out.resize(std::min(n, got));
+                         return out;
+                     },
+                     [](CoreWindow &w, const std::string &t) {
+                         check_result(mv_clipboard_set_text(w.get(), t.c_str(), t.size()), "mv_clipboard_set_text");
+                     })
         .def("request_close", [](CoreWindow &w) { check_result(mv_window_request_close(w.get()), "request_close"); })
         .def("set_drop_target", [](CoreWindow &w, uint32_t formats) {
             check_result(mv_window_set_drop_target(w.get(), formats), "mv_window_set_drop_target");
@@ -711,6 +811,7 @@ void register_core(nb::module_ &m) {
     m.def("close_notification", [](uint32_t id) {
         check_result(mv_notification_close(id), "mv_notification_close");
     });
+    register_core_draw(m);
     register_core_phase6(m);
 }
 
