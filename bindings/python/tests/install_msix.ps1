@@ -24,12 +24,14 @@ try {
     Add-AppxPackage -Path $Package
     $installed = Get-AppxPackage -Name $Name
     if (-not $installed) { throw "the package is not installed" }
-    $answer = Join-Path ([IO.Path]::GetTempPath()) "miyov-msix-answer.json"
+    # Not in AppData: Windows gives an MSIX app a private copy of that.
+    $answer = Join-Path $env:PUBLIC "miyov-msix-answer.json"
     Remove-Item $answer -ErrorAction SilentlyContinue
     $process = Start-Process (Join-Path $installed.InstallLocation $Program) -ArgumentList "`"$answer`"" -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "the app failed: $($process.ExitCode)" }
     if (-not (Test-Path $answer)) { throw "the app did not run" }
     Get-Content $answer
+    Remove-Item $answer
     Remove-AppxPackage $installed.PackageFullName
     Write-Host "MSIX: installed, started, removed"
 } finally {
