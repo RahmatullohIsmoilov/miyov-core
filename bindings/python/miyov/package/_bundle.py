@@ -154,8 +154,9 @@ def _needed(files: Iterable[pathlib.Path]) -> Dict[str, pathlib.Path]:
 def _python_linux(target: pathlib.Path, site: pathlib.Path) -> None:
     version = "python%d.%d" % sys.version_info[:2]
     lib = target / "lib"
-    _stdlib(lib / version)
-    dynload = lib / version / "lib-dynload"
+    modules = target / sys.platlibdir / version  # where Python looks: lib64 on Fedora
+    _stdlib(modules)
+    dynload = modules / "lib-dynload"
     dynload.mkdir()
     for module in pathlib.Path(sysconfig.get_config_var("DESTSHARED")).glob("*.so"):
         if not _NOT_MODULES.match(module.name):
@@ -164,6 +165,7 @@ def _python_linux(target: pathlib.Path, site: pathlib.Path) -> None:
     program.parent.mkdir()
     shutil.copy2(os.path.realpath(getattr(sys, "_base_executable", None) or sys.executable), program)
     program.chmod(0o755)
+    lib.mkdir(exist_ok=True)
     inside = {file.name for file in site.rglob("*.so*")}  # packages bring their own
     for name, path in _needed([program, *dynload.glob("*.so"), *site.rglob("*.so*")]).items():
         if name not in inside:
