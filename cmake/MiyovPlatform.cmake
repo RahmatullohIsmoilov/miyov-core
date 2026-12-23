@@ -194,6 +194,16 @@ if(UNIX AND NOT APPLE)
 
     if(MIYOV_WITH_VULKAN AND (MIYOV_HAVE_X11 OR MIYOV_HAVE_WAYLAND))
         find_package(Vulkan QUIET)
+        if(NOT TARGET Vulkan::Headers)
+            # FindVulkan also wants the loader library, which is opened at
+            # run time here: the headers alone are enough.
+            find_path(MIYOV_VULKAN_INCLUDE_DIR vulkan/vulkan.h)
+            if(MIYOV_VULKAN_INCLUDE_DIR)
+                add_library(Vulkan::Headers INTERFACE IMPORTED GLOBAL)
+                set_target_properties(Vulkan::Headers PROPERTIES
+                    INTERFACE_INCLUDE_DIRECTORIES "${MIYOV_VULKAN_INCLUDE_DIR}")
+            endif()
+        endif()
         if(TARGET Vulkan::Headers)
             set(MIYOV_HAVE_VULKAN ON)
         else()
