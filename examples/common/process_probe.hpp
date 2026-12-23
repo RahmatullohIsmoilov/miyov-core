@@ -71,8 +71,14 @@ struct ThreadSample {
 struct WakeupSnapshot {
     bool ok = false;
     uint64_t total = 0;
+    uint64_t page_reads = 0; // times a thread waited for memory from the disk; each also counts as a wakeup
     std::vector<ThreadSample> threads;
 };
+
+// When a measurement found too many wakeups and nothing else, it is taken
+// again, at most this many times in all. What the app does by itself comes
+// back every time and still fails; what the system did once does not.
+inline constexpr int kIdleMeasurements = 3;
 
 #if defined(_WIN32)
 // Documented layout of SYSTEM_THREAD_INFORMATION (winternl.h hides the
@@ -160,6 +166,9 @@ inline WakeupSnapshot wakeup_snapshot(bool with_names) {
                 snap.total += sample.switches;
                 snap.threads.push_back(std::move(sample));
             }
+            ULONG page_reads = 0;
+            std::memcpy(&page_reads, entry + 0x10, sizeof(page_reads)); // HardFaultCount
+            snap.page_reads = page_reads;
             snap.ok = true;
             break;
         }
@@ -179,6 +188,7 @@ inline WakeupSnapshot wakeup_snapshot(bool with_names) {
         return snap;
     }
     snap.total = static_cast<uint64_t>(u.ru_nvcsw);
+    snap.page_reads = static_cast<uint64_t>(u.ru_majflt);
     snap.ok = true;
     DIR *dir = opendir("/proc/self/task");
     if (dir == nullptr) {

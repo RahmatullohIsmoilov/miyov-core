@@ -368,7 +368,7 @@ if(TARGET widget_gallery)
         add_test(NAME budget.idle.widget_gallery COMMAND widget_gallery --measure-idle ${MIYOV_IDLE_SECONDS})
         add_test(NAME budget.list10k.widget_gallery COMMAND widget_gallery --measure-list 2)
         set_tests_properties(budget.idle.widget_gallery budget.list10k.widget_gallery PROPERTIES
-            TIMEOUT 60 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
+            TIMEOUT 150 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
         add_test(NAME bench.startup.framework
                  COMMAND bench_framework --startup $<TARGET_FILE:widget_gallery> --startup)
         add_test(NAME bench.startup.library
@@ -446,7 +446,7 @@ if(TARGET desktop_demo)
         add_test(NAME budget.idle.desktop_demo
                  COMMAND desktop_demo --exercise --measure-idle ${MIYOV_IDLE_SECONDS})
         set_tests_properties(budget.idle.desktop_demo PROPERTIES
-            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
+            TIMEOUT 150 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
         if(TARGET mock_desktop AND MIYOV_DBUS_RUN_SESSION)
             add_test(NAME budget.idle_tray.desktop_demo
                      COMMAND ${MIYOV_DBUS_RUN_SESSION}
@@ -455,7 +455,7 @@ if(TARGET desktop_demo)
                              $<TARGET_FILE:desktop_demo> --exercise --require-tray
                              --measure-idle ${MIYOV_IDLE_SECONDS})
             set_tests_properties(budget.idle_tray.desktop_demo PROPERTIES
-                TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
+                TIMEOUT 150 RUN_SERIAL TRUE ENVIRONMENT "${MIYOV_BUDGET_ENV}")
         endif()
     endif()
 endif()

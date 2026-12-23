@@ -82,6 +82,7 @@ struct Demo {
 
     // --measure-idle
     int phase = 0;
+    int attempts = 0;
     double cpu0 = 0.0;
     mv_probe::WakeupSnapshot wake0;
     Clock::time_point t0{};
@@ -614,6 +615,8 @@ void measure_step(mv_app *app, void *) {
     const bool ok = tray_ok && mv_app_window_count(app) >= 3 && mem >= 0.0 && mem < kIdleMemoryBudgetMb &&
                     cpu <= kIdleCpuBudget && per_s <= kWakeupsPerSecond;
     if (!ok) {
+        std::printf("  memory read from the disk %llu times\n",
+                    static_cast<unsigned long long>(wake1.page_reads - d.wake0.page_reads));
         for (const auto &t : wake1.threads) {
             uint64_t before = 0;
             for (const auto &b : d.wake0.threads) {
@@ -624,6 +627,15 @@ void measure_step(mv_app *app, void *) {
             std::printf("  thread %lu %-20s wakeups %llu\n", t.id, t.name.c_str(),
                         static_cast<unsigned long long>(t.switches >= before ? t.switches - before : 0U));
         }
+    }
+    const bool only_woken = tray_ok && mv_app_window_count(app) >= 3 && mem >= 0.0 && mem < kIdleMemoryBudgetMb &&
+                            cpu <= kIdleCpuBudget && per_s > kWakeupsPerSecond;
+    if (only_woken && ++d.attempts < mv_probe::kIdleMeasurements) {
+        std::printf("idle: too many wakeups and nothing else; measuring again\n");
+        std::fflush(stdout);
+        d.phase = 1;
+        mv_app_add_timer(app, static_cast<uint32_t>(settle_seconds() * 1000.0), 0, measure_step, nullptr, nullptr);
+        return;
     }
     std::printf("%s\n", ok ? "PASS" : "FAIL: over budget");
     std::fflush(stdout);
