@@ -1,0 +1,23 @@
+[package]
+name = "app_tauri"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+tauri = { version = "=2.13.1", features = [] }
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+# What Tauri's guide recommends for a small program.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
