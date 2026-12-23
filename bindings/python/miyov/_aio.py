@@ -23,13 +23,14 @@ _T = TypeVar("_T")
 
 # How long a thread that computes in Python may keep the GIL while another
 # waits for it (sys.setswitchinterval). Python's default of 5 ms is most of
-# a frame at 120 Hz, and several busy threads take turns.
-SWITCH_INTERVAL = 0.00005
+# a frame at 120 Hz. Several busy threads also hand it to each other, and the
+# UI thread may miss a few turns: the shorter a turn, the sooner it gets one.
+SWITCH_INTERVAL = 0.000005
 
 
 @contextlib.contextmanager
 def smooth_threads() -> Iterator[None]:
-    """While active, busy Python threads hand the GIL over within 50
+    """While active, busy Python threads hand the GIL over within
     microseconds, so that they cannot hold up the UI."""
     before = sys.getswitchinterval()
     if before <= SWITCH_INTERVAL:

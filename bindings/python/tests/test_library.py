@@ -193,6 +193,7 @@ def late_frames(seconds):
     return len(gaps), gaps[len(gaps) // 2], gaps[len(gaps) * 99 // 100]
 
 
+assert window.refresh_rate > 0
 interval = sys.getswitchinterval()
 quiet = late_frames(1.0)
 threads = [threading.Thread(target=busy) for _ in range(2)]

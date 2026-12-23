@@ -35,7 +35,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import math
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from typing import (Any, AsyncIterator, Callable, Coroutine, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple,
@@ -144,14 +146,16 @@ class _Pace:
         self.index = 0
         self.last = 0.0
         self.least = min(0.001, self.period / 8)
-        self.most = self.period * 0.75
-        self.lead = self.least
+        self.most = self.period
+        # Other threads may be busy: do not wait for the first late frame.
+        self.lead = self.least if threading.active_count() == 1 else self.most
 
     def frame(self) -> Frame:
         """The frame that is due next."""
         now = _core.clock()
-        if self.due < now:
-            self.due = now  # late: do not hurry to catch up
+        if now - self.due > self.period / 2:
+            # Too late for this one: skip frames, but keep the rhythm.
+            self.due += math.ceil((now - self.due) / self.period) * self.period
         time = self.due - self.start
         frame = Frame(self.index, time, time - self.last)
         self.last = time
@@ -163,12 +167,12 @@ class _Pace:
         """The loop body is done with the frame."""
         slack = _core.present_slack()
         needed = self.least if slack is None else (self.lead - slack) * 1.2 + self.least / 2
-        self.lead = min(self.most, max(self.least, needed, self.lead * 0.997))
+        self.lead = min(self.most, max(self.least, needed, self.lead * 0.9995))
         self.due += self.period
 
-    def spare(self) -> float:
-        """Time to wait before the next frame starts."""
-        return self.due - self.lead - _core.clock()
+    def starts(self) -> float:
+        """When to start the next frame, on ``_core.clock()``."""
+        return self.due - self.lead
 
 
 @contextlib.contextmanager
@@ -196,7 +200,8 @@ def frames(fps: float = 60.0) -> Iterator[Frame]:
 
     Between frames it sleeps in ``wait_events()``. Busy Python threads do
     not disturb the rhythm: each frame starts early enough, and appears when
-    it is due.
+    it is due. ``frames(window.refresh_rate)`` draws as often as the window's
+    screen shows a new picture.
     """
     pace = _Pace(fps)
     with smooth_threads(), _precise_timers():
@@ -204,9 +209,9 @@ def frames(fps: float = 60.0) -> Iterator[Frame]:
         while is_open:
             yield pace.frame()
             pace.drawn()
-            is_open = _core.wait_events(max(0, round(pace.spare() * 1000)))
-            while is_open and pace.spare() >= 0.001:  # an event came first
-                is_open = _core.wait_events(int(pace.spare() * 1000))
+            is_open = _core.wait_events_until(pace.starts())
+            while is_open and pace.starts() > _core.clock():  # an event came first
+                is_open = _core.wait_events_until(pace.starts())
 
 
 async def frames_async(fps: float = 60.0) -> AsyncIterator[Frame]:
@@ -217,7 +222,7 @@ async def frames_async(fps: float = 60.0) -> AsyncIterator[Frame]:
         while _core.open_window_count() > 0:
             yield pace.frame()
             pace.drawn()
-            await asyncio.sleep(max(0.0, pace.spare()))
+            await asyncio.sleep(max(0.0, pace.starts() - _core.clock()))
 
 
 _closed_waiters: "List[asyncio.Future[None]]" = []
