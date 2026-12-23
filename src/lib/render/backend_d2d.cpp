@@ -342,15 +342,26 @@ class D2DBackend final : public Backend {
             }
         }
 
+        // Present1 with a sync interval of 1 waits until DWM has taken the frame
+        // before, which paces a stream of frames. A frame after a pause, such as
+        // the next typed letter, has nothing to pace, but would wait up to a
+        // whole refresh. With 0 it is shown at the next refresh all the same,
+        // instead of an older frame that is still waiting for it. (Tearing would
+        // need DXGI_PRESENT_ALLOW_TEARING.)
+        const double pause_ms = ms_since(last_frame_);
+        const UINT sync_interval = pause_ms > kPauseMs ? 0 : 1;
+        // DWM may never have shown the frame before: then its damage counts too.
+        const bool replaces = sync_interval == 0 && pause_ms < kSurelyShownMs;
+
         DXGI_PRESENT_PARAMETERS params{};
         RECT rect{dirty.x, dirty.y, dirty.x + dirty.width, dirty.y + dirty.height};
-        const bool partial = !full_copy_pending_ && dirty.width > 0 && dirty.height > 0 &&
+        const bool partial = !full_copy_pending_ && !replaces && dirty.width > 0 && dirty.height > 0 &&
                              (dirty.width < full.width || dirty.height < full.height);
         if (partial) {
             params.DirtyRectsCount = 1;
             params.pDirtyRects = &rect;
         }
-        hr = swap_chain_->Present1(1, 0, &params);
+        hr = swap_chain_->Present1(sync_interval, 0, &params);
         if (is_device_lost(hr)) {
             return recover();
         }
@@ -873,7 +884,7 @@ class D2DBackend final : public Backend {
     // A composition swap chain and the two bitmaps (back buffer, persistent
     // offscreen frame) for one size.
     static HRESULT make_chain_and_targets(ID3D11Device *d3d, ID2D1DeviceContext *dc, UINT w, UINT h,
-                                          bool transparent, ComPtr<IDXGISwapChain1> &swap,
+                                          bool transparent, bool warp, ComPtr<IDXGISwapChain1> &swap,
                                           ComPtr<ID2D1Bitmap1> &back, ComPtr<ID2D1Bitmap1> &off) {
         ComPtr<IDXGIDevice> dxgi_device;
         ComPtr<IDXGIAdapter> adapter;
@@ -894,7 +905,10 @@ class D2DBackend final : public Backend {
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         desc.SampleDesc.Count = 1;
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        desc.BufferCount = 2;
+        // One on the screen, one on its way, one to draw into: with two, even a
+        // frame with sync interval 0 waits for DWM to give one back. On the CPU
+        // device, which idle windows use, buffers are this process's memory, so two.
+        desc.BufferCount = warp ? 2 : 3;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
         desc.Scaling = DXGI_SCALING_STRETCH; // required for composition swap chains
         desc.AlphaMode = transparent ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
@@ -955,7 +969,7 @@ class D2DBackend final : public Backend {
             hr = out.dc->CreateSolidColorBrush(D2D1_COLOR_F{0.0f, 0.0f, 0.0f, 1.0f}, out.brush.GetAddressOf());
         }
         if (SUCCEEDED(hr) && w > 0 && h > 0) {
-            hr = make_chain_and_targets(out.d3d.Get(), out.dc.Get(), w, h, transparent, out.swap_chain,
+            hr = make_chain_and_targets(out.d3d.Get(), out.dc.Get(), w, h, transparent, out.warp, out.swap_chain,
                                         out.back_buffer, out.offscreen);
             out.width = w;
             out.height = h;
@@ -1238,7 +1252,7 @@ class D2DBackend final : public Backend {
             back_buffer_ = std::move(device.back_buffer);
             offscreen_ = std::move(device.offscreen);
         } else if (failed(make_chain_and_targets(d3d_.Get(), dc_.Get(), width(), height(), transparent_,
-                                                 swap_chain_, back_buffer_, offscreen_))) {
+                                                 warp_, swap_chain_, back_buffer_, offscreen_))) {
             return MV_ERROR_PLATFORM;
         }
         full_copy_pending_ = true;
@@ -1323,6 +1337,8 @@ class D2DBackend final : public Backend {
     // GPU release while idle.
     bool parked_ = false; // on WARP because the GPU was released
     Clock::time_point last_frame_ = Clock::now();
+    static constexpr double kPauseMs = 17.0;        // longer than one frame at 60 Hz
+    static constexpr double kSurelyShownMs = 100.0; // even on a slow screen
     Clock::time_point frame_start_{};
     bool frame_on_warp_after_release_ = false;
     bool first_cpu_frame_measured_ = false;
