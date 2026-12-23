@@ -42,6 +42,7 @@
 #include <cstdio>
 #include <cwchar>
 #include <string>
+#include <vector>
 
 namespace miyov::window {
 namespace desktop {
@@ -133,6 +134,45 @@ bool is_caption_button(WPARAM ht) { return ht == HTMINBUTTON || ht == HTMAXBUTTO
 
 LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
+// Frames a second of a monitor, 0 = unknown. QueryDisplayConfig knows the
+// exact rate (59.94); the display mode only a rounded one.
+double monitor_refresh_rate(HMONITOR monitor) {
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&info)) == FALSE) {
+        return 0.0;
+    }
+    UINT32 path_count = 0;
+    UINT32 mode_count = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) == ERROR_SUCCESS) {
+        std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
+        std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
+        if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(), &mode_count, modes.data(),
+                               nullptr) == ERROR_SUCCESS) {
+            paths.resize(path_count);
+            for (const DISPLAYCONFIG_PATH_INFO &path : paths) {
+                DISPLAYCONFIG_SOURCE_DEVICE_NAME name{};
+                name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+                name.header.size = sizeof(name);
+                name.header.adapterId = path.sourceInfo.adapterId;
+                name.header.id = path.sourceInfo.id;
+                const DISPLAYCONFIG_RATIONAL rate = path.targetInfo.refreshRate;
+                if (rate.Numerator != 0 && rate.Denominator != 0 &&
+                    DisplayConfigGetDeviceInfo(&name.header) == ERROR_SUCCESS &&
+                    std::wcscmp(name.viewGdiDeviceName, info.szDevice) == 0) {
+                    return static_cast<double>(rate.Numerator) / rate.Denominator;
+                }
+            }
+        }
+    }
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    if (EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) == FALSE || mode.dmDisplayFrequency <= 1) {
+        return 0.0; // 0 and 1: "the hardware's default"
+    }
+    return static_cast<double>(mode.dmDisplayFrequency);
+}
+
 class Win32Window final : public NativeWindow {
   public:
     explicit Win32Window(mv_window *w) : window_(w) {}
@@ -145,6 +185,15 @@ class Win32Window final : public NativeWindow {
             SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
             DestroyWindow(hwnd_);
         }
+    }
+
+    double refresh_rate() override {
+        const HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+        if (monitor != rate_monitor_) {
+            rate_monitor_ = monitor;
+            rate_ = monitor_refresh_rate(monitor);
+        }
+        return rate_;
     }
 
     mv_result create(const mv_window_desc &desc) {
@@ -357,6 +406,8 @@ class Win32Window final : public NativeWindow {
     }
 
     HWND hwnd_ = nullptr;
+    HMONITOR rate_monitor_ = nullptr; // the monitor rate_ belongs to
+    double rate_ = 0.0;
 
   private:
     // Settings > Personalization > Colors > Transparency effects. Without
@@ -905,6 +956,10 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         in_size_move_ = false;
         break;
 
+    case WM_DISPLAYCHANGE:
+        rate_monitor_ = nullptr; // perhaps another refresh rate
+        return DefWindowProcW(hwnd_, msg, wp, lp);
+
     case WM_SETTINGCHANGE:
         // Transparency effects or the theme changed: repaint so the app can
         // re-read mv_window_has_blur_backdrop().
@@ -1052,6 +1107,9 @@ class Win32Platform final : public Platform {
         if (wake_event_ != nullptr) {
             CloseHandle(wake_event_);
         }
+        if (frame_timer_ != nullptr) {
+            CloseHandle(frame_timer_);
+        }
         if (class_registered_) {
             UnregisterClassW(kClassName, GetModuleHandleW(nullptr));
         }
@@ -1098,15 +1156,42 @@ class Win32Platform final : public Platform {
         }
     }
 
-    void wait(uint32_t timeout_ms) override {
-        const DWORD timeout = timeout_ms == MV_WAIT_FOREVER ? INFINITE : static_cast<DWORD>(timeout_ms);
+    void wait(uint64_t timeout_ns) override {
+        // Ordinary timeouts end on the system tick, up to 16 ms late. Short
+        // waits are frames of an animation: those use a high-resolution
+        // timer (Windows 10 1803 and newer), and nothing does while idle.
+        if (timeout_ns < 1000000000U && frame_timer() != nullptr) {
+            LARGE_INTEGER due{};
+            due.QuadPart = -static_cast<LONGLONG>(timeout_ns / 100U + 1U);
+            if (SetWaitableTimer(frame_timer_, &due, 0, nullptr, nullptr, FALSE) != FALSE) {
+                const HANDLE handles[2] = {wake_event_, frame_timer_};
+                MsgWaitForMultipleObjectsEx(2, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                CancelWaitableTimer(frame_timer_);
+                return;
+            }
+        }
+        const DWORD timeout = timeout_ns > kLongestWaitNs ? INFINITE : static_cast<DWORD>((timeout_ns + 999999U) / 1000000U);
         MsgWaitForMultipleObjectsEx(1, &wake_event_, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
 
     void wake() override { SetEvent(wake_event_); }
 
   private:
+    HANDLE frame_timer() {
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+        if (!frame_timer_tried_) {
+            frame_timer_tried_ = true;
+            frame_timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                  TIMER_ALL_ACCESS);
+        }
+        return frame_timer_;
+    }
+
     HANDLE wake_event_ = nullptr;
+    HANDLE frame_timer_ = nullptr;
+    bool frame_timer_tried_ = false;
     bool class_registered_ = false;
 };
 

@@ -50,14 +50,14 @@ class HeadlessPlatform final : public Platform {
 
     void pump() override {}
 
-    void wait(uint32_t timeout_ms) override {
+    void wait(uint64_t timeout_ns) override {
         EventLoop &loop = EventLoop::instance();
         std::unique_lock<std::mutex> lock(loop.mutex);
         auto ready = [] { return has_pending_locked(); };
-        if (timeout_ms == MV_WAIT_FOREVER) {
+        if (timeout_ns > kLongestWaitNs) {
             loop.wakeup.wait(lock, ready);
         } else {
-            loop.wakeup.wait_for(lock, std::chrono::milliseconds(timeout_ms), ready);
+            loop.wakeup.wait_for(lock, std::chrono::nanoseconds(timeout_ns), ready);
         }
     }
 

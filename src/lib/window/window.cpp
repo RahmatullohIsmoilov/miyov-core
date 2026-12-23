@@ -13,6 +13,7 @@
 #include <miyov_abi.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cmath>
@@ -41,6 +42,26 @@ EventLoop &EventLoop::instance() {
     static EventLoop loop;
     return loop;
 }
+
+#if !defined(_WIN32)
+int poll_ns(pollfd *fds, nfds_t count, uint64_t timeout_ns) {
+    const bool forever = timeout_ns > kLongestWaitNs;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::nanoseconds(forever ? 0 : timeout_ns);
+    for (;;) {
+        timespec left{};
+        if (!forever) {
+            const auto ns = std::max<int64_t>(
+                0, std::chrono::duration_cast<std::chrono::nanoseconds>(end - std::chrono::steady_clock::now()).count());
+            left.tv_sec = static_cast<time_t>(ns / 1000000000);
+            left.tv_nsec = static_cast<long>(ns % 1000000000);
+        }
+        const int r = ppoll(fds, count, forever ? nullptr : &left, nullptr);
+        if (r >= 0 || errno != EINTR) {
+            return r;
+        }
+    }
+}
+#endif
 
 std::string get_env(const char *name) {
 #if defined(_MSC_VER)
@@ -910,6 +931,18 @@ mv_result mv_window_get_screen_bounds(const mv_window *window, mv_irect *out_cli
     return known ? MV_OK : MV_ERROR_UNSUPPORTED;
 }
 
+double mv_window_get_refresh_rate(const mv_window *window) {
+    constexpr double kUnknown = 60.0;
+    // Plausible rates only: some drivers and virtual machines report 0 or 1.
+    const auto plausible = [](double hz) { return hz >= 20.0 && hz <= 1000.0; };
+    static const double forced = std::strtod(miyov::window::get_env("MIYOV_REFRESH_RATE").c_str(), nullptr);
+    if (plausible(forced)) {
+        return forced;
+    }
+    const double hz = window != nullptr && window->native ? window->native->refresh_rate() : 0.0;
+    return plausible(hz) ? hz : kUnknown;
+}
+
 float mv_window_get_dpi_scale(const mv_window *window) {
     if (window == nullptr) {
         return 1.0f;
@@ -1263,6 +1296,11 @@ bool mv_window_is_closed(const mv_window *window) {
 bool mv_poll_events(void) { return miyov::window::dispatch_pending(true); }
 
 bool mv_wait_events(uint32_t timeout_ms) {
+    return mv_wait_events_ns(timeout_ms == MV_WAIT_FOREVER ? MV_WAIT_FOREVER_NS
+                                                           : static_cast<uint64_t>(timeout_ms) * 1000000U);
+}
+
+bool mv_wait_events_ns(uint64_t timeout_ns) {
     EventLoop &loop = EventLoop::instance();
     bool pending = false;
     {
@@ -1272,18 +1310,19 @@ bool mv_wait_events(uint32_t timeout_ms) {
         }
         pending = miyov::window::has_pending_locked();
     }
-    if (!pending && timeout_ms > 0) {
+    if (!pending && timeout_ns > 0) {
         if (loop.platform) {
-            loop.platform->wait(timeout_ms);
+            loop.platform->wait(timeout_ns);
         } else {
             // No backend yet (a tray icon before any window on Linux): the
             // condition variable that every wake also signals.
             std::unique_lock<std::mutex> lock(loop.mutex);
             auto ready = [] { return miyov::window::has_pending_locked(); };
-            if (timeout_ms == MV_WAIT_FOREVER) {
+            // Longer than a day is forever (and would overflow the clock).
+            if (timeout_ns > miyov::window::kLongestWaitNs) {
                 loop.wakeup.wait(lock, ready);
             } else {
-                loop.wakeup.wait_for(lock, std::chrono::milliseconds(timeout_ms), ready);
+                loop.wakeup.wait_for(lock, std::chrono::nanoseconds(timeout_ns), ready);
             }
         }
     }

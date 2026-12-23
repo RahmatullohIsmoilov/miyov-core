@@ -163,6 +163,9 @@ if(MIYOV_BUILD_FRAMEWORK)
     miyov_add_test(test_widget_pack SOURCES test_widget_pack.cpp LIBS miyov-ui)
     miyov_add_test(test_widget_pack2 SOURCES test_widget_pack2.cpp LIBS miyov-ui)
     miyov_add_test(test_app_features SOURCES test_app_features.cpp LIBS miyov-ui)
+    # Animations at the refresh rate of the screen, and precise waits.
+    miyov_add_test(test_frame_clock SOURCES test_frame_clock.cpp LIBS miyov-ui)
+    set_tests_properties(test_frame_clock PROPERTIES RUN_SERIAL TRUE)
 
     # Section 5.1 budgets for Layer 2 (see bench_framework.cpp): every frame
     # < 16.7 ms with ~600 widgets, long text and a 10,000-row list; input ->

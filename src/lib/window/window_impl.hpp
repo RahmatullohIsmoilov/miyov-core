@@ -22,6 +22,10 @@
 
 #include "miyov/window.h"
 
+#if !defined(_WIN32)
+#include <poll.h>
+#endif
+
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -32,6 +36,9 @@
 #include <vector>
 
 namespace miyov::window {
+
+// Longer waits are treated as forever.
+constexpr uint64_t kLongestWaitNs = 86400ULL * 1000000000ULL;
 
 // Data carried by a drag (into or out of the app).
 struct DragPayload {
@@ -60,6 +67,8 @@ class NativeWindow {
     virtual void restore() {}
     // mv_window_activate: front and keyboard focus, as far as the system allows.
     virtual mv_result activate() { return MV_ERROR_UNSUPPORTED; }
+    // Frames a second of the monitor under the window, 0 = unknown.
+    virtual double refresh_rate() { return 0.0; }
     // Fill kind, native_display and native_window.
     virtual void describe_surface(mv_surface_desc &surface) const {
         surface.kind = MV_SURFACE_HEADLESS;
@@ -126,7 +135,7 @@ class Platform {
     // Block until OS input, a wake() or the timeout. Never holds the loop
     // mutex. Must return immediately if a wake() happened since the last
     // pump().
-    virtual void wait(uint32_t timeout_ms) = 0;
+    virtual void wait(uint64_t timeout_ns) = 0;
     // Thread-safe.
     virtual void wake() = 0;
     // System clipboard (UI thread). Return false when the backend has none,
@@ -317,6 +326,12 @@ void win32_ole_shutdown();
 // True when a dispatch would deliver something (or a wake is pending).
 // Requires EventLoop::mutex.
 bool has_pending_locked();
+
+#if !defined(_WIN32)
+// poll() with a timeout in nanoseconds (MV_WAIT_FOREVER_NS: none), restarted
+// after signals.
+int poll_ns(pollfd *fds, nfds_t count, uint64_t timeout_ns);
+#endif
 
 int32_t to_logical(int32_t physical, float scale);
 int32_t to_physical(int32_t logical, float scale);

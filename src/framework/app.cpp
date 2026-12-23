@@ -324,11 +324,14 @@ void App::flush_windows() {
     }
 }
 
-uint32_t App::next_wait_ms() const {
+uint64_t App::next_wait_ns() const {
     const auto now = Clock::now();
     Clock::time_point next = Clock::time_point::max();
     for (const Timer &t : timers) {
         next = std::min(next, t.due);
+    }
+    if (animations.running) {
+        next = std::min(next, animations.next_frame);
     }
     if (trim_pending) {
         next = std::min(next, trim_at);
@@ -337,13 +340,12 @@ uint32_t App::next_wait_ms() const {
         next = std::min(next, long_trim_at);
     }
     if (next == Clock::time_point::max()) {
-        return MV_WAIT_FOREVER;
+        return MV_WAIT_FOREVER_NS;
     }
     if (next <= now) {
         return 0;
     }
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(next - now).count() + 1;
-    return static_cast<uint32_t>(std::min<long long>(ms, 0x7FFFFFFF));
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(next - now).count()) + 1U;
 }
 
 void App::themes_changed() {
@@ -386,7 +388,7 @@ App::~App() {
         w.reset();
     }
     animations.list.clear();
-    animations.timer = 0;
+    animations.running = false;
     destroy_all_signals(*this);
     styles_destroy_all(*this);
     i18n.reset();
@@ -488,6 +490,7 @@ bool mv_app_step(mv_app *app, uint32_t timeout_ms, int32_t *out_exit_code) {
     if (!app->quit_requested.load(std::memory_order_acquire)) {
         app->run_tasks();
         app->run_timers();
+        miyov::ui::animation_frame_due(*app);
         app->run_trims();
         app->flush_windows();
         app->destroy_closed_popouts();
@@ -495,7 +498,9 @@ bool mv_app_step(mv_app *app, uint32_t timeout_ms, int32_t *out_exit_code) {
         // the next timer/trim; dispatches events into the windows. False:
         // all windows are closed.
         if (!app->quit_requested.load(std::memory_order_acquire) &&
-            mv_wait_events(std::min(timeout_ms, app->next_wait_ms()))) {
+            mv_wait_events_ns(std::min(app->next_wait_ns(), timeout_ms == MV_WAIT_FOREVER
+                                                                ? MV_WAIT_FOREVER_NS
+                                                                : static_cast<uint64_t>(timeout_ms) * 1000000U))) {
             return true;
         }
     }

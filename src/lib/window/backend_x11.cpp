@@ -37,6 +37,7 @@
 #if defined(MIYOV_HAVE_X11)
 
 #include "linux/x11_dyn.hpp"
+#include "linux/xrandr_dyn.hpp"
 
 #include <X11/Xatom.h>
 #include <X11/cursorfont.h>
@@ -180,6 +181,7 @@ class X11Window final : public NativeWindow {
     void restore() override;
     mv_result activate() override;
     void describe_surface(mv_surface_desc &surface) const override;
+    double refresh_rate() override;
     void set_text_input(bool enabled, const mv_rect &caret) override;
 
     Window xid() const { return xid_; }
@@ -328,6 +330,16 @@ class X11Window final : public NativeWindow {
 };
 
 class X11Platform final : public Platform {
+    struct Monitor {
+        int x;
+        int y;
+        int width;
+        int height;
+        double hz;
+    };
+    std::vector<Monitor> monitors_;
+    std::chrono::steady_clock::time_point monitors_read_{};
+
   public:
     ~X11Platform() override {
         if (display_ != nullptr) {
@@ -574,18 +586,61 @@ class X11Platform final : public Platform {
         XFlush(display_);
     }
 
-    void wait(uint32_t timeout_ms) override {
+    // Refresh rate of the monitor that shows the point (root coordinates), or
+    // the fastest one when none does; 0 = unknown.
+    double refresh_rate_at(int x, int y) {
+        namespace xrandr = dyn::xrandr;
+        const auto now = std::chrono::steady_clock::now();
+        if (monitors_read_ == std::chrono::steady_clock::time_point{} || now - monitors_read_ > std::chrono::seconds(1)) {
+            monitors_read_ = now;
+            monitors_.clear();
+            int a = 0;
+            int b = 0;
+            xrandr::ScreenResources *res = nullptr;
+            // GetScreenResourcesCurrent needs RandR 1.3; it does not probe
+            // the outputs, so it is fast.
+            if (xrandr::library.load() && xrandr::library.query_extension(display_, &a, &b) != False &&
+                xrandr::library.query_version(display_, &a, &b) != 0 && (a > 1 || (a == 1 && b >= 3))) {
+                res = xrandr::library.get_resources(display_, root_);
+            }
+            for (int i = 0; res != nullptr && i < res->ncrtc; ++i) {
+                xrandr::CrtcInfo *crtc = xrandr::library.get_crtc(display_, res, res->crtcs[i]);
+                if (crtc == nullptr) {
+                    continue;
+                }
+                for (int m = 0; crtc->mode != 0 && m < res->nmode; ++m) {
+                    const xrandr::ModeInfo &mode = res->modes[m];
+                    if (mode.id != crtc->mode || mode.h_total == 0 || mode.v_total == 0) {
+                        continue;
+                    }
+                    double hz = static_cast<double>(mode.dot_clock) / mode.h_total / mode.v_total;
+                    hz *= (mode.mode_flags & xrandr::kInterlace) != 0 ? 2.0 : 1.0;
+                    hz /= (mode.mode_flags & xrandr::kDoubleScan) != 0 ? 2.0 : 1.0;
+                    monitors_.push_back({crtc->x, crtc->y, static_cast<int>(crtc->width),
+                                         static_cast<int>(crtc->height), hz});
+                }
+                xrandr::library.free_crtc(crtc);
+            }
+            if (res != nullptr) {
+                xrandr::library.free_resources(res);
+            }
+        }
+        double fastest = 0.0;
+        for (const Monitor &m : monitors_) {
+            if (x >= m.x && y >= m.y && x < m.x + m.width && y < m.y + m.height) {
+                return m.hz;
+            }
+            fastest = std::max(fastest, m.hz);
+        }
+        return fastest;
+    }
+
+    void wait(uint64_t timeout_ns) override {
         if (XEventsQueued(display_, QueuedAfterFlush) > 0) {
             return;
         }
         pollfd fds[2] = {{ConnectionNumber(display_), POLLIN, 0}, {wake_fd_, POLLIN, 0}};
-        const int timeout = timeout_ms == MV_WAIT_FOREVER
-                                ? -1
-                                : static_cast<int>(std::min<uint32_t>(timeout_ms, 0x7FFFFFFFU));
-        int r = 0;
-        do {
-            r = poll(fds, 2, timeout);
-        } while (r < 0 && errno == EINTR);
+        poll_ns(fds, 2, timeout_ns);
         if ((fds[1].revents & POLLIN) != 0) {
             uint64_t value = 0;
             ssize_t n = read(wake_fd_, &value, sizeof(value));
@@ -1060,6 +1115,10 @@ class X11Platform final : public Platform {
     std::array<Cursor, 10> cursors_{};
     std::vector<X11Window *> windows_;
 };
+
+double X11Window::refresh_rate() {
+    return platform_.refresh_rate_at(origin_x_ + window_->pixel_width / 2, origin_y_ + window_->pixel_height / 2);
+}
 
 X11Window::~X11Window() {
     if (src_.active) {

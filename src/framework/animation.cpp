@@ -4,12 +4,13 @@
 // miyov-ui (Layer 2), Phase 6: property animations, easing curves and
 // enter / exit transitions.
 //
-// One frame clock per app: a 16 ms repeating app timer that exists only
-// while an animation is running or waiting for its delay. Each tick
+// One frame clock per app, at the refresh rate of the fastest monitor that
+// shows one of its windows (120 Hz: every 8.33 ms). It runs only while there
+// is an animation, and sleeps through delays. Each tick
 // advances every animation, writes the animated property (which damages
 // only the widget's rectangles, so a fading toast repaints the toast and
 // nothing else), and removes the animations that ended. When the list is
-// empty the timer is removed: an idle app has no timer at all, so it makes
+// empty the clock stops: an idle app has no timer at all, so it makes
 // no wakeups (Section 5.1: 0% CPU, at most 1 wakeup per second).
 //
 // With animations off (MV_ANIMATIONS_OFF, or the desktop's "reduce motion"
@@ -29,7 +30,7 @@ namespace miyov::ui {
 
 namespace {
 
-constexpr uint32_t kFrameMs = 16;
+constexpr auto kCheckRateEvery = std::chrono::seconds(1);
 
 Clock::time_point clock_now(const App &app) { return Clock::now() + app.animations.skew; }
 
@@ -148,22 +149,35 @@ bool same_target(const mv_animation_desc &a, const mv_animation_desc &b) {
     return a.property == MV_ANIMATE_SIGNAL ? a.signal == b.signal : a.widget == b.widget;
 }
 
-void tick_cb(mv_app *app, void *userdata) {
-    (void)userdata;
-    animation_tick(*app);
+void read_refresh_rate(App &app, Clock::time_point now) {
+    AnimationClock &c = app.animations;
+    double hz = 0.0;
+    for (const auto &w : app.windows) {
+        hz = std::max(hz, mv_window_get_refresh_rate(w->window));
+    }
+    c.interval = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / (hz > 0.0 ? hz : 60.0)));
+    c.check_rate = now + kCheckRateEvery;
 }
 
 void ensure_clock(App &app) {
-    if (app.animations.timer == 0 && !app.animations.list.empty()) {
-        mv_app_add_timer(static_cast<mv_app *>(&app), kFrameMs, kFrameMs, tick_cb, nullptr, &app.animations.timer);
+    AnimationClock &c = app.animations;
+    if (c.list.empty()) {
+        return;
+    }
+    const auto now = Clock::now();
+    if (!c.running) {
+        c.running = true;
+        read_refresh_rate(app, now);
+        c.next_frame = now + c.interval;
+    } else {
+        // It may be sleeping through another animation's delay.
+        c.next_frame = std::min(c.next_frame, now + c.interval);
     }
 }
 
 void stop_clock_if_idle(App &app) {
-    if (app.animations.list.empty() && app.animations.timer != 0) {
-        const uint32_t id = app.animations.timer;
-        app.animations.timer = 0;
-        mv_app_remove_timer(static_cast<mv_app *>(&app), id);
+    if (app.animations.list.empty()) {
+        app.animations.running = false;
     }
 }
 
@@ -242,6 +256,30 @@ bool animations_enabled(const App &app) {
     }
     const_cast<App &>(app).ensure_appearance();
     return (app.follow_system & MV_FOLLOW_REDUCED_MOTION) == 0U || !app.desktop.reduced_motion;
+}
+
+void animation_frame_due(App &app) {
+    AnimationClock &c = app.animations;
+    const auto now = Clock::now();
+    if (!c.running || now < c.next_frame) {
+        return;
+    }
+    if (now >= c.check_rate) {
+        read_refresh_rate(app, now);
+    }
+    // Stay on the rhythm: a frame that took too long skips some, it does not
+    // shift the ones after it.
+    c.next_frame += c.interval * ((now - c.next_frame) / c.interval + 1);
+    animation_tick(app);
+    if (!c.running) {
+        return;
+    }
+    // Everything still waits for its delay: sleep until the first one starts.
+    Clock::time_point first = Clock::time_point::max();
+    for (const Animation &a : c.list) {
+        first = std::min(first, a.start);
+    }
+    c.next_frame = std::max(c.next_frame, first - c.skew);
 }
 
 void animation_tick(App &app) {
@@ -676,7 +714,7 @@ mv_result mv_app_get_stats(const mv_app *app, mv_app_stats *out_stats) {
     }
     mv_app_stats st{};
     st.windows = static_cast<uint32_t>(app->windows.size());
-    st.timers = static_cast<uint32_t>(app->timers.size());
+    st.timers = static_cast<uint32_t>(app->timers.size()) + (app->animations.running ? 1 : 0);
     st.animations = static_cast<uint32_t>(app->animations.list.size());
     st.signals = static_cast<uint32_t>(app->signals.size());
     st.models = static_cast<uint32_t>(app->models.size());

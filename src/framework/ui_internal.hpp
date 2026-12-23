@@ -837,13 +837,17 @@ struct Animation {
 struct AnimationClock {
     std::vector<Animation> list;
     uint32_t next_id = 1;
-    uint32_t timer = 0;          // the app timer while any runs
+    bool running = false;             // the clock, while any animation runs
+    Clock::time_point next_frame{};   // when it ticks
+    Clock::duration interval{};       // one frame of the fastest monitor
+    Clock::time_point check_rate{};   // when to ask for that rate again
     uint64_t frames = 0;
     uint32_t mode = MV_ANIMATIONS_SYSTEM;
     Clock::duration skew{};      // mv_app_advance_animations
     bool ticking = false;
 };
 void animation_tick(App &app);
+void animation_frame_due(App &app); // from the event loop: ticks when it is time
 void animations_widget_gone(App &app, mv_widget *w);
 bool animations_enabled(const App &app);
 // Enter / exit transitions of mv_widget_set_visible.
@@ -975,7 +979,7 @@ struct App {
     void run_timers();
     void run_trims();
     void flush_windows();
-    uint32_t next_wait_ms() const;
+    uint64_t next_wait_ns() const;
     void themes_changed();
 
     // ---- Phase 6 (animation.cpp, style.cpp, model.cpp, i18n.cpp, inspector.cpp)
