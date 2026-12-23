@@ -312,12 +312,13 @@ jobs:
   # and an installed copy used by a separate project through
   # find_package(MiyovCore), with a plugin it loads (install.consumer).
   shared:
-    name: Shared libraries (${{ matrix.os }})
+    name: Shared libraries (${{ matrix.os }}${{ matrix.single && ', one library' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2022]
+        single: [false, true]
     steps:
       - uses: actions/checkout@v5
       - name: Fetch the AccessKit archive
@@ -336,6 +337,7 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          -DMIYOV_SINGLE_LIBRARY=${{ matrix.single && 'ON' || 'OFF' }}
           -DMIYOV_REQUIRE_LINUX_BACKENDS=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
       - name: Build
         run: cmake --build build --parallel
@@ -343,6 +345,60 @@ jobs:
         shell: bash
         # Windows looks for the DLLs on PATH.
         run: PATH="$PWD/build:$PATH" ctest --test-dir build --output-on-failure -LE native
+
+  # The vcpkg port (ports/): installs it with the vcpkg tool, then builds and
+  # runs tests/consumer with it, as a separate project would.
+  vcpkg:
+    name: vcpkg port (${{ matrix.triplet }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, triplet: x64-linux }
+          - { os: windows-2022, triplet: x64-windows }
+          - { os: windows-2022, triplet: x64-windows-static-md }
+    env:
+      VCPKG_KEEP_ENV_VARS: MIYOV_ACCESSKIT_ARCHIVE
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch the AccessKit archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")"
+          gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
+          # vcpkg runs the port in a folder of its own.
+          echo "MIYOV_ACCESSKIT_ARCHIVE=${GITHUB_WORKSPACE//\\//}/$MIYOV_ACCESSKIT_ARCHIVE" >> "$GITHUB_ENV"
+      - name: Install backend headers
+        if: runner.os == 'Linux'
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y $LINUX_DEV_PACKAGES ninja-build
+      - name: Set up MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: vcpkg at a fixed commit
+        run: |
+          git init -q "$RUNNER_TEMP/vcpkg" && cd "$RUNNER_TEMP/vcpkg"
+          git fetch -q --depth 1 https://github.com/microsoft/vcpkg.git 542c63f87ed34b6ef34a623a76b34d37162cc41b
+          git checkout -q FETCH_HEAD
+          if [ "$RUNNER_OS" = Windows ]; then ./bootstrap-vcpkg.bat -disableMetrics; else ./bootstrap-vcpkg.sh -disableMetrics; fi
+      - name: Install the port
+        run: >
+          "$RUNNER_TEMP/vcpkg/vcpkg" install miyov-core:${{ matrix.triplet }}
+          --vcpkg-root "$RUNNER_TEMP/vcpkg" --overlay-ports=ports || {
+          for log in "$RUNNER_TEMP"/vcpkg/buildtrees/miyov-core/*.log; do echo "== $log"; tail -n 60 "$log"; done; exit 1; }
+      - name: Build and run an app with it
+        run: |
+          cmake -S tests/consumer -B consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }}
+          cmake --build consumer
+          MIYOV_WINDOW_BACKEND=headless ./consumer/consumer
 
   # Real IME typing: installs the Japanese (Microsoft IME) and Chinese
   # Simplified (Microsoft Pinyin) keyboards on the runner, then types

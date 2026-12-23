@@ -159,7 +159,8 @@ public header for the `miyov-a11y` target. `miyov.h` includes both.
 Both layers from Python, with type hints for every class (`py.typed`; the
 package passes `mypy --strict`). Build it with the `linux-python` or
 `windows-python` preset (once: `pip install nanobind`) and put
-`<build folder>/bindings/python` on `PYTHONPATH`. Wheels come later.
+`<build folder>/bindings/python` on `PYTHONPATH`. Or build and install a
+wheel, which needs nothing else at run time: `pip install .`
 
 **Framework mode:** a widget belongs to the `with` block it is made in.
 
@@ -274,7 +275,10 @@ SHA-256; `MIYOV_WITH_ACCESSKIT=OFF` leaves it out). Offline builds: set
 | Option | Default | Effect |
 |---|---|---|
 | `MIYOV_ENABLE_SANITIZERS` | OFF | GCC/Clang: ASan + UBSan (+ LeakSanitizer on Linux). MSVC: ASan only. |
-| `BUILD_SHARED_LIBS` | OFF | Shared libraries plus install rules (see "Use from another CMake project"). |
+| `BUILD_SHARED_LIBS` | OFF | Shared libraries, one per module (see "Use from another CMake project"). |
+| `MIYOV_SINGLE_LIBRARY` | OFF | With `BUILD_SHARED_LIBS=ON`: all modules in one `libmiyov.so` / `miyov.dll`. |
+| `MIYOV_INSTALL` | ON at top level | Install rules for `find_package(MiyovCore)`. |
+| `MIYOV_SYSTEM_DEPS` | OFF | Use installed HarfBuzz, FreeType, SheenBidi, libunibreak and Blend2D instead of the pinned sources (the vcpkg port does). |
 | `MIYOV_BUILD_PYTHON` | OFF | Builds the Python module (`pip install nanobind` first). |
 | `MIYOV_BUILD_FRAMEWORK` | ON | Build `miyov-ui`. OFF proves Layer 1 stands alone. |
 | `MIYOV_BUILD_EXAMPLES` / `MIYOV_BUILD_TESTS` | ON at top level | |
@@ -304,7 +308,7 @@ ASan only.
 2. `miyov-window` builds and passes its tests in a build where `miyov-ui` doesn't exist.
 3. Linux GCC, Linux Clang and Windows MSVC builds with warnings as errors; Linux must find all three Linux backends.
 4. Sanitizers: GCC and Clang ASan+UBSan (also running `hello_window` on Xvfb and weston), MSVC ASan (see above).
-5. Stripped `hello_window` (Library mode) must be under 5 MB (about 2 MB with Blend2D linked in). The minimal Framework-mode app `hello_app` is reported against the same budget but not gated: AccessKit's screen-reader stack makes it about 7 MB on Linux and 3.8 MB on Windows.
+5. Stripped `hello_window` (Library mode) must be under 5 MB (about 2 MB with Blend2D linked in). The minimal Framework-mode app `hello_app` is reported against the same budget but not gated: AccessKit's screen-reader stack makes it about 6.4 MB on Linux and 3.8 MB on Windows.
 6. Idle budget: `hello_window --measure-idle` (at startup) and `hello_window --exercise --measure-idle` (after maximize, sidebar animation and restore, twice) must report **< 20 MB private working set when idle** (the Task Manager "Memory" column on Windows; Private_Dirty, its equivalent, on Linux; shared library pages are not counted) ~0% CPU and at most 1 wakeup per second counted over every thread in the process (frequent wakeups keep the CPU out of deep sleep even at 0% CPU; the output lists any thread that woke) on headless (ctest), X11 (Xvfb), Wayland (weston headless) and a real Win32 window with Direct2D. On Windows the 20 MB includes the GPU driver's memory in the process: an idle window releases its GPU device after 10 s, or at once when minimized or in the background, and draws the next frame on the CPU while the GPU comes back on a background thread (no stall; `--verbose` prints the measured times); ctest `budget.own_memory.*` repeats the run on WARP (`MIYOV_D3D_DRIVER=warp`) to show MiyovUI's own share, and `tools\mem_matrix.cmd` compares the GPU settings on one machine. Numbers go to the job summary. Budgets planned for later phases (frame time, input latency, startup, memory under load, and a comparison with Win32, Dear ImGui, Qt, Tauri and Electron) are in [docs/roadmap-performance.md](docs/roadmap-performance.md).
 7. Vulkan renderer on lavapipe with `VK_LAYER_KHRONOS_validation`: any validation message fails the job.
 8. `layering` test: `src/framework` may include only `<miyov/*.h>` (and `<miyov_abi.hpp>`, which is built on those alone).
@@ -332,7 +336,13 @@ ASan only.
     headless, Xvfb, weston and Win32; the Python tests for each phase.
 13. Shared libraries on Linux and Windows: the whole test suite again, only
     `mv_*` exported (`exports.*`), and an installed copy used by a separate
-    app and its plugin (`install.consumer`).
+    app and its plugin (`install.consumer`); the same with everything in one
+    library.
+14. The vcpkg port installed with vcpkg on Linux and Windows, and an app
+    built with it.
+15. `wheels.yml`: the wheels for Windows and Linux (Python 3.10 to 3.14), each
+    under 5 MB, without dependencies, passing the Python tests; the Linux
+    ones also run in small images without X11, Wayland or fontconfig.
 
 **What CI cannot check:** mouse dragging, Aero Snap, double-click maximize,
 edge resizing, snap layouts and moving between monitors with different DPI.
@@ -396,10 +406,12 @@ app that loads it, so both need the shared build below.
 
 ## Use from another CMake project
 
-Install the shared libraries once:
+Install it once. `BUILD_SHARED_LIBS=ON` gives one shared library per module,
+`MIYOV_SINGLE_LIBRARY=ON` on top of that puts them all into one file, and
+without either you get static libraries:
 
 ```bash
-cmake --preset linux-release -DBUILD_SHARED_LIBS=ON     # windows-release on Windows
+cmake --preset linux-release -DBUILD_SHARED_LIBS=ON -DMIYOV_SINGLE_LIBRARY=ON   # windows-release on Windows
 cmake --build --preset linux-release
 cmake --install build/linux-release --prefix /path/to/miyov
 ```
@@ -412,7 +424,29 @@ target_link_libraries(app PRIVATE Miyov::ui)      # Framework mode
 target_link_libraries(app PRIVATE Miyov::window)  # or single Library mode modules
 ```
 
-The libraries export the `mv_*` functions and nothing else, so an app can
+The target names are the same for every kind of build. With static libraries
+the project needs C++ enabled (`project(app LANGUAGES C CXX)`), also when its
+own code is C. The shared libraries export the `mv_*` functions and nothing else, so an app can
 use its own FreeType, HarfBuzz or libpng. On Windows, put `bin` on `PATH` or
-copy the DLLs next to the program. For a static build, add this repository
-with `add_subdirectory` or `FetchContent` instead.
+copy the DLLs next to the program. `add_subdirectory` and `FetchContent` work
+too.
+
+On Linux, X11, Wayland, xkbcommon, fontconfig and Vulkan are opened when they
+are needed, so a program starts on systems without them, and its package has
+to name them itself (`libx11-6`, `libwayland-client0`, `libxkbcommon0`,
+`libfontconfig1`, `libvulkan1` on Debian and Ubuntu).
+
+## Use from vcpkg
+
+`ports/` holds an overlay port that builds this checkout (`x64-windows`,
+`x64-windows-static-md`, `x64-linux`, `x64-linux-dynamic`). It is not in the
+public vcpkg registry yet:
+
+```bash
+vcpkg install miyov-core --overlay-ports=/path/to/miyov-core/ports
+```
+
+In a project with its own `vcpkg.json`, list `miyov-core` under
+`dependencies` and add `"overlay-ports": ["/path/to/miyov-core/ports"]` to
+`vcpkg-configuration.json`. Then use `find_package(MiyovCore)` as above.
+`ports/blend2d` comes along because the registry's Blend2D is too old.
