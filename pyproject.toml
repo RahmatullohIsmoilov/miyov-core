@@ -1,0 +1,48 @@
+# The miyov-ui wheel: `import miyov` and `import miyov.core`, with the engine
+# built in. No Python dependencies. .github/workflows/wheels.yml builds the
+# wheels for Windows and Linux; `pip wheel .` builds one for this machine.
+
+[build-system]
+requires = ["scikit-build-core>=0.11", "nanobind==3.1.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "miyov-ui"
+version = "0.1.0.dev0"
+description = "Small, fast native GUI for Python: declarative widgets, or a canvas and your own loop"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "The MiyovUI Authors" }]
+keywords = ["gui", "ui", "widgets", "desktop", "toolkit"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: User Interfaces",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://miyovui.dev"
+
+[tool.scikit-build]
+minimum-version = "0.11"
+cmake.version = ">=3.24"
+cmake.build-type = "Release"
+wheel.packages = ["bindings/python/miyov"]
+wheel.exclude = ["miyov/_miyov/**.pyc"]
+# Python 3.12 and newer share one wheel (stable ABI).
+wheel.py-api = "cp312"
+install.components = ["python"]
+build-dir = "build/wheel-{wheel_tag}"
+
+[tool.scikit-build.cmake.define]
+MIYOV_BUILD_PYTHON = "ON"
+MIYOV_BUILD_TESTS = "OFF"
+MIYOV_BUILD_EXAMPLES = "OFF"
+BUILD_SHARED_LIBS = "OFF"

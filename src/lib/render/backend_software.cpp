@@ -52,8 +52,7 @@
 #endif
 
 #if defined(MIYOV_HAVE_X11)
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
+#include "linux/x11_dyn.hpp"
 #endif
 
 #if defined(MIYOV_HAVE_WAYLAND)
@@ -124,6 +123,9 @@ class X11Presenter final : public Presenter {
         }
     }
     mv_result init() {
+        if (!dyn::x11.load()) {
+            return MV_ERROR_PLATFORM;
+        }
         XWindowAttributes attrs{};
         if (XGetWindowAttributes(display_, window_, &attrs) == 0) {
             return MV_ERROR_PLATFORM;

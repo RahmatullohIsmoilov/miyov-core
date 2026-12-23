@@ -36,10 +36,9 @@
 
 #if defined(MIYOV_HAVE_X11)
 
-#include <X11/XKBlib.h>
+#include "linux/x11_dyn.hpp"
+
 #include <X11/Xatom.h>
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
 #include <X11/cursorfont.h>
 
 #include <fcntl.h>
@@ -351,6 +350,9 @@ class X11Platform final : public Platform {
     }
 
     bool init() {
+        if (!dyn::x11.load()) {
+            return false; // no libX11 here: headless
+        }
         display_ = XOpenDisplay(nullptr);
         if (display_ == nullptr) {
             return false;
