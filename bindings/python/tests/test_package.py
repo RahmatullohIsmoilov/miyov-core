@@ -362,7 +362,7 @@ def test_windows(tmp):
     # An MSIX package installs when it is signed by someone the computer trusts.
     script = pathlib.Path(__file__).with_name("install_msix.ps1")
     subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), str(made["msix"]),
-                    "dev.miyovui.PackageTest", "CN=The MiyovUI Authors", "p-ckage-test-5.exe"], check=True, timeout=300)
+                    "dev.miyovui.PackageTest", "CN=The MiyovUI Authors"], check=True, timeout=300)
 
 
 def run():
