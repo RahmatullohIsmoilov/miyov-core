@@ -154,6 +154,60 @@ cmake/                  warnings/sanitizers, size gate, layering gate
 holds the error codes and types every module shares, and `a11y.h` is the
 public header for the `miyov-a11y` target. `miyov.h` includes both.
 
+## Python
+
+Both layers from Python, with type hints for every class (`py.typed`; the
+package passes `mypy --strict`). Build it with the `linux-python` or
+`windows-python` preset (once: `pip install nanobind`) and put
+`<build folder>/bindings/python` on `PYTHONPATH`. Wheels come later.
+
+**Framework mode:** a widget belongs to the `with` block it is made in.
+
+```python
+import miyov as mv
+
+app = mv.App("Counter")
+count = mv.Signal(0)
+
+def add() -> None:
+    count.value += 1
+
+with mv.Window("Counter", 320, 200):
+    with mv.Column(style=mv.Style(padding=16, gap=8)):
+        mv.Label(count.map(lambda n: f"Clicked {n:.0f} times"))
+        mv.Button("Add one", add)
+
+app.run()
+```
+
+Callbacks get the new value (`on_change(text)`, `on_change(checked)`), and
+`async def` callbacks run as tasks under `app.run_async()`. Other threads
+reach widgets with `app.post()`.
+
+**Library mode:** you own the loop.
+
+```python
+import miyov.core as mvc
+
+window = mvc.Window("Meter", 400, 120)
+canvas = mvc.Canvas(window)
+font = mvc.Font(size=20)
+for frame in mvc.frames(120):
+    with canvas:
+        canvas.clear("#202020")
+        canvas.fill_rect(20, 70, frame.time * 60 % 360, 20, "#4cc2ff", radius=10)
+        canvas.draw_text(f"{frame.time:.1f} s", 20, 20, font, "#ffffff")
+```
+
+`while mvc.wait_events():` is the loop for programs that draw only when
+something changes, and `mvc.run(main())` runs asyncio on the UI thread. An
+idle loop makes no wakeups in either mode.
+
+Layout, drawing and waiting run with Python's GIL released. Python threads
+that compute all the time still compete for the GIL, so `frames()` starts
+each frame early and shows it on time: `python.library` prints how even 120
+frames a second are next to two such threads.
+
 ## Targets
 
 | Target | Layer | Links | State |

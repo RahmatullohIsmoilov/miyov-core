@@ -12,6 +12,7 @@ hot reload.
 Usage: test_phase6.py <build/bindings/python>
 """
 
+import datetime
 import os
 import sys
 import tempfile
@@ -29,10 +30,10 @@ TMP = tempfile.mkdtemp(prefix="miyov_phase6_")
 URL_LOG = os.path.join(TMP, "urls.log")
 os.environ["MIYOV_OPEN_URL_LOG"] = URL_LOG
 
-import miyov  # noqa: E402
+import miyov as mv  # noqa: E402
 import miyov.core as mvc  # noqa: E402
 import miyov.reload  # noqa: E402
-from miyov import Action, Animate, Easing, Key, Kind, Mod, Prop, Role, State  # noqa: E402
+from miyov import Animate, Easing, Role, State  # noqa: E402
 
 
 def nodes(win, role):
@@ -40,7 +41,7 @@ def nodes(win, role):
 
 
 def run_for(app, ms):
-    app.add_timer(ms, 0, lambda: app.quit())
+    app.after(ms, app.quit)
     app.run()
 
 
@@ -51,169 +52,173 @@ def run_until(app, cond, limit_ms=10000):
         if cond() or (time.monotonic() - start) * 1000 > limit_ms:
             app.quit()
 
-    timer = app.add_timer(10, 10, tick)
+    timer = app.every(10, tick)
     app.run()
-    app.remove_timer(timer)
+    timer.cancel()
     return cond()
 
 
-app = miyov.App("phase6", chrome=miyov.Chrome.WIN11)
-win = miyov.Window(app, "Phase 6", 900, 900)
+app = mv.App("phase6", chrome=mv.Chrome.WIN11)
+win = mv.Window("Phase 6", 900, 900)
 root = win.root
 
 # ---- widget pack 2 ------------------------------------------------------------------------
 
-bar = root.add(Kind.TOOLBAR)
-bar.set_accessible_label("Formatting")
-bold = bar.add(Kind.BUTTON, "Bold")
-italic = bar.add(Kind.BUTTON, "Italic")
-bar.add(Kind.SEPARATOR)
-wrap = bar.add(Kind.CHECKBOX, "Wrap")
-after = root.add(Kind.BUTTON, "After")
+with win:
+    with mv.Toolbar(accessible_label="Formatting") as bar:
+        bold = mv.Button("Bold")
+        italic = mv.Button("Italic")
+        mv.Separator()
+        wrap = mv.Checkbox("Wrap")
+    after = mv.Button("After")
 win.update()
 assert nodes(win, Role.TOOLBAR)[0]["label"] == "Formatting"
-win.key(Key.TAB)
-assert win.focus == bold
-win.key(Key.RIGHT)
-assert win.focus == italic
-win.key(Key.END)
-assert win.focus == wrap
-win.key(Key.TAB)
-assert win.focus == after
-win.key(Key.TAB, Mod.SHIFT)
-assert win.focus == wrap  # the toolbar remembers its item
-for w in (bar, after):
-    w.destroy()
+win.press("Tab")
+assert win.focus is bold
+win.press("Right")
+assert win.focus is italic
+win.press("End")
+assert win.focus is wrap
+win.press("Tab")
+assert win.focus is after
+win.press("Shift+Tab")
+assert win.focus is wrap  # the toolbar remembers its item
+root.clear()
 
-status = root.add(Kind.STATUS_BAR, "Ready")
+with win:
+    status = mv.StatusBar("Ready")
 win.update()
 st = nodes(win, Role.STATUS)[0]
 assert st["value"] == "Ready", st
 status.text = "Saved"
 win.update()
 assert nodes(win, Role.STATUS)[0]["value"] == "Saved"
-status.destroy()
+root.clear()
 
-group = root.add(Kind.GROUP_BOX, "Network")
-group.add(Kind.CHECKBOX, "Proxy")
-card = root.add(Kind.CARD, "Storage")
-card.add(Kind.LABEL, "12 GB free")
+with win:
+    with mv.GroupBox("Network"):
+        mv.Checkbox("Proxy")
+    with mv.Card("Storage"):
+        mv.Label("12 GB free")
 win.update()
 labels = [n["label"] for n in nodes(win, Role.GROUP)]
 assert "Network" in labels and "Storage" in labels, labels
-group.destroy()
-card.destroy()
+root.clear()
 
-acc = root.add(Kind.ACCORDION)
-secs = [acc.add_section(t) for t in ("General", "Privacy", "About")]
-secs[0].add(Kind.LABEL, "General settings")
+opened = []
+with win, mv.Accordion():
+    with mv.Expander("General", on_change=lambda on: opened.append(("General", on))) as general:
+        mv.Label("General settings")
+    with mv.Expander("Privacy") as privacy:
+        pass
+    mv.Expander("About")
 win.update()
-win.key(Key.TAB)
-assert win.focus == secs[0]
-win.key(Key.DOWN)
-assert win.focus == secs[1]
-win.key(Key.SPACE)
-assert secs[1].value == 1.0
-secs[0].value = 1
-assert secs[1].value == 0.0  # one open at a time
+win.press("Tab")
+assert win.focus is general
+win.press("Down")
+assert win.focus is privacy
+win.press("Space")
+assert privacy.expanded
+general.expanded = True
+assert not privacy.expanded and opened == [("General", True)]  # one open at a time
 node = [n for n in win.a11y_nodes() if n["label"] == "General"][0]
 assert node["state"] & State.EXPANDED
-acc.destroy()
+root.clear()
 app.advance_animations(1000)
 
-link = root.add(Kind.HYPERLINK, "Website")
-link.url = "https://example.org/"
+with win:
+    link = mv.Hyperlink("Website", "https://example.org/")
 win.update()
 ln = nodes(win, Role.LINK)[0]
 assert ln["label"] == "Website" and link.url == "https://example.org/"
-win.key(Key.TAB)
-win.key(Key.ENTER)
+win.press("Tab")
+win.press("Enter")
 with open(URL_LOG) as f:
     assert f.read() == "https://example.org/\n"
 clicked = []
-link.on_activate(lambda w: clicked.append(1))
-win.key(Key.ENTER)
+link.on_click = lambda: clicked.append(1)
+win.press("Enter")
 assert clicked == [1]
 link.destroy()
 
-spin = root.add(Kind.SPINNER, "Loading")
+with win:
+    spin = mv.Spinner(text="Loading")
 win.update()
 sp = nodes(win, Role.PROGRESS_BAR)[0]
 assert sp["state"] & State.BUSY and sp["label"] == "Loading"
 assert app.stats()["animations"] == 1
-spin.value = 0
+spin.running = False
 win.update()
 assert app.stats()["timers"] == 0 and app.stats()["animations"] == 0
 spin.destroy()
 
-edit = root.add(Kind.TEXT_INPUT)
-toast = root.add(Kind.TOAST)
 undo = []
-toast.on_activate(lambda w: undo.append(1))
 closed = []
-toast.on_close(lambda w: closed.append(1))
+with win:
+    edit = mv.TextInput()
+    toast = mv.Toast(action="Undo", on_action=lambda: undo.append(1), on_close=lambda: closed.append(1))
 win.update()
 edit.focus()
-toast.set_action("Undo")
-toast.show_toast("Message archived", 0)
+toast.show("Message archived", duration_ms=0)
 win.update()
 tn = nodes(win, Role.STATUS)[0]
 assert tn["value"] == "Message archived"
-assert win.focus == edit  # announced without moving focus
-win.key(Key.F6)
-assert win.focus == toast
-win.key(Key.ENTER)
-assert undo == [1] and win.focus == edit
+assert win.focus is edit  # announced without moving focus
+win.press("F6")
+assert win.focus is toast
+win.press("Enter")
+assert undo == [1] and win.focus is edit
 app.advance_animations(1000)
 assert closed == [1]
-toast.show_toast("Offline", 0, urgent=True)
+toast.show("Offline", duration_ms=0, urgent=True)
 win.update()
 assert nodes(win, Role.ALERT)[0]["value"] == "Offline"
 toast.close()
 app.advance_animations(1000)
-toast.destroy()
-edit.destroy()
+root.clear()
 
-combo = root.add(Kind.COMBO_BOX)
-combo.set_accessible_label("Fruit")
-for f in ("Apple", "Apricot", "Banana", "Blueberry"):
-    combo.add_item(f)
+with win:
+    combo = mv.ComboBox(["Apple", "Apricot", "Banana", "Blueberry"], accessible_label="Fruit")
 win.update()
-win.key(Key.TAB)
+win.press("Tab")
 win.type_text("Ap")
-assert combo.suggestion_count == 2
-win.key(Key.DOWN)
+assert combo.suggestion_count == 2 and combo.matched is None
+win.press("Down")
 assert win.a11y_focus()["label"] == "Apple"
-win.key(Key.DOWN)
-win.key(Key.ENTER)
-assert combo.text == "Apricot" and combo.value == 1.0
-combo.set_completion(miyov.Completion.CONTAINS)
-combo.text = ""
+win.press("Down")
+win.press("Enter")
+assert combo.text == "Apricot" and combo.matched == 1
+combo.destroy()
+with win:
+    combo = mv.ComboBox(["Apple", "Blueberry"], completion=mv.Completion.CONTAINS)
 win.update()
+combo.focus()
 win.type_text("berry")
 assert combo.suggestion_count == 1
-win.key(Key.ESCAPE)
+win.press("Escape")
 combo.destroy()
 
-cal = root.add(Kind.CALENDAR)
-cal.date = (2026, 3, 18)
 app.locale = "en-US"
+with win:
+    cal = mv.Calendar(datetime.date(2026, 3, 18), minimum=datetime.date(2026, 1, 1))
 win.update()
 cal.focus()
 win.update()
 assert win.a11y_focus()["label"] == "Wednesday, March 18, 2026", win.a11y_focus()
-win.key(Key.RIGHT)
-win.key(Key.PAGE_DOWN)
+win.press("Right")
+win.press("Page Down")
 assert win.a11y_focus()["label"] == "Sunday, April 19, 2026", win.a11y_focus()
-win.key(Key.ENTER)
-assert cal.date == (2026, 4, 19)
-assert cal.days == miyov.days_from_date(2026, 4, 19)
+win.press("Enter")
+assert cal.date == datetime.date(2026, 4, 19)
+cal.date = datetime.date(2025, 12, 1)  # before the minimum
+assert cal.date == datetime.date(2026, 1, 1)
 cal.destroy()
 
 # ---- animations and transitions -------------------------------------------------------------
 
-app.set_animations(miyov.Animations.ON)
-btn = root.add(Kind.BUTTON, "Fade")
+app.set_animations(mv.Animations.ON)
+with win:
+    btn = mv.Button("Fade")
 win.update()
 btn.animate(Animate.OPACITY, 0.0, 200, Easing.LINEAR)
 assert app.stats()["timers"] == 1
@@ -224,16 +229,18 @@ assert btn.opacity == 0.0
 assert app.stats()["timers"] == 0 and app.stats()["animations"] == 0
 values = []
 done = []
-aid = app.animate(0, 10, 100, values.append, done.append, easing=Easing.LINEAR)
+moving = app.animate(0, 10, 100, values.append, on_finish=lambda: done.append(1), easing=Easing.LINEAR)
+assert moving.running
 app.advance_animations(50)
 app.advance_animations(100)
-assert values and abs(values[0] - 5) < 0.5 and done == [10.0], (values, done)
-assert not app.animation_running(aid)
-assert abs(miyov.easing(Easing.IN_OUT, 0.5) - 0.5) < 1e-3
+assert values and abs(values[0] - 5) < 0.5 and values[-1] == 10.0 and done == [1], (values, done)
+assert not moving.running
+moving.cancel()  # a no-op
+assert abs(mv.ease(Easing.IN_OUT, 0.5) - 0.5) < 1e-3
 
-panel = root.add(Kind.COLUMN)
-panel.add(Kind.LABEL, "Panel")
-panel.set_transition(miyov.Transition.SLIDE_UP, 200, Easing.LINEAR)
+with win, mv.Column() as panel:
+    mv.Label("Panel")
+panel.set_transition(mv.Transition.SLIDE_UP, 200, Easing.LINEAR)
 win.update()
 panel.visible = False
 assert not panel.visible
@@ -246,19 +253,28 @@ win.update()
 assert panel.translation[1] > 0
 app.advance_animations(300)
 assert panel.translation == (0.0, 0.0) and panel.opacity == 1.0
-panel.destroy_animated()
+panel.destroy(animated=True)
 assert not panel.alive
 app.advance_animations(300)
 assert app.stats()["timers"] == 0
-app.set_animations(miyov.Animations.OFF)
+# A list on its way out may still ask for its rows.
+with win:
+    leaving = mv.ListView(["one", "two"], style=mv.Style(height=100))
+leaving.set_transition(mv.Transition.FADE, 200, Easing.LINEAR)
+win.update()
+leaving.destroy(animated=True)
+app.advance_animations(100)
+win.update()
+app.advance_animations(300)
+app.set_animations(mv.Animations.OFF)
 btn.animate(Animate.OPACITY, 1.0, 500)
 assert btn.opacity == 1.0 and app.stats()["animations"] == 0
-app.set_animations(miyov.Animations.SYSTEM)
+app.set_animations(mv.Animations.SYSTEM)
 
 # ---- theming ------------------------------------------------------------------------------------
 
 base_accent = btn.theme_color("accent")
-mvc.simulate_appearance({"accent": (0.8, 0.1, 0.4)})
+mvc.simulate_appearance(mvc.Appearance(accent=(0.8, 0.1, 0.4)))
 sel = btn.theme_color("selection")
 assert abs(sel[0] - 0.8) < 0.01 and abs(sel[2] - 0.4) < 0.01, sel
 app.accent_color = "#1a9950"
@@ -266,68 +282,66 @@ sel = btn.theme_color("selection")
 assert abs(sel[1] - 0x99 / 255) < 0.01, sel
 app.accent_color = None
 mvc.simulate_appearance(None)
-app.follow_system = 0
+app.follow_system = mv.Follow(0)
 assert btn.theme_color("accent") == base_accent
-app.follow_system = miyov.Follow.ACCENT | miyov.Follow.REDUCED_MOTION
-danger = app.create_style("danger")
-danger.set_color("accent", (0.8, 0, 0)).set_number("control.radius", 10)
-big = app.create_style("big", base="danger").set_font(size=20)
-box = root.add(Kind.COLUMN)
-inner = box.add(Kind.LABEL, "Styled")
-box.style = big
+app.follow_system = mv.Follow.ACCENT | mv.Follow.REDUCED_MOTION
+app.define_style("danger", mv.Style(accent=(0.8, 0, 0), corner_radius=10))
+app.define_style("big", mv.Style(base="danger", font_size=20))
+with win, mv.Column(style="big") as box:
+    inner = mv.Label("Styled")
 assert box.style == "big"
 assert inner.theme_number("control.radius") == 10 and inner.theme_number("font.size") == 20
-assert app.style("danger").name == "danger" and app.style("nope") is None
-try:
-    app.create_style("danger")
-    raise AssertionError("duplicate style")
-except RuntimeError:
-    pass
+app.define_style("danger", mv.Style(corner_radius=4))  # again: shown at once
+assert inner.theme_number("control.radius") == 4
 box.style = None
+assert inner.theme_number("font.size") != 20
+dark = app.dark
+app.dark = not dark
+assert app.dark is not dark and win.theme.endswith("light" if dark else "dark")
+app.dark = dark
 box.destroy()
 btn.destroy()
 
 # ---- reactive values and models -------------------------------------------------------------------
 
-v = miyov.Signal(app, 3.0)
+v = mv.Signal(3.0)
 changes = []
-v.on_change(lambda: changes.append(v.value))
-lbl = root.add(Kind.LABEL)
-lbl.bind(Prop.TEXT, v)
+watching = v.on_change(changes.append)
+with win:
+    lbl = mv.Label(v)
 v.value = 7
 win.update()
 assert lbl.text == "7" and changes == [7.0], (lbl.text, changes)
+watching.cancel()
+v.value = 8
+assert changes == [7.0] and not watching.active
 lbl.destroy()
 
-model = miyov.Model(app, ["Name", "Size"])
+model = mv.Model(["Name", "Size"])
 a = model.append("alpha.txt", 10)
 b = model.append("beta.png", 2048)
-c = model.insert(["gamma.md", "7"])
-assert len(model) == 3 and model.row(b) == ["beta.png", "2048"]
+c, = model.extend([("gamma.md", 7)])
+assert len(model) == 3 and model.row(b) == ["beta.png", "2048"] and c in model
 events = []
-model.subscribe(lambda change, row: events.append(change))
-search = root.add(Kind.TEXT_INPUT)
-query = miyov.Signal(app, "")
-search.bind(Prop.TEXT, query)
+model.on_change(lambda change, row: events.append(change))
+query = mv.Signal("")
 model.set_filter(query)
-lst = root.add(Kind.LIST_VIEW)
-lst.set_size(300, 200)
-lst.set_model(model)
-table = root.add(Kind.TABLE)
-table.set_size(400, 200)
-table.set_model(model)
-count = root.add(Kind.LABEL)
-model.bind_count(count)
+row = mv.Signal(0)
 selected = []
-lst.on_select(lambda w: selected.append(w.model_row))
+with win:
+    search = mv.TextInput(query)
+    lst = mv.ListView(model=model, on_select=selected.append, style=mv.Style(width=300, height=200))
+    table = mv.Table(model=model, style=mv.Style(width=400, height=200))
+    count = mv.Label()
+model.bind_count(count)
 win.update()
 assert table.column_count == 2
 assert [n["label"] for n in nodes(win, Role.LIST_ITEM)][:3] == ["alpha.txt", "beta.png", "gamma.md"]
 assert count.text == "3"
 lst.focus()
-win.key(Key.DOWN)
-win.key(Key.DOWN)
-assert lst.model_row == b and selected[-1] == b
+win.press("Down")
+win.press("Down")
+assert lst.selected_row == b and selected[-1] == b
 search.focus()
 win.type_text("ta")
 win.update()
@@ -336,48 +350,47 @@ query.value = ""
 model.sort(1, descending=True)
 win.update()
 assert model.visible == [b, a, c]
-assert lst.model_row == b
+assert lst.selected_row == b
 model.set_cell(b, 0, "BETA.png")
 win.update()
 assert nodes(win, Role.LIST_ITEM)[0]["label"] == "BETA.png", [n["label"] for n in nodes(win, Role.LIST_ITEM)]
-row = miyov.Signal(app, 0)
-table.bind_model_row(row)
+table.selected_row = row
 row.value = c
-assert table.model_row == c
-table.model_row = a
-assert row.value == a
-tree_model = miyov.Model(app, ["Name"])
+assert table.selected_row == c
+table.selected_row = a  # replaces the signal
+assert table.selected_row == a
+tree_model = mv.Model(["Name"])
 docs = tree_model.append("Documents")
 tree_model.insert(["report.pdf"], parent=docs)
-tree = root.add(Kind.TREE_VIEW)
-tree.set_size(300, 200)
-tree.set_model(tree_model)
+with win:
+    tree = mv.TreeView(model=tree_model, style=mv.Style(width=300, height=200))
 win.update()
 assert [n["label"] for n in nodes(win, Role.TREE_ITEM)][0] == "Documents"
-assert miyov.ModelChange.CELLS_CHANGED in events
+assert mv.ModelChange.CELLS_CHANGED in events
 model.destroy()
 win.update()
 assert app.stats()["models"] == 1
-for w in (search, lst, table, count, tree):
-    w.destroy()
+root.clear()
 tree_model.destroy()
 
 # ---- localization ------------------------------------------------------------------------------------
 
-assert miyov.format_number("de", 1234.5) == "1.234,5"
-assert miyov.format_number("en", 1234.5, grouping=False) == "1234.5"
-assert miyov.format_currency("en", 1234.5, "USD") == "$1,234.50"
-assert miyov.format_percent("en", 0.25) == "25%"
-assert miyov.parse_number("de", "1.234,5") == 1234.5 and miyov.parse_number("en", "x") is None
-assert miyov.format_date("en", (2026, 3, 18), miyov.DateStyle.FULL) == "Wednesday, March 18, 2026"
-assert miyov.format_date("de", miyov.days_from_date(2026, 3, 18), miyov.DateStyle.LONG) == "18. März 2026"
-assert miyov.date_from_days(0) == (1970, 1, 1)
-assert miyov.format_time("de", 15 * 3600 + 4 * 60) == "15:04"
-assert miyov.plural_category("ru", 3) == miyov.Plural.FEW
-assert miyov.locale_resolve("pt_PT.UTF-8") == "pt-PT"
-assert miyov.locale_is_rtl("ar") and miyov.first_weekday("de") == 0
-assert miyov.month_name("fr", 2) == "février" and miyov.weekday_name("en", 0) == "Monday"
-app.load_po_data("de", textwrap.dedent('''\
+day = datetime.date(2026, 3, 18)
+assert mv.format_number(1234.5, locale="de") == "1.234,5"
+assert mv.format_number(1234.5, grouping=False, locale="en") == "1234.5"
+assert mv.format_currency(1234.5, "USD", locale="en") == "$1,234.50"
+assert mv.format_percent(0.25, locale="en") == "25%"
+assert mv.parse_number("1.234,5", locale="de") == 1234.5 and mv.parse_number("x", locale="en") is None
+assert mv.format_date(day, mv.DateStyle.FULL, locale="en") == "Wednesday, March 18, 2026"
+assert mv.format_date(day, mv.DateStyle.LONG, locale="de") == "18. März 2026"
+assert mv.format_time(datetime.time(15, 4), locale="de") == "15:04"
+assert mv.plural_category(3, locale="ru") == mv.Plural.FEW
+assert mv.resolve_locale("pt_PT.UTF-8") == "pt-PT"
+assert mv.locale_is_rtl("ar") and mv.first_weekday(locale="de") == 0
+assert mv.month_name(2, locale="fr") == "février" and mv.weekday_name(0, locale="en") == "Monday"
+app.locale = "de"
+assert mv.format_number(1234.5) == "1.234,5"  # the App's locale
+app.load_translations("de", textwrap.dedent('''\
     msgid ""
     msgstr "Plural-Forms: nplurals=2; plural=(n != 1);\\n"
 
@@ -388,24 +401,24 @@ app.load_po_data("de", textwrap.dedent('''\
     msgid_plural "{n} files"
     msgstr[0] "{n} Datei"
     msgstr[1] "{n} Dateien"
-    '''))
+    ''').encode())
 app.locale = "de-DE"
 assert app.locale == "de"
 assert app.language == "de-DE" and win.a11y_nodes()[0]["language"] == "de-DE"
-assert app.tr("Open") == "Öffnen" and app.tr("Close") == "Close"
-assert app.tr_plural("{n} file", "{n} files", 1234) == "1.234 Dateien"
+assert app.translate("Open") == "Öffnen" and app.translate("Close") == "Close"
+assert app.translate_plural("{n} file", "{n} files", 1234) == "1.234 Dateien"
 app.add_plural_translation("ru", "{n} file", "{n} files", ["{n} файл", "{n} файла", "{n} файлов", "{n} файла"])
 app.add_translation("fr", "Open", "Ouvrir")
-opener = root.add(Kind.BUTTON)
-opener.set_text_key("Open")
+with win:
+    opener = mv.Button(mv.tr("Open"))
 win.update()
 assert opener.text == "Öffnen"
 app.locale = "fr"
 assert opener.text == "Ouvrir"
 app.locale = "ru"
-assert app.tr_plural("{n} file", "{n} files", 5) == "5 файлов"
+assert app.translate_plural("{n} file", "{n} files", 5) == "5 файлов"
 try:
-    app.load_po_data("de", 'msgid "a"\nmsgstr "b"\nmsgid oops\n')
+    app.load_translations("de", b'msgid "a"\nmsgstr "b"\nmsgid oops\n')
     raise AssertionError("bad .po accepted")
 except ValueError as e:
     assert "line 3" in str(e), e
@@ -423,10 +436,10 @@ drawn = []
 
 
 def draw_page(page, info):
-    drawn.append((info["page"], info["preview"]))
-    x, y, w, _ = info["content"]
+    drawn.append((info.page, info.preview))
+    x, y, w, _ = info.content
     page.fill_rect(x, y, w, 30, (0.1, 0.2, 0.7))
-    tw, th = page.draw_text(f"Page {info['page'] + 1} of {info['page_count']}", x, y + 40, size=14)
+    tw, th = page.draw_text(f"Page {info.page + 1} of {info.page_count}", x, y + 40, size=14)
     assert tw > 20 and th > 10
 
 
@@ -434,7 +447,7 @@ results = []
 pdf = os.path.join(TMP, "report.pdf")
 app.print(draw_page, 3, title="Report", output_file=pdf, dpi=72, on_done=results.append)
 assert run_until(app, lambda: results)
-assert results == [0], results
+assert results == [mv.Result.OK], results
 assert [p for p, prev in drawn] == [0, 1, 2] and not any(prev for _, prev in drawn)
 with open(pdf, "rb") as f:
     data = f.read()
@@ -447,50 +460,51 @@ pw = app.print_preview(win, draw_page, 2, title="Invoice", output_file=pdf2, dpi
 pw.update()
 assert drawn and drawn[0] == (0, True)
 
+
 def page_label(w):
     return [n["label"] for n in w.a11y_nodes() if n["role"] == Role.LABEL and n["label"].startswith("Page ")]
 
 
 assert page_label(pw) == ["Page 1 of 2"], page_label(pw)
-pw.key(Key.PAGE_DOWN)
+pw.press("Page Down")
 assert page_label(pw) == ["Page 2 of 2"], page_label(pw)
-pw.key(Key.P, Mod.CTRL)
+pw.press("Ctrl+P")
 assert run_until(app, lambda: results)
-assert results == [0] and os.path.getsize(pdf2) > 100
+assert results == [mv.Result.OK] and os.path.getsize(pdf2) > 100
 results.clear()
 pw = app.print_preview(win, draw_page, 1, on_done=results.append)
 pw.update()
-pw.key(Key.ESCAPE)
+pw.press("Escape")
 run_for(app, 30)
-assert len(results) == 1 and results[0] != 0, results  # cancelled
+assert len(results) == 1 and results[0] == mv.Result.ERROR_CANCELLED, results  # cancelled
 
 # ---- inspector ---------------------------------------------------------------------------------------------
 
-col = root.add(Kind.COLUMN)
-save = col.add(Kind.BUTTON, "Save")
+with win:
+    save = mv.Button("Save")
 win.update()
-iw = app.inspector_open(win)
+iw = app.open_inspector(win)
 iw.update()
 assert any(n["role"] == Role.TREE for n in iw.a11y_nodes())
-app.inspector_select(save)
+app.inspected = save
 iw.update()
-assert app.inspector_selected == save
+assert app.inspected is save
 props = [n["label"] + n["value"] for n in iw.a11y_nodes() if "Bounds:" in n["label"] + n["value"]]
 assert props and "Text: Save" in props[0], props
-assert app.inspector_close() and not app.inspector_close()
+assert app.close_inspector() and not app.close_inspector()
 app.set_inspector_shortcut(True)
-win.key(Key.I, Mod.CTRL | Mod.SHIFT)
-assert app.inspector_close()
-col.destroy()
+win.press("Ctrl+Shift+I")
+assert app.close_inspector()
+save.destroy()
 
 # ---- miyov.core: appearance, links, file watching, print jobs ------------------------------------------------
 
 ap = mvc.appearance()
-assert ap["accent"] is None and ap["color_scheme"] == mvc.ColorScheme.NO_PREFERENCE  # MIYOV_APPEARANCE=off
+assert ap.accent is None and ap.color_scheme == mvc.ColorScheme.NO_PREFERENCE  # MIYOV_APPEARANCE=off
 seen = []
 wid = mvc.watch_appearance(seen.append)
-mvc.simulate_appearance({"color_scheme": mvc.ColorScheme.DARK, "reduced_motion": True})
-assert seen and seen[-1]["color_scheme"] == mvc.ColorScheme.DARK and seen[-1]["reduced_motion"]
+mvc.simulate_appearance(mvc.Appearance(color_scheme=mvc.ColorScheme.DARK, reduced_motion=True))
+assert seen and seen[-1].color_scheme == mvc.ColorScheme.DARK and seen[-1].reduced_motion
 assert not app.animations_enabled  # the app follows reduced motion
 mvc.simulate_appearance(None)
 mvc.unwatch_appearance(wid)
@@ -539,7 +553,7 @@ ui_file = os.path.join(ui_dir, "phase6_ui.py")
 
 def write_ui(text):
     with open(ui_file, "w") as f:
-        f.write("import miyov\n\ndef build(root):\n" + textwrap.indent(text, "    ") + "\n")
+        f.write("import miyov as mv\n\ndef build(window):\n" + textwrap.indent(text, "    ") + "\n")
     # A distinct mtime, so the import system does not use a stale .pyc.
     st = os.stat(ui_file)
     os.utime(ui_file, (st.st_atime, st.st_mtime + write_ui.n))
@@ -547,26 +561,26 @@ def write_ui(text):
 
 
 write_ui.n = 2
-write_ui('root.add(miyov.Kind.LABEL, "Version 1")\nroot.add(miyov.Kind.BUTTON, "Go")')
+write_ui('mv.Label("Version 1")\nmv.Button("Go")')
 sys.path.insert(0, ui_dir)
 import phase6_ui  # noqa: E402
 
-for child in root.children:
-    child.destroy()
-phase6_ui.build(root)
+root.clear()
+with win:
+    phase6_ui.build(win)
 win.update()
 root.children[1].focus()
-reloader = miyov.reload.hot_reload(app, win, phase6_ui)
+reloader = miyov.reload.hot_reload(win, phase6_ui)
 assert reloader.watching and reloader.paths == [os.path.abspath(ui_file)]
-write_ui('root.add(miyov.Kind.LABEL, "Version 2")\nroot.add(miyov.Kind.BUTTON, "Go")')
+write_ui('mv.Label("Version 2")\nmv.Button("Go")')
 assert run_until(app, lambda: reloader.reloads >= 1, 5000), reloader.last_error
 assert [c.text for c in root.children] == ["Version 2", "Go"]
-assert win.focus == root.children[1]  # focus kept across the rebuild
+assert win.focus is root.children[1]  # focus kept across the rebuild
 # A broken edit keeps the app alive and reports it.
 write_ui('raise RuntimeError("oops")')
 assert run_until(app, lambda: reloader.failures >= 1, 5000)
 assert "oops" in reloader.last_error and "Reload failed" in root.children[0].text
-write_ui('root.add(miyov.Kind.LABEL, "Version 3")')
+write_ui('mv.Label("Version 3")')
 assert run_until(app, lambda: reloader.reloads >= 2, 5000), reloader.last_error
 assert [c.text for c in root.children] == ["Version 3"]
 reloader.stop()

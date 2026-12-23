@@ -113,6 +113,16 @@ MV_UI_API void mv_app_destroy(mv_app *app);
  */
 MV_UI_API int32_t mv_app_run(mv_app *app);
 
+/*
+ * One turn of mv_app_run() for a loop you own: run tasks and timers that are
+ * due, lay out and paint, then wait for events, but for `timeout_ms` at most
+ * (0: only handle what is pending; MV_WAIT_FOREVER: as mv_app_run waits) and
+ * dispatch them. Returns true to go on, false when mv_app_run() would have
+ * returned; `out_exit_code` (optional) then receives the exit code. For
+ * running the framework inside another event loop, such as Python's asyncio.
+ */
+MV_UI_API bool mv_app_step(mv_app *app, uint32_t timeout_ms, int32_t *out_exit_code);
+
 /* Request the loop to exit. Thread-safe. */
 MV_UI_API void mv_app_quit(mv_app *app, int32_t exit_code);
 

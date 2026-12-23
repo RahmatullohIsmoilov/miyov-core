@@ -607,17 +607,16 @@ void test_calendar() {
 
     // A range: dates outside are disabled and cannot be chosen.
     const double lo = mv_widget_get_value(cal) - 2.0;
-    mv_widget_set_range(cal, lo, lo + 10.0, 0.0);
+    MV_CHECK_EQ(mv_widget_set_range(cal, lo, lo + 10.0, 0.0), MV_OK);
     f.update();
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 15; ++i) {
         key(f.win, MV_KEY_LEFT);
     }
-    MV_CHECK(mv_widget_get_value(cal) >= lo);
     key(f.win, MV_KEY_ENTER);
-    MV_CHECK(mv_widget_get_value(cal) >= lo);
+    MV_CHECK_EQ(mv_widget_get_value(cal), lo);
 
     // Locale: German labels, Monday first.
-    mv_widget_set_range(cal, -1e9, 1e9, 0.0);
+    MV_CHECK_EQ(mv_widget_set_range(cal, -1e9, 1e9, 0.0), MV_OK);
     mv_date_picker_set_date(cal, 2026, 3, 18);
     mv_app_set_locale(f.app, "de");
     f.update();

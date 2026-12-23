@@ -478,28 +478,44 @@ mv_result mv_app_create(const mv_app_desc *desc, mv_app **out_app) {
 
 void mv_app_destroy(mv_app *app) { std::unique_ptr<mv_app> owner(app); }
 
-int32_t mv_app_run(mv_app *app) {
-    if (app == nullptr) {
-        return MV_ERROR_INVALID_ARGUMENT;
+bool mv_app_step(mv_app *app, uint32_t timeout_ms, int32_t *out_exit_code) {
+    if (out_exit_code != nullptr) {
+        *out_exit_code = 0;
     }
-    miyov::ui::startup_mark("mv_app_run");
-    while (!app->quit_requested.load(std::memory_order_acquire)) {
+    if (app == nullptr) {
+        return false;
+    }
+    if (!app->quit_requested.load(std::memory_order_acquire)) {
         app->run_tasks();
         app->run_timers();
         app->run_trims();
         app->flush_windows();
         app->destroy_closed_popouts();
-        if (app->quit_requested.load(std::memory_order_acquire)) {
-            break;
-        }
         // Blocks until input, damage, a wake (task, quit, a11y request) or
-        // the next timer/trim; dispatches events into the windows.
-        if (!mv_wait_events(app->next_wait_ms())) {
-            break; // all windows closed
+        // the next timer/trim; dispatches events into the windows. False:
+        // all windows are closed.
+        if (!app->quit_requested.load(std::memory_order_acquire) &&
+            mv_wait_events(std::min(timeout_ms, app->next_wait_ms()))) {
+            return true;
         }
     }
     app->quit_requested.store(false, std::memory_order_release);
-    return app->exit_code.exchange(0, std::memory_order_acq_rel);
+    const int32_t code = app->exit_code.exchange(0, std::memory_order_acq_rel);
+    if (out_exit_code != nullptr) {
+        *out_exit_code = code;
+    }
+    return false;
+}
+
+int32_t mv_app_run(mv_app *app) {
+    if (app == nullptr) {
+        return MV_ERROR_INVALID_ARGUMENT;
+    }
+    miyov::ui::startup_mark("mv_app_run");
+    int32_t code = 0;
+    while (mv_app_step(app, MV_WAIT_FOREVER, &code)) {
+    }
+    return code;
 }
 
 void mv_app_quit(mv_app *app, int32_t exit_code) {

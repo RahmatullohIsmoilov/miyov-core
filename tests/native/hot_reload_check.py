@@ -31,16 +31,16 @@ TITLE = "Hot reload check"
 base.TITLE = TITLE
 failures = 0
 
-UI = '''import miyov
+UI = '''import miyov as mv
 
-def build(root):
-    root.add(miyov.Kind.LABEL, "%s")
-    root.add(miyov.Kind.BUTTON, "Click me")
+def build(window):
+    mv.Label("%s")
+    mv.Button("Click me")
 '''
-BROKEN = '''import miyov
+BROKEN = '''import miyov as mv
 
-def build(root)
-    root.add(miyov.Kind.LABEL, "never shown")
+def build(window)
+    mv.Label("never shown")
 '''
 
 

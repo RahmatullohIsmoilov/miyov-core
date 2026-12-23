@@ -553,7 +553,7 @@ mv_result mv_widget_set_range(mv_widget *widget, double min, double max, double 
         step < 0.0) {
         return MV_ERROR_INVALID_ARGUMENT;
     }
-    if (!is_kind(widget, {MV_WIDGET_SLIDER, MV_WIDGET_SPIN_BOX, MV_WIDGET_PROGRESS_BAR})) {
+    if (!is_kind(widget, {MV_WIDGET_SLIDER, MV_WIDGET_SPIN_BOX, MV_WIDGET_PROGRESS_BAR, MV_WIDGET_CALENDAR})) {
         return MV_ERROR_UNSUPPORTED;
     }
     widget->set_range(min, max, step);

@@ -2159,9 +2159,9 @@ void step_idle(Gallery &g) {
 
 // ---- 7. Python hot reload --------------------------------------------------------------
 
-const char *const kUi = "import miyov\n\ndef build(root):\n    root.add(miyov.Kind.LABEL, \"%s\")\n"
-                        "    root.add(miyov.Kind.BUTTON, \"Click me\")\n";
-const char *const kBroken = "import miyov\n\ndef build(root)\n    root.add(miyov.Kind.LABEL, \"never shown\")\n";
+const char *const kUi = "import miyov as mv\n\ndef build(window):\n    mv.Label(\"%s\")\n"
+                        "    mv.Button(\"Click me\")\n";
+const char *const kBroken = "import miyov as mv\n\ndef build(window)\n    mv.Label(\"never shown\")\n";
 
 // What an editor does on save: a new file moved over the old one.
 bool save_file(const std::wstring &path, const std::string &text) {
