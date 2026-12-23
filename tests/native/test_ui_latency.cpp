@@ -46,7 +46,7 @@
 
 namespace {
 
-constexpr int kSamples = 40;
+constexpr int kSamples = 120;
 constexpr int kWarmup = 2;
 constexpr double kBudgetMs = 16.7;
 
@@ -107,6 +107,7 @@ struct Probe {
     uint64_t frames_before = 0;
     size_t length_before = 0;
     std::vector<double> samples;
+    std::vector<double> frame_ms; // of each sample: layout, drawing and presenting
     int lost = 0;
     bool aborted = false;
     std::string abort_reason;
@@ -295,6 +296,7 @@ struct Probe {
                 st.struct_size = sizeof(st);
                 mv_ui_window_get_frame_stats(window, &st);
                 samples.push_back(static_cast<double>(st.last_present_ns - sent_ns) / 1.0e6);
+                frame_ms.push_back(st.last_frame_ms);
                 step = Step::Idle;
                 step_until_ns = now + ms(20); // leave the loop idle between presses
             } else if (now > step_until_ns) {
@@ -448,6 +450,8 @@ int main() {
         std::printf("NOTE  OS input event to presented frame, %zu presses (after %d warm-up): "
                     "median %.2f ms, p95 %.2f ms, worst %.2f ms; %d press(es) lost\n",
                     measured.size(), kWarmup, median, p95, worst, p.lost);
+        const auto at = static_cast<size_t>(std::max_element(p.samples.begin() + kWarmup, p.samples.end()) - p.samples.begin());
+        std::printf("NOTE  of the worst press, layout, drawing and presenting took %.2f ms\n", p.frame_ms[at]);
         std::printf("NOTE  warm-up presses: %.2f ms, %.2f ms\n", p.samples[0], p.samples[1]);
         const bool enforced = enforce_budget();
         const bool ok = worst < kBudgetMs;
