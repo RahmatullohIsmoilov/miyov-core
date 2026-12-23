@@ -235,6 +235,9 @@ class Canvas:
     def last_present(self) -> float: ...
 
     @property
+    def render_time(self) -> float: ...
+
+    @property
     def backend(self) -> int: ...
 
     @property

@@ -93,9 +93,14 @@ if(MIYOV_BUILD_TESTS)
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_phase6.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(python.phase6 PROPERTIES TIMEOUT 120)
+    # The programs in examples/ that are written in Python.
+    add_test(NAME python.examples
+        COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_examples.py"
+                "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(python.examples PROPERTIES TIMEOUT 60)
     # nanobind reports, when Python exits, objects that a reference cycle or
     # a lost reference kept alive.
-    set_tests_properties(python.bindings python.library python.desktop python.phase6 PROPERTIES
+    set_tests_properties(python.bindings python.library python.desktop python.phase6 python.examples PROPERTIES
         FAIL_REGULAR_EXPRESSION "nanobind: leaked")
     if(MIYOV_ENABLE_SANITIZERS)
         # Python itself is not instrumented: the runtime has to be there
@@ -105,7 +110,7 @@ if(MIYOV_BUILD_TESTS)
             OUTPUT_VARIABLE mv_asan OUTPUT_STRIP_TRAILING_WHITESPACE)
         execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libstdc++.so
             OUTPUT_VARIABLE mv_stdcxx OUTPUT_STRIP_TRAILING_WHITESPACE)
-        set_tests_properties(python.bindings python.library python.desktop python.phase6 PROPERTIES
+        set_tests_properties(python.bindings python.library python.desktop python.phase6 python.examples PROPERTIES
             TIMEOUT 300 ENVIRONMENT
             "LD_PRELOAD=${mv_asan} ${mv_stdcxx};ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
     endif()

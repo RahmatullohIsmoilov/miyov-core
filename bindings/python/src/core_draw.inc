@@ -255,6 +255,7 @@ class Canvas : public WindowPart {
         release();
     }
     double last_present() const { return presented_; }
+    double render_time() const { return render_time_; }
     int traverse(visitproc visit, void *arg) const {
         Py_VISIT(window_obj_.ptr());
         for (const nb::object &o : used_) {
@@ -492,6 +493,7 @@ class Canvas : public WindowPart {
 
     // Runs without the GIL: only C calls and data recorded above.
     mv_result draw(const mv_surface_desc &surface, bool resized, const char *&what) {
+        const double started = clock_seconds();
         if (resized) {
             what = "mv_canvas_resize";
             if (const mv_result r = mv_canvas_resize(canvas_, &surface); r != MV_OK) {
@@ -513,10 +515,13 @@ class Canvas : public WindowPart {
                 failed = name;
             }
         }
+        const double ready = clock_seconds();
         wait_for_present_time();
+        const double due = clock_seconds();
         what = "mv_canvas_end_frame"; // also after a failed call, to close the frame
         const mv_result r = mv_canvas_end_frame(canvas_);
         presented_ = clock_seconds();
+        render_time_ = (ready - started) + (presented_ - due);
         if (first != MV_OK) {
             what = failed;
             return first;
@@ -605,6 +610,7 @@ class Canvas : public WindowPart {
     mv_surface_desc surface_{};
     std::optional<mv_irect> damage_;
     double presented_ = 0.0;
+    double render_time_ = 0.0;
     std::vector<Op> ops_;
     std::vector<nb::object> used_; // fonts, layouts and images of this frame
     uint32_t clips_ = 0;
@@ -821,6 +827,8 @@ void register_core_draw(nb::module_ &m) {
         .def("trim", &Canvas::trim, "Free caches that only make later frames faster; call it when idle.")
         .def_prop_ro("last_present", &Canvas::last_present,
                      "When the last frame was shown, in seconds; only differences mean something.")
+        .def_prop_ro("render_time", &Canvas::render_time,
+                     "Seconds spent drawing the last frame, without waiting for its time.")
         .def_prop_ro("backend", &Canvas::backend)
         .def_prop_ro("description", &Canvas::description)
         .def_prop_ro("supports_transparency", &Canvas::transparent)

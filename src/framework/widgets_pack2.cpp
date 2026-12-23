@@ -220,7 +220,7 @@ class Framed final : public mv_widget {
             p.bordered(frame, r, t.surface, t.surface_border);
             p.bg = t.surface;
             if (!text.empty()) {
-                p.text(block_, mv_point{frame.x + 16.0f, frame.y + 14.0f}, ink(*this), &visible);
+                p.text(block_, mv_point{frame.x + 16.0f, frame.y + std::max(0.0f, own_top_ - 2.0f)}, ink(*this), &visible);
             }
             return;
         }
@@ -245,8 +245,13 @@ class Framed final : public mv_widget {
         mv_layout_style st{};
         st.struct_size = sizeof(st);
         mv_layout_node_get_style(node, &st);
-        const float want = kind == MV_WIDGET_CARD ? (text.empty() ? 16.0f : caption + 26.0f)
-                                                  : (text.empty() ? 12.0f : caption + 6.0f);
+        if (st.padding.top != applied_top_) {
+            own_top_ = st.padding.top; // set by the app
+        }
+        // The title goes above the content.
+        const float title = text.empty() ? 0.0f : caption + (kind == MV_WIDGET_CARD ? 10.0f : -6.0f);
+        const float want = std::max(0.0f, own_top_ + title);
+        applied_top_ = want;
         if (st.padding.top != want) {
             st.padding.top = want;
             mv_layout_node_set_style(node, &st);
@@ -254,6 +259,8 @@ class Framed final : public mv_widget {
         }
     }
     TextBlock block_;
+    float own_top_ = 0.0f;     // the padding above the content without a title
+    float applied_top_ = -1.0f; // what sync_padding() made of it
 };
 
 // ---- Expander --------------------------------------------------------------------
