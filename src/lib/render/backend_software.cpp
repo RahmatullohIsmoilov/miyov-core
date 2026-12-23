@@ -57,7 +57,8 @@
 #endif
 
 #if defined(MIYOV_HAVE_WAYLAND)
-#include <wayland-client.h>
+#include "linux/wayland_dyn.hpp"
+
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -193,6 +194,7 @@ class WaylandPresenter final : public Presenter {
     WaylandPresenter(wl_display *d, wl_surface *s, bool transparent)
         : display_(d), surface_(s), transparent_(transparent) {}
 
+    // Without the library nothing was created, and nothing is called here.
     ~WaylandPresenter() override {
         buffers_.clear();
         if (shm_ != nullptr) {
@@ -207,6 +209,9 @@ class WaylandPresenter final : public Presenter {
     }
 
     mv_result init() {
+        if (!dyn::wayland.load()) {
+            return MV_ERROR_PLATFORM;
+        }
         queue_ = wl_display_create_queue(display_);
         if (queue_ == nullptr) {
             return MV_ERROR_PLATFORM;

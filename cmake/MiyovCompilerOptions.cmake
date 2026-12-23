@@ -25,6 +25,30 @@ function(miyov_configure_target target)
     endif()
 endfunction()
 
+# miyov_setup_size()
+#   GCC/Clang: one section per function, so the linker drops the ones nobody
+#   calls (MSVC does both in Release builds by itself). Directory-wide, for
+#   the third-party code above all.
+macro(miyov_setup_size)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+        add_compile_options(-ffunction-sections -fdata-sections)
+        if(NOT APPLE)
+            add_link_options("LINKER:--gc-sections")
+        endif()
+    endif()
+endmacro()
+
+# miyov_prefer_size(<target>)
+#   Release builds of this target favor size over speed: code that runs once
+#   per event or that caches its results, not per-pixel or per-glyph loops.
+function(miyov_prefer_size target)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+        target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:-Os>)
+    elseif(MSVC)
+        target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/O1>)
+    endif()
+endfunction()
+
 # miyov_export_only_api(<target>)
 #   A shared module exports the public mv_* functions and nothing else: not
 #   the symbols of the static libraries linked into it (FreeType, HarfBuzz,

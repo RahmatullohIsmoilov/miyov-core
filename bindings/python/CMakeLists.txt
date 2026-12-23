@@ -36,6 +36,14 @@ foreach(nb_target nanobind-static nanobind-static-abi3)
     endif()
 endforeach()
 miyov_configure_target(_miyov)
+if(UNIX AND NOT APPLE)
+    # Export the module entry point only: the linker then drops what nobody
+    # calls in the static libraries (AccessKit's C API above all), and their
+    # symbols never clash with those of another extension module.
+    set(mv_exports "${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
+    target_link_options(_miyov PRIVATE "LINKER:--version-script=${mv_exports}")
+    set_property(TARGET _miyov APPEND PROPERTY LINK_DEPENDS "${mv_exports}")
+endif()
 set_target_properties(_miyov PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${MIYOV_PY_PACKAGE_DIR}"
     LIBRARY_OUTPUT_DIRECTORY_DEBUG "${MIYOV_PY_PACKAGE_DIR}"

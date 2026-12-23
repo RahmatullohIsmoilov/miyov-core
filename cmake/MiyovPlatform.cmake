@@ -115,12 +115,21 @@ if(UNIX AND NOT APPLE)
             find_program(MIYOV_WAYLAND_SCANNER_BIN wayland-scanner)
         endif()
 
+        # The core protocol: its wl_*_interface descriptions are compiled in,
+        # because libwayland-client is opened at run time.
+        find_file(MIYOV_WAYLAND_XML wayland.xml
+            HINTS "${MIYOV_WAYLAND_PROTOCOLS_DIR}/../wayland"
+            PATH_SUFFIXES share/wayland)
+
         # Every protocol file the backend needs. cursor-shape-v1 is the
         # newest one (wayland-protocols 1.32). tablet-v2 may be in stable/ or
         # unstable/ depending on the release.
         set(missing "")
         if(NOT TARGET miyov_wayland_client)
             list(APPEND missing "wayland-client library and headers (apt install libwayland-dev)")
+        endif()
+        if(NOT MIYOV_WAYLAND_XML)
+            list(APPEND missing "wayland.xml (apt install libwayland-dev)")
         endif()
         if(NOT MIYOV_WAYLAND_SCANNER_BIN)
             list(APPEND missing "wayland-scanner program (apt install libwayland-bin)")
@@ -225,6 +234,7 @@ function(miyov_wayland_protocols out_sources out_include)
             endif()
         endforeach()
     endforeach()
+    list(APPEND xmls "${MIYOV_WAYLAND_XML}")
     set(sources "")
     foreach(xml IN LISTS xmls)
         get_filename_component(name "${xml}" NAME_WE)
@@ -245,6 +255,15 @@ function(miyov_wayland_protocols out_sources out_include)
     endforeach()
     set(${out_sources} "${sources}" PARENT_SCOPE)
     set(${out_include} "${gen}" PARENT_SCOPE)
+endfunction()
+
+# miyov_use_headers(<target> <imported-target>)
+#   Only the headers of a library that is opened at run time
+#   (src/common/linux): its public include folders as SYSTEM, no link.
+function(miyov_use_headers target dep)
+    target_include_directories(${target} SYSTEM PRIVATE
+        "$<TARGET_PROPERTY:${dep},INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
 endfunction()
 
 # miyov_link_system(<target> <imported-target>)

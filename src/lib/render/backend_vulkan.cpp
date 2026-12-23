@@ -32,7 +32,8 @@
 #define VK_USE_PLATFORM_XLIB_KHR
 #endif
 #if defined(MIYOV_HAVE_WAYLAND)
-#include <wayland-client.h>
+struct wl_display;
+struct wl_surface;
 #define VK_USE_PLATFORM_WAYLAND_KHR
 #endif
 #include <vulkan/vulkan.h>

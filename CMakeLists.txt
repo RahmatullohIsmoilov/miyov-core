@@ -65,6 +65,7 @@ include(MiyovPlatform)
 include(MiyovText)
 include(MiyovA11y)
 miyov_setup_sanitizers()
+miyov_setup_size()
 # After the sanitizer flags so third-party code is instrumented consistently.
 miyov_add_blend2d()
 miyov_add_text_dependencies()
@@ -144,6 +145,7 @@ miyov_add_module(miyov-window WINDOW "${MIYOV_LIB_DIR}/window"
         "${MIYOV_LIB_DIR}/window/desktop_extras.cpp"
         "${MIYOV_LIB_DIR}/window/print.cpp"
     DEPENDS miyov-base Threads::Threads)
+miyov_prefer_size(miyov-window)
 
 miyov_add_module(miyov-render RENDER "${MIYOV_LIB_DIR}/render"
     SOURCES
@@ -170,20 +172,25 @@ if(MIYOV_HAVE_X11)
     foreach(t miyov-window miyov-render)
         target_compile_definitions(${t} PRIVATE MIYOV_HAVE_X11)
         target_include_directories(${t} SYSTEM PRIVATE ${X11_INCLUDE_DIR})
-        target_link_libraries(${t} PRIVATE ${X11_LIBRARIES})
+        target_link_libraries(${t} PRIVATE ${X11_X11_LIB})
     endforeach()
 endif()
 if(MIYOV_HAVE_WAYLAND)
     miyov_wayland_protocols(miyov_wl_sources miyov_wl_include)
     target_sources(miyov-window PRIVATE ${miyov_wl_sources})
+    # Only the core protocol (wayland.xml) for the software renderer's
+    # buffers.
+    set(miyov_wl_core ${miyov_wl_sources})
+    list(FILTER miyov_wl_core INCLUDE REGEX "/wayland-(client-)?protocol\\.[ch]$")
+    target_sources(miyov-render PRIVATE ${miyov_wl_core})
     foreach(t miyov-window miyov-render)
         target_compile_definitions(${t} PRIVATE MIYOV_HAVE_WAYLAND)
         target_include_directories(${t} SYSTEM PRIVATE ${miyov_wl_include})
-        miyov_link_system(${t} miyov_wayland_client)
+        miyov_use_headers(${t} miyov_wayland_client)
     endforeach()
     if(MIYOV_HAVE_XKBCOMMON)
         target_compile_definitions(miyov-window PRIVATE MIYOV_HAVE_XKBCOMMON)
-        miyov_link_system(miyov-window miyov_xkbcommon)
+        miyov_use_headers(miyov-window miyov_xkbcommon)
     endif()
 endif()
 if(MIYOV_HAVE_VULKAN)
@@ -212,7 +219,7 @@ if(WIN32)
     target_link_libraries(miyov-text PRIVATE dwrite)
 elseif(MIYOV_HAVE_FONTCONFIG)
     target_compile_definitions(miyov-text PRIVATE MIYOV_HAVE_FONTCONFIG)
-    target_link_libraries(miyov-text PRIVATE Fontconfig::Fontconfig)
+    miyov_use_headers(miyov-text Fontconfig::Fontconfig)
 endif()
 if(MIYOV_HAVE_PNG_GLYPHS)
     target_compile_definitions(miyov-text PRIVATE MIYOV_HAVE_PNG_GLYPHS)
@@ -276,6 +283,7 @@ if(MIYOV_BUILD_FRAMEWORK)
             "${PROJECT_SOURCE_DIR}/src/framework/inspector.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/print_ui.cpp"
         DEPENDS miyov-window miyov-render miyov-text miyov-layout miyov-a11y)
+    miyov_prefer_size(miyov-ui)
 endif()
 
 # ---------------------------------------------------------------------------

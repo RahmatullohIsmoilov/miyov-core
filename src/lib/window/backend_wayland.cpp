@@ -30,7 +30,7 @@
 
 #if defined(MIYOV_HAVE_WAYLAND)
 
-#include <wayland-client.h>
+#include "linux/wayland_dyn.hpp"
 
 #include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
@@ -41,8 +41,7 @@
 #include "xdg-shell-client-protocol.h"
 
 #ifdef MIYOV_HAVE_XKBCOMMON
-#include <xkbcommon/xkbcommon-compose.h>
-#include <xkbcommon/xkbcommon.h>
+#include "linux/xkbcommon_dyn.hpp"
 #endif
 
 #include <fcntl.h>
@@ -229,16 +228,18 @@ class WaylandWindow final : public NativeWindow {
 };
 
 #ifdef MIYOV_HAVE_XKBCOMMON
-template <typename T, void (*Unref)(T *)> struct XkbUnref {
-    void operator()(T *p) const { Unref(p); }
+struct XkbUnref {
+    void operator()(xkb_context *p) const { xkb_context_unref(p); }
+    void operator()(xkb_keymap *p) const { xkb_keymap_unref(p); }
+    void operator()(xkb_state *p) const { xkb_state_unref(p); }
+    void operator()(xkb_compose_table *p) const { xkb_compose_table_unref(p); }
+    void operator()(xkb_compose_state *p) const { xkb_compose_state_unref(p); }
 };
-using XkbContext = std::unique_ptr<xkb_context, XkbUnref<xkb_context, xkb_context_unref>>;
-using XkbKeymap = std::unique_ptr<xkb_keymap, XkbUnref<xkb_keymap, xkb_keymap_unref>>;
-using XkbState = std::unique_ptr<xkb_state, XkbUnref<xkb_state, xkb_state_unref>>;
-using XkbComposeTable =
-    std::unique_ptr<xkb_compose_table, XkbUnref<xkb_compose_table, xkb_compose_table_unref>>;
-using XkbComposeState =
-    std::unique_ptr<xkb_compose_state, XkbUnref<xkb_compose_state, xkb_compose_state_unref>>;
+using XkbContext = std::unique_ptr<xkb_context, XkbUnref>;
+using XkbKeymap = std::unique_ptr<xkb_keymap, XkbUnref>;
+using XkbState = std::unique_ptr<xkb_state, XkbUnref>;
+using XkbComposeTable = std::unique_ptr<xkb_compose_table, XkbUnref>;
+using XkbComposeState = std::unique_ptr<xkb_compose_state, XkbUnref>;
 #endif
 
 // evdev codes of modifier and lock keys, which never auto-repeat.
@@ -1038,6 +1039,9 @@ WaylandPlatform::~WaylandPlatform() {
 }
 
 bool WaylandPlatform::init() {
+    if (!dyn::wayland.load()) {
+        return false; // no libwayland-client here: X11
+    }
     display = wl_display_connect(nullptr);
     if (display == nullptr) {
         return false;
@@ -1051,7 +1055,9 @@ bool WaylandPlatform::init() {
         return false;
     }
 #ifdef MIYOV_HAVE_XKBCOMMON
-    xkb_context_.reset(xkb_context_new(XKB_CONTEXT_NO_FLAGS));
+    if (dyn::xkbcommon.load()) { // without it: no typed text, see MIYOV_HAVE_XKBCOMMON
+        xkb_context_.reset(xkb_context_new(XKB_CONTEXT_NO_FLAGS));
+    }
 #endif
     registry_ = wl_display_get_registry(display);
     wl_registry_add_listener(registry_, &kRegistryListener, this);

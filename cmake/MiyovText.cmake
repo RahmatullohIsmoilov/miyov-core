@@ -132,6 +132,8 @@ function(miyov_add_text_dependencies)
         target_link_libraries(miyov_libpng PUBLIC miyov_zlib)
         set_target_properties(miyov_libpng PROPERTIES C_VISIBILITY_PRESET hidden)
         _miyov_quiet_third_party(miyov_libpng)
+        miyov_prefer_size(miyov_zlib)
+        miyov_prefer_size(miyov_libpng)
 
         target_compile_definitions(miyov_freetype PRIVATE FT_CONFIG_OPTION_USE_PNG)
         target_link_libraries(miyov_freetype PRIVATE miyov_libpng)
@@ -152,6 +154,7 @@ function(miyov_add_text_dependencies)
         target_compile_options(miyov_harfbuzz PRIVATE -fno-exceptions -fno-rtti)
     endif()
     _miyov_quiet_third_party(miyov_harfbuzz)
+    miyov_prefer_size(miyov_harfbuzz) # shaped text is cached
 
     # ---- SheenBidi (unity build).
     set(sb "${miyov_sheenbidi_SOURCE_DIR}")
