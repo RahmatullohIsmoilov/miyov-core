@@ -44,7 +44,35 @@ function(_miyov_quiet_third_party target)
     set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endfunction()
 
+# Sets MIYOV_TEXT_DEPENDENCIES, the targets miyov-text links.
 function(miyov_add_text_dependencies)
+    set(MIYOV_HAVE_FONTCONFIG OFF PARENT_SCOPE)
+    if(UNIX AND NOT APPLE AND MIYOV_WITH_FONTCONFIG)
+        find_package(Fontconfig QUIET)
+        if(TARGET Fontconfig::Fontconfig)
+            set(MIYOV_HAVE_FONTCONFIG ON PARENT_SCOPE)
+        else()
+            message(STATUS "MiyovUI: fontconfig not found, system font fallback limited "
+                           "(apt install libfontconfig-dev)")
+        endif()
+    endif()
+
+    if(MIYOV_SYSTEM_DEPS)
+        find_package(harfbuzz CONFIG REQUIRED)
+        find_package(Freetype REQUIRED)
+        find_package(SheenBidi CONFIG REQUIRED)
+        find_package(libunibreak CONFIG REQUIRED)
+        set(MIYOV_TEXT_DEPENDENCIES harfbuzz::harfbuzz Freetype::Freetype SheenBidi::SheenBidi
+            libunibreak::libunibreak PARENT_SCOPE)
+        # Color bitmap fonts work when that FreeType was built with libpng.
+        set(MIYOV_HAVE_PNG_GLYPHS ${MIYOV_WITH_PNG_GLYPHS} PARENT_SCOPE)
+        set(MIYOV_HARFBUZZ_TAG "${harfbuzz_VERSION} (installed)" PARENT_SCOPE)
+        set(MIYOV_FREETYPE_TAG "${FREETYPE_VERSION_STRING} (installed)" PARENT_SCOPE)
+        return()
+    endif()
+    set(MIYOV_TEXT_DEPENDENCIES miyov_harfbuzz miyov_freetype miyov_sheenbidi miyov_libunibreak
+        PARENT_SCOPE)
+
     # SOURCE_SUBDIR points at a directory that does not exist, so
     # MakeAvailable only downloads: the targets below are defined here, with
     # exactly the sources and options miyov-text needs.
@@ -83,7 +111,7 @@ function(miyov_add_text_dependencies)
         src/gzip/ftgzip.c)
     list(TRANSFORM ft_sources PREPEND "${ft}/")
     add_library(miyov_freetype STATIC ${ft_sources})
-    target_include_directories(miyov_freetype SYSTEM PUBLIC "${ft}/include")
+    target_include_directories(miyov_freetype SYSTEM PUBLIC "$<BUILD_INTERFACE:${ft}/include>")
     target_compile_definitions(miyov_freetype PRIVATE FT2_BUILD_LIBRARY
         "FT_CONFIG_MODULES_H=<miyov_ftmodule.h>")
     target_include_directories(miyov_freetype PRIVATE "${PROJECT_SOURCE_DIR}/cmake/freetype")
@@ -111,7 +139,7 @@ function(miyov_add_text_dependencies)
         add_library(miyov_zlib STATIC
             "${zl}/adler32.c" "${zl}/crc32.c" "${zl}/deflate.c" "${zl}/inffast.c"
             "${zl}/inflate.c" "${zl}/inftrees.c" "${zl}/trees.c" "${zl}/zutil.c")
-        target_include_directories(miyov_zlib SYSTEM PUBLIC "${zl}")
+        target_include_directories(miyov_zlib SYSTEM PUBLIC "$<BUILD_INTERFACE:${zl}>")
         target_compile_definitions(miyov_zlib PUBLIC Z_PREFIX)
         set_target_properties(miyov_zlib PROPERTIES C_VISIBILITY_PRESET hidden)
         _miyov_quiet_third_party(miyov_zlib)
@@ -124,7 +152,7 @@ function(miyov_add_text_dependencies)
             "${lp}/pngrio.c" "${lp}/pngrtran.c" "${lp}/pngrutil.c" "${lp}/pngset.c"
             "${lp}/pngtrans.c" "${lp}/pngwio.c" "${lp}/pngwrite.c" "${lp}/pngwtran.c"
             "${lp}/pngwutil.c")
-        target_include_directories(miyov_libpng SYSTEM PUBLIC "${lp}" "${lp_config}")
+        target_include_directories(miyov_libpng SYSTEM PUBLIC "$<BUILD_INTERFACE:${lp}>" "$<BUILD_INTERFACE:${lp_config}>")
         # Portable C only: no NEON/SSE/VSX/MSA/LSX/RVV files to add per CPU.
         target_compile_definitions(miyov_libpng PRIVATE
             PNG_ARM_NEON_OPT=0 PNG_INTEL_SSE_OPT=0 PNG_POWERPC_VSX_OPT=0 PNG_MIPS_MSA_OPT=0
@@ -132,6 +160,8 @@ function(miyov_add_text_dependencies)
         target_link_libraries(miyov_libpng PUBLIC miyov_zlib)
         set_target_properties(miyov_libpng PROPERTIES C_VISIBILITY_PRESET hidden)
         _miyov_quiet_third_party(miyov_libpng)
+        miyov_prefer_size(miyov_zlib)
+        miyov_prefer_size(miyov_libpng)
 
         target_compile_definitions(miyov_freetype PRIVATE FT_CONFIG_OPTION_USE_PNG)
         target_link_libraries(miyov_freetype PRIVATE miyov_libpng)
@@ -142,7 +172,7 @@ function(miyov_add_text_dependencies)
     # functions (hb-ot); no FreeType, ICU or GLib integration needed.
     set(hb "${miyov_harfbuzz_SOURCE_DIR}")
     add_library(miyov_harfbuzz STATIC "${hb}/src/harfbuzz.cc")
-    target_include_directories(miyov_harfbuzz SYSTEM PUBLIC "${hb}/src")
+    target_include_directories(miyov_harfbuzz SYSTEM PUBLIC "$<BUILD_INTERFACE:${hb}/src>")
     target_compile_features(miyov_harfbuzz PRIVATE cxx_std_17)
     if(MSVC)
         # The amalgamated harfbuzz.cc exceeds 2^16 COFF sections under /RTCs
@@ -152,11 +182,12 @@ function(miyov_add_text_dependencies)
         target_compile_options(miyov_harfbuzz PRIVATE -fno-exceptions -fno-rtti)
     endif()
     _miyov_quiet_third_party(miyov_harfbuzz)
+    miyov_prefer_size(miyov_harfbuzz) # shaped text is cached
 
     # ---- SheenBidi (unity build).
     set(sb "${miyov_sheenbidi_SOURCE_DIR}")
     add_library(miyov_sheenbidi STATIC "${sb}/Source/SheenBidi.c")
-    target_include_directories(miyov_sheenbidi SYSTEM PUBLIC "${sb}/Headers")
+    target_include_directories(miyov_sheenbidi SYSTEM PUBLIC "$<BUILD_INTERFACE:${sb}/Headers>")
     target_include_directories(miyov_sheenbidi PRIVATE "${sb}/Source")
     target_compile_definitions(miyov_sheenbidi PRIVATE SB_CONFIG_UNITY)
     _miyov_quiet_third_party(miyov_sheenbidi)
@@ -170,17 +201,6 @@ function(miyov_add_text_dependencies)
         "${ub}/unibreakbase.c" "${ub}/unibreakdef.c" "${ub}/linebreak.c" "${ub}/linebreakdata.c"
         "${ub}/linebreakdef.c" "${ub}/eastasianwidthdef.c" "${ub}/emojidef.c"
         "${ub}/graphemebreak.c" "${ub}/wordbreak.c")
-    target_include_directories(miyov_libunibreak SYSTEM PUBLIC "${ub}")
+    target_include_directories(miyov_libunibreak SYSTEM PUBLIC "$<BUILD_INTERFACE:${ub}>")
     _miyov_quiet_third_party(miyov_libunibreak)
-
-    set(MIYOV_HAVE_FONTCONFIG OFF PARENT_SCOPE)
-    if(UNIX AND NOT APPLE AND MIYOV_WITH_FONTCONFIG)
-        find_package(Fontconfig QUIET)
-        if(TARGET Fontconfig::Fontconfig)
-            set(MIYOV_HAVE_FONTCONFIG ON PARENT_SCOPE)
-        else()
-            message(STATUS "MiyovUI: fontconfig not found, system font fallback limited "
-                           "(apt install libfontconfig-dev)")
-        endif()
-    endif()
 endfunction()

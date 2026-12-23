@@ -1,0 +1,5 @@
+miyov-core provides CMake targets (static libraries need a project with C++ enabled):
+
+    find_package(MiyovCore CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE Miyov::ui)      # Framework Mode
+    target_link_libraries(main PRIVATE Miyov::window)  # or single Library Mode modules

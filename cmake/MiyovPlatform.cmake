@@ -35,9 +35,8 @@ set(MIYOV_BLEND2D_COMMIT "58ca9460b4138af6e793184682e9324e0a8053b2"
 # Blend2D
 # ---------------------------------------------------------------------------
 function(miyov_add_blend2d)
-    find_package(blend2d CONFIG QUIET)
-    if(TARGET blend2d::blend2d)
-        message(STATUS "MiyovUI: using installed Blend2D")
+    if(MIYOV_SYSTEM_DEPS)
+        find_package(blend2d CONFIG REQUIRED)
         return()
     endif()
     set(BLEND2D_STATIC ON CACHE BOOL "" FORCE)
@@ -55,7 +54,7 @@ function(miyov_add_blend2d)
         add_library(blend2d::blend2d ALIAS blend2d)
     endif()
     # Third-party code: never let our -Werror policy reach it.
-    set_target_properties(blend2d PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    set_target_properties(blend2d PROPERTIES POSITION_INDEPENDENT_CODE ON OUTPUT_NAME miyov_blend2d)
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -115,12 +114,21 @@ if(UNIX AND NOT APPLE)
             find_program(MIYOV_WAYLAND_SCANNER_BIN wayland-scanner)
         endif()
 
+        # The core protocol: its wl_*_interface descriptions are compiled in,
+        # because libwayland-client is opened at run time.
+        find_file(MIYOV_WAYLAND_XML wayland.xml
+            HINTS "${MIYOV_WAYLAND_PROTOCOLS_DIR}/../wayland"
+            PATH_SUFFIXES share/wayland)
+
         # Every protocol file the backend needs. cursor-shape-v1 is the
         # newest one (wayland-protocols 1.32). tablet-v2 may be in stable/ or
         # unstable/ depending on the release.
         set(missing "")
         if(NOT TARGET miyov_wayland_client)
             list(APPEND missing "wayland-client library and headers (apt install libwayland-dev)")
+        endif()
+        if(NOT MIYOV_WAYLAND_XML)
+            list(APPEND missing "wayland.xml (apt install libwayland-dev)")
         endif()
         if(NOT MIYOV_WAYLAND_SCANNER_BIN)
             list(APPEND missing "wayland-scanner program (apt install libwayland-bin)")
@@ -186,6 +194,16 @@ if(UNIX AND NOT APPLE)
 
     if(MIYOV_WITH_VULKAN AND (MIYOV_HAVE_X11 OR MIYOV_HAVE_WAYLAND))
         find_package(Vulkan QUIET)
+        if(NOT TARGET Vulkan::Headers)
+            # FindVulkan also wants the loader library, which is opened at
+            # run time here: the headers alone are enough.
+            find_path(MIYOV_VULKAN_INCLUDE_DIR vulkan/vulkan.h)
+            if(MIYOV_VULKAN_INCLUDE_DIR)
+                add_library(Vulkan::Headers INTERFACE IMPORTED GLOBAL)
+                set_target_properties(Vulkan::Headers PROPERTIES
+                    INTERFACE_INCLUDE_DIRECTORIES "${MIYOV_VULKAN_INCLUDE_DIR}")
+            endif()
+        endif()
         if(TARGET Vulkan::Headers)
             set(MIYOV_HAVE_VULKAN ON)
         else()
@@ -225,6 +243,7 @@ function(miyov_wayland_protocols out_sources out_include)
             endif()
         endforeach()
     endforeach()
+    list(APPEND xmls "${MIYOV_WAYLAND_XML}")
     set(sources "")
     foreach(xml IN LISTS xmls)
         get_filename_component(name "${xml}" NAME_WE)
@@ -245,6 +264,15 @@ function(miyov_wayland_protocols out_sources out_include)
     endforeach()
     set(${out_sources} "${sources}" PARENT_SCOPE)
     set(${out_include} "${gen}" PARENT_SCOPE)
+endfunction()
+
+# miyov_use_headers(<target> <imported-target>)
+#   Only the headers of a library that is opened at run time
+#   (src/common/linux): its public include folders as SYSTEM, no link.
+function(miyov_use_headers target dep)
+    target_include_directories(${target} SYSTEM PRIVATE
+        "$<TARGET_PROPERTY:${dep},INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
 endfunction()
 
 # miyov_link_system(<target> <imported-target>)

@@ -5,7 +5,13 @@
 #   import miyov.core   (Library mode, Layer 1)
 #   import miyov        (Framework mode, Layer 2)
 
-find_package(Python 3.9 REQUIRED COMPONENTS Interpreter Development.Module)
+# Wheels (pyproject.toml) for Python 3.12 and newer use the stable ABI, so one
+# wheel covers all of them; scikit-build-core then asks for SABIModule.
+find_package(Python 3.9 REQUIRED COMPONENTS Interpreter Development.Module ${SKBUILD_SABI_COMPONENT})
+set(mv_stable_abi "")
+if(SKBUILD_SABI_COMPONENT)
+    set(mv_stable_abi STABLE_ABI)
+endif()
 
 if(NOT nanobind_DIR AND NOT nanobind_ROOT)
     execute_process(
@@ -21,7 +27,7 @@ find_package(nanobind CONFIG REQUIRED)
 
 set(MIYOV_PY_PACKAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/miyov")
 
-nanobind_add_module(_miyov NB_STATIC src/miyov_module.cpp src/core_module.cpp)
+nanobind_add_module(_miyov ${mv_stable_abi} NB_STATIC src/miyov_module.cpp src/core_module.cpp)
 target_link_libraries(_miyov PRIVATE miyov-ui)
 # Strict warnings apply to our binding code; CPython and nanobind headers are
 # third-party and are included as SYSTEM so they cannot fail -Werror.
@@ -36,12 +42,26 @@ foreach(nb_target nanobind-static nanobind-static-abi3)
     endif()
 endforeach()
 miyov_configure_target(_miyov)
+if(UNIX AND NOT APPLE)
+    # Export the module entry point only: the linker then drops what nobody
+    # calls in the static libraries (AccessKit's C API above all), and their
+    # symbols never clash with those of another extension module.
+    set(mv_exports "${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
+    target_link_options(_miyov PRIVATE "LINKER:--version-script=${mv_exports}")
+    set_property(TARGET _miyov APPEND PROPERTY LINK_DEPENDS "${mv_exports}")
+endif()
 set_target_properties(_miyov PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${MIYOV_PY_PACKAGE_DIR}"
     LIBRARY_OUTPUT_DIRECTORY_DEBUG "${MIYOV_PY_PACKAGE_DIR}"
     LIBRARY_OUTPUT_DIRECTORY_RELEASE "${MIYOV_PY_PACKAGE_DIR}"
     LIBRARY_OUTPUT_DIRECTORY_RELWITHDEBINFO "${MIYOV_PY_PACKAGE_DIR}"
     LIBRARY_OUTPUT_DIRECTORY_MINSIZEREL "${MIYOV_PY_PACKAGE_DIR}")
+
+# What goes into a wheel besides miyov/*.py: the native module and the license
+# texts of the libraries linked into it.
+miyov_third_party_licenses("${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt")
+install(TARGETS _miyov LIBRARY DESTINATION miyov COMPONENT python EXCLUDE_FROM_ALL)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt" DESTINATION miyov COMPONENT python EXCLUDE_FROM_ALL)
 
 # Pure-Python package files next to the native module, so
 # PYTHONPATH=<build>/bindings/python works without installing.

@@ -4,8 +4,9 @@
 # miyov-core: Layer 1 (libmiyov) modules + Layer 2 (miyov-ui) framework.
 #
 # Static libraries by default. BUILD_SHARED_LIBS=ON builds shared ones, which
-# apps that load plugins need, and adds install rules for
-# find_package(MiyovCore).
+# apps that load plugins need: one per module, or all of them in a single
+# library with MIYOV_SINGLE_LIBRARY=ON. `cmake --install` sets up
+# find_package(MiyovCore) for each kind.
 
 cmake_minimum_required(VERSION 3.24)
 
@@ -25,6 +26,9 @@ option(MIYOV_BUILD_EXAMPLES "Build examples" ${PROJECT_IS_TOP_LEVEL})
 option(MIYOV_BUILD_TESTS "Build tests and CI gates (C11 header check, size gate)" ${PROJECT_IS_TOP_LEVEL})
 option(MIYOV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 option(BUILD_SHARED_LIBS "Build Layer 1/2 modules as shared libraries" OFF)
+option(MIYOV_SINGLE_LIBRARY "Shared build: one library (libmiyov.so, miyov.dll) instead of one per module" OFF)
+option(MIYOV_SYSTEM_DEPS "Use installed HarfBuzz, FreeType, SheenBidi, libunibreak and Blend2D (vcpkg)" OFF)
+option(MIYOV_INSTALL "Add install rules for find_package(MiyovCore)" ${PROJECT_IS_TOP_LEVEL})
 set(MIYOV_MAX_BINARY_BYTES "5000000" CACHE STRING "Ceiling for the stripped hello_window binary (bytes)")
 
 if(MIYOV_BUILD_PYTHON AND MIYOV_ENABLE_SANITIZERS
@@ -32,6 +36,9 @@ if(MIYOV_BUILD_PYTHON AND MIYOV_ENABLE_SANITIZERS
     message(FATAL_ERROR
         "MIYOV_BUILD_PYTHON and MIYOV_ENABLE_SANITIZERS can be combined only with GCC on Linux: an "
         "ASan-instrumented extension needs the sanitizer runtime preloaded into the Python interpreter.")
+endif()
+if(MIYOV_SINGLE_LIBRARY AND NOT BUILD_SHARED_LIBS)
+    message(FATAL_ERROR "MIYOV_SINGLE_LIBRARY requires BUILD_SHARED_LIBS=ON")
 endif()
 if(MIYOV_BUILD_PYTHON AND NOT MIYOV_BUILD_FRAMEWORK)
     message(FATAL_ERROR "MIYOV_BUILD_PYTHON requires MIYOV_BUILD_FRAMEWORK=ON")
@@ -64,7 +71,9 @@ include(MiyovCompilerOptions)
 include(MiyovPlatform)
 include(MiyovText)
 include(MiyovA11y)
+include(MiyovLicenses)
 miyov_setup_sanitizers()
+miyov_setup_size()
 # After the sanitizer flags so third-party code is instrumented consistently.
 miyov_add_blend2d()
 miyov_add_text_dependencies()
@@ -79,41 +88,74 @@ find_package(Threads REQUIRED)
 #   - public include dir: include/ (C11 ABI headers only)
 #   - private include dir: the module's own src/ directory
 #   - MV_BUILDING_<TAG> while compiling, MV_STATIC for static builds
+#
+# The code is in ${target}${MIYOV_IMPL}. Usually that is <target> itself. With
+# MIYOV_SINGLE_LIBRARY it is an object library, all of them are linked into
+# `miyov`, and <target> is an interface library that links `miyov`, so apps
+# and tests name the same targets in every kind of build.
+set(MIYOV_IMPL "")
+if(MIYOV_SINGLE_LIBRARY)
+    set(MIYOV_IMPL "-objects")
+    add_library(miyov SHARED)
+    add_library(Miyov::miyov ALIAS miyov)
+endif()
+
+# Install and export rules shared by every library target.
+function(miyov_install_library target)
+    if(MIYOV_INSTALL)
+        install(TARGETS ${target} EXPORT MiyovCoreTargets
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    endif()
+endfunction()
+
+function(miyov_shared_properties target)
+    set_target_properties(${target} PROPERTIES
+        VERSION ${PROJECT_VERSION}
+        SOVERSION ${PROJECT_VERSION_MAJOR})
+    miyov_export_only_api(${target})
+    # Modules find each other next to themselves.
+    if(BUILD_SHARED_LIBS AND UNIX AND NOT APPLE)
+        set_target_properties(${target} PROPERTIES INSTALL_RPATH "$ORIGIN")
+    endif()
+endfunction()
+
 function(miyov_add_module target tag private_dir)
     cmake_parse_arguments(ARG "" "" "SOURCES;DEPENDS" ${ARGN})
-    add_library(${target} ${ARG_SOURCES})
+    set(impl ${target}${MIYOV_IMPL})
     string(REPLACE "miyov-" "" short_name "${target}")
+    if(MIYOV_SINGLE_LIBRARY)
+        add_library(${impl} OBJECT ${ARG_SOURCES})
+        target_link_libraries(miyov PRIVATE ${impl})
+        add_library(${target} INTERFACE)
+        target_link_libraries(${target} INTERFACE miyov)
+        # One library: every module's functions are exported, none imported.
+        target_compile_definitions(${impl} PRIVATE MV_BUILDING_BASE MV_BUILDING_WINDOW MV_BUILDING_RENDER
+            MV_BUILDING_TEXT MV_BUILDING_LAYOUT MV_BUILDING_A11Y MV_BUILDING_UI)
+        list(TRANSFORM ARG_DEPENDS REPLACE "^(miyov-.+)$" "\\1${MIYOV_IMPL}")
+    else()
+        add_library(${impl} ${ARG_SOURCES})
+        target_compile_definitions(${impl} PRIVATE MV_BUILDING_${tag})
+        miyov_shared_properties(${impl})
+    endif()
     add_library(Miyov::${short_name} ALIAS ${target})
-    target_include_directories(${target}
+    set_target_properties(${target} PROPERTIES EXPORT_NAME ${short_name})
+    target_include_directories(${impl}
         PUBLIC
             "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
             "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
         PRIVATE
             "${PROJECT_SOURCE_DIR}/src/common"
             ${private_dir})
-    target_compile_definitions(${target} PRIVATE MV_BUILDING_${tag})
     if(NOT BUILD_SHARED_LIBS)
-        target_compile_definitions(${target} PUBLIC MV_STATIC)
+        target_compile_definitions(${impl} PUBLIC MV_STATIC)
     endif()
     if(ARG_DEPENDS)
-        target_link_libraries(${target} PUBLIC ${ARG_DEPENDS})
+        target_link_libraries(${impl} PUBLIC ${ARG_DEPENDS})
     endif()
-    set_target_properties(${target} PROPERTIES
-        EXPORT_NAME ${short_name}
-        VERSION ${PROJECT_VERSION}
-        SOVERSION ${PROJECT_VERSION_MAJOR})
-    miyov_configure_target(${target})
-    miyov_export_only_api(${target})
-    if(BUILD_SHARED_LIBS)
-        # Modules find each other next to themselves.
-        if(UNIX AND NOT APPLE)
-            set_target_properties(${target} PROPERTIES INSTALL_RPATH "$ORIGIN")
-        endif()
-        install(TARGETS ${target} EXPORT MiyovCoreTargets
-            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-    endif()
+    miyov_configure_target(${impl})
+    miyov_install_library(${target})
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -144,6 +186,7 @@ miyov_add_module(miyov-window WINDOW "${MIYOV_LIB_DIR}/window"
         "${MIYOV_LIB_DIR}/window/desktop_extras.cpp"
         "${MIYOV_LIB_DIR}/window/print.cpp"
     DEPENDS miyov-base Threads::Threads)
+miyov_prefer_size(miyov-window${MIYOV_IMPL})
 
 miyov_add_module(miyov-render RENDER "${MIYOV_LIB_DIR}/render"
     SOURCES
@@ -153,43 +196,49 @@ miyov_add_module(miyov-render RENDER "${MIYOV_LIB_DIR}/render"
         "${MIYOV_LIB_DIR}/render/backend_d2d.cpp"
         "${MIYOV_LIB_DIR}/render/backend_vulkan.cpp"
     DEPENDS miyov-base Threads::Threads)
-miyov_link_system(miyov-render blend2d::blend2d)
+miyov_link_system(miyov-render${MIYOV_IMPL} blend2d::blend2d)
 
 if(WIN32)
-    foreach(t miyov-window miyov-render)
+    foreach(t miyov-window${MIYOV_IMPL} miyov-render${MIYOV_IMPL})
         target_compile_definitions(${t} PRIVATE
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     endforeach()
     # ole32/shell32/comctl32/shlwapi for drag and drop, dialogs and
     # the tray icon (WinRT toasts load combase.dll at run time).
-    target_link_libraries(miyov-window PRIVATE user32 dwmapi advapi32 imm32 ole32 oleaut32 shell32 uuid gdi32
+    target_link_libraries(miyov-window${MIYOV_IMPL} PRIVATE user32 dwmapi advapi32 imm32 ole32 oleaut32 shell32 uuid gdi32
         comdlg32 winspool)
-    target_link_libraries(miyov-render PRIVATE user32 gdi32 d2d1 d3d11 dxgi dxguid dcomp)
+    target_link_libraries(miyov-render${MIYOV_IMPL} PRIVATE user32 gdi32 d2d1 d3d11 dxgi dxguid dcomp)
 endif()
 if(MIYOV_HAVE_X11)
-    foreach(t miyov-window miyov-render)
+    foreach(t miyov-window${MIYOV_IMPL} miyov-render${MIYOV_IMPL})
         target_compile_definitions(${t} PRIVATE MIYOV_HAVE_X11)
-        target_include_directories(${t} SYSTEM PRIVATE ${X11_INCLUDE_DIR})
-        target_link_libraries(${t} PRIVATE ${X11_LIBRARIES})
+        miyov_use_headers(${t} X11::X11)
     endforeach()
 endif()
 if(MIYOV_HAVE_WAYLAND)
     miyov_wayland_protocols(miyov_wl_sources miyov_wl_include)
-    target_sources(miyov-window PRIVATE ${miyov_wl_sources})
-    foreach(t miyov-window miyov-render)
+    target_sources(miyov-window${MIYOV_IMPL} PRIVATE ${miyov_wl_sources})
+    # Only the core protocol (wayland.xml) for the software renderer's
+    # buffers.
+    set(miyov_wl_core ${miyov_wl_sources})
+    list(FILTER miyov_wl_core INCLUDE REGEX "/wayland-(client-)?protocol\\.[ch]$")
+    if(NOT MIYOV_SINGLE_LIBRARY) # there miyov-window's copy serves both
+        target_sources(miyov-render${MIYOV_IMPL} PRIVATE ${miyov_wl_core})
+    endif()
+    foreach(t miyov-window${MIYOV_IMPL} miyov-render${MIYOV_IMPL})
         target_compile_definitions(${t} PRIVATE MIYOV_HAVE_WAYLAND)
         target_include_directories(${t} SYSTEM PRIVATE ${miyov_wl_include})
-        miyov_link_system(${t} miyov_wayland_client)
+        miyov_use_headers(${t} miyov_wayland_client)
     endforeach()
     if(MIYOV_HAVE_XKBCOMMON)
-        target_compile_definitions(miyov-window PRIVATE MIYOV_HAVE_XKBCOMMON)
-        miyov_link_system(miyov-window miyov_xkbcommon)
+        target_compile_definitions(miyov-window${MIYOV_IMPL} PRIVATE MIYOV_HAVE_XKBCOMMON)
+        miyov_use_headers(miyov-window${MIYOV_IMPL} miyov_xkbcommon)
     endif()
 endif()
 if(MIYOV_HAVE_VULKAN)
-    target_compile_definitions(miyov-render PRIVATE MIYOV_HAVE_VULKAN)
-    miyov_link_system(miyov-render Vulkan::Headers)
-    target_link_libraries(miyov-render PRIVATE ${CMAKE_DL_LIBS})
+    target_compile_definitions(miyov-render${MIYOV_IMPL} PRIVATE MIYOV_HAVE_VULKAN)
+    miyov_use_headers(miyov-render${MIYOV_IMPL} Vulkan::Headers)
+    target_link_libraries(miyov-render${MIYOV_IMPL} PRIVATE ${CMAKE_DL_LIBS})
 endif()
 message(STATUS "MiyovUI backends: x11=${MIYOV_HAVE_X11} wayland=${MIYOV_HAVE_WAYLAND} xkbcommon=${MIYOV_HAVE_XKBCOMMON} "
                "vulkan=${MIYOV_HAVE_VULKAN} direct2d=${WIN32} software=blend2d")
@@ -203,19 +252,19 @@ miyov_add_module(miyov-text TEXT "${MIYOV_LIB_DIR}/text"
         "${MIYOV_LIB_DIR}/text/shaper.cpp"
         "${MIYOV_LIB_DIR}/text/layout_query.cpp"
     DEPENDS miyov-base)
-foreach(dep miyov_harfbuzz miyov_freetype miyov_sheenbidi miyov_libunibreak)
-    miyov_link_system(miyov-text ${dep})
+foreach(dep IN LISTS MIYOV_TEXT_DEPENDENCIES)
+    miyov_link_system(miyov-text${MIYOV_IMPL} ${dep})
 endforeach()
 if(WIN32)
-    target_compile_definitions(miyov-text PRIVATE
+    target_compile_definitions(miyov-text${MIYOV_IMPL} PRIVATE
         WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(miyov-text PRIVATE dwrite)
+    target_link_libraries(miyov-text${MIYOV_IMPL} PRIVATE dwrite)
 elseif(MIYOV_HAVE_FONTCONFIG)
-    target_compile_definitions(miyov-text PRIVATE MIYOV_HAVE_FONTCONFIG)
-    target_link_libraries(miyov-text PRIVATE Fontconfig::Fontconfig)
+    target_compile_definitions(miyov-text${MIYOV_IMPL} PRIVATE MIYOV_HAVE_FONTCONFIG)
+    miyov_use_headers(miyov-text${MIYOV_IMPL} Fontconfig::Fontconfig)
 endif()
 if(MIYOV_HAVE_PNG_GLYPHS)
-    target_compile_definitions(miyov-text PRIVATE MIYOV_HAVE_PNG_GLYPHS)
+    target_compile_definitions(miyov-text${MIYOV_IMPL} PRIVATE MIYOV_HAVE_PNG_GLYPHS)
 endif()
 message(STATUS "MiyovUI text: harfbuzz ${MIYOV_HARFBUZZ_TAG}, freetype ${MIYOV_FREETYPE_TAG}, "
                "fontconfig=${MIYOV_HAVE_FONTCONFIG}, png glyphs=${MIYOV_HAVE_PNG_GLYPHS}")
@@ -228,13 +277,13 @@ miyov_add_module(miyov-a11y A11Y "${MIYOV_LIB_DIR}/a11y"
     SOURCES "${MIYOV_LIB_DIR}/a11y/a11y.cpp"
     DEPENDS miyov-base)
 if(MIYOV_HAVE_ACCESSKIT)
-    target_compile_definitions(miyov-a11y PRIVATE MIYOV_HAVE_ACCESSKIT)
-    miyov_link_system(miyov-a11y miyov_accesskit)
+    target_compile_definitions(miyov-a11y${MIYOV_IMPL} PRIVATE MIYOV_HAVE_ACCESSKIT)
+    miyov_link_system(miyov-a11y${MIYOV_IMPL} miyov_accesskit)
 endif()
 if(WIN32)
-    target_compile_definitions(miyov-a11y PRIVATE
+    target_compile_definitions(miyov-a11y${MIYOV_IMPL} PRIVATE
         WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(miyov-a11y PRIVATE user32)
+    target_link_libraries(miyov-a11y${MIYOV_IMPL} PRIVATE user32)
 endif()
 message(STATUS "MiyovUI a11y: accesskit=${MIYOV_HAVE_ACCESSKIT} (${MIYOV_ACCESSKIT_VERSION}-${MIYOV_ACCESSKIT_BUILD})")
 
@@ -276,19 +325,53 @@ if(MIYOV_BUILD_FRAMEWORK)
             "${PROJECT_SOURCE_DIR}/src/framework/inspector.cpp"
             "${PROJECT_SOURCE_DIR}/src/framework/print_ui.cpp"
         DEPENDS miyov-window miyov-render miyov-text miyov-layout miyov-a11y)
+    miyov_prefer_size(miyov-ui${MIYOV_IMPL})
 endif()
 
 # ---------------------------------------------------------------------------
-# find_package(MiyovCore): shared builds only. Static libraries would also
-# need HarfBuzz, FreeType, Blend2D and AccessKit installed for the linker.
+# `cmake --install`, then find_package(MiyovCore). A static library also needs
+# the ones it uses for the final link: they are installed with it, or with
+# MIYOV_SYSTEM_DEPS found again by MiyovCoreConfig.cmake.
 # ---------------------------------------------------------------------------
-if(BUILD_SHARED_LIBS)
+if(MIYOV_SINGLE_LIBRARY)
+    target_include_directories(miyov INTERFACE
+        "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+    set_target_properties(miyov PROPERTIES EXPORT_NAME miyov LINKER_LANGUAGE CXX)
+    miyov_shared_properties(miyov)
+    miyov_install_library(miyov)
+endif()
+if(MIYOV_INSTALL)
     set(miyov_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/MiyovCore")
+    set(miyov_bundled_accesskit OFF)
+    if(NOT BUILD_SHARED_LIBS)
+        if(NOT MIYOV_SYSTEM_DEPS)
+            foreach(dep IN ITEMS blend2d miyov_harfbuzz miyov_freetype miyov_libpng miyov_zlib
+                                 miyov_sheenbidi miyov_libunibreak)
+                if(TARGET ${dep})
+                    miyov_install_library(${dep})
+                endif()
+            endforeach()
+        endif()
+        if(MIYOV_HAVE_ACCESSKIT)
+            set(miyov_bundled_accesskit ON)
+            get_target_property(miyov_accesskit_file miyov_accesskit IMPORTED_LOCATION)
+            get_target_property(miyov_accesskit_syslibs miyov_accesskit INTERFACE_LINK_LIBRARIES)
+            set(miyov_accesskit_name
+                "${CMAKE_STATIC_LIBRARY_PREFIX}miyov_accesskit${CMAKE_STATIC_LIBRARY_SUFFIX}")
+            install(FILES "${miyov_accesskit_file}" DESTINATION ${CMAKE_INSTALL_LIBDIR}
+                RENAME "${miyov_accesskit_name}")
+        endif()
+    endif()
+    miyov_third_party_licenses("${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt")
     install(DIRECTORY include/miyov DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-    install(FILES LICENSE NOTICE DESTINATION ${CMAKE_INSTALL_DATADIR}/miyov-core)
+    install(FILES LICENSE NOTICE "${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt"
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/miyov-core)
     install(EXPORT MiyovCoreTargets NAMESPACE Miyov:: DESTINATION ${miyov_cmake_dir})
+    set(miyov_libdir "${CMAKE_INSTALL_LIBDIR}")
     configure_package_config_file(cmake/MiyovCoreConfig.cmake.in
-        "${CMAKE_CURRENT_BINARY_DIR}/MiyovCoreConfig.cmake" INSTALL_DESTINATION ${miyov_cmake_dir})
+        "${CMAKE_CURRENT_BINARY_DIR}/MiyovCoreConfig.cmake" INSTALL_DESTINATION ${miyov_cmake_dir}
+        PATH_VARS miyov_libdir)
     write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/MiyovCoreConfigVersion.cmake"
         COMPATIBILITY SameMajorVersion)
     install(FILES

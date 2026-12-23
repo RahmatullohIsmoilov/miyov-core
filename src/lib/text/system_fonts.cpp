@@ -24,8 +24,9 @@
 
 #include <dwrite_2.h>
 #elif defined(MIYOV_HAVE_FONTCONFIG)
-#include <fontconfig/fontconfig.h>
-#else
+#include "linux/fontconfig_dyn.hpp"
+#endif
+#if !defined(_WIN32)
 #include <sys/stat.h>
 #endif
 
@@ -334,7 +335,44 @@ bool system_find_fallback(uint32_t codepoint, uint32_t weight, bool italic,
 void system_fonts_retain() {}
 void system_fonts_release() {}
 
-#elif defined(MIYOV_HAVE_FONTCONFIG)
+#else
+
+namespace {
+
+bool file_exists(const char *path) {
+    struct stat st {};
+    return stat(path, &st) == 0;
+}
+
+const char *const kSansPaths[] = {
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+};
+
+// A sans-serif font at a usual place, for systems without fontconfig.
+bool well_known_sans(const std::string &family, SystemFontMatch &out) {
+    const std::string folded = fold_family(family);
+    if (folded != "sans-serif" && folded != "system-ui" && folded != "sans") {
+        return false;
+    }
+    for (const char *path : kSansPaths) {
+        if (file_exists(path)) {
+            out.path = path;
+            out.index = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+#if defined(MIYOV_HAVE_FONTCONFIG)
 
 namespace {
 
@@ -350,7 +388,7 @@ FcConfig *g_fc_config = nullptr;
 uint32_t g_fc_refs = 0;
 
 FcConfig *fc_config_locked() {
-    if (g_fc_config == nullptr) {
+    if (g_fc_config == nullptr && dyn::fontconfig.load()) {
         g_fc_config = FcInitLoadConfigAndFonts();
     }
     return g_fc_config;
@@ -441,7 +479,7 @@ bool system_find_family(const std::string &family, uint32_t weight, bool italic,
     std::lock_guard<std::mutex> lock(fc_mutex());
     FcConfig *config = fc_config_locked();
     if (config == nullptr) {
-        return false;
+        return well_known_sans(family, out);
     }
     FcPattern *pattern = FcPatternCreate();
     FcPatternAddString(pattern, FC_FAMILY, reinterpret_cast<const FcChar8 *>(family.c_str()));
@@ -523,38 +561,8 @@ bool system_find_fallback(uint32_t codepoint, uint32_t weight, bool italic,
 
 #else // neither DirectWrite nor fontconfig
 
-namespace {
-
-bool file_exists(const char *path) {
-    struct stat st {};
-    return stat(path, &st) == 0;
-}
-
-const char *const kSansPaths[] = {
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/System/Library/Fonts/Helvetica.ttc",
-};
-
-} // namespace
-
 bool system_find_family(const std::string &family, uint32_t, bool, SystemFontMatch &out) {
-    const std::string folded = fold_family(family);
-    if (folded != "sans-serif" && folded != "system-ui" && folded != "sans") {
-        return false;
-    }
-    for (const char *path : kSansPaths) {
-        if (file_exists(path)) {
-            out.path = path;
-            out.index = 0;
-            return true;
-        }
-    }
-    return false;
+    return well_known_sans(family, out);
 }
 
 bool system_find_fallback(uint32_t, uint32_t, bool, const std::string &, bool, SystemFontMatch &) {
@@ -565,5 +573,6 @@ void system_fonts_retain() {}
 void system_fonts_release() {}
 
 #endif
+#endif // _WIN32
 
 } // namespace miyov::text
