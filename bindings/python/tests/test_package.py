@@ -302,10 +302,10 @@ def test_linux(tmp):
                    f"--filesystem={tmp}", "dev.miyovui.PackageTest"], tmp, "flatpak")
             subprocess.run(["flatpak", "uninstall", "--user", "-y", "dev.miyovui.PackageTest"], check=True)
 
-    # An app in C or C++: any program does here.
+    # An app in C or C++: any program does here (not `true`, a script on some systems).
     native = tmp / "native"
     make_app(native, '[native]\nprogram = "program"')
-    shutil.copy2(os.path.realpath("/bin/true"), native / "program")
+    shutil.copy2(os.path.realpath("/bin/sh"), native / "program")
     made = package(native, ["deb"], tmp / "dist-native")
     check_deb(made[0], python=False)
     (native / "program").write_text("#!/bin/sh\n", encoding="utf-8")
