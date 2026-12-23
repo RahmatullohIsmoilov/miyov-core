@@ -3,7 +3,7 @@
 """The installed wheel on a bare system: both imports, a window on the
 headless backend, a click handler and one frame drawn by the CPU.
 
-Usage: python -I smoke.py
+Usage: python smoke.py
 """
 
 import os

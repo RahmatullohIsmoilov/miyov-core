@@ -82,10 +82,12 @@ jobs:
         with:
           name: wheels-ubuntu-24.04
           path: wheelhouse
+      # Not python3 -I: Fedora's Python then leaves out /usr/local, where pip
+      # installs as root.
       - name: Install and run
         env:
           SETUP: ${{ matrix.setup || 'true' }}
         run: >
           docker run --rm -v "$PWD:/src:ro" -e PIP_BREAK_SYSTEM_PACKAGES=1 ${{ matrix.image }}
           sh -ec "$SETUP; python3 -m pip install -q --no-index --find-links /src/wheelhouse miyov-ui --pre;
-          cd /tmp; python3 -I /src/bindings/python/tests/smoke.py"
+          cd /tmp; python3 /src/bindings/python/tests/smoke.py"
