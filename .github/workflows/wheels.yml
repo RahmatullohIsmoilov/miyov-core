@@ -1,0 +1,91 @@
+# Builds the miyov-ui wheels for Windows and Linux (x86-64), runs the Python
+# tests on each one, and checks that they are small and need nothing else.
+# It uploads them as artifacts of the run and publishes nothing.
+
+name: Wheels
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wheels-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # See ci.yml: the AccessKit archive, relative to the source folder so that
+  # it is found inside the Linux build container too.
+  MIYOV_ACCESSKIT_TAG: accesskit-c-0.24.0-miyov.3
+  MIYOV_ACCESSKIT_ARCHIVE: .ci-deps/accesskit.zip
+
+jobs:
+  build:
+    name: Build wheels (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch the AccessKit archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
+      # The build container's own copy is too old (cursor-shape-v1 needs 1.32).
+      - name: Wayland protocol files for the build container
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update && sudo apt-get install -y wayland-protocols
+          cp -r /usr/share/wayland-protocols .ci-deps/wayland-protocols
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Set up MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build and test the wheels
+        run: |
+          python -m pip install cibuildwheel==4.4.0
+          python -m cibuildwheel --output-dir wheelhouse
+      - name: Check size, contents and dependencies
+        run: python tools/check_wheels.py wheelhouse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  # The Linux wheels in small images without X11, Wayland, fontconfig or a
+  # compiler: they have to install and run there without anything else.
+  linux-images:
+    name: Linux wheel on ${{ matrix.image }}
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "python:3.10-slim" }
+          - { image: "python:3.14-slim" }
+          - { image: "ubuntu:22.04", setup: "apt-get update -qq && apt-get install -y -qq python3-pip" }
+          - { image: "fedora:latest", setup: "dnf install -y -q python3-pip" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: wheels-ubuntu-24.04
+          path: wheelhouse
+      - name: Install and run
+        env:
+          SETUP: ${{ matrix.setup || 'true' }}
+        run: >
+          docker run --rm -v "$PWD:/src:ro" -e PIP_BREAK_SYSTEM_PACKAGES=1 ${{ matrix.image }}
+          sh -ec "$SETUP; python3 -m pip install -q --no-index --find-links /src/wheelhouse miyov-ui --pre;
+          cd /tmp; python3 -I /src/bindings/python/tests/smoke.py"

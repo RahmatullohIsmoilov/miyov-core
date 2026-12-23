@@ -46,3 +46,26 @@ MIYOV_BUILD_PYTHON = "ON"
 MIYOV_BUILD_TESTS = "OFF"
 MIYOV_BUILD_EXAMPLES = "OFF"
 BUILD_SHARED_LIBS = "OFF"
+
+# Python 3.10 and 3.11 get a wheel each. The one built for 3.12 is then
+# installed and tested on 3.13 and 3.14 as well.
+[tool.cibuildwheel]
+build = ["cp310-*", "cp311-*", "cp312-*", "cp313-*", "cp314-*"]
+skip = ["*-musllinux_*", "cp31?t-*"]
+archs = ["auto64"]
+test-command = "python -I {project}/bindings/python/tests/run_installed.py"
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+environment-pass = ["MIYOV_ACCESSKIT_ARCHIVE"]
+before-all = """
+dnf install -y libX11-devel wayland-devel libxkbcommon-devel fontconfig-devel vulkan-headers \
+    dejavu-sans-fonts google-noto-sans-cjk-ttc-fonts"""
+environment = { CMAKE_ARGS = "-DMIYOV_REQUIRE_LINUX_BACKENDS=ON -DMIYOV_WAYLAND_PROTOCOLS_DIR=/project/.ci-deps/wayland-protocols" }
+
+# delvewheel puts the C++ runtime DLL, which Python does not bring, into the
+# wheel.
+[tool.cibuildwheel.windows]
+environment = { CMAKE_GENERATOR = "Ninja" }
+before-build = "pip install delvewheel"
+repair-wheel-command = "delvewheel repair -w {dest_dir} {wheel}"
