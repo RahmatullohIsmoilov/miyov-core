@@ -8,9 +8,9 @@
 
 #if defined(__linux__)
 #include <malloc.h>
-#include <miyov_abi.hpp>
 #endif
 #include "render_impl.hpp"
+#include <miyov_abi.hpp>
 
 #include <algorithm>
 #include <cmath>
