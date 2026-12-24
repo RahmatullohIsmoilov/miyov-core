@@ -502,10 +502,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
+      # Without the recommended packages (Qt, yelp and others that no test
+      # uses), which are more than half of the download.
       - name: Install backend headers, Xvfb, weston, lavapipe, validation layers
         run: >
-          tools/ci_apt.sh $LINUX_DEV_PACKAGES
-          libxtst-dev xvfb openbox mutter dbus-daemon weston sway grim mesa-vulkan-drivers vulkan-validationlayers
+          tools/ci_apt.sh --no-install-recommends $LINUX_DEV_PACKAGES
+          libgl1-mesa-dri libxtst-dev xvfb openbox mutter dbus-daemon weston sway grim mesa-vulkan-drivers vulkan-validationlayers
           ibus ibus-libpinyin fcitx5 fcitx5-chinese-addons at-spi2-core python3-pyatspi libglib2.0-bin
           zenity gedit waybar mako-notifier
       - name: Configure
