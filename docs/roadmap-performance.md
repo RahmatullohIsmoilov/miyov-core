@@ -64,7 +64,9 @@ and frame time with a real window and compositor (present and vsync).
   back down when the content goes away. The idle budget above must still
   hold afterwards.
 
-## Planned: Phase 4 (comparison benchmark)
+## Comparison benchmark (Phase 7)
+
+In [benchmarks/compare](../benchmarks/compare/README.md).
 
 The same small window (sidebar, title bar, a list of rows) built with:
 
