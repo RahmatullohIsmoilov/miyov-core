@@ -6,6 +6,8 @@
 pip install miyov-ui
 ```
 
+For a test version (alpha, beta or release candidate), add `--pre`.
+
 Python 3.10 or newer, on 64-bit Windows 10 or 11, or on Linux with glibc 2.28
 or newer (Ubuntu 20.04, Debian 10, Fedora 29 and later). The package is under
 5 MB and needs no other package.

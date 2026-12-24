@@ -1,8 +1,8 @@
 {
   "name": "miyov-core",
-  "version-string": "0.1.0-dev",
+  "version-string": "0.1.0-alpha.1",
   "description": "MiyovUI: a small native GUI engine for Windows and Linux with a C11 API. Declarative widgets, or window, canvas, text and layout modules for your own loop.",
-  "homepage": "https://miyovui.dev",
+  "homepage": "https://github.com/RahmatullohIsmoilov/miyov-core",
   "license": "Apache-2.0",
   "supports": "(windows & x64 & !uwp & !mingw) | (linux & x64)",
   "dependencies": [

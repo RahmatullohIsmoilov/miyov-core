@@ -1,0 +1,57 @@
+# Uploads the wheels of a published GitHub release to PyPI. A maintainer starts
+# it by hand (docs/releasing.md): nothing starts it by itself, and PyPI never
+# lets a version be replaced. PyPI trusts this workflow in this repository
+# ("trusted publisher"), so there is no password or token.
+name: Publish to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the published release, such as v0.1.0-alpha.1"
+        required: true
+
+permissions: {}
+
+jobs:
+  wheels:
+    name: Wheels of the release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - run: python3 tools/release_version.py "$TAG"
+      # Reads published releases only: this token does not see drafts.
+      - name: Get the wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.whl' --dir dist
+      - name: Check them
+        run: |
+          python3 tools/check_wheels.py dist
+          pipx run twine check --strict dist/*
+          ls dist
+          test "$(ls dist | wc -l)" -eq 6 # Python 3.10, 3.11, and 3.12 and newer, on Windows and Linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+  publish:
+    name: Upload to PyPI
+    needs: wheels
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

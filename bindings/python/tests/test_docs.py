@@ -16,7 +16,9 @@ import re
 import subprocess
 import sys
 
-DOCS = pathlib.Path(__file__).resolve().parents[3] / "docs"
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+DOCS = ROOT / "docs"
+PYPI_PAGE = ROOT / "bindings" / "python" / "README.md"
 
 
 def run_block(package: str, code: str) -> None:
@@ -77,12 +79,12 @@ def run_block(package: str, code: str) -> None:
 def main() -> int:
     failed = 0
     blocks = []
-    for page in sorted(DOCS.rglob("*.md")):
+    for page in [PYPI_PAGE, *sorted(DOCS.rglob("*.md"))]:
         if "reference" in page.parts or "checklists" in page.parts:
             continue
         text = page.read_text(encoding="utf-8")
         for found in re.finditer(r"^```python\n(.*?)^```", text, re.M | re.S):
-            blocks.append((f"{page.relative_to(DOCS)}:{text[:found.start()].count(chr(10)) + 1}", found[1]))
+            blocks.append((f"{page.relative_to(ROOT)}:{text[:found.start()].count(chr(10)) + 1}", found[1]))
     # Each in a process of its own, a few at a time.
     waiting, running = list(blocks), []
     while waiting or running:
