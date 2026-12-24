@@ -229,6 +229,32 @@ class IconStrip {
     float built_size_ = 0.0f;
 };
 
+// Parts of the macOS preset's window buttons.
+enum class Light : int {
+    Disc = 0,
+    Rim, // the slightly darker edge of the disc
+    Close,
+    Minimize,
+    Zoom,
+    Unzoom,
+    Count
+};
+
+// The macOS preset's window buttons, rasterized at the window's scale into
+// one A8 strip. All parts share one cell size, so symbols sit exactly in the
+// middle of their disc.
+class TrafficLights {
+  public:
+    void build(float scale);
+    void draw(mv_canvas *canvas, Light light, mv_point center, float scale, mv_color color) const;
+
+  private:
+    std::vector<uint8_t> pixels_;
+    mv_image_view view_{};
+    int32_t cell_ = 0;
+    float built_scale_ = 0.0f;
+};
+
 class Painter {
   public:
     Painter(mv_canvas *canvas_, float scale_, const Theme &theme_, IconStrip &icons_, IconStrip &small_icons_,
@@ -807,6 +833,7 @@ class UiWindow {
     TextBlock title_text;
     IconStrip icons;
     IconStrip small_icons;
+    TrafficLights lights; // built when the macOS preset is first painted
 
     // Accessibility.
     std::unordered_map<mv_a11y_node_id, mv_widget *> node_owner;

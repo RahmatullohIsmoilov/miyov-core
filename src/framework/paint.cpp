@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace miyov::ui {
 
@@ -213,6 +214,92 @@ void IconStrip::draw(mv_canvas *canvas, Icon icon, mv_point center, float scale,
     q.dst_x = static_cast<int32_t>(std::lround(center.x * scale)) - cell_ / 2;
     q.dst_y = static_cast<int32_t>(std::lround(center.y * scale)) - cell_ / 2;
     q.src_x = static_cast<int32_t>(icon) * cell_;
+    q.src_y = 0;
+    q.width = cell_;
+    q.height = cell_;
+    mv_canvas_draw_image_quads(canvas, &view_, &q, 1, color);
+}
+
+// ---- TrafficLights ------------------------------------------------------------------
+
+void TrafficLights::build(float scale) {
+    if (scale == built_scale_) {
+        return;
+    }
+    built_scale_ = scale;
+    // A whole number of physical pixels and one shared center: the disc is
+    // perfectly round and every symbol is symmetrical in it at any scale.
+    const int32_t diameter = std::max(1, static_cast<int32_t>(std::lround(12.0f * scale)));
+    cell_ = diameter + 2; // + 1 px of anti-aliasing each side
+    constexpr int count = static_cast<int>(Light::Count);
+    pixels_.assign(static_cast<size_t>(cell_) * static_cast<size_t>(cell_) * static_cast<size_t>(count), 0);
+    const float u = static_cast<float>(diameter) / 12.0f; // one logical pixel of the design
+    const float radius = 6.0f * u;
+    const float mid = static_cast<float>(cell_) * 0.5f;
+    const auto cover = [](float distance) { return std::clamp(0.5f - distance, 0.0f, 1.0f); };
+    // Coverage of `light` at (x, y), relative to the center, y down.
+    const auto shape = [&](Light light, float x, float y) {
+        const float disc = std::sqrt(x * x + y * y) - radius;
+        switch (light) {
+        case Light::Disc:
+            return cover(disc);
+        case Light::Rim: // the outer half pixel of the disc
+            return cover(disc) - cover(disc + 0.5f * u);
+        case Light::Close: {
+            const float e = 2.25f * u;
+            const float d = std::min(seg_distance(Seg{-e, -e, e, e}, x, y), seg_distance(Seg{e, -e, -e, e}, x, y));
+            return cover(d - 0.55f * u);
+        }
+        case Light::Minimize:
+            return cover(seg_distance(Seg{-2.9f * u, 0.0f, 2.9f * u, 0.0f}, x, y) - 0.7f * u);
+        default:
+            break;
+        }
+        // Zoom and unzoom: a triangle toward the top right and the same one
+        // turned by 180 degrees; fold the second onto the first.
+        if (x < y) {
+            std::swap(x, y);
+        }
+        const float diagonal = (x - y) * 0.70710678f; // distance from the line between them
+        if (light == Light::Zoom) {                   // right angles outside
+            const float e = 2.9f * u;
+            return cover(std::max({x - e, -y - e, 1.0f * u - diagonal}));
+        }
+        const float g = 0.45f * u; // right angles at the center
+        return cover(std::max({g - x, y + g, diagonal - 3.1f * u}));
+    };
+    for (int i = 0; i < count; ++i) {
+        for (int32_t y = 0; y < cell_; ++y) {
+            for (int32_t x = 0; x < cell_; ++x) {
+                const float c = shape(static_cast<Light>(i), static_cast<float>(x) + 0.5f - mid,
+                                      static_cast<float>(y) + 0.5f - mid);
+                pixels_[static_cast<size_t>(y) * static_cast<size_t>(cell_) * static_cast<size_t>(count) +
+                        static_cast<size_t>(i * cell_ + x)] = static_cast<uint8_t>(std::lround(c * 255.0f));
+            }
+        }
+    }
+    view_ = mv_image_view{};
+    view_.struct_size = sizeof(view_);
+    view_.format = MV_PIXEL_A8;
+    view_.width = cell_ * count;
+    view_.height = cell_;
+    view_.stride = cell_ * count;
+    view_.pixels = pixels_.data();
+    view_.id = next_icon_id(); // a new image whenever the scale changes
+    view_.version = 1;
+    view_.dirty_base_version = 0;
+    view_.dirty = mv_irect{0, 0, view_.width, view_.height};
+}
+
+void TrafficLights::draw(mv_canvas *canvas, Light light, mv_point center, float scale, mv_color color) const {
+    if (cell_ == 0) {
+        return;
+    }
+    const float half = static_cast<float>(cell_) * 0.5f;
+    mv_image_quad q{};
+    q.dst_x = static_cast<int32_t>(std::lround(center.x * scale - half));
+    q.dst_y = static_cast<int32_t>(std::lround(center.y * scale - half));
+    q.src_x = static_cast<int32_t>(light) * cell_;
     q.src_y = 0;
     q.width = cell_;
     q.height = cell_;

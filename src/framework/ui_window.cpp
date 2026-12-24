@@ -729,17 +729,23 @@ void UiWindow::paint_chrome(Painter &p) {
             p.round(circle, 12.0f, hot ? theme.control_hover : mix(theme.titlebar_bg, theme.control_pressed, 0.6f));
             p.icon(icon, c, ink);
         } else if (chrome == MV_CHROME_MACOS) {
-            static const mv_color lights[3] = {{0.996f, 0.737f, 0.180f, 1.0f},  // minimize: yellow
-                                               {0.157f, 0.784f, 0.251f, 1.0f},  // zoom: green
-                                               {1.0f, 0.373f, 0.341f, 1.0f}};   // close: red
-            const mv_rect circle{c.x - 6.0f, c.y - 6.0f, 12.0f, 12.0f};
+            // Minimize (yellow), zoom (green), close (red); each symbol is a
+            // dark shade of its own button.
+            static const mv_color fills[3] = {
+                {0.996f, 0.737f, 0.180f, 1.0f}, {0.157f, 0.784f, 0.251f, 1.0f}, {1.0f, 0.373f, 0.341f, 1.0f}};
+            static const mv_color symbols[3] = {
+                {0.6f, 0.341f, 0.0f, 1.0f}, {0.0f, 0.392f, 0.0f, 1.0f}, {0.302f, 0.0f, 0.0f, 1.0f}};
             const bool lit = active || caption_hover >= 0;
-            p.round(circle, 6.0f, lit ? lights[i] : theme.titlebar_inactive);
+            lights.build(p.scale);
+            lights.draw(p.canvas, Light::Disc, c, p.scale, lit ? fills[i] : theme.titlebar_inactive);
+            lights.draw(p.canvas, Light::Rim, c, p.scale, mv_color{0.0f, 0.0f, 0.0f, 0.14f});
             if (caption_hover >= 0) {
                 // Symbols appear on hover, as on macOS.
-                const mv_color sym{0.3f, 0.1f, 0.05f, 0.75f};
-                p.small_icons.draw(p.canvas, i == 2 ? Icon::Close : i == 0 ? Icon::Minimize : Icon::Maximize, c,
-                                   p.scale, sym);
+                const Light symbol = i == 0      ? Light::Minimize
+                                     : i == 2    ? Light::Close
+                                     : maximized ? Light::Unzoom
+                                                 : Light::Zoom;
+                lights.draw(p.canvas, symbol, c, p.scale, symbols[i]);
             }
         }
     }

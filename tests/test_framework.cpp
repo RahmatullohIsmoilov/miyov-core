@@ -11,7 +11,9 @@
 
 #include <miyov/miyov.h>
 
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -625,6 +627,72 @@ void test_signals() {
 
 // ---- chrome presets ---------------------------------------------------------------
 
+// The scale of headless windows created next; "" is the default again.
+void set_headless_scale(const char *scale) {
+#ifdef _WIN32
+    _putenv_s("MIYOV_SCALE", scale);
+#else
+    if (*scale != '\0') {
+        setenv("MIYOV_SCALE", scale, 1);
+    } else {
+        unsetenv("MIYOV_SCALE");
+    }
+#endif
+}
+
+// The macOS preset shows a symbol in each window button while the pointer is
+// over the group. Each one stays well inside its 12 px disc at every scale.
+void test_macos_button_symbols() {
+    for (const char *scale : {"1", "1.25", "1.5", "1.75", "2"}) {
+        set_headless_scale(scale);
+        Fixture f(MV_CHROME_MACOS, 300, 200);
+        const auto pixels = [&](int32_t *w, int32_t *h) {
+            const uint8_t *px = nullptr;
+            MV_CHECK_EQ(mv_canvas_read_pixels(mv_ui_window_canvas(f.win), &px, w, h), MV_OK);
+            return px != nullptr ? std::vector<uint8_t>(px, px + static_cast<size_t>(*w) * static_cast<size_t>(*h) * 4U)
+                                 : std::vector<uint8_t>();
+        };
+        int32_t w = 0;
+        int32_t h = 0;
+        mv_ui_window_update(f.win);
+        const std::vector<uint8_t> plain = pixels(&w, &h);
+        mv_event m = make(MV_EVENT_MOUSE_MOVE);
+        m.data.mouse.position = mv_point{30.0f, 19.0f}; // between close and minimize
+        mv_ui_window_dispatch_event(f.win, &m);
+        mv_ui_window_update(f.win);
+        const std::vector<uint8_t> hovered = pixels(&w, &h);
+        MV_CHECK(!plain.empty() && plain.size() == hovered.size());
+        if (plain.empty() || plain.size() != hovered.size()) {
+            break;
+        }
+        const float s = static_cast<float>(w) / 300.0f;
+        MV_CHECK(std::fabs(s - static_cast<float>(std::atof(scale))) < 0.01f);
+        int inked[3] = {0, 0, 0};
+        int outside = 0;
+        for (int32_t y = 0; y < h; ++y) {
+            for (int32_t x = 0; x < w; ++x) {
+                const size_t at = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4U;
+                if (std::memcmp(&plain[at], &hovered[at], 4) == 0) {
+                    continue;
+                }
+                bool inside = false;
+                for (int i = 0; i < 3; ++i) { // discs at x = 20, 40, 60
+                    const float dx = static_cast<float>(x) + 0.5f - (20.0f + 20.0f * static_cast<float>(i)) * s;
+                    const float dy = static_cast<float>(y) + 0.5f - 19.0f * s;
+                    if (std::sqrt(dx * dx + dy * dy) <= 5.0f * s + 0.75f) {
+                        ++inked[i];
+                        inside = true;
+                    }
+                }
+                outside += inside ? 0 : 1;
+            }
+        }
+        MV_CHECK_EQ(outside, 0);
+        MV_CHECK(inked[0] > 0 && inked[1] > 0 && inked[2] > 0);
+    }
+    set_headless_scale("");
+}
+
 void test_chrome_switching() {
     Fixture f(MV_CHROME_MACOS);
     mv_widget *label = create(f.root, MV_WIDGET_LABEL, "Body");
@@ -865,6 +933,7 @@ int main() {
     test_list_virtualization();
     test_signals();
     test_chrome_switching();
+    test_macos_button_symbols();
     test_shortcuts_and_run();
     test_custom_widget();
     test_window_lifecycle();
