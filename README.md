@@ -3,6 +3,37 @@
 The open-source core of **MiyovUI**: a dual-mode GUI engine with a C++20
 engine behind a strict C11 ABI. Licensed under [Apache-2.0](LICENSE).
 
+## Why MiyovUI
+
+Qt-like comfort for small desktop apps, in about a tenth of the size, with a
+simple license.
+
+- **Small:** a window with a button and two lists ships as one 4.4 MB program,
+  with widgets, text in many scripts and screen reader support inside. The same
+  window with Qt Widgets needs 40.2 MB.
+- **Small in Python too:** the package is 2.5 MB on Windows and 3.3 MB on Linux.
+  Qt's (`PySide6-Essentials` 6.12.1 with `shiboken6`) is 83 MB on Windows and
+  85 MB on Linux.
+- **Quick to start:** that window is on the screen after 150 ms, with Qt after
+  203 ms. Both use about 5 MB of memory and no CPU when idle.
+- **A simple license:** Apache-2.0, also for closed and paid apps. Keep the
+  license and the notices.
+- **Your loop or ours:** in Framework mode MiyovUI runs the app; in Library mode
+  you write the loop and draw.
+- **A plain C interface**, so that other languages can use it without a C++
+  binding.
+
+Qt has far more features, runs on more systems (MiyovUI: Windows and Linux) and
+has been proven for decades. If you need that, use Qt.
+
+<sub>Windows only, Linux has not been measured. Medians of 10 starts and 3 idle
+runs on an Intel Core i5-1135G7 with Iris Xe graphics, Windows 11 (build 22000).
+Qt 6.8.3 with the DLLs that `windeployqt` copies, without the C++ runtime. The
+[comparison benchmark](benchmarks/compare/README.md) has the programs and how
+they are measured.</sub>
+
+## State
+
 Current state: **Phase 6** of the master plan, the last phase before the
 v0.1 ABI freeze. Both layers are complete: Layer 1 (`libmiyov`: window,
 render, text, layout, a11y) and Layer 2, the MiyovUI framework (`miyov-ui`),
