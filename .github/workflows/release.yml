@@ -58,7 +58,7 @@ jobs:
         run: |
           mkdir miyov-test-programs
           cp build/${{ matrix.preset }}/examples/{hello_window,hello_app,widget_gallery,widget_pack_gallery,app_features_gallery,desktop_demo}${{ runner.os == 'Windows' && '.exe' || '' }} miyov-test-programs
-          cp docs/beta.md LICENSE NOTICE miyov-test-programs
+          cp docs/beta.md LICENSE NOTICE build/${{ matrix.preset }}/THIRD_PARTY_LICENSES.txt miyov-test-programs
           if [ "$RUNNER_OS" = Windows ]; then
             cp tools/mem_matrix.cmd miyov-test-programs
             7z a miyov-test-programs-windows.zip miyov-test-programs
