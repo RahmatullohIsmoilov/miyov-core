@@ -118,8 +118,9 @@ MV_RENDER_API bool mv_canvas_supports_transparency(const mv_canvas *canvas);
  * minimized, not the foreground window, or has not drawn for
  * MIYOV_GPU_IDLE_RELEASE_SECONDS (default 10, "off" disables): a GPU driver
  * can hold 20+ MB for as long as a device exists. The window keeps its last
- * frame; the next frame draws on the CPU at once while the GPU comes back
- * on a background thread. So also call this ~10 s after the last frame and
+ * frame, and the next ones draw on the CPU at once. Windows also start that
+ * way; the GPU comes in from a background thread for longer animations,
+ * heavy frames and large windows (MIYOV_GPU_START=1 starts on it). So also call this ~10 s after the last frame and
  * when the window is minimized or loses focus. The backend description
  * reports the measured times. */
 MV_RENDER_API mv_result mv_canvas_trim(mv_canvas *canvas);

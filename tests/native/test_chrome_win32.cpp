@@ -657,11 +657,13 @@ void check_acrylic(Report &report, App &glass, HWND hwnd) {
 
 // GPU release while idle (backend_d2d.cpp, "GPU release"). The policy and
 // the user-visible behavior:
-//   - not released right after drawing stops in the foreground;
+//   - not used by a window that draws a frame now and then (typing);
+//   - used for a stream of frames, and not released right after it stops;
 //   - released after the idle time, when minimized, or in the background;
 //   - the window keeps showing its last frame through the release;
-//   - the first frame after it draws on the CPU at once (no stall), and the
-//     GPU comes back from a background thread without a blank frame.
+//   - the first frame after it draws on the CPU at once (no stall), and for
+//     a stream of frames the GPU comes back from a background thread without
+//     a blank frame.
 // MIYOV_GPU_RELEASE_ON_WARP=1 lets machines without a GPU (CI) run it too.
 bool has(const char *text, const char *part) { return std::strstr(text, part) != nullptr; }
 
@@ -692,9 +694,28 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
         return app.paints > before;
     };
 
+    // Frames without a pause until the GPU is there.
+    auto stream = [&] {
+        for (int i = 0; i < 200 && has(desc().c_str(), "(warp, GPU"); ++i) {
+            redraw_spot();
+        }
+        return !has(desc().c_str(), "(warp, GPU");
+    };
+
     focus(hwnd);
     app.pump(600);
-    redraw_spot();
+    for (int i = 0; i < 8; ++i) {
+        redraw_spot();
+        app.pump(150);
+    }
+    report.check(has(desc().c_str(), "GPU not needed yet"), "eight frames with pauses draw without the GPU: " + desc() + w);
+    if (opaque) {
+        check_pixels(report, app, hwnd, "without the GPU: pixels intact");
+    }
+    report.check(stream(), "a stream of frames gets the GPU: " + desc() + w);
+    if (opaque) {
+        check_pixels(report, app, hwnd, "with the GPU: pixels intact");
+    }
     focus(hwnd);
     mv_canvas_trim(app.canvas);
     report.check(!released(), "GPU kept right after drawing stops, window in the foreground" + w);
@@ -722,11 +743,8 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
     report.check(first_ms >= 0.0 && first_ms < 50.0,
                  fmt("no stall on the first frame after the release (%.1f ms, limit 50 ms)", first_ms) + w);
 
-    // The GPU comes back on its own (background thread, then a 1 px frame).
-    for (int i = 0; i < 60 && released(); ++i) {
-        app.pump(50);
-    }
-    report.check(!released() && has(desc().c_str(), "GPU came back"), "GPU came back: " + desc() + w);
+    // The GPU comes back for a stream of frames, from a background thread.
+    report.check(stream() && has(desc().c_str(), "GPU came back"), "GPU came back: " + desc() + w);
     {
         const std::string back = desc();
         const char *blocked = std::strstr(back.c_str(), "window thread blocked ");
@@ -747,10 +765,7 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
     report.check(released() && has(desc().c_str(), "last when minimized"), "GPU released when minimized" + w);
     ShowWindow(hwnd, SW_RESTORE);
     app.pump(600);
-    redraw_spot();
-    for (int i = 0; i < 60 && released(); ++i) {
-        app.pump(50);
-    }
+    stream();
     report.check(!released(), "GPU back after restoring from minimized" + w);
     if (opaque) {
         check_pixels(report, app, hwnd, "restored after a GPU release");
@@ -779,10 +794,7 @@ void check_gpu_release(Report &report, uint32_t flags, const char *which) {
     DestroyWindow(other);
     focus(hwnd);
     app.pump(300);
-    redraw_spot();
-    for (int i = 0; i < 60 && released(); ++i) {
-        app.pump(50);
-    }
+    stream();
     report.check(!released(), "GPU back when the window is used again" + w);
     report.note("renderer after the GPU release test" + w + ": " + desc());
     report.check(!app.failed, "no rendering errors through GPU release and return" + w);

@@ -43,16 +43,21 @@
 // resize left the private working set at 30+ MB long after the window went
 // idle, against 10 MB at startup.
 //
-// GPU release: a GPU driver can hold 20+ MB in the process for as long as a
-// D3D11 device exists (Intel iGPU: ~20 MB that no device flag reduces).
-// trim() therefore moves the window onto a WARP (CPU) device when it is
+// GPU only when needed: a GPU driver can hold 20+ MB in the process for as
+// long as a D3D11 device exists (Intel iGPU: ~20 MB that no device flag
+// reduces). A window therefore starts on a WARP (CPU) device, which draws a
+// few widgets or a typed letter just as fast, and moves to the GPU for a
+// stream of frames (kStreamMs), heavy ones (kSlowFrameMs) or a large window
+// (kLargeWindow). MIYOV_GPU_START=1
+// starts on the GPU, and so does MIYOV_GPU_IDLE_RELEASE_SECONDS=off.
+//
+// GPU release: trim() moves the window back onto a WARP device when it is
 // minimized, in the background, or idle in the foreground for
 // MIYOV_GPU_IDLE_RELEASE_SECONDS (default 10; "off" disables), and never
 // sooner: the last frame is read back, shown through a new WARP swap chain,
 // swapped in by one DirectComposition commit, and then the GPU device is
-// released. When drawing resumes, the first frames draw on WARP at once (no
-// stall) while a background thread recreates the GPU device; the next frame
-// switches back, which blocks the window thread only for the switch itself.
+// released. When the GPU is needed, frames go on drawing on WARP (no stall)
+// while a background thread creates the GPU device; the next frame switches, which blocks the window thread only for the switch itself.
 // The description reports the GPU restart time and that block.
 //
 // Device loss (driver update, TDR, adapter removal) recreates every resource
@@ -126,6 +131,9 @@ double gpu_release_after_seconds() {
     const double v = std::strtod(buffer, &end);
     return end != buffer && v >= 0.0 ? v : 10.0;
 }
+
+// Whether windows start on the CPU device, see "GPU only when needed".
+bool starts_without_gpu() { return gpu_release_after_seconds() >= 0.0 && !env_is("MIYOV_GPU_START", "1"); }
 
 // A D3D11 device for Direct2D: hardware unless want_warp (or forced by
 // MIYOV_D3D_DRIVER=warp), WARP as the fallback. Safe on any thread.
@@ -292,7 +300,7 @@ class D2DBackend final : public Backend {
         if (parked_) {
             resume_step();
         }
-        frame_on_warp_after_release_ = parked_ && !first_cpu_frame_measured_;
+        frame_on_warp_after_release_ = parked_ && releases_ > 0 && !first_cpu_frame_measured_;
         frame_start_ = Clock::now();
         dc_->SetTarget(offscreen_.Get());
         dc_->BeginDraw();
@@ -340,6 +348,10 @@ class D2DBackend final : public Backend {
             if (failed(hr)) {
                 return MV_ERROR_PLATFORM;
             }
+        }
+
+        if (parked_) {
+            slow_frames_ = ms_since(frame_start_) > kSlowFrameMs ? slow_frames_ + 1 : 0;
         }
 
         // Present1 with a sync interval of 1 waits until DWM has taken the frame
@@ -771,10 +783,20 @@ class D2DBackend final : public Backend {
         update_description();
     }
 
-    // Called at the start of each frame while parked on WARP.
+    // Called at the start of each frame while parked on WARP: creates the GPU
+    // device when it is needed, and switches to it when it is ready.
     void resume_step() {
         if (!gpu_thread_.joinable()) {
-            start_gpu_thread(); // this frame draws on WARP right away
+            const Clock::time_point now = Clock::now();
+            if (ms_since(last_frame_) > kStreamGapMs) {
+                stream_start_ = now;
+                slow_frames_ = 0;
+            }
+            const double stream_ms = std::chrono::duration<double, std::milli>(now - stream_start_).count();
+            if (stream_ms >= kStreamMs || slow_frames_ >= kSlowFrames ||
+                static_cast<uint64_t>(width()) * height() > kLargeWindow) {
+                start_gpu_thread(); // this frame draws on WARP right away
+            }
             return;
         }
         if (!gpu_ready_.load(std::memory_order_acquire)) {
@@ -1020,7 +1042,7 @@ class D2DBackend final : public Backend {
                     return;
                 }
                 Prebuilt device;
-                if (failed(prebuild(factory.Get(), false, false, 0, 0, device))) {
+                if (failed(prebuild(factory.Get(), starts_without_gpu(), false, 0, 0, device))) {
                     return; // the canvas tries again itself and reports why
                 }
                 p.factory = std::move(factory);
@@ -1168,7 +1190,9 @@ class D2DBackend final : public Backend {
     }
 
     void update_description() {
-        const char *mode = parked_ ? "warp, GPU released while idle" : warp_ ? "warp" : "hardware";
+        const char *mode = parked_ && releases_ == 0 ? "warp, GPU not needed yet"
+                           : parked_ ? "warp, GPU released while idle"
+                           : warp_ ? "warp" : "hardware";
         int n = std::snprintf(description_, sizeof(description_), "direct2d (%s%s)", mode,
                               transparent_ ? ", composition" : "");
         if (releases_ > 0 && n > 0 && static_cast<size_t>(n) < sizeof(description_)) {
@@ -1219,7 +1243,7 @@ class D2DBackend final : public Backend {
         Prebuilt device;
         if (ready != nullptr) {
             device = std::move(*ready);
-        } else if (failed(prebuild(factory_.Get(), false, transparent_, width(), height(), device))) {
+        } else if (failed(prebuild(factory_.Get(), starts_without_gpu(), transparent_, width(), height(), device))) {
             return device.d3d ? MV_ERROR_PLATFORM : MV_ERROR_UNSUPPORTED;
         }
         mv_result r = build_objects(std::move(device));
@@ -1230,7 +1254,10 @@ class D2DBackend final : public Backend {
             return r;
         }
         last_frame_ = Clock::now();
+        stream_start_ = last_frame_;
+        slow_frames_ = 0;
         device_ready_ = true;
+        parked_ = warp_ && starts_without_gpu();
         update_description();
         return MV_OK;
     }
@@ -1335,7 +1362,14 @@ class D2DBackend final : public Backend {
     char description_[320] = "direct2d";
 
     // GPU release while idle.
-    bool parked_ = false; // on WARP because the GPU was released
+    bool parked_ = false; // on WARP because the GPU is not needed or was released
+    static constexpr double kStreamGapMs = 100.0; // a longer pause ends a stream of frames
+    static constexpr double kStreamMs = 300.0;
+    static constexpr uint64_t kLargeWindow = 4'000'000; // pixels; every frame copies all of them
+    static constexpr double kSlowFrameMs = 4.0; // half of a frame at 120 Hz
+    static constexpr int kSlowFrames = 3;       // in a row: the first ones are slower
+    Clock::time_point stream_start_ = Clock::now();
+    int slow_frames_ = 0;
     Clock::time_point last_frame_ = Clock::now();
     static constexpr double kPauseMs = 17.0;        // longer than one frame at 60 Hz
     static constexpr double kSurelyShownMs = 100.0; // even on a slow screen
