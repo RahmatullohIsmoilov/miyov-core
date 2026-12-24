@@ -43,16 +43,21 @@
 // resize left the private working set at 30+ MB long after the window went
 // idle, against 10 MB at startup.
 //
-// GPU release: a GPU driver can hold 20+ MB in the process for as long as a
-// D3D11 device exists (Intel iGPU: ~20 MB that no device flag reduces).
-// trim() therefore moves the window onto a WARP (CPU) device when it is
+// GPU only when needed: a GPU driver can hold 20+ MB in the process for as
+// long as a D3D11 device exists (Intel iGPU: ~20 MB that no device flag
+// reduces). A window therefore starts on a WARP (CPU) device, which draws a
+// few widgets or a typed letter just as fast, and moves to the GPU for a
+// stream of frames (kStreamFrames), heavy ones (kSlowFrameMs) or a large window
+// (kLargeWindow). MIYOV_GPU_START=1
+// starts on the GPU, and so does MIYOV_GPU_IDLE_RELEASE_SECONDS=off.
+//
+// GPU release: trim() moves the window back onto a WARP device when it is
 // minimized, in the background, or idle in the foreground for
 // MIYOV_GPU_IDLE_RELEASE_SECONDS (default 10; "off" disables), and never
 // sooner: the last frame is read back, shown through a new WARP swap chain,
 // swapped in by one DirectComposition commit, and then the GPU device is
-// released. When drawing resumes, the first frames draw on WARP at once (no
-// stall) while a background thread recreates the GPU device; the next frame
-// switches back, which blocks the window thread only for the switch itself.
+// released. When the GPU is needed, frames go on drawing on WARP (no stall)
+// while a background thread creates the GPU device; the next frame switches, which blocks the window thread only for the switch itself.
 // The description reports the GPU restart time and that block.
 //
 // Device loss (driver update, TDR, adapter removal) recreates every resource
@@ -126,6 +131,9 @@ double gpu_release_after_seconds() {
     const double v = std::strtod(buffer, &end);
     return end != buffer && v >= 0.0 ? v : 10.0;
 }
+
+// Whether windows start on the CPU device, see "GPU only when needed".
+bool starts_without_gpu() { return gpu_release_after_seconds() >= 0.0 && !env_is("MIYOV_GPU_START", "1"); }
 
 // A D3D11 device for Direct2D: hardware unless want_warp (or forced by
 // MIYOV_D3D_DRIVER=warp), WARP as the fallback. Safe on any thread.
@@ -292,7 +300,7 @@ class D2DBackend final : public Backend {
         if (parked_) {
             resume_step();
         }
-        frame_on_warp_after_release_ = parked_ && !first_cpu_frame_measured_;
+        frame_on_warp_after_release_ = parked_ && releases_ > 0 && !first_cpu_frame_measured_;
         frame_start_ = Clock::now();
         dc_->SetTarget(offscreen_.Get());
         dc_->BeginDraw();
@@ -342,6 +350,10 @@ class D2DBackend final : public Backend {
             }
         }
 
+        if (parked_) {
+            slow_frames_ = ms_since(frame_start_) > kSlowFrameMs ? slow_frames_ + 1 : 0;
+        }
+
         // Present1 with a sync interval of 1 waits until DWM has taken the frame
         // before, which paces a stream of frames. A frame after a pause, such as
         // the next typed letter, has nothing to pace, but would wait up to a
@@ -349,7 +361,7 @@ class D2DBackend final : public Backend {
         // instead of an older frame that is still waiting for it. (Tearing would
         // need DXGI_PRESENT_ALLOW_TEARING.)
         const double pause_ms = ms_since(last_frame_);
-        const UINT sync_interval = pause_ms > kPauseMs ? 0 : 1;
+        const UINT sync_interval = show_pending_ || pause_ms > kPauseMs ? 0 : 1;
         // DWM may never have shown the frame before: then its damage counts too.
         const bool replaces = sync_interval == 0 && pause_ms < kSurelyShownMs;
 
@@ -369,7 +381,11 @@ class D2DBackend final : public Backend {
             return MV_ERROR_PLATFORM;
         }
         full_copy_pending_ = false;
+        if (show_pending_ && show_swap_chain() != MV_OK) {
+            return MV_ERROR_PLATFORM;
+        }
         last_frame_ = Clock::now();
+        drawn_since_release_ = true;
         if (frame_on_warp_after_release_) {
             first_cpu_frame_ms_ = ms_since(frame_start_);
             first_cpu_frame_measured_ = true;
@@ -741,7 +757,10 @@ class D2DBackend final : public Backend {
     void maybe_release_gpu() {
         // MIYOV_GPU_RELEASE_ON_WARP=1 (tests): treat a WARP device as the
         // "GPU", so machines without one exercise the same path.
-        if (parked_ || (warp_ && !env_is("MIYOV_GPU_RELEASE_ON_WARP", "1"))) {
+        // A window that is on the CPU device already gets a new one, without
+        // the memory that drawing left in the old one.
+        const bool renew = parked_;
+        if (renew ? !drawn_since_release_ : (warp_ && !env_is("MIYOV_GPU_RELEASE_ON_WARP", "1"))) {
             return;
         }
         const double after = gpu_release_after_seconds();
@@ -751,7 +770,7 @@ class D2DBackend final : public Backend {
         const bool minimized = IsIconic(hwnd_) != FALSE;
         const bool background = GetForegroundWindow() != hwnd_;
         const double idle = ms_since(last_frame_) / 1000.0;
-        if (!minimized && !background && idle < after) {
+        if (idle < after && (renew || (!minimized && !background))) {
             return;
         }
         const Clock::time_point t0 = Clock::now();
@@ -760,6 +779,11 @@ class D2DBackend final : public Backend {
             return;
         }
         if (switch_device(std::move(warp), true) != MV_OK) {
+            return;
+        }
+        drawn_since_release_ = false;
+        if (renew) {
+            trim_caches();
             return;
         }
         parked_ = true;
@@ -771,10 +795,21 @@ class D2DBackend final : public Backend {
         update_description();
     }
 
-    // Called at the start of each frame while parked on WARP.
+    // Called at the start of each frame while parked on WARP: creates the GPU
+    // device when it is needed, and switches to it when it is ready.
     void resume_step() {
         if (!gpu_thread_.joinable()) {
-            start_gpu_thread(); // this frame draws on WARP right away
+            ++stream_frames_;
+            bool stream = false;
+            if (ms_since(stream_start_) >= kStreamMs) {
+                stream = stream_frames_ >= kStreamFrames;
+                stream_start_ = Clock::now();
+                stream_frames_ = 0;
+            }
+            if (stream || slow_frames_ >= kSlowFrames ||
+                static_cast<uint64_t>(width()) * height() > kLargeWindow) {
+                start_gpu_thread(); // this frame draws on WARP right away
+            }
             return;
         }
         if (!gpu_ready_.load(std::memory_order_acquire)) {
@@ -1020,7 +1055,7 @@ class D2DBackend final : public Backend {
                     return;
                 }
                 Prebuilt device;
-                if (failed(prebuild(factory.Get(), false, false, 0, 0, device))) {
+                if (failed(prebuild(factory.Get(), starts_without_gpu(), false, 0, 0, device))) {
                     return; // the canvas tries again itself and reports why
                 }
                 p.factory = std::move(factory);
@@ -1102,8 +1137,11 @@ class D2DBackend final : public Backend {
     // swap chain shows the same pixels before DirectComposition switches
     // to it, and only then is the old device released.
     // wait: hold the window thread until DWM shows the new swap chain and
-    // release the old device now (going idle). Otherwise (drawing resumes)
-    // keep the old objects until the next trim instead of waiting.
+    // release the old device now (going idle). Otherwise (called at the start
+    // of a frame) the frame itself is the first one of the new swap chain, and
+    // end_frame() switches to it: a frame presented here as well would make it
+    // wait for DWM, 20 ms on a 64 Hz screen. The old objects stay until the
+    // next trim.
     mv_result switch_device(Prebuilt device, bool wait) {
         std::vector<uint8_t> pixels;
         UINT32 pitch = 0;
@@ -1122,12 +1160,14 @@ class D2DBackend final : public Backend {
             } else {
                 InvalidateRect(hwnd_, nullptr, FALSE); // size changed: repaint all
             }
-            r = present_full();
+            show_pending_ = !wait;
+            if (wait) {
+                r = present_full();
+            }
         }
-        if (r == MV_OK && dcomp_visual_ && dcomp_) {
-            if (failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit())) {
-                r = MV_ERROR_PLATFORM;
-            } else if (wait) {
+        if (r == MV_OK && wait) {
+            r = show_swap_chain();
+            if (r == MV_OK) {
                 dcomp_->WaitForCommitCompletion();
             }
         }
@@ -1143,6 +1183,13 @@ class D2DBackend final : public Backend {
             retired_ = std::move(old);
         }
         return MV_OK; // otherwise `old` (and with it the previous device) goes here
+    }
+
+    // DirectComposition shows the current swap chain from now on.
+    mv_result show_swap_chain() {
+        show_pending_ = false;
+        return failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit()) ? MV_ERROR_PLATFORM
+                                                                                                : MV_OK;
     }
 
     // Copy the whole persistent frame to the back buffer and present it.
@@ -1168,7 +1215,9 @@ class D2DBackend final : public Backend {
     }
 
     void update_description() {
-        const char *mode = parked_ ? "warp, GPU released while idle" : warp_ ? "warp" : "hardware";
+        const char *mode = parked_ && releases_ == 0 ? "warp, GPU not needed yet"
+                           : parked_ ? "warp, GPU released while idle"
+                           : warp_ ? "warp" : "hardware";
         int n = std::snprintf(description_, sizeof(description_), "direct2d (%s%s)", mode,
                               transparent_ ? ", composition" : "");
         if (releases_ > 0 && n > 0 && static_cast<size_t>(n) < sizeof(description_)) {
@@ -1219,7 +1268,7 @@ class D2DBackend final : public Backend {
         Prebuilt device;
         if (ready != nullptr) {
             device = std::move(*ready);
-        } else if (failed(prebuild(factory_.Get(), false, transparent_, width(), height(), device))) {
+        } else if (failed(prebuild(factory_.Get(), starts_without_gpu(), transparent_, width(), height(), device))) {
             return device.d3d ? MV_ERROR_PLATFORM : MV_ERROR_UNSUPPORTED;
         }
         mv_result r = build_objects(std::move(device));
@@ -1230,7 +1279,12 @@ class D2DBackend final : public Backend {
             return r;
         }
         last_frame_ = Clock::now();
+        stream_start_ = last_frame_;
+        stream_frames_ = 0;
+        slow_frames_ = 0;
+        drawn_since_release_ = true;
         device_ready_ = true;
+        parked_ = warp_ && starts_without_gpu();
         update_description();
         return MV_OK;
     }
@@ -1271,10 +1325,7 @@ class D2DBackend final : public Backend {
                 return MV_ERROR_PLATFORM;
             }
         }
-        if (failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit())) {
-            return MV_ERROR_PLATFORM;
-        }
-        return MV_OK;
+        return show_swap_chain();
     }
 
     mv_result create_targets() {
@@ -1331,11 +1382,23 @@ class D2DBackend final : public Backend {
     bool drawing_ = false;
     bool clip_pushed_ = false;
     bool full_copy_pending_ = true;
+    bool show_pending_ = false; // the swap chain is new, see switch_device
     bool warp_ = false;
     char description_[320] = "direct2d";
 
     // GPU release while idle.
-    bool parked_ = false; // on WARP because the GPU was released
+    bool parked_ = false; // on WARP because the GPU is not needed or was released
+    // A stream of frames: 40 a second, so a key that is held down (at most 30 a
+    // second) is none, and a 60 Hz animation that misses some frames is one.
+    static constexpr double kStreamMs = 300.0;
+    static constexpr int kStreamFrames = 12;
+    static constexpr uint64_t kLargeWindow = 4'000'000; // pixels; every frame copies all of them
+    static constexpr double kSlowFrameMs = 4.0; // half of a frame at 120 Hz
+    static constexpr int kSlowFrames = 5;       // in a row: the first ones are slower
+    Clock::time_point stream_start_ = Clock::now();
+    int stream_frames_ = 0;
+    int slow_frames_ = 0;
+    bool drawn_since_release_ = true;
     Clock::time_point last_frame_ = Clock::now();
     static constexpr double kPauseMs = 17.0;        // longer than one frame at 60 Hz
     static constexpr double kSurelyShownMs = 100.0; // even on a slow screen

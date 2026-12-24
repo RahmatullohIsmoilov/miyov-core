@@ -4,7 +4,9 @@
 #
 # CI: installs Ubuntu packages. The mirror sometimes stops in the middle of a
 # download, which would hold up a job for hours, so downloads get a time limit
-# and are tried again; apt goes on where the last attempt stopped.
+# and are tried again; apt goes on where the last attempt stopped. Sometimes
+# GitHub's own mirror stays slow, so the third attempt leaves it out and the
+# next ones in the runner's list take over.
 #
 # Usage: tools/ci_apt.sh <package>...
 set -eu
@@ -17,6 +19,9 @@ again() {
             return 0
         fi
         echo "attempt $attempt did not finish: $*"
+        if [ "$attempt" = 2 ] && [ -f /etc/apt/apt-mirrors.txt ]; then
+            sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
+        fi
         sleep 5
     done
     return 1
