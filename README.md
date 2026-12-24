@@ -47,11 +47,10 @@ programs and how they are measured.</sub>
 
 ## State
 
-Current state: **Phase 6** of the master plan, the last phase before the
-v0.1 ABI freeze. Both layers are complete: Layer 1 (`libmiyov`: window,
-render, text, layout, a11y) and Layer 2, the MiyovUI framework (`miyov-ui`),
-built only on Layer 1's public C11 headers, both usable from C, C++20 and
-Python (`import miyov.core`, `import miyov`).
+Current state: **0.1.0 alpha**, for testing before v0.1. Both layers are
+complete: Layer 1 (`libmiyov`: window, render, text, layout, a11y) and Layer 2,
+the MiyovUI framework (`miyov-ui`), built only on Layer 1's public C11 headers,
+both usable from C, C++20 and Python (`import miyov.core`, `import miyov`).
 
 Phase 6, widget pack 2 and app features
 ([docs/checklists/phase-6.md](docs/checklists/phase-6.md)):
