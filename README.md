@@ -5,8 +5,8 @@ engine behind a strict C11 ABI. Licensed under [Apache-2.0](LICENSE).
 
 ## Why MiyovUI
 
-Qt-like comfort for small desktop apps, in about a tenth of the size, with a
-simple license.
+Qt-like comfort for desktop apps, in about a tenth of the size, with a simple
+license.
 
 - **Small:** a window with a button and two lists ships as one 4.4 MB program,
   with widgets, text in many scripts and screen reader support inside. The same
@@ -23,9 +23,10 @@ simple license.
 - **A plain C interface**, so that other languages can use it without a C++
   binding.
 
-MiyovUI is young: today it runs on Windows and Linux, and macOS is planned. Qt
-covers more systems and has many more features. MiyovUI is for apps that should
-start fast, stay small and use almost nothing when idle.
+MiyovUI runs on Windows and Linux today, macOS is planned, and it is growing
+with every release. Qt covers more systems and has more features today. MiyovUI
+is for desktop apps that should start fast, stay light and use almost nothing
+when idle.
 
 The same window made with each toolkit:
 
