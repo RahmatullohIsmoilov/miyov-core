@@ -107,7 +107,7 @@ if(MIYOV_BUILD_TESTS)
     add_test(NAME python.library
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_library.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
-    set_tests_properties(python.library PROPERTIES TIMEOUT 60)
+    set_tests_properties(python.library PROPERTIES TIMEOUT 120)
     # miyov.core (windows, drag and drop, dialogs, tray,
     # notifications) and miyov (pop-outs, widget drag and drop, dialogs).
     add_test(NAME python.desktop

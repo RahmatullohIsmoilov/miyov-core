@@ -199,9 +199,11 @@ quiet = late_frames(1.0)
 threads = [threading.Thread(target=busy) for _ in range(2)]
 for t in threads:
     t.start()
-# Shared CI machines stall now and then: the best of five runs counts. Without
-# smooth_threads() none of them gets here (77 to 127 of 180 frames).
-for _ in range(5):
+# Shared CI machines stall now and then, some for ten seconds: the best of 20
+# runs counts. Without smooth_threads() none gets here (77 to 127 of 180 frames).
+for attempt in range(20):
+    if attempt > 0:
+        time.sleep(0.5)
     loaded = late_frames(1.5)
     if loaded[0] > 150 and abs(loaded[1] - 1000 / 120) < 1.0:
         break

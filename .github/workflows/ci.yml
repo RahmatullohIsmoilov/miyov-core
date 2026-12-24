@@ -360,6 +360,7 @@ jobs:
           - { os: windows-2022, triplet: x64-windows-static-md }
     env:
       VCPKG_KEEP_ENV_VARS: MIYOV_ACCESSKIT_ARCHIVE
+      VCPKG_COMMIT: 542c63f87ed34b6ef34a623a76b34d37162cc41b
     defaults:
       run:
         shell: bash
@@ -381,10 +382,23 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      # Servers that vcpkg downloads sources from refuse GitHub's machines at
+      # times. Only the downloads are kept, and vcpkg checks their SHA-512; the
+      # packages are built anew each time.
+      - name: Folder for vcpkg's downloads
+        run: |
+          mkdir -p "$RUNNER_TEMP/vcpkg-downloads"
+          echo "VCPKG_DOWNLOADS=${RUNNER_TEMP//\\//}/vcpkg-downloads" >> "$GITHUB_ENV"
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ${{ runner.temp }}/vcpkg-downloads/*
+            !${{ runner.temp }}/vcpkg-downloads/tools
+          key: vcpkg-downloads-${{ matrix.triplet }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('ports/miyov-core/vcpkg.json') }}
       - name: vcpkg at a fixed commit
         run: |
           git init -q "$RUNNER_TEMP/vcpkg" && cd "$RUNNER_TEMP/vcpkg"
-          git fetch -q --depth 1 https://github.com/microsoft/vcpkg.git 542c63f87ed34b6ef34a623a76b34d37162cc41b
+          git fetch -q --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_COMMIT"
           git checkout -q FETCH_HEAD
           if [ "$RUNNER_OS" = Windows ]; then ./bootstrap-vcpkg.bat -disableMetrics; else ./bootstrap-vcpkg.sh -disableMetrics; fi
       - name: Install the port

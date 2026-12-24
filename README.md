@@ -3,6 +3,50 @@
 The open-source core of **MiyovUI**: a dual-mode GUI engine with a C++20
 engine behind a strict C11 ABI. Licensed under [Apache-2.0](LICENSE).
 
+## Why MiyovUI
+
+Qt-like comfort for small desktop apps, in about a tenth of the size, with a
+simple license.
+
+- **Small:** a window with a button and two lists ships as one 4.4 MB program,
+  with widgets, text in many scripts and screen reader support inside. The same
+  window with Qt Widgets needs 40.2 MB.
+- **Small in Python too:** the package is 2.5 MB on Windows and 3.3 MB on Linux.
+  Qt's (`PySide6-Essentials` 6.12.1 with `shiboken6`) is 83 MB on Windows and
+  85 MB on Linux.
+- **Quick to start:** that window is on the screen after 99 ms, with Qt after
+  142 ms. Both use about 5 MB of memory and no CPU when idle.
+- **A simple license:** Apache-2.0, also for closed and paid apps. Keep the
+  license and the notices.
+- **Your loop or ours:** in Framework mode MiyovUI runs the app; in Library mode
+  you write the loop and draw.
+- **A plain C interface**, so that other languages can use it without a C++
+  binding.
+
+Qt has far more features, runs on more systems (MiyovUI: Windows and Linux) and
+has been proven for decades. If you need that, use Qt.
+
+The same window made with each toolkit:
+
+| Toolkit | Startup | Idle memory | Idle CPU | Size to ship | Screen reader support |
+|---|---:|---:|---:|---:|---|
+| **MiyovUI** | **99 ms** | **4.9 MB** | 0 % | 4.4 MB | yes |
+| Qt Widgets | 142 ms | 5.4 MB | 0 % | 40.2 MB | yes |
+| Dear ImGui | 136 ms | 28.5 MB | 7.0 % | 0.6 MB | no |
+| Dear ImGui, drawing only after input | 131 ms | 28.4 MB | 0 % | 0.6 MB | no |
+| Tauri | 422 ms | 85.8 MB | 0.3 % | 3.1 MB, uses the WebView2 of Windows | yes |
+| Electron | 285 ms | 85.8 MB | 0 % | 375 MB | yes |
+| Win32 + Direct2D, the baseline | 139 ms | 23.1 MB | 0 % | 0.1 MB | not in this program, it only draws a picture |
+
+<sub>Windows only, Linux has not been measured. Medians of 10 starts, after a
+first one that is not counted, and of 3 idle runs, on an Intel Core i5-1135G7
+with 8 GB and Iris Xe graphics, Windows 11 (build 22000). CPU is in percent of
+one core. Qt 6.8.3 with the DLLs that `windeployqt` copies, without the C++
+runtime. The [comparison benchmark](benchmarks/compare/README.md) has the
+programs and how they are measured.</sub>
+
+## State
+
 Current state: **Phase 6** of the master plan, the last phase before the
 v0.1 ABI freeze. Both layers are complete: Layer 1 (`libmiyov`: window,
 render, text, layout, a11y) and Layer 2, the MiyovUI framework (`miyov-ui`),
