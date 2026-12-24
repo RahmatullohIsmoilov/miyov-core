@@ -247,6 +247,16 @@ miyov package --format deb,appimage   # only these
   the environment variable `MIYOV_CERTIFICATE_PASSWORD`. Windows warns about
   installers that nobody signed, and does not install such MSIX packages.
 
+## Documentation
+
+Guides, tutorials and the API reference are in `docs/`. To read them as a web
+site: `pip install zensical`, `python tools/gen_docs.py` (writes the reference
+from the code), `zensical serve`. ctest `python.docs` runs every Python example
+in them.
+
+To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
+[docs/releasing.md](docs/releasing.md) says how a release is made.
+
 ## Targets
 
 | Target | Layer | Links | State |

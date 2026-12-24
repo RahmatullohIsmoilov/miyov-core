@@ -125,6 +125,13 @@ if(MIYOV_BUILD_TESTS)
         COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_examples.py"
                 "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(python.examples PROPERTIES TIMEOUT 60)
+    # The Python examples in docs/.
+    if(NOT MIYOV_ENABLE_SANITIZERS)
+        add_test(NAME python.docs
+            COMMAND "${Python_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_docs.py"
+                    "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(python.docs PROPERTIES TIMEOUT 120)
+    endif()
     # `miyov package`: makes packages of a small app and starts what is in
     # them. The tool is written in Python, so a sanitizer build, whose
     # programs need their runtime loaded first, has nothing to add.
@@ -137,7 +144,8 @@ if(MIYOV_BUILD_TESTS)
     # nanobind reports, when Python exits, objects that a reference cycle or
     # a lost reference kept alive.
     set_tests_properties(python.bindings python.library python.desktop python.phase6 python.examples PROPERTIES
-        FAIL_REGULAR_EXPRESSION "nanobind: leaked")
+        FAIL_REGULAR_EXPRESSION "nanobind: leaked"
+        ENVIRONMENT "MIYOV_LEAK_WARNINGS=1")
     if(MIYOV_ENABLE_SANITIZERS)
         # Python itself is not instrumented: the runtime has to be there
         # before it starts. It frees little at exit, so LeakSanitizer stays
@@ -148,7 +156,7 @@ if(MIYOV_BUILD_TESTS)
             OUTPUT_VARIABLE mv_stdcxx OUTPUT_STRIP_TRAILING_WHITESPACE)
         set_tests_properties(python.bindings python.library python.desktop python.phase6 python.examples PROPERTIES
             TIMEOUT 300 ENVIRONMENT
-            "LD_PRELOAD=${mv_asan} ${mv_stdcxx};ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
+            "MIYOV_LEAK_WARNINGS=1;LD_PRELOAD=${mv_asan} ${mv_stdcxx};ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
     endif()
     # The generated files are up to date with the headers and the bindings.
     add_test(NAME python.enums

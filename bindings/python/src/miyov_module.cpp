@@ -35,6 +35,7 @@
 #include <miyov/testing.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -1002,6 +1003,9 @@ void register_core(nb::module_ &m);
 
 NB_MODULE(_miyov, m) {
     m.doc() = "MiyovUI native module: Framework mode (Layer 2) widgets, windows and the app loop.";
+    // A daemon thread that still runs when Python exits keeps objects alive.
+    // That is the app's business; only our tests want to hear about it.
+    nb::set_leak_warnings(std::getenv("MIYOV_LEAK_WARNINGS") != nullptr);
     m.def("api_version", &mv_api_version, "Runtime C ABI version (packed major.minor.patch).");
     m.def("api_version_string", &mv_api_version_string, "Runtime C ABI version as text.");
     nb::module_ core = m.def_submodule("core", "Library mode (Layer 1).");

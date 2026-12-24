@@ -5,6 +5,7 @@ rem   tools\mem_matrix.cmd [path\to\hello_window.exe]
 rem Close every hello_window first.
 setlocal
 set "HW=%~1"
+if "%HW%"=="" if exist "%~dp0hello_window.exe" set "HW=%~dp0hello_window.exe"
 if "%HW%"=="" set "HW=build\windows-release\examples\hello_window.exe"
 if not exist "%HW%" (
     echo %HW% not found. Build first: cmake --build --preset windows-release
