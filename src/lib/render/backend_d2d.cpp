@@ -47,7 +47,7 @@
 // long as a D3D11 device exists (Intel iGPU: ~20 MB that no device flag
 // reduces). A window therefore starts on a WARP (CPU) device, which draws a
 // few widgets or a typed letter just as fast, and moves to the GPU for a
-// stream of frames (kStreamMs), heavy ones (kSlowFrameMs) or a large window
+// stream of frames (kStreamFrames), heavy ones (kSlowFrameMs) or a large window
 // (kLargeWindow). MIYOV_GPU_START=1
 // starts on the GPU, and so does MIYOV_GPU_IDLE_RELEASE_SECONDS=off.
 //
@@ -382,6 +382,7 @@ class D2DBackend final : public Backend {
         }
         full_copy_pending_ = false;
         last_frame_ = Clock::now();
+        drawn_since_release_ = true;
         if (frame_on_warp_after_release_) {
             first_cpu_frame_ms_ = ms_since(frame_start_);
             first_cpu_frame_measured_ = true;
@@ -753,7 +754,10 @@ class D2DBackend final : public Backend {
     void maybe_release_gpu() {
         // MIYOV_GPU_RELEASE_ON_WARP=1 (tests): treat a WARP device as the
         // "GPU", so machines without one exercise the same path.
-        if (parked_ || (warp_ && !env_is("MIYOV_GPU_RELEASE_ON_WARP", "1"))) {
+        // A window that is on the CPU device already gets a new one, without
+        // the memory that drawing left in the old one.
+        const bool renew = parked_;
+        if (renew ? !drawn_since_release_ : (warp_ && !env_is("MIYOV_GPU_RELEASE_ON_WARP", "1"))) {
             return;
         }
         const double after = gpu_release_after_seconds();
@@ -763,7 +767,7 @@ class D2DBackend final : public Backend {
         const bool minimized = IsIconic(hwnd_) != FALSE;
         const bool background = GetForegroundWindow() != hwnd_;
         const double idle = ms_since(last_frame_) / 1000.0;
-        if (!minimized && !background && idle < after) {
+        if (idle < after && (renew || (!minimized && !background))) {
             return;
         }
         const Clock::time_point t0 = Clock::now();
@@ -772,6 +776,11 @@ class D2DBackend final : public Backend {
             return;
         }
         if (switch_device(std::move(warp), true) != MV_OK) {
+            return;
+        }
+        drawn_since_release_ = false;
+        if (renew) {
+            trim_caches();
             return;
         }
         parked_ = true;
@@ -787,13 +796,14 @@ class D2DBackend final : public Backend {
     // device when it is needed, and switches to it when it is ready.
     void resume_step() {
         if (!gpu_thread_.joinable()) {
-            const Clock::time_point now = Clock::now();
-            if (ms_since(last_frame_) > kStreamGapMs) {
-                stream_start_ = now;
-                slow_frames_ = 0;
+            ++stream_frames_;
+            bool stream = false;
+            if (ms_since(stream_start_) >= kStreamMs) {
+                stream = stream_frames_ >= kStreamFrames;
+                stream_start_ = Clock::now();
+                stream_frames_ = 0;
             }
-            const double stream_ms = std::chrono::duration<double, std::milli>(now - stream_start_).count();
-            if (stream_ms >= kStreamMs || slow_frames_ >= kSlowFrames ||
+            if (stream || slow_frames_ >= kSlowFrames ||
                 static_cast<uint64_t>(width()) * height() > kLargeWindow) {
                 start_gpu_thread(); // this frame draws on WARP right away
             }
@@ -1255,7 +1265,9 @@ class D2DBackend final : public Backend {
         }
         last_frame_ = Clock::now();
         stream_start_ = last_frame_;
+        stream_frames_ = 0;
         slow_frames_ = 0;
+        drawn_since_release_ = true;
         device_ready_ = true;
         parked_ = warp_ && starts_without_gpu();
         update_description();
@@ -1363,13 +1375,17 @@ class D2DBackend final : public Backend {
 
     // GPU release while idle.
     bool parked_ = false; // on WARP because the GPU is not needed or was released
-    static constexpr double kStreamGapMs = 100.0; // a longer pause ends a stream of frames
+    // A stream of frames: more than 50 a second, so typing and a key that is
+    // held down (at most 30 a second) are none.
     static constexpr double kStreamMs = 300.0;
+    static constexpr int kStreamFrames = 16;
     static constexpr uint64_t kLargeWindow = 4'000'000; // pixels; every frame copies all of them
     static constexpr double kSlowFrameMs = 4.0; // half of a frame at 120 Hz
-    static constexpr int kSlowFrames = 3;       // in a row: the first ones are slower
+    static constexpr int kSlowFrames = 5;       // in a row: the first ones are slower
     Clock::time_point stream_start_ = Clock::now();
+    int stream_frames_ = 0;
     int slow_frames_ = 0;
+    bool drawn_since_release_ = true;
     Clock::time_point last_frame_ = Clock::now();
     static constexpr double kPauseMs = 17.0;        // longer than one frame at 60 Hz
     static constexpr double kSurelyShownMs = 100.0; // even on a slow screen

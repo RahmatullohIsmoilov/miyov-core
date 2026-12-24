@@ -15,8 +15,8 @@ What keeps your app that way:
   processor awake.
 
 On Windows, a graphics driver takes about 20 MB in every program that uses the
-graphics chip. A window therefore starts without it, and uses it for animations
-longer than 0.3 seconds, heavy drawing and very large windows. It gives the
+graphics chip. A window therefore starts without it, and uses it for smooth
+animations longer than 0.3 seconds, heavy drawing and very large windows. It gives the
 memory back after 10 seconds without a change, or when the window is minimized
 or in the background. `MIYOV_GPU_START=1` starts with the graphics chip.
 
