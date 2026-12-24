@@ -56,7 +56,10 @@ jobs:
           python -m pip install cibuildwheel==4.4.0
           python -m cibuildwheel --output-dir wheelhouse
       - name: Check size, contents and dependencies
-        run: python tools/check_wheels.py wheelhouse
+        shell: bash
+        run: |
+          python tools/check_wheels.py wheelhouse
+          pipx run twine check --strict wheelhouse/*.whl
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-${{ matrix.os }}

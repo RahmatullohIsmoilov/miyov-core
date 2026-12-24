@@ -10,7 +10,7 @@ build-backend = "scikit_build_core.build"
 name = "miyov-ui"
 version = "0.1.0a1"
 description = "Small, fast native GUI for Python: declarative widgets, or a canvas and your own loop"
-readme = "README.md"
+readme = "bindings/python/README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -31,7 +31,9 @@ classifiers = [
 miyov = "miyov.package:main"
 
 [project.urls]
-Homepage = "https://miyovui.dev"
+Homepage = "https://github.com/RahmatullohIsmoilov/miyov-core"
+Documentation = "https://github.com/RahmatullohIsmoilov/miyov-core/tree/main/docs"
+Issues = "https://github.com/RahmatullohIsmoilov/miyov-core/issues"
 
 [tool.scikit-build]
 minimum-version = "0.11"

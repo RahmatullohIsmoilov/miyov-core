@@ -13,7 +13,7 @@ cmake_minimum_required(VERSION 3.24)
 project(MiyovCore
     VERSION 0.1.0
     DESCRIPTION "MiyovUI core: dual-mode C++20/C11 GUI engine"
-    HOMEPAGE_URL "https://miyovui.dev"
+    HOMEPAGE_URL "https://github.com/RahmatullohIsmoilov/miyov-core"
     LANGUAGES C CXX)
 
 # ---------------------------------------------------------------------------
