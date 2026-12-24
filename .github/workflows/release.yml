@@ -55,17 +55,7 @@ jobs:
           cmake --build --preset ${{ matrix.preset }} --target hello_window hello_app widget_gallery widget_pack_gallery app_features_gallery desktop_demo
       - name: Collect
         shell: bash
-        run: |
-          mkdir miyov-test-programs
-          cp build/${{ matrix.preset }}/examples/{hello_window,hello_app,widget_gallery,widget_pack_gallery,app_features_gallery,desktop_demo}${{ runner.os == 'Windows' && '.exe' || '' }} miyov-test-programs
-          cp docs/beta.md LICENSE NOTICE build/${{ matrix.preset }}/THIRD_PARTY_LICENSES.txt miyov-test-programs
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp tools/mem_matrix.cmd miyov-test-programs
-            7z a miyov-test-programs-windows.zip miyov-test-programs
-          else
-            strip miyov-test-programs/*_*
-            tar czf miyov-test-programs-linux.tar.gz miyov-test-programs
-          fi
+        run: tools/collect_test_programs.sh build/${{ matrix.preset }}
       - uses: actions/upload-artifact@v4
         with:
           name: test-programs-${{ matrix.os }}

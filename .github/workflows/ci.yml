@@ -206,6 +206,10 @@ jobs:
             echo "|---|---|---|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
             cat bench.md >> "$GITHUB_STEP_SUMMARY"
           fi
+      # A release makes these archives (release.yml): try it before there is a tag.
+      - name: Archive of the test programs
+        shell: bash
+        run: tools/collect_test_programs.sh build
       - name: Binary size gate (stripped hello_window < 5 MB)
         shell: bash
         run: |
