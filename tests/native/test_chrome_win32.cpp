@@ -667,6 +667,71 @@ void check_acrylic(Report &report, App &glass, HWND hwnd) {
 // MIYOV_GPU_RELEASE_ON_WARP=1 lets machines without a GPU (CI) run it too.
 bool has(const char *text, const char *part) { return std::strstr(text, part) != nullptr; }
 
+// Handles the messages of all windows of this thread for a while.
+void pump_messages(int ms) {
+    const ULONGLONG end = GetTickCount64() + static_cast<ULONGLONG>(ms);
+    while (GetTickCount64() < end) {
+        MSG m{};
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        Sleep(10);
+    }
+}
+
+// How many corners of a window show the plain color window behind it: 4 when
+// they are round, 0 when they are square.
+int round_corners(HWND hwnd) {
+    SetWindowPos(hwnd, HWND_TOPMOST, 120, 120, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+    pump_messages(400);
+    RECT r{};
+    if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) {
+        r = window_rect(hwnd);
+    }
+    HWND behind = color_window(RECT{r.left - 40, r.top - 40, r.right + 40, r.bottom + 40}, RGB(255, 0, 255), hwnd);
+    pump_messages(400);
+    int seen = 0;
+    for (const POINT p : {POINT{r.left + 1, r.top + 1}, POINT{r.right - 2, r.top + 1}, POINT{r.left + 1, r.bottom - 2},
+                          POINT{r.right - 2, r.bottom - 2}}) {
+        // The shadow darkens the color, but it stays without green.
+        const Rgb c = screen_pixel(p.x, p.y);
+        seen += c.r > 90 && c.b > 90 && c.g < c.r / 3 ? 1 : 0;
+    }
+    DestroyWindow(behind);
+    return seen;
+}
+
+// A window with the title bar of the OS has the corners that Windows gives
+// every program: round on Windows 11, square before it.
+void check_native_corners(Report &report) {
+    HWND plain = CreateWindowExW(0, L"STATIC", L"Plain", WS_OVERLAPPEDWINDOW, 120, 120, 400, 300, nullptr, nullptr,
+                                 GetModuleHandleW(nullptr), nullptr);
+    const int expected = round_corners(plain);
+    DestroyWindow(plain);
+
+    mv_window_desc desc{};
+    desc.struct_size = sizeof(desc);
+    desc.title = "Native title bar";
+    desc.width = 400;
+    desc.height = 300;
+    desc.flags = MV_WINDOW_RESIZABLE;
+    desc.chrome = MV_CHROME_NATIVE;
+    mv_window *window = nullptr;
+    if (mv_window_create(&desc, &window) != MV_OK) {
+        report.check(false, "could not open the window with the title bar of the OS");
+        return;
+    }
+    mv_surface_desc surface{};
+    surface.struct_size = sizeof(surface);
+    mv_window_get_surface(window, &surface);
+    const int got = round_corners(static_cast<HWND>(surface.native_window));
+    mv_window_destroy(window);
+    report.check(got == expected, fmt("a window with the title bar of the OS has %.0f round corners, a plain Win32 "
+                                      "window %.0f",
+                                      got, expected));
+}
+
 void check_gpu_release(Report &report, uint32_t flags, const char *which) {
     _putenv_s("MIYOV_GPU_IDLE_RELEASE_SECONDS", "3");
     _putenv_s("MIYOV_GPU_RELEASE_ON_WARP", "1");
@@ -1173,6 +1238,7 @@ int main() {
         report.check(false, "could not open the transparent window");
     }
 
+    check_native_corners(report);
     check_gpu_release(report, 0U, "opaque window");
     check_gpu_release(report, MV_WINDOW_TRANSPARENT, "transparent window");
     backdrop_matrix(report);

@@ -53,7 +53,9 @@ enum mv_window_flags {
     MV_WINDOW_HIDDEN = 1U << 2,      /* Create without showing. */
     MV_WINDOW_TRANSPARENT = 1U << 3, /* Per-pixel alpha; Windows 11 adds an
                                         acrylic backdrop behind it. */
-    MV_WINDOW_ROUNDED = 1U << 4,     /* Rounded corners where supported. */
+    MV_WINDOW_ROUNDED = 1U << 4,     /* Rounded corners where supported. The
+                                        OS decides for windows with its own
+                                        title bar. */
     MV_WINDOW_SHADOW = 1U << 5       /* Compositor drop shadow. */
 };
 

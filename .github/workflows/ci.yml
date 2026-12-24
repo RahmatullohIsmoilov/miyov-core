@@ -503,7 +503,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: mkdir -p "$(dirname "$MIYOV_ACCESSKIT_ARCHIVE")" && gh release download "$MIYOV_ACCESSKIT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --output "$MIYOV_ACCESSKIT_ARCHIVE" --clobber
       # Without the recommended packages (Qt, yelp and others that no test
-      # uses), which are more than half of the download.
+      # uses), which are over a third of the download.
       - name: Install backend headers, Xvfb, weston, lavapipe, validation layers
         run: >
           tools/ci_apt.sh --no-install-recommends $LINUX_DEV_PACKAGES

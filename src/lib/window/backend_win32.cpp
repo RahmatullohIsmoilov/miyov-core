@@ -55,6 +55,7 @@ namespace {
 constexpr DWORD kDwmaUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmaWindowCornerPreference = 33;
 constexpr DWORD kDwmaSystemBackdropType = 38;
+constexpr int kDwmCornerDefault = 0; // as Windows does it for all programs
 constexpr int kDwmCornerDoNotRound = 1;
 constexpr int kDwmCornerRound = 2;
 constexpr int kDwmBackdropTransientWindow = 3; // acrylic
@@ -483,7 +484,8 @@ class Win32Window final : public NativeWindow {
     void apply_dwm_attributes() {
         const bool transparent = (window_->flags & MV_WINDOW_TRANSPARENT) != 0U;
         const int corner = (window_->flags & MV_WINDOW_ROUNDED) != 0U ? kDwmCornerRound
-                                                                      : kDwmCornerDoNotRound;
+                           : borderless_                              ? kDwmCornerDoNotRound
+                                                                      : kDwmCornerDefault;
         DwmSetWindowAttribute(hwnd_, kDwmaWindowCornerPreference, &corner, sizeof(corner));
         MARGINS margins{0, 0, 0, 0};
         if (borderless_ && (window_->flags & MV_WINDOW_SHADOW) != 0U) {
