@@ -239,7 +239,14 @@ bool button_visible(HWND window) {
 HWND app_window() {
     HWND window = nullptr;
     while ((window = FindWindowExW(nullptr, window, nullptr, L"Compare")) != nullptr) {
-        if (IsWindowVisible(window) != 0) {
+        // The search ignores upper and lower case, so it also finds a File
+        // Explorer window that shows a folder called "compare".
+        wchar_t type[32] = L"";
+        wchar_t title[16] = L"";
+        GetClassNameW(window, type, 32);
+        GetWindowTextW(window, title, 16);
+        if (IsWindowVisible(window) != 0 && std::wcscmp(title, L"Compare") == 0 &&
+            std::wcscmp(type, L"CabinetWClass") != 0) {
             return window;
         }
     }
