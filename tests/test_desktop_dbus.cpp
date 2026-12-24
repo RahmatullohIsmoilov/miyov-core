@@ -437,7 +437,10 @@ void test_accent(pid_t mock_pid) {
     // been started: the first call does not wait for it, and the color
     // arrives as a change.
     MV_CHECK(set_gtk_theme("Yaru-blue-dark"));
+    tell_mock("Nothing"); // answered after the signal of the change was sent
     kill(mock_pid, SIGSTOP);
+    int status = 0; // it goes on running for a moment, and could still answer
+    MV_CHECK(waitpid(mock_pid, &status, WUNTRACED) == mock_pid && WIFSTOPPED(status));
     mv_appearance first{};
     first.struct_size = sizeof(first);
     MV_CHECK_EQ(mv_desktop_get_appearance(&first), MV_OK);
