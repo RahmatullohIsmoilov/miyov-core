@@ -10,17 +10,18 @@ import miyov as mv
 
 app = mv.App("Notes")
 with mv.Window("Notes", 640, 420):
-    with mv.Splitter(style=mv.Style(grow=1), position=0.3):
-        with mv.Column(style=mv.Style(padding=12, gap=8)):
+    with mv.Splitter(style=mv.Style(grow=1), position=220):
+        with mv.Column(style=mv.Style(padding=12, gap=8, align="stretch")):
             mv.Button("New note")
             mv.ListView(["First note"], accessible_label="Notes", style=mv.Style(grow=1))
-        with mv.Column(style=mv.Style(padding=12)):
+        with mv.Column(style=mv.Style(padding=12, align="stretch")):
             mv.TextArea(accessible_label="Text", style=mv.Style(grow=1))
 app.run()
 ```
 
 Run it. The divider moves, the list takes the arrow keys, and the text field has
-undo, a clipboard and input methods.
+undo, a clipboard and input methods. `position` is the width of the left side in
+logical pixels, and `align="stretch"` makes the widgets as wide as their column.
 
 ## The notes
 
@@ -54,12 +55,12 @@ def typed(text: str) -> None:
         notes.set_cell(current, 0, text.split("\n")[0][:40] or "New note")
 
 with mv.Window("Notes", 640, 420) as window:
-    with mv.Splitter(style=mv.Style(grow=1), position=0.3):
-        with mv.Column(style=mv.Style(padding=12, gap=8)):
+    with mv.Splitter(style=mv.Style(grow=1), position=220):
+        with mv.Column(style=mv.Style(padding=12, gap=8, align="stretch")):
             mv.Button("New note", new_note)
             titles = mv.ListView(model=notes, on_select=open_note, accessible_label="Notes",
                                  style=mv.Style(grow=1))
-        with mv.Column(style=mv.Style(padding=12)):
+        with mv.Column(style=mv.Style(padding=12, align="stretch")):
             editor = mv.TextArea(on_change=typed, enabled=False, accessible_label="Text",
                                  style=mv.Style(grow=1))
 
