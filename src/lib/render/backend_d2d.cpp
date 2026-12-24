@@ -361,7 +361,7 @@ class D2DBackend final : public Backend {
         // instead of an older frame that is still waiting for it. (Tearing would
         // need DXGI_PRESENT_ALLOW_TEARING.)
         const double pause_ms = ms_since(last_frame_);
-        const UINT sync_interval = pause_ms > kPauseMs ? 0 : 1;
+        const UINT sync_interval = show_pending_ || pause_ms > kPauseMs ? 0 : 1;
         // DWM may never have shown the frame before: then its damage counts too.
         const bool replaces = sync_interval == 0 && pause_ms < kSurelyShownMs;
 
@@ -381,6 +381,9 @@ class D2DBackend final : public Backend {
             return MV_ERROR_PLATFORM;
         }
         full_copy_pending_ = false;
+        if (show_pending_ && show_swap_chain() != MV_OK) {
+            return MV_ERROR_PLATFORM;
+        }
         last_frame_ = Clock::now();
         drawn_since_release_ = true;
         if (frame_on_warp_after_release_) {
@@ -1134,8 +1137,11 @@ class D2DBackend final : public Backend {
     // swap chain shows the same pixels before DirectComposition switches
     // to it, and only then is the old device released.
     // wait: hold the window thread until DWM shows the new swap chain and
-    // release the old device now (going idle). Otherwise (drawing resumes)
-    // keep the old objects until the next trim instead of waiting.
+    // release the old device now (going idle). Otherwise (called at the start
+    // of a frame) the frame itself is the first one of the new swap chain, and
+    // end_frame() switches to it: a frame presented here as well would make it
+    // wait for DWM, 20 ms on a 64 Hz screen. The old objects stay until the
+    // next trim.
     mv_result switch_device(Prebuilt device, bool wait) {
         std::vector<uint8_t> pixels;
         UINT32 pitch = 0;
@@ -1154,12 +1160,14 @@ class D2DBackend final : public Backend {
             } else {
                 InvalidateRect(hwnd_, nullptr, FALSE); // size changed: repaint all
             }
-            r = present_full();
+            show_pending_ = !wait;
+            if (wait) {
+                r = present_full();
+            }
         }
-        if (r == MV_OK && dcomp_visual_ && dcomp_) {
-            if (failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit())) {
-                r = MV_ERROR_PLATFORM;
-            } else if (wait) {
+        if (r == MV_OK && wait) {
+            r = show_swap_chain();
+            if (r == MV_OK) {
                 dcomp_->WaitForCommitCompletion();
             }
         }
@@ -1175,6 +1183,13 @@ class D2DBackend final : public Backend {
             retired_ = std::move(old);
         }
         return MV_OK; // otherwise `old` (and with it the previous device) goes here
+    }
+
+    // DirectComposition shows the current swap chain from now on.
+    mv_result show_swap_chain() {
+        show_pending_ = false;
+        return failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit()) ? MV_ERROR_PLATFORM
+                                                                                                : MV_OK;
     }
 
     // Copy the whole persistent frame to the back buffer and present it.
@@ -1310,10 +1325,7 @@ class D2DBackend final : public Backend {
                 return MV_ERROR_PLATFORM;
             }
         }
-        if (failed(dcomp_visual_->SetContent(swap_chain_.Get())) || failed(dcomp_->Commit())) {
-            return MV_ERROR_PLATFORM;
-        }
-        return MV_OK;
+        return show_swap_chain();
     }
 
     mv_result create_targets() {
@@ -1370,15 +1382,16 @@ class D2DBackend final : public Backend {
     bool drawing_ = false;
     bool clip_pushed_ = false;
     bool full_copy_pending_ = true;
+    bool show_pending_ = false; // the swap chain is new, see switch_device
     bool warp_ = false;
     char description_[320] = "direct2d";
 
     // GPU release while idle.
     bool parked_ = false; // on WARP because the GPU is not needed or was released
-    // A stream of frames: more than 50 a second, so typing and a key that is
-    // held down (at most 30 a second) are none.
+    // A stream of frames: 40 a second, so a key that is held down (at most 30 a
+    // second) is none, and a 60 Hz animation that misses some frames is one.
     static constexpr double kStreamMs = 300.0;
-    static constexpr int kStreamFrames = 16;
+    static constexpr int kStreamFrames = 12;
     static constexpr uint64_t kLargeWindow = 4'000'000; // pixels; every frame copies all of them
     static constexpr double kSlowFrameMs = 4.0; // half of a frame at 120 Hz
     static constexpr int kSlowFrames = 5;       // in a row: the first ones are slower
