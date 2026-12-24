@@ -23,8 +23,9 @@ simple license.
 - **A plain C interface**, so that other languages can use it without a C++
   binding.
 
-Qt has far more features, runs on more systems (MiyovUI: Windows and Linux) and
-has been proven for decades. If you need that, use Qt.
+MiyovUI is young: today it runs on Windows and Linux, and macOS is planned. Qt
+covers more systems and has many more features. MiyovUI is for apps that should
+start fast, stay small and use almost nothing when idle.
 
 The same window made with each toolkit:
 
