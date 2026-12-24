@@ -11,6 +11,9 @@ renderer.
 
 ## Send a change
 
+By opening a pull request you agree to the
+[contributor license agreement](CLA.md). You keep the copyright of your work.
+
 Before you open it:
 
 - Build and test with the presets: `cmake --preset linux-release` (or
@@ -26,3 +29,8 @@ Before you open it:
 
 A change to the public headers, a new widget or a new dependency is easier to
 discuss in an issue first.
+
+## Names
+
+The code is free under Apache-2.0. The names MiyovUI, Miyov Studio and MiyovUI Pro
+are not; see [TRADEMARKS.md](TRADEMARKS.md) before you publish a changed version.

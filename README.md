@@ -298,8 +298,9 @@ site: `pip install zensical`, `python tools/gen_docs.py` (writes the reference
 from the code), `zensical serve`. ctest `python.docs` runs every Python example
 in them.
 
-To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
-[docs/releasing.md](docs/releasing.md) says how a release is made.
+To help, see [CONTRIBUTING.md](CONTRIBUTING.md). The names are covered by
+[TRADEMARKS.md](TRADEMARKS.md). [docs/releasing.md](docs/releasing.md) says how a
+release is made.
 
 ## Targets
 
